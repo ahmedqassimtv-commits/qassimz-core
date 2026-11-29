@@ -223,7 +223,12 @@ jobs:
           & .\out\build\windows-msvc-release\engine\qcore-diagnostics\qcore-crash-test.exe .\crash-dumps
           if ($LASTEXITCODE -ne -1073741819) { throw "crash-test exited with $LASTEXITCODE, expected -1073741819 (0xC0000005)" }
           Write-Output "crash-test terminated with 0xC0000005 as expected"
+          # The Actions PowerShell runner fails the step when $LASTEXITCODE
+          # is non-zero at script end — even after the expected-code check
+          # above passed (run #9). End explicitly with 0.
+          exit 0
       - name: Verify dump + report + PDB
+        if: always()
         run: |
           $commit = (git rev-parse --short HEAD).Trim()
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File engine\qcore-diagnostics\tools\crash-test\verify_crash.ps1 -DumpDir .\crash-dumps -ExePath .\out\build\windows-msvc-release\engine\qcore-diagnostics\qcore-crash-test.exe -ExpectedVersion 0.1.0 -ExpectedCommit $commit -SymbolizerPath "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-symbolizer.exe" -ReadobjPath "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-readobj.exe"
