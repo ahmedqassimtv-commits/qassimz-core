@@ -26,6 +26,13 @@ function(qassimz_configure_target target)
     # which qcore::cxx_standard() and its test rely on (run #2 proved
     # the failure without it: 199711 vs 202002).
     target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
+    # NOMINMAX + WIN32_LEAN_AND_MEAN for every Windows target (Phase 2,
+    # run #7 fix): windows.h defines min/max macros that break
+    # std::min/std::max (logging.cpp:184, error C2589 on every job).
+    # The .cpp files also define them behind #ifndef guards (see
+    # diagnostics.cpp / logging.cpp / memory_monitor.cpp), so no C4005
+    # redefinition warning can appear even with /WX.
+    target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     # PDBs in Release too (Phase 2): Debug and RelWithDebInfo already
     # produce them via CMake defaults; Release needs /Zi + /DEBUG
     # explicitly, so a crash dump can always be symbolized against the
