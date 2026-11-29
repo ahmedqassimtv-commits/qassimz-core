@@ -534,12 +534,19 @@ void uninstall_crash_handler() { shared_backend().uninstall(); }
 
 namespace test {
 
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 6011)  // deliberate null-pointer write: crash test
+#endif
 QCORE_DIAGNOSTICS_NOINLINE void deliberate_null_crash() {
   volatile int* p = nullptr;
   // NOLINTNEXTLINE(clang-analyzer-core.NullDereference): the null-pointer
   // write is the entire purpose of this function (deliberate crash test).
   *p = 42;
 }
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 }  // namespace test
 

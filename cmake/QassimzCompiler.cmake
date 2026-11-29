@@ -11,13 +11,16 @@ if(QASSIMZ_ENABLE_CLANG_TIDY)
   elseif(NOT EXISTS "${QASSIMZ_CLANG_TIDY_EXE}")
     message(FATAL_ERROR "QASSIMZ_CLANG_TIDY_EXE does not exist: ${QASSIMZ_CLANG_TIDY_EXE}")
   endif()
-  # --extra-arg=-fexceptions: clang-tidy parses the MSVC compile commands
-  # without /EHsc taking effect, so a plain try/catch — the crash filter's
-  # required no-escape guarantee — fails the tidy parse with "cannot use
-  # 'try' with exceptions disabled" (run #10). The real build still uses
-  # cl.exe with /EHsc; this only affects clang-tidy's own parse.
+  # --extra-arg=/EHsc: the crash filter's try/catch needs exceptions
+  # enabled in clang-tidy's parse, but the /EHsc already present in the
+  # MSVC compile command does not take effect there (runs #10/#11:
+  # "cannot use 'try' with exceptions disabled"). --extra-arg passes the
+  # flag straight through to clang-tidy's own invocation. NOTE: use the
+  # clang-cl form /EHsc here — the GNU form -fexceptions is unknown to
+  # clang-cl and fails the tidy build with "unknown argument ignored in
+  # clang-cl: '-fexceptions'" (run #12).
   set(CMAKE_CXX_CLANG_TIDY
-      "${QASSIMZ_CLANG_TIDY_EXE};--extra-arg=-fexceptions" CACHE STRING
+      "${QASSIMZ_CLANG_TIDY_EXE};--extra-arg=/EHsc" CACHE STRING
       "clang-tidy command used for every C++ target" FORCE)
   message(STATUS "clang-tidy enabled: ${QASSIMZ_CLANG_TIDY_EXE}")
 endif()
@@ -36,8 +39,8 @@ function(qassimz_configure_target target)
     # run #7 fix): windows.h defines min/max macros that break
     # std::min/std::max (logging.cpp:184, error C2589 on every job).
     # The .cpp files also define them behind #ifndef guards (see
-    # diagnostics.cpp / logging.cpp / memory_monitor.cpp), so no C4005
-    # redefinition warning can appear even with /WX.
+    # diagnostics.cpp / logging.cpp / memory_monitor.cpp / crash_test.cpp),
+    # so no C4005 redefinition warning can appear even with /WX.
     target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     # PDBs in Release too (Phase 2): Debug and RelWithDebInfo already
     # produce them via CMake defaults; Release needs /Zi + /DEBUG
@@ -59,5 +62,18 @@ function(qassimz_configure_target target)
       target_compile_options(${target} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
       target_link_options(${target} PRIVATE -fsanitize=address)
     endif()
+  endif()
+endfunction()
+
+# Same settings as qassimz_configure_target, plus the test-only suppression
+# below. Test assertions compare expected constants by design, so MSVC
+# /analyze flags every one of them with C6326 ("Potential comparison of a
+# constant with another constant", 383 sites across the four test files,
+# run #12) — a false positive for test code. Suppressed for test targets
+# only; library code keeps the warning.
+function(qassimz_configure_test_target target)
+  qassimz_configure_target(${target})
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /wd6326)
   endif()
 endfunction()

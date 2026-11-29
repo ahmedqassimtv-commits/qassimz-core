@@ -426,7 +426,15 @@ void ClearTestEnv(const char* name) {
 class EnvVarGuard {
  public:
   EnvVarGuard(const char* name, const char* value) : name_(name) {
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4996)  // std::getenv is fine here: single-threaded
+    // test guard; the returned value is copied into saved_ immediately.
+#endif
     const char* const original = std::getenv(name);
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
     had_original_ = (original != nullptr);
     if (had_original_) {
       saved_ = original;

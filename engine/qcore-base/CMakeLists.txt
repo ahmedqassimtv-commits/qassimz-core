@@ -54,7 +54,7 @@ if(QASSIMZ_BUILD_TESTS)
     GTest::gtest
     GTest::gtest_main
   )
-  qassimz_configure_target(qcore-base-tests)
+  qassimz_configure_test_target(qcore-base-tests)
 
   include(GoogleTest)
   gtest_discover_tests(qcore-base-tests)
@@ -65,7 +65,7 @@ if(QASSIMZ_BUILD_TESTS)
     GTest::gtest
     GTest::gtest_main
   )
-  qassimz_configure_target(qcore-foundation-tests)
+  qassimz_configure_test_target(qcore-foundation-tests)
 
   gtest_discover_tests(qcore-foundation-tests)
 

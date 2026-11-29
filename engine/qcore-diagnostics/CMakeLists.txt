@@ -35,7 +35,7 @@ if(QASSIMZ_BUILD_TESTS)
     GTest::gtest
     GTest::gtest_main
   )
-  qassimz_configure_target(qcore-diagnostics-tests)
+  qassimz_configure_test_target(qcore-diagnostics-tests)
 
   include(GoogleTest)
   gtest_discover_tests(qcore-diagnostics-tests)
