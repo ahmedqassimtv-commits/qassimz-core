@@ -1,0 +1,94 @@
+# QASSIMZ Core CI — Phase 1: build infrastructure.
+# Minimal permissions, all actions pinned by full commit SHA (verification
+# evidence lives in docs/PHASE_01_BUILD_INFRASTRUCTURE.md).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # vcpkg binary cache: the supported `files` provider (the removed `x-gha`
+  # backend must NOT be used). The directory is restored/saved by actions/cache.
+  VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite"
+
+jobs:
+  build-test:
+    name: build+test (${{ matrix.preset }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: windows-msvc-debug
+            run-tests: true
+          - preset: windows-msvc-release
+            run-tests: true
+          - preset: windows-msvc-asan
+            run-tests: true
+          - preset: windows-msvc-release-cxx23
+            run-tests: false
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Tool versions
+        run: |
+          cmake --version
+          ninja --version
+          cl 2>&1 | Select-Object -First 1
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" --version
+          git --version
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Configure (${{ matrix.preset }})
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build (${{ matrix.preset }})
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test (${{ matrix.preset }})
+        if: matrix.run-tests
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure
+
+  static-analysis:
+    name: static-analysis (MSVC /analyze + clang-tidy)
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Tool versions
+        run: |
+          cmake --version
+          ninja --version
+          clang-tidy --version
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" --version
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Configure + build with /analyze
+        run: |
+          cmake --preset windows-msvc-analyze
+          cmake --build --preset windows-msvc-analyze
+      - name: Configure + build with clang-tidy
+        run: |
+          cmake --preset windows-msvc-clang-tidy
+          cmake --build --preset windows-msvc-clang-tidy
+      - name: Test (analyzed build)
+        run: ctest --preset windows-msvc-analyze --output-on-failure
