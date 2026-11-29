@@ -1,6 +1,9 @@
 # QASSIMZ Core CI — Phase 1: build infrastructure.
 # Minimal permissions, all actions pinned by full commit SHA (verification
 # evidence lives in docs/PHASE_01_BUILD_INFRASTRUCTURE.md).
+# vcpkg comes from the third_party/vcpkg submodule, pinned to the same
+# commit as builtin-baseline in vcpkg.json; nothing here depends on the
+# runner's preinstalled C:\vcpkg.
 name: CI
 
 on:
@@ -37,14 +40,31 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Restore vcpkg executable
+        # The bootstrapped vcpkg.exe built from the submodule source,
+        # cached between runs. Keyed on the submodule commit: bump together
+        # with the builtin-baseline in vcpkg.json and the submodule pin.
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        # Builds third_party/vcpkg/vcpkg.exe from the pinned submodule
+        # source. No-op when the executable cache hit (file already there).
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
       - name: Tool versions
         run: |
           cmake --version
           ninja --version
-          cl 2>&1 | Select-Object -First 1
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" --version
+          cl 2>&1 | Select-String -Pattern 'Optimizing Compiler' | Select-Object -First 1
+          & "third_party/vcpkg/vcpkg.exe" --version
           git --version
       - name: Restore vcpkg binary cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -67,14 +87,26 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Restore vcpkg executable
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
       - name: Tool versions
         run: |
           cmake --version
           ninja --version
           clang-tidy --version
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" --version
+          & "third_party/vcpkg/vcpkg.exe" --version
       - name: Restore vcpkg binary cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -82,13 +114,13 @@ jobs:
           key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
           restore-keys: |
             vcpkg-${{ runner.os }}-ba33ef1a-
-      - name: Configure + build with /analyze
-        run: |
-          cmake --preset windows-msvc-analyze
-          cmake --build --preset windows-msvc-analyze
-      - name: Configure + build with clang-tidy
-        run: |
-          cmake --preset windows-msvc-clang-tidy
-          cmake --build --preset windows-msvc-clang-tidy
+      - name: Configure with /analyze
+        run: cmake --preset windows-msvc-analyze
+      - name: Build with /analyze
+        run: cmake --build --preset windows-msvc-analyze
+      - name: Configure with clang-tidy
+        run: cmake --preset windows-msvc-clang-tidy
+      - name: Build with clang-tidy
+        run: cmake --build --preset windows-msvc-clang-tidy
       - name: Test (analyzed build)
         run: ctest --preset windows-msvc-analyze --output-on-failure

@@ -36,7 +36,7 @@
       "generator": "Ninja",
       "hidden": true,
       "name": "windows-base",
-      "toolchainFile": "$env{VCPKG_INSTALLATION_ROOT}/scripts/buildsystems/vcpkg.cmake"
+      "toolchainFile": "${sourceDir}/third_party/vcpkg/scripts/buildsystems/vcpkg.cmake"
     },
     {
       "cacheVariables": {

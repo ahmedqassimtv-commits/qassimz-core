@@ -1,0 +1,10 @@
+# vcpkg is a Git submodule, pinned to the same commit as `builtin-baseline`
+# in vcpkg.json (ba33ef1a2fb3c6519e819cd767bb8fd1677f1323). When bumping the
+# baseline, update vcpkg.json, this pin, and the vcpkg cache keys in
+# .github/workflows/ci.yml together.
+[submodule "third_party/vcpkg"]
+	path = third_party/vcpkg
+	url = https://github.com/microsoft/vcpkg.git
+	# The bootstrapped vcpkg.exe + build outputs inside the submodule
+	# would otherwise mark it dirty in `git status`; ignore that noise.
+	ignore = dirty

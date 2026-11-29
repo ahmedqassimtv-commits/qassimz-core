@@ -21,8 +21,13 @@ host that reuses the existing React/TypeScript interfaces.
 - Visual Studio 2022 or newer with the MSVC C++ workload (default toolset; no toolset
   version is pinned — CMake picks the installed default).
 - CMake 3.28+ and Ninja (both preinstalled on `windows-latest` runners).
-- vcpkg, pointed to by `VCPKG_INSTALLATION_ROOT` (preinstalled at
-  `C:\vcpkg` on `windows-latest` runners).
+- vcpkg as a Git submodule in `third_party/vcpkg`, pinned to the same
+  commit as `builtin-baseline` in `vcpkg.json`
+  (`ba33ef1a2fb3c6519e819cd767bb8fd1677f1323`). Nothing depends on the
+  runner's preinstalled `C:\vcpkg` anymore. After cloning, fetch it with
+  `git submodule update --init --depth 1`, then build once with
+  `third_party/vcpkg/bootstrap-vcpkg.bat` (the CI does the same, with the
+  built `vcpkg.exe` cached between runs).
 
 ## Build
 
