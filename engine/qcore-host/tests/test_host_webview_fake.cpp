@@ -22,6 +22,7 @@ using qcore::host::recovery;
 using qcore::host::recovery_action;
 using qcore::host::security_policy;
 using qcore::host::webview;
+using qcore::host::webview_bounds;
 
 // A fake WebView2 adapter: every operation succeeds and records that it
 // was called; the three set_*_callback methods store the callbacks so
@@ -54,12 +55,12 @@ class fake_webview : public webview {
     return qcore::result<void>::ok();
   }
 
-  qcore::result<void> resize(int x, int y, int width, int height) override {
+  qcore::result<void> resize(webview_bounds bounds) override {
     resize_called_ = true;
-    last_resize_x_ = x;
-    last_resize_y_ = y;
-    last_resize_width_ = width;
-    last_resize_height_ = height;
+    last_resize_x_ = bounds.x;
+    last_resize_y_ = bounds.y;
+    last_resize_width_ = bounds.width;
+    last_resize_height_ = bounds.height;
     return qcore::result<void>::ok();
   }
 

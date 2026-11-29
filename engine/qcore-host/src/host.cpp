@@ -126,6 +126,11 @@ class com_init_guard {
   com_init_guard() = default;
   com_init_guard(const com_init_guard&) = delete;
   com_init_guard& operator=(const com_init_guard&) = delete;
+  // Move operations are deleted too: the guard owns one
+  // CoInitializeEx/CoUninitialize pair, which must never be transferred
+  // (run #30: cppcoreguidelines-special-member-functions).
+  com_init_guard(com_init_guard&&) = delete;
+  com_init_guard& operator=(com_init_guard&&) = delete;
 
   qcore::result<void> init() {
     const HRESULT hr =
@@ -208,7 +213,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
         qcore::errors::kInvalidArgument,
         "app_id is not valid UTF-8: '" + options.app_id + "'"));
   }
-  const std::wstring app_id_wide = app_id_wide_result.value();
+  const std::wstring& app_id_wide = app_id_wide_result.value();
   const HRESULT app_id_hr =
       SetCurrentProcessExplicitAppUserModelID(app_id_wide.c_str());
   if (FAILED(app_id_hr)) {
@@ -289,7 +294,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
           return;
         }
         const qcore::result<void> resized =
-            self->webview_->resize(x, y, width, height);
+            self->webview_->resize(webview_bounds{x, y, width, height});
         if (!resized.has_value()) {
           log_host(qcore::logging::level::warning, "webview resize failed",
                    {{"error", resized.error().message}});
@@ -594,7 +599,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
 
   // Adapter callbacks: set before create() starts the async chain, so no
   // message, failure, or navigation decision can arrive unwired.
-  instance->webview_->set_message_callback([self](std::string raw) {
+  instance->webview_->set_message_callback([self](const std::string& raw) {
     const std::size_t size = raw.size();
     // The adapter already origin-checked (the WebMessageReceived source
     // must be the mapped host), so the single-arg overload is the right

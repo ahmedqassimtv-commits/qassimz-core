@@ -96,6 +96,14 @@ class window {
   // it. Never starts async work, never waits on the WebView2 async
   // chain, never posts quit (the process is exiting anyway).
   void set_end_session_callback(std::function<void()> callback);
+  // One window message as plain integers (message id + wParam), grouped
+  // so the two values cannot be swapped at a call site (run #30:
+  // bugprone-easily-swappable-parameters). Windows types still never
+  // appear here (isolation rule, §2.1).
+  struct window_message {
+    unsigned message;
+    unsigned long long w_param;
+  };
   // Window-procedure entry point (implemented in window.cpp). The Win32
   // window procedure is a free function: it cannot call private members,
   // and Windows types may not appear in this header (isolation rule,
@@ -103,7 +111,7 @@ class window {
   // forwards the message id + wParam here as plain integers for the
   // callback dispatch. Not part of the host contract — the host never
   // calls this directly.
-  void handle_window_message(unsigned message, unsigned long long w_param);
+  void handle_window_message(window_message message);
   // Runs the Win32 message loop until WM_QUIT. Returns the process exit code.
   int run_message_loop();
 

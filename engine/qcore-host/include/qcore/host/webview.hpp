@@ -57,6 +57,15 @@ struct webview_options {
 // tests can reference the contract.
 qcore::result<std::filesystem::path> resolve_ui_folder();
 
+// Controller bounds as one value: the four ints of resize() cannot be
+// swapped at a call site (run #30: bugprone-easily-swappable-parameters).
+struct webview_bounds {
+  int x;
+  int y;
+  int width;
+  int height;
+};
+
 class webview {
  public:
   // Non-copyable, non-movable (Phase 02 style): the adapter is owned
@@ -82,8 +91,7 @@ class webview {
   // WM_SIZE / WM_SHOWWINDOW / WM_SETFOCUS). resize() maps to
   // ICoreWebView2Controller::put_Bounds, set_visible() to put_IsVisible,
   // focus() to MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC).
-  virtual qcore::result<void> resize(int x, int y, int width,
-                                     int height) = 0;
+  virtual qcore::result<void> resize(webview_bounds bounds) = 0;
   virtual qcore::result<void> set_visible(bool visible) = 0;
   virtual qcore::result<void> focus() = 0;
   // Navigates to `url` ONLY if is_navigation_allowed(policy, url) passes;

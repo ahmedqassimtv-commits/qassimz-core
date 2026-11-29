@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 #include "detail/utf8.hpp"
@@ -39,15 +40,15 @@ inline constexpr const char* kGrinningFaceUtf8 = "\xF0\x9F\x98\x80";
 
 // The exact non-ASCII path under test (item 5):
 // C:\Users\قاسم\Documents\QASSIMZ\host\WebView2
-const std::string kArabicPath =
-    std::string("C:\\Users\\") + kQassimUtf8 +
+inline constexpr std::string_view kArabicPath =
+    "C:\\Users\\" "\xD9\x82\xD8\xA7\xD8\xB3\xD9\x85"
     "\\Documents\\QASSIMZ\\host\\WebView2";
 
 // The classic lossy conversion: zero-extend every UTF-8 byte into a
 // wchar_t (the bug of passing a UTF-8 char* where UTF-16 was required,
 // or of casting char to wchar_t). For ASCII it looks correct; for any
 // multi-byte sequence it produces garbage code units.
-std::wstring naive_widen(const std::string& text) {
+std::wstring naive_widen(std::string_view text) {
   std::wstring out;
   out.reserve(text.size());
   for (const char c : text) {
@@ -59,8 +60,8 @@ std::wstring naive_widen(const std::string& text) {
 // The CP_ACP-style lossy conversion: every byte that is not plain ASCII
 // becomes '?' (what MultiByteToWideChar with CP_ACP / a best-fit
 // fallback does to bytes it cannot represent).
-std::string acp_lossy(const std::string& text) {
-  std::string out = text;
+std::string acp_lossy(std::string_view text) {
+  std::string out(text);
   for (char& c : out) {
     if (static_cast<unsigned char>(c) >= 0x80) {
       c = '?';

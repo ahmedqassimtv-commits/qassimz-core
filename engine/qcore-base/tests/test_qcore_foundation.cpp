@@ -225,8 +225,11 @@ TEST(Result, ConstValueOverloadUnchanged) {
   const auto r = qcore::result<std::string>::ok("hello");
   const std::string& ref = r.value();
   EXPECT_EQ(ref, "hello");
-  const auto copy = r;
-  EXPECT_EQ(copy.value(), "hello");
+  // Copying still copies: a by-value copy keeps its own value. (A named
+  // `const auto copy = r;` trips performance-unnecessary-copy-initialization,
+  // so the copy is made as a temporary instead — the copy constructor
+  // still runs, and the original stays intact.)
+  EXPECT_EQ(qcore::result<std::string>(r).value(), "hello");
   EXPECT_EQ(r.value(), "hello");
 }
 

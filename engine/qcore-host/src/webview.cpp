@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "detail/com_helpers.hpp"
+#include "detail/log_best_effort.hpp"
 #include "detail/utf8.hpp"
 #include "detail/webview2_include.hpp"
 #include "qcore/error.hpp"
@@ -316,16 +317,16 @@ class webview_adapter : public webview {
     navigation_callback_ = std::move(callback);
   }
 
-  qcore::result<void> resize(int x, int y, int width, int height) override {
+  qcore::result<void> resize(webview_bounds bounds) override {
     if (controller_ == nullptr) {
       return void_error("resize: webview is not created yet",
                         qcore::errors::kInternal);
     }
-    const LONG left = static_cast<LONG>(x);
-    const LONG top = static_cast<LONG>(y);
-    const RECT bounds{left, top, left + static_cast<LONG>(width),
-                      top + static_cast<LONG>(height)};
-    const HRESULT hr = controller_->put_Bounds(bounds);
+    const LONG left = static_cast<LONG>(bounds.x);
+    const LONG top = static_cast<LONG>(bounds.y);
+    const RECT rect{left, top, left + static_cast<LONG>(bounds.width),
+                    top + static_cast<LONG>(bounds.height)};
+    const HRESULT hr = controller_->put_Bounds(rect);
     if (FAILED(hr)) {
       return qcore::result<void>::err(
           detail::hresult_to_error(hr, "put_Bounds"));
@@ -408,7 +409,7 @@ class webview_adapter : public webview {
   // Logs the failure and invokes on_startup_failed at most once. Never
   // fires after on_ready (startup failure precedes readiness by
   // construction, but the guard makes the ordering explicit).
-  void fail_startup(qcore::error error) {
+  void fail_startup(const qcore::error& error) {
     log_msg(qcore::logging::level::error,
             "WebView2 startup failed: " + error.to_string());
     if (startup_failed_signalled_ || ready_signalled_) {
@@ -480,8 +481,10 @@ class webview_adapter : public webview {
       }
       return S_OK;
     } catch (...) {
-      log_msg(qcore::logging::level::error,
-              "unexpected exception in environment completion handler");
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in environment completion handler");
+      });
       return S_OK;
     }
   }
@@ -535,8 +538,10 @@ class webview_adapter : public webview {
       }
       return S_OK;
     } catch (...) {
-      log_msg(qcore::logging::level::error,
-              "unexpected exception in controller completion handler");
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in controller completion handler");
+      });
       return S_OK;
     }
   }
@@ -662,7 +667,7 @@ class webview_adapter : public webview {
       return void_error("allowed_host is not valid UTF-8",
                         qcore::errors::kInvalidArgument);
     }
-    const std::wstring host_name = host_name_result.value();
+    const std::wstring& host_name = host_name_result.value();
     const std::wstring folder = options_.ui_folder.wstring();
     // SetVirtualHostNameToFolderMapping lives on ICoreWebView2_3, not the
     // base interface (SDK 1.0.4370.26) — calling it on `core_` is C2039
@@ -890,8 +895,10 @@ class webview_adapter : public webview {
       }
       return S_OK;
     } catch (...) {
-      log_msg(qcore::logging::level::error,
-              "unexpected exception in NavigationStarting handler");
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in NavigationStarting handler");
+      });
       return S_OK;
     }
   }
@@ -914,8 +921,10 @@ class webview_adapter : public webview {
               "new window request denied");
       return S_OK;
     } catch (...) {
-      log_msg(qcore::logging::level::error,
-              "unexpected exception in NewWindowRequested handler");
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in NewWindowRequested handler");
+      });
       return S_OK;
     }
   }
@@ -951,8 +960,10 @@ class webview_adapter : public webview {
       }
       return S_OK;
     } catch (...) {
-      log_msg(qcore::logging::level::error,
-              "unexpected exception in PermissionRequested handler");
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in PermissionRequested handler");
+      });
       return S_OK;
     }
   }
@@ -973,8 +984,10 @@ class webview_adapter : public webview {
       }
       return S_OK;
     } catch (...) {
-      log_msg(qcore::logging::level::error,
-              "unexpected exception in ContextMenuRequested handler");
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in ContextMenuRequested handler");
+      });
       return S_OK;
     }
   }
@@ -998,8 +1011,10 @@ class webview_adapter : public webview {
               "script dialog denied (not shown, not accepted)");
       return S_OK;
     } catch (...) {
-      log_msg(qcore::logging::level::error,
-              "unexpected exception in ScriptDialogOpening handler");
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in ScriptDialogOpening handler");
+      });
       return S_OK;
     }
   }
@@ -1021,8 +1036,10 @@ class webview_adapter : public webview {
       log_msg(qcore::logging::level::debug, "download cancelled");
       return S_OK;
     } catch (...) {
-      log_msg(qcore::logging::level::error,
-              "unexpected exception in DownloadStarting handler");
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in DownloadStarting handler");
+      });
       return S_OK;
     }
   }
@@ -1075,8 +1092,10 @@ class webview_adapter : public webview {
       }
       return S_OK;
     } catch (...) {
-      log_msg(qcore::logging::level::error,
-              "unexpected exception in WebMessageReceived handler");
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in WebMessageReceived handler");
+      });
       return S_OK;
     }
   }
@@ -1110,8 +1129,10 @@ class webview_adapter : public webview {
       }
       return S_OK;
     } catch (...) {
-      log_msg(qcore::logging::level::error,
-              "unexpected exception in ProcessFailed handler");
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in ProcessFailed handler");
+      });
       return S_OK;
     }
   }
@@ -1171,8 +1192,10 @@ class webview_adapter : public webview {
       signal_ready();
       return S_OK;
     } catch (...) {
-      log_msg(qcore::logging::level::error,
-              "unexpected exception in NavigationCompleted handler");
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in NavigationCompleted handler");
+      });
       return S_OK;
     }
   }
@@ -1235,7 +1258,10 @@ class webview_adapter : public webview {
       environment_.reset();
       parent_ = nullptr;
     } catch (...) {
-      // close() / the destructor must never throw.
+      // close() / the destructor must never throw: the failure is only
+      // visible in the debugger (run #30: bugprone-empty-catch).
+      OutputDebugStringA(
+          "qcore-host: unexpected exception in release_resources\n");
     }
   }
 

@@ -55,6 +55,7 @@
 //     qcore::result; callbacks are std::function members, empty = no-op,
 //     and an empty callback is never invoked.
 
+#include "detail/log_best_effort.hpp"
 #include "detail/utf8.hpp"
 #include "detail/webview2_include.hpp"
 
@@ -175,20 +176,28 @@ unsigned int system_dpi() {
   return dpi == 0 ? 96 : dpi;
 }
 
+// One client-size request, grouped so the adjacent integers cannot be
+// swapped at a call site (run #30: bugprone-easily-swappable-parameters).
+struct client_rect_request {
+  int client_width;
+  int client_height;
+  DWORD style;
+  DWORD ex_style;
+  unsigned int dpi;
+};
+
 // Converts a desired CLIENT size into the WINDOW rect at `dpi` (frame +
 // title bar included). Best-effort: if the adjustment itself fails, the
 // unadjusted client rect is returned and a warning is logged — a DPI
 // failure must never fail window creation.
-RECT client_rect_to_window_rect(int client_width, int client_height,
-                                DWORD style, DWORD ex_style,
-                                unsigned int dpi) {
-  RECT rect{0, 0, client_width, client_height};
+RECT client_rect_to_window_rect(client_rect_request request) {
+  RECT rect{0, 0, request.client_width, request.client_height};
   BOOL adjusted = FALSE;
   const auto fn = adjust_rect_for_dpi_fn();
   if (fn != nullptr) {
-    adjusted = fn(&rect, style, FALSE, ex_style, dpi);
+    adjusted = fn(&rect, request.style, FALSE, request.ex_style, request.dpi);
   } else {
-    adjusted = AdjustWindowRectEx(&rect, style, FALSE, ex_style);
+    adjusted = AdjustWindowRectEx(&rect, request.style, FALSE, request.ex_style);
   }
   if (adjusted == FALSE) {
     log_window(qcore::logging::level::warning,
@@ -197,8 +206,8 @@ RECT client_rect_to_window_rect(int client_width, int client_height,
                    "); using the unadjusted rect");
     rect.left = 0;
     rect.top = 0;
-    rect.right = client_width;
-    rect.bottom = client_height;
+    rect.right = request.client_width;
+    rect.bottom = request.client_height;
   }
   return rect;
 }
@@ -235,11 +244,33 @@ void repoint_userdata(HWND hwnd, window* self) {
                         reinterpret_cast<LONG_PTR>(self)) == 0) {
     const DWORD code = GetLastError();
     if (code != 0) {
-      log_window(qcore::logging::level::warning,
-                 "SetWindowLongPtrW(GWLP_USERDATA) failed (Win32 error " +
-                     std::to_string(code) + ")");
+      // Runs from noexcept move operations: the log itself must not throw
+      // (run #30: bugprone-exception-escape).
+      detail::log_best_effort_noexcept([code] {
+        log_window(qcore::logging::level::warning,
+                   "SetWindowLongPtrW(GWLP_USERDATA) failed (Win32 error " +
+                       std::to_string(code) + ")");
+      });
     }
   }
+}
+
+// Win32 ABI casts, in one place: LPARAM / LONG_PTR are integer-typed by
+// the ABI, and the pointed-to types are fixed by the message contract
+// (WM_NCCREATE -> CREATESTRUCTW, GWLP_USERDATA -> window*,
+// WM_GETMINMAXINFO -> MINMAXINFO, WM_DPICHANGED -> RECT). The single
+// NOLINT below is justified by that ABI requirement (run #30); the other
+// reinterpret_cast uses in this file are ptr-to-int, which the check
+// does not flag.
+template <typename T>
+T* lparam_to_ptr(LPARAM value) noexcept {
+  // NOLINTNEXTLINE(performance-no-int-to-ptr,bugprone-int-to-pointer-cast)
+  return reinterpret_cast<T*>(value);
+}
+
+template <typename T>
+T* userdata_to_ptr(LONG_PTR value) noexcept {
+  return lparam_to_ptr<T>(static_cast<LPARAM>(value));
 }
 
 // The window procedure. Plumbing only: WM_NCCREATE stores the window
@@ -254,7 +285,7 @@ void repoint_userdata(HWND hwnd, window* self) {
 LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
                                  LPARAM l_param) {
   if (message == WM_NCCREATE) {
-    const auto* create = reinterpret_cast<CREATESTRUCTW*>(l_param);
+    const auto* create = lparam_to_ptr<CREATESTRUCTW>(l_param);
     auto* self = static_cast<window*>(create->lpCreateParams);
     if (self == nullptr) {
       return DefWindowProcW(hwnd, message, w_param, l_param);
@@ -264,7 +295,7 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
   }
 
   auto* self =
-      reinterpret_cast<window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+      userdata_to_ptr<window>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   if (self == nullptr) {
     return DefWindowProcW(hwnd, message, w_param, l_param);
   }
@@ -278,14 +309,14 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
       // at any scaling. Before this fix the raw 800x600 was handed over
       // as the window rect, so the client area shrank under the frame at
       // every DPI.
-      auto* info = reinterpret_cast<MINMAXINFO*>(l_param);
+      auto* info = lparam_to_ptr<MINMAXINFO>(l_param);
       const unsigned int dpi = GetDpiForWindow(hwnd);
       const DWORD style =
           static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
       const DWORD ex_style =
           static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
       const RECT min_rect = client_rect_to_window_rect(
-          kMinWidth, kMinHeight, style, ex_style, dpi == 0 ? 96 : dpi);
+          {kMinWidth, kMinHeight, style, ex_style, dpi == 0 ? 96 : dpi});
       info->ptMinTrackSize.x = min_rect.right - min_rect.left;
       info->ptMinTrackSize.y = min_rect.bottom - min_rect.top;
       return 0;
@@ -293,7 +324,7 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
     case WM_DPICHANGED: {
       // The manifest declares Per-Monitor V2, so the system hands us the
       // suggested rect for the new DPI — adopt it verbatim.
-      const auto* suggested = reinterpret_cast<RECT*>(l_param);
+      const auto* suggested = lparam_to_ptr<RECT>(l_param);
       const int width = suggested->right - suggested->left;
       const int height = suggested->bottom - suggested->top;
       if (SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, width,
@@ -305,14 +336,14 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
       log_window(qcore::logging::level::info,
                  "DPI changed to " + std::to_string(LOWORD(w_param)) + "x" +
                      std::to_string(HIWORD(w_param)));
-      self->handle_window_message(message, w_param);
+      self->handle_window_message({message, w_param});
       return 0;
     }
     case WM_SIZE:
     case WM_SETFOCUS:
     case WM_TIMER:
     case WM_CLOSE: {
-      self->handle_window_message(message, w_param);
+      self->handle_window_message({message, w_param});
       return 0;
     }
     case WM_ENDSESSION: {
@@ -323,7 +354,7 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
       // callback does synchronous cleanup only (close the WebView2
       // controller, flush the logs), starts no async work, and never
       // waits on the WebView2 async chain.
-      self->handle_window_message(message, w_param);
+      self->handle_window_message({message, w_param});
       return TRUE;
     }
     case WM_DESTROY: {
@@ -466,7 +497,7 @@ qcore::result<std::unique_ptr<window>> window::create(const window_options& opti
   // corrected after creation by WM_DPICHANGED, as before.)
   const unsigned int creation_dpi = system_dpi();
   const RECT window_rect = client_rect_to_window_rect(
-      options.width, options.height, WS_OVERLAPPEDWINDOW, 0, creation_dpi);
+      {options.width, options.height, WS_OVERLAPPEDWINDOW, 0, creation_dpi});
   const int window_width = window_rect.right - window_rect.left;
   const int window_height = window_rect.bottom - window_rect.top;
   HWND hwnd = CreateWindowExW(0, kClassName, title.c_str(),
@@ -543,9 +574,13 @@ window& window::operator=(window&& other) noexcept {
   }
   if (handle_ != nullptr) {
     if (DestroyWindow(to_hwnd(handle_)) == 0) {
-      log_window(qcore::logging::level::warning,
-                 "DestroyWindow failed in move assignment (Win32 error " +
-                     std::to_string(GetLastError()) + ")");
+      // Move assignment is noexcept: the log itself must not throw
+      // (run #30: bugprone-exception-escape).
+      detail::log_best_effort_noexcept([] {
+        log_window(qcore::logging::level::warning,
+                   "DestroyWindow failed in move assignment (Win32 error " +
+                       std::to_string(GetLastError()) + ")");
+      });
     }
     handle_ = nullptr;
   }
@@ -580,9 +615,13 @@ window::~window() {
     // GWLP_USERDATA pointer, so no WndProc call can touch this object
     // after this returns.
     if (DestroyWindow(hwnd) == 0) {
-      log_window(qcore::logging::level::warning,
-                 "DestroyWindow failed in ~window (Win32 error " +
-                     std::to_string(GetLastError()) + ")");
+      // The destructor is implicitly noexcept: the log itself must not
+      // throw (run #30: bugprone-exception-escape).
+      detail::log_best_effort_noexcept([] {
+        log_window(qcore::logging::level::warning,
+                   "DestroyWindow failed in ~window (Win32 error " +
+                       std::to_string(GetLastError()) + ")");
+      });
     }
     handle_ = nullptr;
   }
@@ -818,9 +857,8 @@ void window::set_end_session_callback(std::function<void()> callback) {
 // (WM_DPICHANGED: SetWindowPos to the suggested rect); this only maps the
 // message to the stored callback. Every callback is guarded: an empty
 // std::function is never invoked.
-void window::handle_window_message(unsigned message,
-                                   unsigned long long w_param) {
-  switch (message) {
+void window::handle_window_message(window_message msg) {
+  switch (msg.message) {
     case WM_DPICHANGED: {
       // The window was already moved/resized to the suggested rect;
       // rescale the WebView bounds to the new client rect.
@@ -828,7 +866,7 @@ void window::handle_window_message(unsigned message,
       break;
     }
     case WM_SIZE: {
-      if (w_param == SIZE_MINIMIZED) {
+      if (msg.w_param == SIZE_MINIMIZED) {
         if (webview_visibility_callback_) {
           webview_visibility_callback_(false);
         }
@@ -858,7 +896,7 @@ void window::handle_window_message(unsigned message,
       // controller synchronously and flushes the logs). wParam FALSE
       // means the session end was cancelled after WM_QUERYENDSESSION:
       // nothing is cleaned up and the app keeps running.
-      if (w_param != 0) {
+      if (msg.w_param != 0) {
         if (end_session_callback_) {
           end_session_callback_();
         }
