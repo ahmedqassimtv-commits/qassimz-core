@@ -296,7 +296,9 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
     (void)report_written;
   } catch (...) {
     // The process is already crashing: never let an exception escape the
-    // unhandled-exception filter.
+    // unhandled-exception filter. The explicit return also keeps the
+    // catch non-empty (bugprone-empty-catch).
+    return EXCEPTION_EXECUTE_HANDLER;
   }
   return EXCEPTION_EXECUTE_HANDLER;
 }

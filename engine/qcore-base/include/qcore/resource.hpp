@@ -42,7 +42,10 @@ class scope_exit {
   // F&& constructor would only accept rvalues. This forwarding-reference
   // constructor accepts lvalue and rvalue callables alike; the deduction
   // guide below recovers the decayed callable type for CTAD.
+  // The requires clause keeps it from hiding the move constructor
+  // (bugprone-forwarding-reference-overload, run #10).
   template <typename U>
+    requires(!std::is_same_v<std::decay_t<U>, scope_exit>)
   explicit scope_exit(U&& f) noexcept(
       std::is_nothrow_move_constructible_v<Callable>)
       : func_(std::forward<U>(f)), active_(true) {}

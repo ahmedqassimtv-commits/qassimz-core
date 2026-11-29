@@ -56,7 +56,7 @@ struct record {
 struct logger_options {
   level min_level = level::info;
   std::filesystem::path file_path;  // empty = no file sink
-  std::size_t max_file_bytes = 1024 * 1024;
+  std::size_t max_file_bytes = std::size_t{1024} * 1024;
   std::size_t max_rotated_files = 3;  // keeps file_path, file_path.1 .. file_path.<max>
   std::size_t ring_capacity = 256;
   bool console_sink = true;

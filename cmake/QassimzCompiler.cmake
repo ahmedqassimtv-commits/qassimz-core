@@ -11,7 +11,13 @@ if(QASSIMZ_ENABLE_CLANG_TIDY)
   elseif(NOT EXISTS "${QASSIMZ_CLANG_TIDY_EXE}")
     message(FATAL_ERROR "QASSIMZ_CLANG_TIDY_EXE does not exist: ${QASSIMZ_CLANG_TIDY_EXE}")
   endif()
-  set(CMAKE_CXX_CLANG_TIDY "${QASSIMZ_CLANG_TIDY_EXE}" CACHE STRING
+  # --extra-arg=-fexceptions: clang-tidy parses the MSVC compile commands
+  # without /EHsc taking effect, so a plain try/catch — the crash filter's
+  # required no-escape guarantee — fails the tidy parse with "cannot use
+  # 'try' with exceptions disabled" (run #10). The real build still uses
+  # cl.exe with /EHsc; this only affects clang-tidy's own parse.
+  set(CMAKE_CXX_CLANG_TIDY
+      "${QASSIMZ_CLANG_TIDY_EXE};--extra-arg=-fexceptions" CACHE STRING
       "clang-tidy command used for every C++ target" FORCE)
   message(STATUS "clang-tidy enabled: ${QASSIMZ_CLANG_TIDY_EXE}")
 endif()

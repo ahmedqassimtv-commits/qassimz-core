@@ -118,7 +118,7 @@ void logger::log(level severity, std::string message, std::string source,
   // Redact FIRST: the ring buffer and every sink only ever see the
   // redacted record, so a secret can never leak through a breadcrumb.
   rec = redact(std::move(rec));
-  const std::string line = format_line(rec);
+  std::string line = format_line(rec);
   {
     const std::lock_guard<std::mutex> lock(ring_mutex_);
     if (options_.ring_capacity > 0) {
