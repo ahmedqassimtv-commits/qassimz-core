@@ -141,6 +141,10 @@ Tool versions (run #18, as printed): CMake 4.5.0; Ninja 1.13.2; MSVC cl 19.52.37
 - Artifact: `crash-test-evidence`, 4 files, 1,421,125 bytes (1.36 MB), id 15319222736, SHA-256 `089165350f3ee4c6d9fb4d9b1ba0068bfae54a2fad2d1eae30f8a40b6186d82c`.
 - The run's `Run crash test` step printed the three breadcrumbs then `crash-test terminated with 0xC0000005 as expected`.
 
+### 6.4 Polish commit (post-#18) + CI run #19
+
+Polish (this commit, 2026-11-29): `ci.yml` clang-tidy build gains `-- -k 0` (ninja reports ALL tidy errors in one run instead of stopping at the first failing object); `actions/cache` updated v4.3.0 → v6.1.0 (SHA `55cc8345…`, Node 24) in all 8 uses; `SetThreadStackGuarantee(32768)` added to the WER install path (`diagnostics.cpp`, result explicitly discarded via `static_cast<void>`); §7.3(3) corrected to record that `verify_crash.ps1`'s hard gates were proven in runs #11/#18. `actions/checkout` left unchanged — it is already pinned at v7.0.1 (SHA `3d3c42e5…`, latest stable, Node 24), so it cannot be the source of the Node.js 20 warnings in run #18; those came from the Node-20 actions, and after the cache update the only remaining Node 20 source is `ilammy/msvc-dev-cmd` v1. No change to any frozen public contract (`include/` untouched). Closing verification: CI run #19 on this commit (all 6 jobs — result in the Actions log).
+
 ## 7. Known issues
 
 ### 7.1 RESOLVED — Stream 3 code used identifiers that did not exist in the frozen headers (found by QA read-only review 2026-11-29; FIXED by Stream 3, VERIFIED by QA 2026-11-29)
@@ -160,7 +164,7 @@ The diagnostics stream's implementation and test files were written against an o
 
 1. **Breadcrumb *fields* are dropped from crash reports.** `write_crash_report()` serializes each breadcrumb as timestamp/level/source/message only — the `fields` vector is not emitted (verified by reading `diagnostics.cpp:410-440`). A secret in a field therefore never reaches the JSON (good for redaction), but field context (e.g. a `detail` value) is also lost. Pinned by the test `WriteCrashReport.BreadcrumbsAreRedactedInJson` (asserts `"plain value"` absent). If fields are wanted in reports later, that is a Stream 3 schema decision, not a QA fix.
 2. **`flush()` timeout error path is untested.** The 5s drain timeout (`err(kInternal, "log flush timed out after 5s", "logging")`) has no deterministic trigger in a unit test (it would need a stuck writer thread); no test asserts it. The success path is covered by 9 `EXPECT_TRUE(log.flush().has_value())` sites.
-3. **`verify_crash.ps1` was never executed locally** (no PowerShell in the sandbox); only read + delimiter-balance checked. Its new hard gates (dump > 1024 bytes, all-three breadcrumb markers, non-zero addresses, `working_set_bytes > 0`) must be proven by the dedicated CI crash-test job.
+3. **`verify_crash.ps1` was never executed locally** (no PowerShell in the sandbox); only read + delimiter-balance checked. Its hard gates are **PROVEN on CI**: first proven by run #11, re-proven by run #18 (`RESULT: PASS (all hard gates passed)` — dump > 1024 bytes, all-three breadcrumb markers, non-zero addresses, `working_set_bytes > 0`; see §6.3).
 4. **Test-count note (corrected in the closing edit — the skeleton missed `test_qcore_base.cpp`):** the suites total **89** GTest cases (foundation 50 + logging 21 + diagnostics 11 + base 7); plus 4 PDB-existence `add_test` checks = **93** ctest tests on Windows. Run #18: 93/93 in debug, release, asan, and in the analyzed build.
 
 ## 8. Phase 02 success criteria — ALL MET on CI run #18 (2026-11-29)

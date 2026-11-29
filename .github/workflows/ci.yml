@@ -50,7 +50,7 @@ jobs:
         # The bootstrapped vcpkg.exe built from the submodule source,
         # cached between runs. Keyed on the submodule commit: bump together
         # with the builtin-baseline in vcpkg.json and the submodule pin.
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party/vcpkg/vcpkg.exe
           key: vcpkg-exe-${{ runner.os }}-ba33ef1a
@@ -69,7 +69,7 @@ jobs:
           & "third_party/vcpkg/vcpkg.exe" --version
           git --version
       - name: Restore vcpkg binary cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.vcpkg-binary-cache
           key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
@@ -94,7 +94,7 @@ jobs:
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       - name: Restore vcpkg executable
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party/vcpkg/vcpkg.exe
           key: vcpkg-exe-${{ runner.os }}-ba33ef1a
@@ -108,7 +108,7 @@ jobs:
         # the key is bound to the pinned version, so a version bump (new
         # URL + new SHA-256 + new key) is a deliberate, reviewable change.
         id: cache-llvm
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz
           key: llvm-22.1.8-${{ runner.os }}
@@ -138,7 +138,7 @@ jobs:
           & "${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe" --version
           & "third_party/vcpkg/vcpkg.exe" --version
       - name: Restore vcpkg binary cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.vcpkg-binary-cache
           key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
@@ -151,7 +151,10 @@ jobs:
       - name: Configure with clang-tidy
         run: cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe"
       - name: Build with clang-tidy
-        run: cmake --build --preset windows-msvc-clang-tidy
+        # -k 0: keep checking every translation unit and report ALL
+        # clang-tidy errors in one run instead of stopping at the first
+        # failing object (ninja stops by default).
+        run: cmake --build --preset windows-msvc-clang-tidy -- -k 0
       - name: Test (analyzed build)
         run: ctest --preset windows-msvc-analyze --output-on-failure
 
@@ -172,7 +175,7 @@ jobs:
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       - name: Restore vcpkg executable
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party/vcpkg/vcpkg.exe
           key: vcpkg-exe-${{ runner.os }}-ba33ef1a
@@ -183,7 +186,7 @@ jobs:
           }
       - name: Restore LLVM archive cache
         id: cache-llvm
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz
           key: llvm-22.1.8-${{ runner.os }}
@@ -207,7 +210,7 @@ jobs:
           & "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-readobj.exe" --version
           & "third_party/vcpkg/vcpkg.exe" --version
       - name: Restore vcpkg binary cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.vcpkg-binary-cache
           key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}

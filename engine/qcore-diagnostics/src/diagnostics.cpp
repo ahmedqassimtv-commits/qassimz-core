@@ -497,6 +497,13 @@ qcore::result<void> wer_crash_backend::install(
         "diagnostics"));
   }
   g_options.emplace(options);
+  // Reserve 32 KiB of stack for the crash handler itself: if the crash is
+  // a stack overflow, the handler runs on the guaranteed stack instead of
+  // the exhausted one. Best-effort only — a failed guarantee must never
+  // block installing the handler, so the result is explicitly discarded
+  // here and the install continues either way.
+  ULONG stack_guarantee_bytes = 32768UL;
+  static_cast<void>(SetThreadStackGuarantee(&stack_guarantee_bytes));
   g_previous_filter = SetUnhandledExceptionFilter(&unhandled_exception_filter);
   g_installed = true;
   return qcore::result<void>::ok();
