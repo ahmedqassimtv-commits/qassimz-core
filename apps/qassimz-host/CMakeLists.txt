@@ -13,7 +13,12 @@ target_link_libraries(qassimz-host PRIVATE
 qassimz_configure_target(qassimz-host)
 
 # Deployment: WebView2Loader.dll must sit next to the .exe (dynamic linkage,
-# project default triplet). The ui/ folder copy lands in Step 4 with the UI.
+# project default triplet).
+# NOTE (run #21): the WebView2 imported target is directory-scoped — the
+# port's config file creates it with plain add_library(... IMPORTED), so the
+# find_package() call in engine/qcore-host does NOT make it visible here
+# (sibling directory). Each consumer directory calls find_package() itself.
+find_package(unofficial-webview2 CONFIG REQUIRED)
 add_custom_command(TARGET qassimz-host POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     $<TARGET_FILE:unofficial::webview2::webview2>
