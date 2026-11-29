@@ -1,6 +1,6 @@
 # Phase 02 — Foundation & Diagnostics (preparation record)
 
-**Status: DRAFT (QA Stream 4, 2026-11-29) — Stream 2 delivered: `flush()` is now `qcore::result<void>`, memory monitor moved to qcore-logging, both QA relocations applied, QA test extensions complete. NO Phase 02 CI run exists yet; NO test result in this document has been observed on CI. Nothing in this document claims a CI run, a Windows build, or a test result that was not observed.**
+**Status: COMPLETE — Phase 02 closed 2026-11-29 on CI run #18 (all 6 jobs green, commit `3ddb1de`; see §6.2). Awaiting the owner's review and formal approval before any Phase 03 step.**
 **Scope note (owner's order): Phase 02 = spec Phase 2 (diagnostics) + the foundation items pulled forward from spec Phase 3 (qcore-base error/result/config/resource + qcore-logging). The full platform, memory and concurrency layers that remain in spec Phase 3 are out of scope here.**
 
 Basis: MASTER SPEC V2.1 + Phase 00 audit (`docs/QASSIMZ_MASTER_AUDIT.md`) + Phase 01 record (`docs/PHASE_01_BUILD_INFRASTRUCTURE.md`, closed 2026-11-29, commit `2496a56b`). Baseline carried forward from Phase 01: C++20; MSVC primary (`/W4 /permissive- /EHsc /Zc:__cplusplus`); clang-tidy 22.1.8 strict (`WarningsAsErrors: '*'`); vcpkg baseline `ba33ef1a2fb3c6519e819cd767bb8fd1677f1323`; gtest 1.18.0.
@@ -24,7 +24,8 @@ Basis: MASTER SPEC V2.1 + Phase 00 audit (`docs/QASSIMZ_MASTER_AUDIT.md`) + Phas
 | File | Stream | Status as read 2026-11-29 |
 |---|---|---|
 | `engine/qcore-base/src/error.cpp`, `config.cpp` (+ Phase 01 `version.cpp`, `build_info.cpp`) | Stream 1 | Present; `config.cpp` (297 lines) uses `qcore::errors::*` correctly |
-| `engine/qcore-base/tests/test_qcore_foundation.cpp` | Stream 1 / QA (Phase 2) | Present: **50** `TEST(` cases (44 delivered + 6 added by QA 2026-11-29: `Result.ValueAndErrorOnRvalue`, `Config.WrongTypedGettersReturnInvalidArgument`, `Config.FromStringTrimsWhitespaceAndKeepsInlineHash`, `Config.SetStringLiteralUsesStringOverloadNotBool`, `Config.SetDoubleAndIntRoundTrip`, `ScopeExit.MoveAssignmentRunsOldCallable`). Count read from the file; NOT a pass count — no run has happened |
+| `engine/qcore-base/tests/test_qcore_base.cpp` | Stream 1 (Phase 01) | Present: **7** `TEST(` cases (`Version` 3 + `BuildInfo` 4) — read from the file in the closing edit 2026-11-29; the skeleton missed this file. Pass count is from CI run #18 (93/93 incl. these 7) |
+| `engine/qcore-base/tests/test_qcore_foundation.cpp` | Stream 1 / QA (Phase 2) | Present: **50** `TEST(` cases (44 delivered + 6 added by QA 2026-11-29: `Result.ValueAndErrorOnRvalue`, `Config.WrongTypedGettersReturnInvalidArgument`, `Config.FromStringTrimsWhitespaceAndKeepsInlineHash`, `Config.SetStringLiteralUsesStringOverloadNotBool`, `Config.SetDoubleAndIntRoundTrip`, `ScopeExit.MoveAssignmentRunsOldCallable`). Count read from the file; pass count is from CI run #18 (93/93) |
 | `engine/qcore-logging/src/logging.cpp` | Stream 2 | Present (471 lines); `flush()` now returns `qcore::result<void>` — amendment (1) in §1.3 APPLIED by Stream 2 (`logging.hpp:112`, `logging.cpp:202`; timeout → `err(kInternal, "log flush timed out after 5s", "logging")`) |
 | `engine/qcore-logging/tests/test_qcore_logging.cpp` | Stream 2 / QA (Phase 2) | Present: **21** `TEST(` cases (15 delivered + 1 moved in from diagnostics + 5 added by QA 2026-11-29: `LevelNameDefaultsToInfoForUnknownValue`, `RingCapacityZeroStoresNothing`, `EmptySecretIsIgnored`, `SetMinLevelToFatalFiltersEverythingBelow`, `DroppedCountIsZeroWithoutFilePressure`; all 9 `flush()` call sites updated to `EXPECT_TRUE(log.flush().has_value())`). Count read from the file; NOT a pass count |
 | `engine/qcore-diagnostics/src/diagnostics.cpp` | Stream 3 | Present (549 lines). **§7.1 blocker RESOLVED by Stream 3 2026-11-29 (verified by QA, see §7.1)** |
@@ -62,15 +63,15 @@ The only warnings are `-Wunused-function` for the TEST functions (expected: the 
 
 An earlier `| head -30` truncated compile run reported exit 2 for two files; re-running without truncation gave exit 0 with 0 errors — the 2 was a SIGPIPE artifact of the truncation, not a compile failure.
 
-## 4. What is UNPROVEN — TBD
+## 4. Proof status — PROVEN on CI run #18 (2026-11-29)
 
-**TBD — to be filled in Phase 2 with real CI evidence.** Items that must be proven before Phase 02 closes:
+All items below were unproven in the skeleton and are now proven by run #18 (https://github.com/ahmedqassimtv-commits/qassimz-core/actions/runs/46284756965, commit `3ddb1de`):
 
-- MSVC compilation of all three modules (`/W4 /permissive- /EHsc /Zc:__cplusplus`) with zero warnings-as-errors under the widened `.clang-tidy` `HeaderFilterRegex: 'qcore'`.
-- GTest suites green in debug / release / asan: foundation (50 tests), logging (21 tests), diagnostics (11 tests incl. the relocated memory-monitor test now in the logging suite) — exact pass counts from the CI logs.
-- The dedicated crash-test CI job on a plain release build (NOT under ASan): real non-empty `.dmp` (`MDMP` magic) + stack symbolized against the matching PDB (llvm-symbolizer from pinned LLVM 22.1.8) containing `deliberate_null_crash` + version/commit match + exception `0xC0000005` + ring-buffer breadcrumbs in the report.
-- The two relocations (§1.3) applied and green.
-- Amendments (1) `flush()` → `result<void>` and (2) widened `HeaderFilterRegex: 'qcore'` green under MSVC + clang-tidy.
+- MSVC compilation of all three modules (`/W4 /permissive- /EHsc /Zc:__cplusplus`) with zero warnings-as-errors under the widened `.clang-tidy` `HeaderFilterRegex: 'qcore'` — proven: clang-tidy build [1/43]–[43/43] complete with zero error lines; `/analyze` clean.
+- GTest suites green in debug / release / asan — proven: 93/93 in each of debug (2.63s), release (1.80s), asan (4.19s). Composition: 89 GTest cases (base 7 + foundation 50 + logging 21 + diagnostics 11) + 4 PDB-existence checks = 93 ctest tests.
+- Dedicated crash-test CI job on a plain release build (NOT under ASan) — proven: see §6.3 (real `MDMP` dump, symbolized stack, version/commit match, `0xC0000005`, breadcrumbs).
+- The two relocations (§1.3) applied and green — proven: memory-monitor test runs in the logging suite (21 tests incl. it); all 9 `flush()` call sites use the `result<void>` form; run #18 green.
+- Amendments (1) `flush()` → `result<void>` and (2) widened `HeaderFilterRegex: 'qcore'` green under MSVC + clang-tidy — proven by run #18.
 
 ## 5. Design decisions
 
@@ -94,11 +95,51 @@ Decision (owner): WER-style handler now; Crashpad documented as the Phase 7 upgr
 5. **No Guardian. No Phase 03.** Nothing in Phase 02 touches them.
 6. **Header ownership:** frozen headers are read-only for QA — a defect in a header is reported to the Tech Lead, never fixed by QA.
 
-## 6. CI runs — TBD
+## 6. CI runs — observed evidence (2026-11-29)
 
-**TBD — no Phase 02 CI run exists yet (2026-11-29).** To be filled in Phase 2 with, per run: run URL, commit, overall result, per-job results and durations, test counts per configuration (debug/release/asan), clang-tidy + `/analyze` results, tool versions from the Tool versions steps, and the dedicated crash-test job's evidence (dump size, `MDMP` magic, symbolized stack, Build ID). No run number, link, or result may be entered here without having been read from the Actions log.
+Every run below was read from the GitHub Actions logs. Runs #15/#16 exist in the Actions history; no evidence was read for them in this phase, so nothing is recorded for them here (nothing is invented).
 
-### 6a. CI run #TBD — TBD
+### 6.1 Run history — the fix saga (runs #7–#14, #17)
+
+| Run | Commit | Overall | Key fact |
+|---|---|---|---|
+| #7 | `0b702719` | Failure | All jobs failed: C2589 (windows.h `min` macro vs `std::min`; logging.cpp lacked NOMINMAX). Fixed by `9a72cba1`. |
+| #8 | `9a72cba1` | Failure | C2039: MSVC `excpt.h` `#define exception_code _exception_code` renamed the struct member. Fixed by renaming the member to `exception_code_hex` (JSON key `"exception_code"` unchanged) in `0cc07f34`. |
+| #9 | `0cc07f34` | Failure | build-test GREEN 93/93 ×3 configs; clang-tidy errors (no-op `std::move`; EnumCastOutOfRange STL false positive) fixed by `789eecbb`; crash-test harness crashed correctly but the Actions step failed on `$LASTEXITCODE` semantics — fixed by the ci.yml patch (exit 0 + `if: always()` on verify) in `bdb9812e`. |
+| #10 | `789eecbb` | Failure (static-analysis) | 5 clang-tidy errors (try with exceptions disabled, empty catch, int-widening, move-of-const, forwarding-ref ctor). Fixed by `cae6d88b`. |
+| #11 | `bdb9812e` | Failure (static-analysis) | **Crash-test FIRST FULLY PROVEN**: dump `qcore-crash-7956.dmp` 40,375 bytes, `MDMP` magic; JSON all fields OK (version 0.1.0, commit bdb9812, exception 0xC0000005, stack contains `deliberate_null_crash`); PDB 6,189,056 bytes; artifact `crash-test-evidence` 1,412,792 bytes (id 15316415940). Static-analysis still failed (same 5 tidy errors as #10). |
+| #12 | `cae6d88b` | Failure (static-analysis) | Tidy failed ONLY on `--extra-arg=-fexceptions` (unknown to clang-cl). Fixed by `--extra-arg=/EHsc` + C4005 guards + C6011/C4996 pragmas + `qassimz_configure_test_target()` in `60fc3cae`. |
+| #13 | `60fc3cae` — https://github.com/ahmedqassimtv-commits/qassimz-core/actions/runs/46278617209 | Failure | 5/6 jobs green; static-analysis failed 4m 41s. `/analyze`: ZERO warning/error lines. clang-tidy: 5 new errors (diagnostics.cpp:114 throwing-static-init, :521 VirtualCall, :545 NullDereference; logging.cpp:91 exception-escape; config.hpp:26 exception-escape). Fixed by `645fcd0e`. |
+| #14 | `645fcd0e` — https://github.com/ahmedqassimtv-commits/qassimz-core/actions/runs/46280912921 | Failure (6m 45s) | 5/6 green; build-test 93/93 ×3; crash-test PASS (dump 38,228 bytes MDMP, PDB 6,213,632 bytes, artifact 1,420,595 bytes, id 15318620228); static-analysis failed — 8 new clang-tidy errors (config.hpp:26 exception-escape persisted; test_qcore_foundation.cpp: 1 unnecessary-copy + 5 use-after-move + 1 empty-catch). Fixed by `9a61f3fe`. |
+| #17 | `9a61f3fe` — https://github.com/ahmedqassimtv-commits/qassimz-core/actions/runs/46282570974 | Failure (10m 20s) | static-analysis failed; `/analyze` Success 1m 44s (zero warnings/errors); clang-tidy failed 6m 16s, last step [38/43]; 6 new errors (test_qcore_logging.cpp:38 TempDir exception-escape, :338 inefficient-vector-operation; crash_test.cpp:30 main exception-escape, :51/:55/:74 avoid-endl). Fixed by `3ddb1de2`. |
+
+### 6.2 CI run #18 — CLOSING RUN, ALL 6 JOBS GREEN (2026-11-29)
+
+- Run: https://github.com/ahmedqassimtv-commits/qassimz-core/actions/runs/46284756965
+- Commit: `3ddb1de2f4b34753f51d5fb4c928eac1d39b94ef` ("phase02: fix run #17 clang-tidy errors (TempDir try/catch; threads reserve; crash-test main try/catch + no endl + flush)")
+- Overall: **Success — 6/6 jobs, 0 failures, 0 skipped. Total duration 9m 26s.**
+
+| Job | Result | Duration | Evidence |
+|---|---|---|---|
+| build-test (windows-msvc-debug) | Success | 1m 10s | 100% tests passed, 0 failed out of 93 (test time 2.63s) |
+| build-test (windows-msvc-release) | Success | 1m 27s | 100% tests passed out of 93 (test time 1.80s) |
+| build-test (windows-msvc-asan) | Success | 1m 28s | 100% tests passed out of 93 (test time 4.19s) |
+| build-test (windows-msvc-release-cxx23) | Success | 1m 30s | Build (37s) success; Test step skipped by design (0s) |
+| static-analysis | Success | 9m 22s | /analyze 1m 32s clean (no errors/warnings); clang-tidy 5m 47s, [1/43]–[43/43] complete, zero error lines; Test (analyzed build) 93/93 (5s, 3.90s) |
+| crash-test | Success | 2m 59s | RESULT: PASS (all hard gates passed) — see §6.3 |
+
+Test-count composition (read from the repo + CI logs): 89 GTest cases (base 7 + foundation 50 + logging 21 + diagnostics 11) + 4 PDB-existence `add_test` checks (base, logging, diagnostics, crash-test) = **93 ctest tests** on Windows. The only warnings in the run are 6 identical Node.js 20 deprecation warnings from `actions/checkout@v4` (one per job) — not code warnings.
+
+Tool versions (run #18, as printed): CMake 4.5.0; Ninja 1.13.2; MSVC cl 19.52.37029 for x64; LLVM 22.1.8 (Optimized build); vcpkg 2026-10-29-139f2e3cd0b1b0cb1d7c9e5f51a51e3a25a4f3c1; git 2.56.1.windows.1; runner windows-2025.
+
+### 6.3 Crash-test offline proof (run #18, re-proving run #11)
+
+- Gate (a): dump `qcore-crash-2964.dmp`, 43,460 bytes; magic `MDMP` OK.
+- Gate (b): report `qcore-crash-2964.json`, 3,419 bytes; version OK 0.1.0; git_commit OK `3ddb1de`; exception_code OK `0xC0000005`; exception_address OK `0x00007FF743F3E870`; module_base OK `0x00007FF743F30000`; timestamp OK `2026-11-29T16:37:03Z`; memory OK `working_set_bytes=26742784`; stack_trace OK (contains `deliberate_null_crash`); breadcrumbs OK (`crash-test-start`/`-armed`/`-crashing`).
+- Gate (c): PDB `qcore-crash-test.pdb`, 6,221,824 bytes.
+- Soft-only: llvm-symbolizer cross-check — 3 frames resolved (`diagnostics.cpp:175, 271, 292`), 2 frames `??:0:0`; `deliberate_null_crash NOT found by llvm-symbolizer` (soft check, does not fail the job).
+- Artifact: `crash-test-evidence`, 4 files, 1,421,125 bytes (1.36 MB), id 15319222736, SHA-256 `089165350f3ee4c6d9fb4d9b1ba0068bfae54a2fad2d1eae30f8a40b6186d82c`.
+- The run's `Run crash test` step printed the three breadcrumbs then `crash-test terminated with 0xC0000005 as expected`.
 
 ## 7. Known issues
 
@@ -120,16 +161,16 @@ The diagnostics stream's implementation and test files were written against an o
 1. **Breadcrumb *fields* are dropped from crash reports.** `write_crash_report()` serializes each breadcrumb as timestamp/level/source/message only — the `fields` vector is not emitted (verified by reading `diagnostics.cpp:410-440`). A secret in a field therefore never reaches the JSON (good for redaction), but field context (e.g. a `detail` value) is also lost. Pinned by the test `WriteCrashReport.BreadcrumbsAreRedactedInJson` (asserts `"plain value"` absent). If fields are wanted in reports later, that is a Stream 3 schema decision, not a QA fix.
 2. **`flush()` timeout error path is untested.** The 5s drain timeout (`err(kInternal, "log flush timed out after 5s", "logging")`) has no deterministic trigger in a unit test (it would need a stuck writer thread); no test asserts it. The success path is covered by 9 `EXPECT_TRUE(log.flush().has_value())` sites.
 3. **`verify_crash.ps1` was never executed locally** (no PowerShell in the sandbox); only read + delimiter-balance checked. Its new hard gates (dump > 1024 bytes, all-three breadcrumb markers, non-zero addresses, `working_set_bytes > 0`) must be proven by the dedicated CI crash-test job.
-4. **Test-count note:** the suites now total 82 tests (foundation 50 + logging 21 + diagnostics 11), up from 64 delivered (44 + 15 + 5). Counts are read from the files; none has passed anywhere yet.
+4. **Test-count note (corrected in the closing edit — the skeleton missed `test_qcore_base.cpp`):** the suites total **89** GTest cases (foundation 50 + logging 21 + diagnostics 11 + base 7); plus 4 PDB-existence `add_test` checks = **93** ctest tests on Windows. Run #18: 93/93 in debug, release, asan, and in the analyzed build.
 
-## 8. Phase 02 success criteria — TBD (all unmet as of this skeleton)
+## 8. Phase 02 success criteria — ALL MET on CI run #18 (2026-11-29)
 
-- [ ] All three GTest suites green in debug / release / asan (counts from CI logs, not from this file)
-- [ ] clang-tidy (widened `HeaderFilterRegex: 'qcore'`) + `/analyze` green
-- [ ] Dedicated crash-test job green on a plain release build with the offline proof of §5.2(2)
-- [ ] Relocations (a) memory-monitor test → logging suite and (b) 9 `flush()` call sites → `result<void>` applied and green — **applied locally 2026-11-29 (verified by grep); CI-green still pending**
-- [ ] Amendments (1) and (2) in §1.3 applied — **both applied (Stream 2 / Lead) and verified; CI-green still pending**
-- [ ] §7.1 blocker fixed (Stream 3 src + QA test file) — **fixed and verified (grep + Linux compile); CI-green still pending**
-- [ ] No Phase 03 work started; no Guardian work started
+- [x] All three GTest suites green in debug / release / asan (counts from CI logs, not from this file) — run #18: 93/93 debug (2.63s), 93/93 release (1.80s), 93/93 asan (4.19s). Four test binaries: base 7 + foundation 50 + logging 21 + diagnostics 11 = 89 GTest cases + 4 PDB checks = 93.
+- [x] clang-tidy (widened `HeaderFilterRegex: 'qcore'`) + `/analyze` green — run #18: clang-tidy [1/43]–[43/43] zero error lines; `/analyze` clean; analyzed-build tests 93/93.
+- [x] Dedicated crash-test job green on a plain release build with the offline proof of §5.2(2) — run #18: PASS all hard gates (§6.3); first proven in run #11, re-proven in run #18.
+- [x] Relocations (a) memory-monitor test → logging suite and (b) 9 `flush()` call sites → `result<void>` applied and green — applied and green in run #18 (logging suite 21 tests incl. the moved memory-monitor test).
+- [x] Amendments (1) and (2) in §1.3 applied — both applied and green under MSVC + clang-tidy in run #18.
+- [x] §7.1 blocker fixed (Stream 3 src + QA test file) — fixed, verified (grep + Linux compile), green in run #18.
+- [x] No Phase 03 work started; no Guardian work started — confirmed: nothing in Phase 02 touches them.
 
-*Skeleton drafted by QA Stream 4 (Phase 1 scaffolding) — 2026-11-29. Every fact above was read from a file in the repo or supplied as a verified fact by the Tech Lead; TBD sections are empty on purpose and must only be filled with observed evidence.*
+*Skeleton drafted by QA Stream 4 (Phase 1 scaffolding) — 2026-11-29. Closed 2026-11-29 on CI run #18: §4, §6 and §8 filled with observed CI evidence only (run URLs, commits, per-job results, test counts, crash-test proof). The auto PR #1 ("Clear clang-tidy failures in static analysis", Copilot session) was closed unmerged and its branch `copilot/fix-static-analysis-failure` deleted after run #18 went green — its fix was superseded by the owner's own fixes. No Phase 03 work started.*
