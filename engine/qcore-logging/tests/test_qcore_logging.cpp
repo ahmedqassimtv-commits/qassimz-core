@@ -37,7 +37,11 @@ class TempDir {
 
   ~TempDir() {
     std::error_code ec;
-    fs::remove_all(path_, ec);
+    try {
+      fs::remove_all(path_, ec);
+    } catch (...) {
+      ec.clear();
+    }
   }
 
   TempDir(const TempDir&) = delete;
@@ -334,6 +338,7 @@ TEST(Logging, ConcurrentLoggingKeepsAllRecords) {
   constexpr int kThreads = 4;
   constexpr int kPerThread = 50;
   std::vector<std::thread> threads;
+  threads.reserve(static_cast<std::size_t>(kThreads));
   for (int t = 0; t < kThreads; ++t) {
     threads.emplace_back([&log, t] {
       for (int i = 0; i < kPerThread; ++i) {
