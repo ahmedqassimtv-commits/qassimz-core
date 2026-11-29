@@ -1,5 +1,5 @@
-// apps/qassimz-host/qassimz-host.rc — embeds the application manifest.
-// Step 1 wiring; version info lands with the Step 4 app.
-#include <winres.h>
-
-CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "qassimz-host.manifest"
+// apps/qassimz-host/qassimz-host.rc — reserved for the Step 4 version info.
+// NOTE (run #22): this file must NOT embed the application manifest — the
+// manifest is listed as a source in CMakeLists.txt (CMake passes it via
+// /MANIFESTINPUT), and embedding it here too produced a duplicate MANIFEST
+// resource (CVT1100 / LNK1123). Version info lands here in Step 4.

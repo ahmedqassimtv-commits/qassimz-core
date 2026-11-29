@@ -3,7 +3,7 @@
 # WebView2Loader.dll deployment copy. The real main() lands in Step 4.
 add_executable(qassimz-host WIN32
   src/main.cpp
-  qassimz-host.rc
+  qassimz-host.manifest
 )
 
 target_link_libraries(qassimz-host PRIVATE
@@ -12,8 +12,12 @@ target_link_libraries(qassimz-host PRIVATE
 
 qassimz_configure_target(qassimz-host)
 
-# Deployment: WebView2Loader.dll must sit next to the .exe (dynamic linkage,
-# project default triplet).
+# The manifest is listed as a source: CMake passes it to the MSVC linker via
+# /MANIFESTINPUT, so it is the ONLY manifest embedded in the .exe.
+# NOTE (run #22): embedding it ALSO through qassimz-host.rc produced a
+# duplicate MANIFEST resource (CVT1100 / LNK1123) — the linker already embeds
+# its own manifest (/MANIFEST:EMBED) by default, so the .rc must NOT carry
+# one. The .rc file is kept for the Step 4 version info (not referenced yet).
 # NOTE (run #21): the WebView2 imported target is directory-scoped — the
 # port's config file creates it with plain add_library(... IMPORTED), so the
 # find_package() call in engine/qcore-host does NOT make it visible here
