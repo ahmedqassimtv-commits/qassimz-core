@@ -1,0 +1,19 @@
+---
+# clang-tidy gate for qcore-base (Phase 1). Conservative on purpose: only
+# bug-finding and safety checks that a clean tiny codebase can pass.
+# Style-only modernize checks (use-auto, use-using, identifier-naming) are
+# deliberately NOT enabled here; revisit in a later phase if the team wants them.
+Checks: >
+  bugprone-*,
+  clang-analyzer-*,
+  modernize-use-nullptr,
+  performance-*,
+  readability-braces-around-statements,
+  cppcoreguidelines-special-member-functions
+WarningsAsErrors: '*'
+# Only our own headers are analysed — never vcpkg-installed gtest headers.
+HeaderFilterRegex: 'qcore-base'
+CheckOptions:
+  - key: readability-braces-around-statements.ShortStatementLines
+    value: 1
+...

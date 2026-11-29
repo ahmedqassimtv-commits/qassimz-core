@@ -1,0 +1,34 @@
+# QASSIMZ compiler helpers — used by every engine target.
+# Kept deliberately small: warnings, MSVC /analyze, ASan, clang-tidy wiring.
+
+# clang-tidy wiring (must run before any target is created; the root
+# CMakeLists includes this module before add_subdirectory).
+if(QASSIMZ_ENABLE_CLANG_TIDY)
+  find_program(QASSIMZ_CLANG_TIDY_EXE NAMES clang-tidy REQUIRED)
+  set(CMAKE_CXX_CLANG_TIDY "${QASSIMZ_CLANG_TIDY_EXE}" CACHE STRING
+      "clang-tidy command used for every C++ target" FORCE)
+  message(STATUS "clang-tidy enabled: ${QASSIMZ_CLANG_TIDY_EXE}")
+endif()
+
+# Applies the project-wide compiler settings to one target.
+function(qassimz_configure_target target)
+  if(MSVC)
+    # /W4: high warnings. /permissive-: standards-conforming mode.
+    # /EHsc: normal C++ exceptions (SPEC absolute rule 8).
+    target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc)
+    if(QASSIMZ_ENABLE_MSVC_ANALYZE)
+      # /analyze:external-: analyse our code only, not vcpkg/system headers.
+      target_compile_options(${target} PRIVATE /analyze /analyze:external-)
+    endif()
+    if(QASSIMZ_ENABLE_ASAN)
+      target_compile_options(${target} PRIVATE /fsanitize=address)
+      target_link_options(${target} PRIVATE /fsanitize=address)
+    endif()
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    if(QASSIMZ_ENABLE_ASAN)
+      target_compile_options(${target} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+      target_link_options(${target} PRIVATE -fsanitize=address)
+    endif()
+  endif()
+endfunction()

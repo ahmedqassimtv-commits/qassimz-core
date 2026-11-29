@@ -1,0 +1,29 @@
+# Build outputs
+build/
+out/
+vcpkg_installed/
+.vcpkg-binary-cache/
+CMakeUserPresets.json
+
+# Visual Studio / MSVC
+.vs/
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.VC.opendb
+*.VC.opendb
+x64/
+Debug/
+Release/
+
+# C++ artifacts
+*.exe
+*.dll
+*.lib
+*.pdb
+*.obj
+*.ilk
+*.exp
+*.idb

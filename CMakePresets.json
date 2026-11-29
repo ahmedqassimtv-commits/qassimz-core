@@ -1,0 +1,136 @@
+{
+  "buildPresets": [
+    {
+      "configurePreset": "windows-msvc-debug",
+      "name": "windows-msvc-debug"
+    },
+    {
+      "configurePreset": "windows-msvc-release",
+      "name": "windows-msvc-release"
+    },
+    {
+      "configurePreset": "windows-msvc-asan",
+      "name": "windows-msvc-asan"
+    },
+    {
+      "configurePreset": "windows-msvc-release-cxx23",
+      "name": "windows-msvc-release-cxx23"
+    },
+    {
+      "configurePreset": "windows-msvc-analyze",
+      "name": "windows-msvc-analyze"
+    },
+    {
+      "configurePreset": "windows-msvc-clang-tidy",
+      "name": "windows-msvc-clang-tidy"
+    }
+  ],
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 28,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "binaryDir": "out/build/${presetName}",
+      "generator": "Ninja",
+      "hidden": true,
+      "name": "windows-base",
+      "toolchainFile": "$env{VCPKG_INSTALLATION_ROOT}/scripts/buildsystems/vcpkg.cmake"
+    },
+    {
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      },
+      "displayName": "Windows MSVC Debug",
+      "inherits": "windows-base",
+      "name": "windows-msvc-debug"
+    },
+    {
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      },
+      "displayName": "Windows MSVC Release",
+      "inherits": "windows-base",
+      "name": "windows-msvc-release"
+    },
+    {
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "QASSIMZ_ENABLE_ASAN": "ON"
+      },
+      "displayName": "Windows MSVC ASan (RelWithDebInfo)",
+      "inherits": "windows-base",
+      "name": "windows-msvc-asan"
+    },
+    {
+      "cacheVariables": {
+        "QASSIMZ_CXX_STANDARD": "23"
+      },
+      "displayName": "Windows MSVC Release, C++23 compatibility check",
+      "inherits": "windows-msvc-release",
+      "name": "windows-msvc-release-cxx23"
+    },
+    {
+      "cacheVariables": {
+        "QASSIMZ_ENABLE_MSVC_ANALYZE": "ON"
+      },
+      "displayName": "Windows MSVC Debug + /analyze",
+      "inherits": "windows-msvc-debug",
+      "name": "windows-msvc-analyze"
+    },
+    {
+      "cacheVariables": {
+        "QASSIMZ_ENABLE_CLANG_TIDY": "ON"
+      },
+      "displayName": "Windows MSVC Debug + clang-tidy",
+      "inherits": "windows-msvc-debug",
+      "name": "windows-msvc-clang-tidy"
+    }
+  ],
+  "testPresets": [
+    {
+      "configurePreset": "windows-msvc-debug",
+      "name": "windows-msvc-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "configurePreset": "windows-msvc-release",
+      "name": "windows-msvc-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "configurePreset": "windows-msvc-asan",
+      "name": "windows-msvc-asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "configurePreset": "windows-msvc-release-cxx23",
+      "name": "windows-msvc-release-cxx23",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "configurePreset": "windows-msvc-analyze",
+      "name": "windows-msvc-analyze",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "configurePreset": "windows-msvc-clang-tidy",
+      "name": "windows-msvc-clang-tidy",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ],
+  "version": 6
+}
