@@ -4,7 +4,13 @@
 # clang-tidy wiring (must run before any target is created; the root
 # CMakeLists includes this module before add_subdirectory).
 if(QASSIMZ_ENABLE_CLANG_TIDY)
-  find_program(QASSIMZ_CLANG_TIDY_EXE NAMES clang-tidy REQUIRED)
+  # An explicit path wins (CI passes the pinned LLVM's clang-tidy via
+  # -DQASSIMZ_CLANG_TIDY_EXE); otherwise resolve from PATH (local builds).
+  if(NOT DEFINED QASSIMZ_CLANG_TIDY_EXE)
+    find_program(QASSIMZ_CLANG_TIDY_EXE NAMES clang-tidy REQUIRED)
+  elseif(NOT EXISTS "${QASSIMZ_CLANG_TIDY_EXE}")
+    message(FATAL_ERROR "QASSIMZ_CLANG_TIDY_EXE does not exist: ${QASSIMZ_CLANG_TIDY_EXE}")
+  endif()
   set(CMAKE_CXX_CLANG_TIDY "${QASSIMZ_CLANG_TIDY_EXE}" CACHE STRING
       "clang-tidy command used for every C++ target" FORCE)
   message(STATUS "clang-tidy enabled: ${QASSIMZ_CLANG_TIDY_EXE}")
@@ -15,7 +21,11 @@ function(qassimz_configure_target target)
   if(MSVC)
     # /W4: high warnings. /permissive-: standards-conforming mode.
     # /EHsc: normal C++ exceptions (SPEC absolute rule 8).
-    target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc)
+    # /Zc:__cplusplus: MSVC reports __cplusplus as 199711L by default;
+    # this flag makes it report the real standard (202002L for C++20),
+    # which qcore::cxx_standard() and its test rely on (run #2 proved
+    # the failure without it: 199711 vs 202002).
+    target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
     if(QASSIMZ_ENABLE_MSVC_ANALYZE)
       # /analyze:external-: analyse our code only, not vcpkg/system headers.
       target_compile_options(${target} PRIVATE /analyze /analyze:external-)
