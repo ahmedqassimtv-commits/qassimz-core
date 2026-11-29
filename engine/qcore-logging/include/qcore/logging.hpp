@@ -1,0 +1,182 @@
+// qcore::logging — structured, async, redacting logger (Phase 2).
+//
+// Design notes:
+//  * Redaction is fail-closed: every record is redacted in log() BEFORE it
+//    is stored in the ring buffer or handed to any sink, so a breadcrumb
+//    can never leak a secret.
+//  * The file sink is asynchronous: log() never blocks on disk I/O. A
+//    bounded queue (1024 records) feeds a single writer thread; when the
+//    queue is full the record is dropped and dropped_count() increments.
+//  * flush() returns qcore::result<void>: the error/result model landed
+//    in qcore-base in Phase 2 (qcore/result.hpp + qcore/error.hpp), so
+//    flush() reports the 5s drain timeout as
+//    qcore::errors::kInternal ("log flush timed out after 5s", "logging").
+//    A success result means the queue drained (or no file sink is
+//    configured).
+#pragma once
+
+#include "qcore/error.hpp"
+#include "qcore/result.hpp"
+
+#include <atomic>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <thread>
+#include <vector>
+
+namespace qcore::logging {
+
+enum class level : std::uint8_t { trace = 0, debug, info, warning, error, fatal };
+
+// "trace" / "debug" / "info" / "warning" / "error" / "fatal".
+std::string_view level_name(level value);
+
+struct field {
+  std::string key;
+  std::string value;
+};
+
+struct record {
+  level severity = level::info;
+  std::string message;         // already redacted
+  std::string timestamp_text;  // ISO 8601 UTC, e.g. "2026-11-29T13:00:00Z"
+  std::string source;          // caller component tag
+  std::vector<field> fields;   // already redacted
+};
+
+struct logger_options {
+  level min_level = level::info;
+  std::filesystem::path file_path;  // empty = no file sink
+  std::size_t max_file_bytes = 1024 * 1024;
+  std::size_t max_rotated_files = 3;  // keeps file_path, file_path.1 .. file_path.<max>
+  std::size_t ring_capacity = 256;
+  bool console_sink = true;
+  bool debugger_sink = true;  // Windows OutputDebugStringA; no-op elsewhere
+};
+
+// Thread-safe structured logger. log() is callable concurrently from many
+// threads; it never blocks on disk I/O and never throws for a sink failure
+// (a failed file sink is reported once via file_error()).
+class logger {
+ public:
+  explicit logger(logger_options options = {});
+  ~logger();
+
+  logger(const logger&) = delete;
+  logger& operator=(const logger&) = delete;
+  logger(logger&&) = delete;
+  logger& operator=(logger&&) = delete;
+
+  void log(level severity, std::string message, std::string source = {},
+           std::vector<field> fields = {});
+
+  void trace(std::string message, std::string source = {},
+             std::vector<field> fields = {});
+  void debug(std::string message, std::string source = {},
+             std::vector<field> fields = {});
+  void info(std::string message, std::string source = {},
+            std::vector<field> fields = {});
+  void warning(std::string message, std::string source = {},
+               std::vector<field> fields = {});
+  void error(std::string message, std::string source = {},
+             std::vector<field> fields = {});
+  void fatal(std::string message, std::string source = {},
+             std::vector<field> fields = {});
+
+  // Process-wide logger used by the crash handler to collect breadcrumbs.
+  static logger& instance();
+  // Stores the options the global instance is built with. MUST be called
+  // before instance() is first used (single-threaded setup); calls made
+  // after the instance exists are ignored.
+  static void set_instance_options(logger_options options);
+
+  // Oldest -> newest, at most max_count entries.
+  std::vector<record> recent_breadcrumbs(std::size_t max_count) const;
+
+  // Records dropped because the async file queue was full.
+  std::size_t dropped_count() const;
+
+  // Blocks until the async file queue drains. Returns a success result
+  // on success, or an error with code qcore::errors::kInternal if the
+  // queue did not drain within 5 seconds. Always succeeds when no file
+  // sink is configured.
+  qcore::result<void> flush();
+
+  // Registers a literal value to scrub from every message and field value
+  // (all occurrences replaced with "[REDACTED]"). Empty values are ignored.
+  void add_secret(std::string secret);
+
+  void set_min_level(level value);
+
+  // The first file-sink failure, if any (e.g. the log file could not be
+  // opened). Empty when the file sink is healthy or not configured.
+  // log() still succeeds for the console sink and the ring buffer when the
+  // file sink has failed.
+  std::optional<std::string> file_error() const;
+
+ private:
+  static constexpr std::size_t kMaxQueueRecords = 1024;
+  static constexpr std::size_t kFlushTimeoutSeconds = 5;
+
+  // One line per record: "<timestamp> [<LEVEL>] [<source>] message k=v ...".
+  static std::string format_line(const record& rec);
+  // ISO 8601 UTC ("%Y-%m-%dT%H:%M:%SZ") for the current instant.
+  static std::string now_timestamp();
+  // Applies key-based redaction and literal-secret scrubbing to a record.
+  // The returned record is safe to store and to hand to any sink.
+  record redact(record rec) const;
+  static bool key_is_sensitive(std::string_view key);
+  static std::string scrub_literals(std::string text,
+                                     const std::vector<std::string>& secrets);
+
+  void enqueue_for_file(std::string line);
+  void writer_loop();
+  // Writes one already-formatted line to the file, rotating first when the
+  // file would exceed max_file_bytes. Runs on the writer thread only.
+  void write_line_to_file(const std::string& line);
+  void rotate_file();
+  void open_file();
+  void record_file_error(const std::string& message);
+
+  logger_options options_;
+  std::atomic<level> min_level_;
+
+  // Ring buffer of redacted records (oldest at front).
+  mutable std::mutex ring_mutex_;
+  std::deque<record> ring_;
+
+  // Registered literal secrets.
+  mutable std::mutex secrets_mutex_;
+  std::vector<std::string> secrets_;
+
+  // Console sink serialisation (one mutex so lines never interleave).
+  mutable std::mutex console_mutex_;
+
+  // Async file sink: bounded queue + writer thread.
+  mutable std::mutex queue_mutex_;
+  std::condition_variable queue_cv_;
+  std::condition_variable drained_cv_;
+  std::deque<std::string> queue_;
+  std::size_t pending_writes_ = 0;  // queued but not yet written to disk
+  bool stopping_ = false;
+  std::atomic<std::size_t> dropped_count_{0};
+  std::thread writer_thread_;
+
+  // File sink state — touched only by the writer thread, except
+  // file_error_, which is read from any thread via file_error().
+  std::ofstream file_;
+  std::size_t current_file_bytes_ = 0;
+  mutable std::mutex file_error_mutex_;
+  std::optional<std::string> file_error_;
+};
+
+}  // namespace qcore::logging

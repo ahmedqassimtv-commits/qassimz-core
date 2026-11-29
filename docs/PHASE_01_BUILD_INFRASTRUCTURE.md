@@ -1,6 +1,6 @@
 # Phase 01 — Build Infrastructure (preparation record)
 
-**Status: PUSHED (audit + Phase 01 files on main) — CI RUNS #1–#4 RECORDED BELOW; PHASE 01 COMPLETE (CI fully green on run #4). This file's latest edits are NOT yet pushed.**
+**Status: PUSHED (audit + Phase 01 files on main) — CI RUNS #1–#4 RECORDED BELOW; PHASE 01 COMPLETE (CI fully green on run #4). Latest edits pushed as commit 2496a56b (2026-11-29 ~15:01 EET); Phase 01 closed.**
 **CI: RUN #4 SUCCESS — ALL 5 JOBS GREEN (see §6). Nothing in this document claims a CI run, a Windows build, or a test result that was not observed.**
 
 Basis: MASTER SPEC V2.1 + Phase 00 audit (`docs/QASSIMZ_MASTER_AUDIT.md`, §12 Phase 1 plan). Scope is the minimal real slice: build environment + `qcore-base` (version + build info only). The full error/result model, platform, memory and concurrency layers belong to Phase 3.

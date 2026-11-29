@@ -1,0 +1,417 @@
+// Real GoogleTest suite for qcore-logging.
+// No placeholders, no skipped tests: every test asserts real behaviour.
+#include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "gtest/gtest.h"
+#include "qcore/logging.hpp"
+#include "qcore/memory_monitor.hpp"
+
+namespace {
+
+namespace fs = std::filesystem;
+using qcore::logging::field;
+using qcore::logging::level;
+using qcore::logging::level_name;
+using qcore::logging::logger;
+using qcore::logging::logger_options;
+
+// Fresh temp directory per test, removed at test end.
+class TempDir {
+ public:
+  TempDir() {
+    static std::atomic<unsigned> counter{0};
+    const unsigned n = counter.fetch_add(1);
+    std::error_code ec;
+    path_ = fs::temp_directory_path(ec) /
+            ("qcore_logging_test_" + std::to_string(n));
+    EXPECT_FALSE(ec) << "could not resolve the temp directory";
+    fs::create_directories(path_, ec);
+    EXPECT_FALSE(ec) << "could not create temp dir " << path_.string();
+  }
+
+  ~TempDir() {
+    std::error_code ec;
+    fs::remove_all(path_, ec);
+  }
+
+  TempDir(const TempDir&) = delete;
+  TempDir& operator=(const TempDir&) = delete;
+  TempDir(TempDir&&) = delete;
+  TempDir& operator=(TempDir&&) = delete;
+
+  const fs::path& path() const { return path_; }
+
+ private:
+  fs::path path_;
+};
+
+std::string read_file(const fs::path& path) {
+  std::ifstream in(path, std::ios::in | std::ios::binary);
+  if (!in) {
+    return {};
+  }
+  std::ostringstream contents;
+  contents << in.rdbuf();
+  return contents.str();
+}
+
+bool file_contains(const fs::path& path, const std::string& needle) {
+  return read_file(path).find(needle) != std::string::npos;
+}
+
+// Quiet logger: no console output, no debugger sink, no file unless a test
+// sets file_path.
+logger_options base_options() {
+  logger_options options;
+  options.console_sink = false;
+  options.debugger_sink = false;
+  return options;
+}
+
+TEST(Logging, LevelNameIsLowercase) {
+  EXPECT_EQ(level_name(level::trace), std::string_view{"trace"});
+  EXPECT_EQ(level_name(level::debug), std::string_view{"debug"});
+  EXPECT_EQ(level_name(level::info), std::string_view{"info"});
+  EXPECT_EQ(level_name(level::warning), std::string_view{"warning"});
+  EXPECT_EQ(level_name(level::error), std::string_view{"error"});
+  EXPECT_EQ(level_name(level::fatal), std::string_view{"fatal"});
+}
+
+TEST(Logging, LevelFilteringDropsBelowMinLevel) {
+  logger_options options = base_options();
+  options.min_level = level::info;
+  options.ring_capacity = 16;
+  logger log(options);
+  log.debug("debug message", "test");
+  log.trace("trace message", "test");
+  log.info("info message", "test");
+  log.error("error message", "test");
+  const auto crumbs = log.recent_breadcrumbs(10);
+  ASSERT_EQ(crumbs.size(), 2u);
+  EXPECT_EQ(crumbs[0].message, "info message");
+  EXPECT_EQ(crumbs[1].message, "error message");
+  // Timestamps are ISO 8601 UTC: "2026-11-29T13:00:00Z" (20 chars, ends Z).
+  EXPECT_EQ(crumbs[0].timestamp_text.size(), 20u);
+  EXPECT_EQ(crumbs[0].timestamp_text.back(), 'Z');
+  EXPECT_EQ(crumbs[0].timestamp_text[4], '-');
+  EXPECT_EQ(crumbs[0].timestamp_text[10], 'T');
+}
+
+TEST(Logging, SetMinLevelFiltersAtRuntime) {
+  logger_options options = base_options();
+  logger log(options);  // Default min level is info.
+  log.debug("before", "test");
+  log.set_min_level(level::debug);
+  log.debug("after", "test");
+  const auto crumbs = log.recent_breadcrumbs(10);
+  ASSERT_EQ(crumbs.size(), 1u);
+  EXPECT_EQ(crumbs[0].message, "after");
+}
+
+TEST(Logging, ConvenienceWrappersLogAtTheirLevels) {
+  logger_options options = base_options();
+  options.min_level = level::trace;
+  logger log(options);
+  log.trace("t", "test");
+  log.debug("d", "test");
+  log.info("i", "test");
+  log.warning("w", "test");
+  log.error("e", "test");
+  log.fatal("f", "test");
+  const auto crumbs = log.recent_breadcrumbs(10);
+  ASSERT_EQ(crumbs.size(), 6u);
+  EXPECT_EQ(crumbs[0].severity, level::trace);
+  EXPECT_EQ(crumbs[1].severity, level::debug);
+  EXPECT_EQ(crumbs[2].severity, level::info);
+  EXPECT_EQ(crumbs[3].severity, level::warning);
+  EXPECT_EQ(crumbs[4].severity, level::error);
+  EXPECT_EQ(crumbs[5].severity, level::fatal);
+}
+
+TEST(Logging, FileWritingAndFlushMakesContentPresent) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "app.log";
+  logger log(options);
+  log.info("hello file sink", "test", {{"k", "v"}});
+  EXPECT_TRUE(log.flush().has_value());
+  EXPECT_EQ(log.dropped_count(), 0u);
+  EXPECT_TRUE(file_contains(options.file_path, "hello file sink"));
+  EXPECT_TRUE(file_contains(options.file_path, "[INFO]"));
+  EXPECT_TRUE(file_contains(options.file_path, "[test]"));
+  EXPECT_TRUE(file_contains(options.file_path, "k=v"));
+  EXPECT_FALSE(log.file_error().has_value());
+}
+
+TEST(Logging, FlushWithoutFileSinkReturnsOk) {
+  logger log(base_options());
+  log.info("no file sink", "test");
+  EXPECT_TRUE(log.flush().has_value());
+}
+
+TEST(Logging, RotationProducesRotatedFile) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "app.log";
+  options.max_file_bytes = 256;
+  options.max_rotated_files = 3;
+  logger log(options);
+  // Each formatted line is ~117 bytes, so two lines fit in 256 bytes and
+  // every third line triggers a rotation. After 10 lines the distribution
+  // is: current = lines 8,9; .1 = 6,7; .2 = 4,5; .3 = 2,3; lines 0,1 dropped.
+  for (int i = 0; i < 10; ++i) {
+    log.info("rotation message number " + std::to_string(i) +
+                 " with padding to make the line long enough to rotate",
+             "test");
+  }
+  EXPECT_TRUE(log.flush().has_value());
+  EXPECT_TRUE(fs::exists(dir.path() / "app.log.1"));
+  EXPECT_TRUE(fs::exists(dir.path() / "app.log.2"));
+  EXPECT_TRUE(fs::exists(dir.path() / "app.log.3"));
+  EXPECT_FALSE(fs::exists(dir.path() / "app.log.4"));
+  // The newest message is in the current file.
+  EXPECT_TRUE(file_contains(options.file_path, "rotation message number 9"));
+  // An older retained message has rotated out of the current file...
+  EXPECT_FALSE(file_contains(options.file_path, "rotation message number 2"));
+  // ...but is still present in one of the rotated files.
+  bool found = false;
+  for (int i = 1; i <= 3; ++i) {
+    if (file_contains(dir.path() / ("app.log." + std::to_string(i)),
+                      "rotation message number 2")) {
+      found = true;
+    }
+  }
+  EXPECT_TRUE(found);
+}
+
+TEST(Logging, RedactionBySensitiveKey) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "app.log";
+  logger log(options);
+  log.info("login attempt", "auth",
+           {{"username", "ahmed"},
+            {"password", "hunter2"},
+            {"api_key", "key-abc-123"},
+            {"Authorization", "Bearer xyz"}});
+  EXPECT_TRUE(log.flush().has_value());
+  const std::string content = read_file(options.file_path);
+  EXPECT_EQ(content.find("hunter2"), std::string::npos);
+  EXPECT_EQ(content.find("key-abc-123"), std::string::npos);
+  EXPECT_EQ(content.find("Bearer xyz"), std::string::npos);
+  EXPECT_NE(content.find("[REDACTED]"), std::string::npos);
+  EXPECT_NE(content.find("ahmed"), std::string::npos);
+  // The ring buffer stores the redacted record too.
+  const auto crumbs = log.recent_breadcrumbs(10);
+  ASSERT_EQ(crumbs.size(), 1u);
+  ASSERT_EQ(crumbs[0].fields.size(), 4u);
+  EXPECT_EQ(crumbs[0].fields[0].value, "ahmed");
+  EXPECT_EQ(crumbs[0].fields[1].value, "[REDACTED]");
+  EXPECT_EQ(crumbs[0].fields[2].value, "[REDACTED]");
+  // "Authorization" matches case-insensitively on "auth".
+  EXPECT_EQ(crumbs[0].fields[3].value, "[REDACTED]");
+}
+
+TEST(Logging, LiteralSecretScrubbedFromFileAndBreadcrumbs) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "app.log";
+  logger log(options);
+  log.add_secret("s3cr3t-literal-42");
+  log.info("the token is s3cr3t-literal-42, do not share", "test",
+           {{"note", "contains s3cr3t-literal-42 twice s3cr3t-literal-42"}});
+  EXPECT_TRUE(log.flush().has_value());
+  EXPECT_EQ(read_file(options.file_path).find("s3cr3t-literal-42"),
+            std::string::npos);
+  const auto crumbs = log.recent_breadcrumbs(10);
+  ASSERT_EQ(crumbs.size(), 1u);
+  EXPECT_EQ(crumbs[0].message.find("s3cr3t-literal-42"), std::string::npos);
+  EXPECT_NE(crumbs[0].message.find("[REDACTED]"), std::string::npos);
+  EXPECT_EQ(crumbs[0].fields[0].value.find("s3cr3t-literal-42"),
+            std::string::npos);
+  EXPECT_NE(crumbs[0].fields[0].value.find("[REDACTED]"), std::string::npos);
+}
+
+// Fail-closed rule, asserted explicitly: after logging a record containing
+// a secret, the secret string must be absent from BOTH the log file AND the
+// breadcrumb record.
+TEST(Logging, FailClosedSecretNeverReachesFileOrRing) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "app.log";
+  logger log(options);
+  const std::string secret = "TOPSECRET-FAILCLOSED-99";
+  log.add_secret(secret);
+  log.error("crash context includes " + secret, "crash",
+            {{"password", secret}, {"detail", "plain value"}});
+  EXPECT_TRUE(log.flush().has_value());
+  const std::string file_content = read_file(options.file_path);
+  EXPECT_EQ(file_content.find(secret), std::string::npos)
+      << "secret leaked into the log file";
+  const auto crumbs = log.recent_breadcrumbs(10);
+  ASSERT_EQ(crumbs.size(), 1u);
+  EXPECT_EQ(crumbs[0].message.find(secret), std::string::npos)
+      << "secret leaked into the breadcrumb record";
+  for (const field& f : crumbs[0].fields) {
+    EXPECT_EQ(f.value.find(secret), std::string::npos)
+        << "secret leaked into breadcrumb field '" << f.key << "'";
+  }
+}
+
+TEST(Logging, BreadcrumbsKeepOldestToNewestWithinCapacity) {
+  logger_options options = base_options();
+  options.ring_capacity = 3;
+  logger log(options);
+  for (int i = 0; i < 5; ++i) {
+    log.info("msg" + std::to_string(i), "test");
+  }
+  const auto crumbs = log.recent_breadcrumbs(10);
+  ASSERT_EQ(crumbs.size(), 3u);
+  EXPECT_EQ(crumbs[0].message, "msg2");
+  EXPECT_EQ(crumbs[1].message, "msg3");
+  EXPECT_EQ(crumbs[2].message, "msg4");
+  // max_count caps the result, still oldest -> newest.
+  const auto two = log.recent_breadcrumbs(2);
+  ASSERT_EQ(two.size(), 2u);
+  EXPECT_EQ(two[0].message, "msg3");
+  EXPECT_EQ(two[1].message, "msg4");
+  EXPECT_TRUE(log.recent_breadcrumbs(0).empty());
+}
+
+TEST(Logging, ConsoleSinkLogsWithoutCrashing) {
+  logger_options options = base_options();
+  options.console_sink = true;
+  logger log(options);
+  log.info("console sink line", "test", {{"k", "v"}});
+  EXPECT_TRUE(log.flush().has_value());
+  const auto crumbs = log.recent_breadcrumbs(10);
+  ASSERT_EQ(crumbs.size(), 1u);
+  EXPECT_EQ(crumbs[0].message, "console sink line");
+}
+
+TEST(Logging, GlobalInstanceIsASingleton) {
+  logger_options options = base_options();
+  options.ring_capacity = 8;
+  logger::set_instance_options(options);
+  logger& first = logger::instance();
+  logger& second = logger::instance();
+  EXPECT_EQ(&first, &second);
+  first.info("global instance line", "test");
+  const auto crumbs = first.recent_breadcrumbs(10);
+  bool found = false;
+  for (const auto& rec : crumbs) {
+    if (rec.message == "global instance line") {
+      found = true;
+    }
+  }
+  EXPECT_TRUE(found);
+}
+
+TEST(Logging, FileOpenFailureDoesNotBreakLogging) {
+  TempDir dir;
+  logger_options options = base_options();
+  // Parent directory does not exist, so the file cannot be opened.
+  options.file_path = dir.path() / "missing-dir" / "app.log";
+  logger log(options);
+  log.info("still logged", "test");
+  EXPECT_TRUE(log.flush().has_value());
+  const auto crumbs = log.recent_breadcrumbs(10);
+  ASSERT_EQ(crumbs.size(), 1u);
+  EXPECT_EQ(crumbs[0].message, "still logged");
+  EXPECT_TRUE(log.file_error().has_value());
+}
+
+TEST(Logging, ConcurrentLoggingKeepsAllRecords) {
+  logger_options options = base_options();
+  options.ring_capacity = 512;
+  logger log(options);
+  constexpr int kThreads = 4;
+  constexpr int kPerThread = 50;
+  std::vector<std::thread> threads;
+  for (int t = 0; t < kThreads; ++t) {
+    threads.emplace_back([&log, t] {
+      for (int i = 0; i < kPerThread; ++i) {
+        log.info("thread " + std::to_string(t) + " msg " + std::to_string(i),
+                 "test");
+      }
+    });
+  }
+  for (std::thread& th : threads) {
+    th.join();
+  }
+  EXPECT_TRUE(log.flush().has_value());
+  EXPECT_EQ(log.recent_breadcrumbs(1000).size(), 200u);
+}
+
+// Moved from the diagnostics suite in Phase 2 (memory_monitor.{hpp,cpp}
+// moved to qcore-logging; include path qcore/memory_monitor.hpp unchanged).
+TEST(MemoryMonitor, CurrentProcessMemoryOk) {
+#if defined(_WIN32) || defined(__linux__)
+  const qcore::result<qcore::memory_snapshot> memory =
+      qcore::current_process_memory();
+  EXPECT_TRUE(memory.has_value());
+  if (memory.has_value()) {
+    EXPECT_GT(memory.value().working_set_bytes, 0ULL);
+    EXPECT_GE(memory.value().peak_working_set_bytes,
+              memory.value().working_set_bytes);
+    EXPECT_GT(memory.value().private_bytes, 0ULL);
+  }
+#else
+  const qcore::result<qcore::memory_snapshot> memory =
+      qcore::current_process_memory();
+  EXPECT_FALSE(memory.has_value());
+  EXPECT_EQ(memory.error().code, qcore::errors::kUnsupported);
+#endif
+}
+
+TEST(Logging, LevelNameDefaultsToInfoForUnknownValue) {
+  // level_name's default arm returns "info" for out-of-range values.
+  EXPECT_EQ(level_name(static_cast<level>(99)), std::string_view{"info"});
+}
+
+TEST(Logging, RingCapacityZeroStoresNothing) {
+  logger_options options = base_options();
+  options.ring_capacity = 0;
+  logger log(options);
+  log.info("nowhere to store", "test");
+  EXPECT_TRUE(log.recent_breadcrumbs(10).empty());
+}
+
+TEST(Logging, EmptySecretIsIgnored) {
+  logger_options options = base_options();
+  logger log(options);
+  log.add_secret("");
+  log.info("plain message", "test");
+  const auto crumbs = log.recent_breadcrumbs(10);
+  ASSERT_EQ(crumbs.size(), 1u);
+  EXPECT_EQ(crumbs[0].message, "plain message");
+}
+
+TEST(Logging, SetMinLevelToFatalFiltersEverythingBelow) {
+  logger_options options = base_options();
+  options.min_level = level::trace;
+  logger log(options);
+  log.set_min_level(level::fatal);
+  log.info("dropped info", "test");
+  log.warning("dropped warning", "test");
+  log.error("dropped error", "test");
+  log.fatal("kept fatal", "test");
+  const auto crumbs = log.recent_breadcrumbs(10);
+  ASSERT_EQ(crumbs.size(), 1u);
+  EXPECT_EQ(crumbs[0].message, "kept fatal");
+  EXPECT_EQ(crumbs[0].severity, level::fatal);
+}
+
+TEST(Logging, DroppedCountIsZeroWithoutFilePressure) {
+  logger log(base_options());
+  log.info("no file sink, nothing can be dropped", "test");
+  EXPECT_EQ(log.dropped_count(), 0u);
+}
+
+}  // namespace

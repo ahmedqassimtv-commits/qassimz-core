@@ -32,3 +32,5 @@ include(cmake/QassimzCompiler.cmake)
 enable_testing()
 
 add_subdirectory(engine/qcore-base)
+add_subdirectory(engine/qcore-logging)
+add_subdirectory(engine/qcore-diagnostics)

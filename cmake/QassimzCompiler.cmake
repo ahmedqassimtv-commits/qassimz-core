@@ -26,6 +26,12 @@ function(qassimz_configure_target target)
     # which qcore::cxx_standard() and its test rely on (run #2 proved
     # the failure without it: 199711 vs 202002).
     target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
+    # PDBs in Release too (Phase 2): Debug and RelWithDebInfo already
+    # produce them via CMake defaults; Release needs /Zi + /DEBUG
+    # explicitly, so a crash dump can always be symbolized against the
+    # matching PDB.
+    target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:/Zi>)
+    target_link_options(${target} PRIVATE $<$<CONFIG:Release>:/DEBUG>)
     if(QASSIMZ_ENABLE_MSVC_ANALYZE)
       # /analyze:external-: analyse our code only, not vcpkg/system headers.
       target_compile_options(${target} PRIVATE /analyze /analyze:external-)

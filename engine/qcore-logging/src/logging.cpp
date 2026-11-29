@@ -1,0 +1,472 @@
+// qcore::logging — structured, async, redacting logger (Phase 2).
+#include "qcore/logging.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <chrono>
+#include <ctime>
+#include <iostream>
+#include <utility>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+namespace qcore::logging {
+
+namespace {
+
+// The replacement text for any redacted value.
+constexpr std::string_view kRedacted = "[REDACTED]";
+
+// Uppercase level names for the one-line sink format.
+std::string_view level_name_upper(level value) {
+  switch (value) {
+    case level::trace:
+      return "TRACE";
+    case level::debug:
+      return "DEBUG";
+    case level::info:
+      return "INFO";
+    case level::warning:
+      return "WARNING";
+    case level::error:
+      return "ERROR";
+    case level::fatal:
+      return "FATAL";
+    default:
+      return "INFO";
+  }
+}
+
+// file_path with a ".N" rotation suffix appended.
+std::filesystem::path rotated_path(const std::filesystem::path& base,
+                                   std::size_t index) {
+  return std::filesystem::path(base.string() + "." + std::to_string(index));
+}
+
+// Options the global instance is built with. Written by
+// set_instance_options() (single-threaded setup, before first use) and read
+// once by instance() when it constructs the global logger.
+logger_options& global_options_storage() {
+  static logger_options options;
+  return options;
+}
+
+}  // namespace
+
+std::string_view level_name(level value) {
+  switch (value) {
+    case level::trace:
+      return "trace";
+    case level::debug:
+      return "debug";
+    case level::info:
+      return "info";
+    case level::warning:
+      return "warning";
+    case level::error:
+      return "error";
+    case level::fatal:
+      return "fatal";
+    default:
+      return "info";
+  }
+}
+
+logger::logger(logger_options options)
+    : options_(std::move(options)), min_level_(options_.min_level) {
+  if (!options_.file_path.empty()) {
+    writer_thread_ = std::thread([this] { writer_loop(); });
+  }
+}
+
+logger::~logger() {
+  if (writer_thread_.joinable()) {
+    // Best effort: wait for the queue to drain (a timeout here is ignored —
+    // the writer still drains the remaining queue before it exits), then
+    // stop the writer and join it.
+    (void)flush();
+    {
+      const std::lock_guard<std::mutex> lock(queue_mutex_);
+      stopping_ = true;
+    }
+    queue_cv_.notify_one();
+    writer_thread_.join();
+  }
+}
+
+void logger::log(level severity, std::string message, std::string source,
+                 std::vector<field> fields) {
+  if (static_cast<std::uint8_t>(severity) <
+      static_cast<std::uint8_t>(min_level_.load())) {
+    return;
+  }
+  record rec;
+  rec.severity = severity;
+  rec.message = std::move(message);
+  rec.timestamp_text = now_timestamp();
+  rec.source = std::move(source);
+  rec.fields = std::move(fields);
+  // Redact FIRST: the ring buffer and every sink only ever see the
+  // redacted record, so a secret can never leak through a breadcrumb.
+  rec = redact(std::move(rec));
+  const std::string line = format_line(rec);
+  {
+    const std::lock_guard<std::mutex> lock(ring_mutex_);
+    if (options_.ring_capacity > 0) {
+      ring_.push_back(std::move(rec));
+      while (ring_.size() > options_.ring_capacity) {
+        ring_.pop_front();
+      }
+    }
+  }
+  if (options_.console_sink) {
+    const std::lock_guard<std::mutex> lock(console_mutex_);
+    std::cout << line << '\n';
+    std::cout.flush();
+  }
+  if (options_.debugger_sink) {
+#ifdef _WIN32
+    OutputDebugStringA((line + '\n').c_str());
+#endif
+  }
+  if (!options_.file_path.empty()) {
+    enqueue_for_file(std::move(line));
+  }
+}
+
+void logger::trace(std::string message, std::string source,
+                   std::vector<field> fields) {
+  log(level::trace, std::move(message), std::move(source), std::move(fields));
+}
+
+void logger::debug(std::string message, std::string source,
+                   std::vector<field> fields) {
+  log(level::debug, std::move(message), std::move(source), std::move(fields));
+}
+
+void logger::info(std::string message, std::string source,
+                  std::vector<field> fields) {
+  log(level::info, std::move(message), std::move(source), std::move(fields));
+}
+
+void logger::warning(std::string message, std::string source,
+                     std::vector<field> fields) {
+  log(level::warning, std::move(message), std::move(source), std::move(fields));
+}
+
+void logger::error(std::string message, std::string source,
+                   std::vector<field> fields) {
+  log(level::error, std::move(message), std::move(source), std::move(fields));
+}
+
+void logger::fatal(std::string message, std::string source,
+                   std::vector<field> fields) {
+  log(level::fatal, std::move(message), std::move(source), std::move(fields));
+}
+
+logger& logger::instance() {
+  static logger global{global_options_storage()};
+  return global;
+}
+
+void logger::set_instance_options(logger_options options) {
+  global_options_storage() = std::move(options);
+}
+
+std::vector<record> logger::recent_breadcrumbs(std::size_t max_count) const {
+  const std::lock_guard<std::mutex> lock(ring_mutex_);
+  if (max_count == 0 || ring_.empty()) {
+    return {};
+  }
+  const std::size_t count = std::min(max_count, ring_.size());
+  const std::size_t skip = ring_.size() - count;
+  std::vector<record> out;
+  out.reserve(count);
+  std::size_t index = 0;
+  for (const record& rec : ring_) {
+    if (index >= skip) {
+      out.push_back(rec);
+    }
+    ++index;
+  }
+  return out;
+}
+
+std::size_t logger::dropped_count() const {
+  return dropped_count_.load();
+}
+
+qcore::result<void> logger::flush() {
+  if (!writer_thread_.joinable()) {
+    return qcore::result<void>::ok();
+  }
+  std::unique_lock<std::mutex> lock(queue_mutex_);
+  const bool drained = drained_cv_.wait_for(
+      lock,
+      std::chrono::seconds(static_cast<long long>(kFlushTimeoutSeconds)),
+      [this] { return pending_writes_ == 0; });
+  if (!drained) {
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInternal, "log flush timed out after 5s", "logging"));
+  }
+  return qcore::result<void>::ok();
+}
+
+void logger::add_secret(std::string secret) {
+  if (secret.empty()) {
+    return;
+  }
+  const std::lock_guard<std::mutex> lock(secrets_mutex_);
+  if (std::find(secrets_.begin(), secrets_.end(), secret) == secrets_.end()) {
+    secrets_.push_back(std::move(secret));
+  }
+}
+
+void logger::set_min_level(level value) {
+  min_level_.store(value);
+}
+
+std::optional<std::string> logger::file_error() const {
+  const std::lock_guard<std::mutex> lock(file_error_mutex_);
+  return file_error_;
+}
+
+std::string logger::format_line(const record& rec) {
+  std::string line;
+  line += rec.timestamp_text;
+  line += " [";
+  line += level_name_upper(rec.severity);
+  line += "] [";
+  line += rec.source;
+  line += "] ";
+  line += rec.message;
+  for (const field& f : rec.fields) {
+    line += ' ';
+    line += f.key;
+    line += '=';
+    line += f.value;
+  }
+  return line;
+}
+
+std::string logger::now_timestamp() {
+  const std::time_t now = std::chrono::system_clock::to_time_t(
+      std::chrono::system_clock::now());
+  std::tm utc{};
+#ifdef _WIN32
+  if (gmtime_s(&utc, &now) != 0) {
+    return "1970-01-01T00:00:00Z";
+  }
+#else
+  if (gmtime_r(&now, &utc) == nullptr) {
+    return "1970-01-01T00:00:00Z";
+  }
+#endif
+  std::array<char, 32> buffer{};
+  const std::size_t written =
+      std::strftime(buffer.data(), buffer.size(), "%Y-%m-%dT%H:%M:%SZ", &utc);
+  if (written == 0) {
+    return "1970-01-01T00:00:00Z";
+  }
+  return std::string(buffer.data(), written);
+}
+
+record logger::redact(record rec) const {
+  std::vector<std::string> secrets;
+  {
+    const std::lock_guard<std::mutex> lock(secrets_mutex_);
+    secrets = secrets_;
+  }
+  for (field& f : rec.fields) {
+    if (key_is_sensitive(f.key)) {
+      f.value = std::string(kRedacted);
+    }
+  }
+  rec.message = scrub_literals(std::move(rec.message), secrets);
+  for (field& f : rec.fields) {
+    f.value = scrub_literals(std::move(f.value), secrets);
+  }
+  return rec;
+}
+
+bool logger::key_is_sensitive(std::string_view key) {
+  static constexpr std::string_view kNeedles[] = {
+      "password", "passwd", "token", "secret", "api_key", "api-key", "auth"};
+  std::string lowered;
+  lowered.reserve(key.size());
+  for (const char c : key) {
+    lowered.push_back(
+        static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  }
+  for (const std::string_view needle : kNeedles) {
+    if (lowered.find(needle) != std::string::npos) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string logger::scrub_literals(std::string text,
+                                    const std::vector<std::string>& secrets) {
+  for (const std::string& secret : secrets) {
+    if (secret.empty()) {
+      continue;
+    }
+    std::size_t pos = 0;
+    while ((pos = text.find(secret, pos)) != std::string::npos) {
+      text.replace(pos, secret.size(), kRedacted);
+      pos += kRedacted.size();
+    }
+  }
+  return text;
+}
+
+void logger::enqueue_for_file(std::string line) {
+  {
+    const std::lock_guard<std::mutex> lock(queue_mutex_);
+    if (queue_.size() >= kMaxQueueRecords) {
+      dropped_count_.fetch_add(1);
+      return;
+    }
+    queue_.push_back(std::move(line));
+    ++pending_writes_;
+  }
+  queue_cv_.notify_one();
+}
+
+void logger::writer_loop() {
+  while (true) {
+    std::string line;
+    {
+      std::unique_lock<std::mutex> lock(queue_mutex_);
+      queue_cv_.wait(lock, [this] { return !queue_.empty() || stopping_; });
+      if (queue_.empty()) {
+        break;  // stopping_ must be true: the wait predicate guarantees it.
+      }
+      line = std::move(queue_.front());
+      queue_.pop_front();
+    }
+    write_line_to_file(line);
+    {
+      const std::lock_guard<std::mutex> lock(queue_mutex_);
+      if (pending_writes_ > 0) {
+        --pending_writes_;
+      }
+    }
+    drained_cv_.notify_all();
+  }
+}
+
+void logger::write_line_to_file(const std::string& line) {
+  if (options_.file_path.empty()) {
+    return;
+  }
+  if (!file_.is_open()) {
+    open_file();
+    if (!file_.is_open()) {
+      return;  // Failure already recorded once by open_file().
+    }
+  }
+  // +1 for the newline written with the line.
+  if (current_file_bytes_ + line.size() + 1 > options_.max_file_bytes) {
+    rotate_file();
+    if (!file_.is_open()) {
+      return;
+    }
+  }
+  file_ << line << '\n';
+  file_.flush();
+  if (file_.fail()) {
+    record_file_error("failed to write to log file '" +
+                      options_.file_path.string() + "'");
+    file_.close();
+    current_file_bytes_ = 0;
+    return;
+  }
+  current_file_bytes_ += line.size() + 1;
+}
+
+void logger::rotate_file() {
+  if (options_.max_rotated_files == 0) {
+    // No rotated files are kept: truncate the current file and continue.
+    file_.close();
+    file_.open(options_.file_path, std::ios::out | std::ios::trunc);
+    if (!file_.is_open()) {
+      record_file_error("failed to reopen log file '" +
+                        options_.file_path.string() + "' after rotation");
+      return;
+    }
+    current_file_bytes_ = 0;
+    return;
+  }
+  file_.close();
+  std::error_code ec;
+  // Shift file_path.N -> file_path.(N+1) from the oldest down, dropping the
+  // oldest file beyond max_rotated_files.
+  for (std::size_t i = options_.max_rotated_files; i >= 1; --i) {
+    const std::filesystem::path from = rotated_path(options_.file_path, i);
+    if (i == options_.max_rotated_files) {
+      std::filesystem::remove(from, ec);
+      ec.clear();
+      continue;
+    }
+    const std::filesystem::path to = rotated_path(options_.file_path, i + 1);
+    if (std::filesystem::exists(from, ec)) {
+      ec.clear();
+      std::filesystem::rename(from, to, ec);
+      if (ec) {
+        record_file_error("failed to rotate log file '" + from.string() +
+                          "' -> '" + to.string() + "': " + ec.message());
+        ec.clear();
+      }
+    } else {
+      ec.clear();
+    }
+  }
+  std::filesystem::rename(options_.file_path,
+                          rotated_path(options_.file_path, 1), ec);
+  if (ec) {
+    record_file_error("failed to rotate log file '" +
+                      options_.file_path.string() + "': " + ec.message());
+    ec.clear();
+  }
+  file_.open(options_.file_path, std::ios::out | std::ios::trunc);
+  if (!file_.is_open()) {
+    record_file_error("failed to reopen log file '" +
+                      options_.file_path.string() + "' after rotation");
+    return;
+  }
+  current_file_bytes_ = 0;
+}
+
+void logger::open_file() {
+  if (options_.file_path.empty()) {
+    return;
+  }
+  std::error_code ec;
+  const std::uintmax_t existing =
+      std::filesystem::file_size(options_.file_path, ec);
+  file_.open(options_.file_path, std::ios::out | std::ios::app);
+  if (!file_.is_open()) {
+    record_file_error("failed to open log file '" +
+                      options_.file_path.string() + "'");
+    return;
+  }
+  if (!ec) {
+    current_file_bytes_ = static_cast<std::size_t>(existing);
+  } else {
+    current_file_bytes_ = 0;
+  }
+}
+
+void logger::record_file_error(const std::string& message) {
+  const std::lock_guard<std::mutex> lock(file_error_mutex_);
+  if (!file_error_.has_value()) {
+    file_error_ = message;
+  }
+}
+
+}  // namespace qcore::logging

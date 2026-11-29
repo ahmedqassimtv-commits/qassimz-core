@@ -3,6 +3,8 @@
 add_library(qcore-base STATIC
   src/version.cpp
   src/build_info.cpp
+  src/error.cpp
+  src/config.cpp
 )
 
 target_include_directories(qcore-base PUBLIC
@@ -56,4 +58,23 @@ if(QASSIMZ_BUILD_TESTS)
 
   include(GoogleTest)
   gtest_discover_tests(qcore-base-tests)
+
+  add_executable(qcore-foundation-tests tests/test_qcore_foundation.cpp)
+  target_link_libraries(qcore-foundation-tests PRIVATE
+    qcore-base
+    GTest::gtest
+    GTest::gtest_main
+  )
+  qassimz_configure_target(qcore-foundation-tests)
+
+  gtest_discover_tests(qcore-foundation-tests)
+
+  if(MSVC)
+    # PDBs must exist next to the test binaries (Debug produces them by
+    # default; Release via /Zi + /DEBUG in QassimzCompiler.cmake).
+    add_test(NAME qcore-base-pdb-files-exist
+      COMMAND ${CMAKE_COMMAND}
+        "-DFILES=$<TARGET_PDB_FILE:qcore-base-tests>|$<TARGET_PDB_FILE:qcore-foundation-tests>"
+        -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
+  endif()
 endif()
