@@ -58,6 +58,11 @@ std::string lowercase(std::string_view text) {
 
 }  // namespace
 
+// Defined here (not = default): an explicitly-defaulted constructor would
+// keep the implicit noexcept, so this user-provided definition is what
+// actually removes it (see config.hpp).
+config::config() {}
+
 result<config> config::load_file(const std::filesystem::path& path) {
   std::ifstream file(path);
   if (!file.is_open()) {

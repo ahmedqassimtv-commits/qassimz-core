@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdio>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -111,7 +112,7 @@ void append_json_string(std::string& out, std::string_view value) {
 // and reads g_options directly (no backend-instance pointer to dangle);
 // install()/uninstall() are the only writers, and installing while any
 // backend instance is active is an error.
-crash_handler_options g_options;
+std::optional<crash_handler_options> g_options;
 LPTOP_LEVEL_EXCEPTION_FILTER g_previous_filter = nullptr;
 bool g_installed = false;
 std::once_flag g_symbol_init_flag;
@@ -285,12 +286,12 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
       return EXCEPTION_CONTINUE_SEARCH;
     }
     // Best effort: a failed dump or report must not change the outcome.
-    const std::filesystem::path dump_path = crash_file_path(g_options, ".dmp");
+    const std::filesystem::path dump_path = crash_file_path(*g_options, ".dmp");
     const bool dump_written = write_minidump(exception_pointers, dump_path);
     (void)dump_written;
     const crash_report report = build_crash_report(exception_pointers);
     const std::filesystem::path report_path =
-        crash_file_path(g_options, ".json");
+        crash_file_path(*g_options, ".json");
     const qcore::result<void> report_written =
         write_crash_report(report_path, report);
     (void)report_written;
@@ -495,7 +496,7 @@ qcore::result<void> wer_crash_backend::install(
             options.dump_directory.string(),
         "diagnostics"));
   }
-  g_options = options;
+  g_options.emplace(options);
   g_previous_filter = SetUnhandledExceptionFilter(&unhandled_exception_filter);
   g_installed = true;
   return qcore::result<void>::ok();
@@ -507,7 +508,7 @@ qcore::result<void> wer_crash_backend::install(
 #endif
 }
 
-void wer_crash_backend::uninstall() {
+void wer_crash_backend::uninstall_impl() {
 #if defined(_WIN32)
   if (!g_installed) {
     return;
@@ -515,10 +516,13 @@ void wer_crash_backend::uninstall() {
   SetUnhandledExceptionFilter(g_previous_filter);
   g_previous_filter = nullptr;
   g_installed = false;
+  g_options.reset();
 #endif
 }
 
-wer_crash_backend::~wer_crash_backend() { uninstall(); }
+void wer_crash_backend::uninstall() { uninstall_impl(); }
+
+wer_crash_backend::~wer_crash_backend() { uninstall_impl(); }
 
 qcore::result<void> install_crash_handler(const crash_handler_options& options) {
   return shared_backend().install(options);
@@ -540,8 +544,9 @@ namespace test {
 #endif
 QCORE_DIAGNOSTICS_NOINLINE void deliberate_null_crash() {
   volatile int* p = nullptr;
-  // NOLINTNEXTLINE(clang-analyzer-core.NullDereference): the null-pointer
-  // write is the entire purpose of this function (deliberate crash test).
+  // The null-pointer write is the entire purpose of this function
+  // (deliberate crash test).
+  // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
   *p = 42;
 }
 #ifdef _MSC_VER

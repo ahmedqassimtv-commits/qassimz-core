@@ -89,17 +89,34 @@ logger::logger(logger_options options)
 }
 
 logger::~logger() {
-  if (writer_thread_.joinable()) {
-    // Best effort: wait for the queue to drain (a timeout here is ignored —
-    // the writer still drains the remaining queue before it exits), then
-    // stop the writer and join it.
-    (void)flush();
+  // A destructor must never let an exception escape
+  // (bugprone-exception-escape): flush() and join() can throw, so the whole
+  // shutdown is best-effort under try/catch. The catch keeps the shutdown
+  // safe: it still tells the writer to stop and detaches the thread if it
+  // is still joinable, so a joinable thread can never terminate the process
+  // from this destructor.
+  try {
+    if (writer_thread_.joinable()) {
+      // Best effort: wait for the queue to drain (a timeout here is ignored —
+      // the writer still drains the remaining queue before it exits), then
+      // stop the writer and join it.
+      (void)flush();
+      {
+        const std::lock_guard<std::mutex> lock(queue_mutex_);
+        stopping_ = true;
+      }
+      queue_cv_.notify_one();
+      writer_thread_.join();
+    }
+  } catch (...) {
     {
       const std::lock_guard<std::mutex> lock(queue_mutex_);
       stopping_ = true;
     }
     queue_cv_.notify_one();
-    writer_thread_.join();
+    if (writer_thread_.joinable()) {
+      writer_thread_.detach();
+    }
   }
 }
 

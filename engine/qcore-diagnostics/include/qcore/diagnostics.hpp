@@ -87,6 +87,12 @@ class wer_crash_backend : public crash_backend {
   qcore::result<void> install(const crash_handler_options& options) override;
   void uninstall() override;
   std::string_view name() const override { return "wer-minidump"; }
+
+ private:
+  // Non-virtual shutdown logic: the destructor must not call the virtual
+  // uninstall() (clang-analyzer-optin.cplusplus.VirtualCall), so both the
+  // destructor and uninstall() call this instead.
+  void uninstall_impl();
 };
 
 // Free functions (the public API; uses the WER backend).

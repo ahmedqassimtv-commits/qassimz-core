@@ -25,6 +25,13 @@ namespace qcore {
 
 class config {
  public:
+  // Explicit default constructor, deliberately NOT noexcept: the implicit
+  // default constructor is implicitly noexcept, but constructing the
+  // unordered_map store can throw, which bugprone-exception-escape flags
+  // (run #13). Defined in config.cpp (not = default, which would keep the
+  // implicit noexcept).
+  config();
+
   static result<config> load_file(const std::filesystem::path& path);
 
   // Parses the same format as load_file, without touching the filesystem.
