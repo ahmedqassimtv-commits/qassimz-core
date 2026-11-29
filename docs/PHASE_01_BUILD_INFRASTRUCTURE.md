@@ -1,7 +1,7 @@
 # Phase 01 — Build Infrastructure (preparation record)
 
-**Status: PREPARED LOCALLY — NOT pushed, NOT committed.**
-**CI: PENDING — awaiting the owner's explicit push approval; no CI results exist yet. Nothing in this document claims a CI run, a Windows build, or a test result that was not observed.**
+**Status: PUSHED (audit + Phase 01 files on main) — CI RUNS #1–#2 RECORDED BELOW; fixes for run #2's two failures proposed, awaiting owner approval; this file's latest edits are NOT yet pushed.**
+**CI: RUN #2 FAILED (see §6). No green run yet. Nothing in this document claims a CI run, a Windows build, or a test result that was not observed.**
 
 Basis: MASTER SPEC V2.1 + Phase 00 audit (`docs/QASSIMZ_MASTER_AUDIT.md`, §12 Phase 1 plan). Scope is the minimal real slice: build environment + `qcore-base` (version + build info only). The full error/result model, platform, memory and concurrency layers belong to Phase 3.
 
@@ -10,7 +10,7 @@ Basis: MASTER SPEC V2.1 + Phase 00 audit (`docs/QASSIMZ_MASTER_AUDIT.md`, §12 P
 | File | What it does |
 |---|---|
 | `CMakeLists.txt` | Root build: CMake ≥ 3.28, project `qassimz-core` 0.1.0, C++20 default (`QASSIMZ_CXX_STANDARD` 20/23), options for tests / `/analyze` / clang-tidy / ASan |
-| `CMakePresets.json` | Presets v6: 6 configure + 6 build + 6 test presets (debug, release, asan, release-cxx23, analyze, clang-tidy); Ninja; vcpkg toolchain via `$env{VCPKG_INSTALLATION_ROOT}` |
+| `CMakePresets.json` | Presets v6: 6 configure + 6 build + 6 test presets (debug, release, asan, release-cxx23, analyze, clang-tidy); Ninja; vcpkg toolchain from the `third_party/vcpkg` submodule (since commit `25bbe91`; was `$env{VCPKG_INSTALLATION_ROOT}` before) |
 | `vcpkg.json` | Manifest mode: `qassimz-core` 0.1.0, pinned `builtin-baseline`, dependency `gtest` only |
 | `cmake/QassimzCompiler.cmake` | The one helper module: `/W4 /permissive- /EHsc`, `/analyze` + `/analyze:external-`, ASan flags, clang-tidy wiring |
 | `engine/qcore-base/CMakeLists.txt` | Static lib `qcore-base` (`version.cpp` + `build_info.cpp`); `QCORE_BUILD_TYPE` / `QCORE_GIT_COMMIT` compile definitions; GTest suite target |
@@ -51,7 +51,7 @@ Caution recorded: the GitHub connector's `list_commits` tool ignores a tag passe
 - **CMake minimum 3.28** (SPEC: CMake + Ninja; presets v6 needs ≥ 3.25 — 3.28 satisfies it). Local sandbox CMake is 3.28.3.
 - **MSVC:** no toolset version is pinned. Reasoning: the runner image's default VS toolset is the reproducible choice for CI; pinning a toolset (e.g. `14.44`) would break on the next image update and adds nothing for a Phase 1 proof. `ilammy/msvc-dev-cmd@v1` (default `arch: amd64`) supplies the x64 environment; CMake picks the installed default toolset.
 - **Ninja:** preinstalled on `windows-latest` runners; the workflow prints `ninja --version` in the Tool versions step.
-- **`VCPKG_INSTALLATION_ROOT`:** confirmed `C:\vcpkg` in the runner-images readmes for BOTH `Windows2022` and `Windows2025` (`actions/runner-images`, `images/windows/Windows202{2,5}-Readme.md`), so the preset works whichever image `windows-latest` currently maps to.
+- **vcpkg sourcing (CHANGED in commit `25bbe91`, after run #1):** the preset no longer uses the runner's preinstalled `C:\vcpkg`. `microsoft/vcpkg` is a Git submodule in `third_party/vcpkg`, pinned to the same commit as `builtin-baseline` (`ba33ef1a…`); the CI checks it out (`submodules: true`), bootstraps `vcpkg.exe` from it (cached by `actions/cache`, key `vcpkg-exe-<os>-ba33ef1a`), and the preset's `toolchainFile` is `${sourceDir}/third_party/vcpkg/scripts/buildsystems/vcpkg.cmake`. The old `VCPKG_INSTALLATION_ROOT` (`C:\vcpkg`) approach failed in run #1 because the runner's checkout predated the pinned baseline.
 - **Dependency caching (no x-gha):** `VCPKG_BINARY_SOURCES="clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite"` + `actions/cache@v4`. Documented basis: Microsoft Learn "Binary Caching" (files provider is the default/supported mechanism; the doc recommends combining vcpkg binary caching with the CI provider's native caching) and the `clear;files,<dir>,readwrite` syntax confirmed by multiple current guides; the x-gha removal is confirmed (current guides state it no longer works with GitHub's cache service). Cache key: `vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}` — OS + baseline short SHA + manifest hash. (The string `x-gha` appears in `ci.yml` only inside an explanatory comment saying it must NOT be used.)
 - **clang-tidy:** relies on the LLVM `clang-tidy` preinstalled on `windows-latest` (verified only by CI — see §4).
 
@@ -122,9 +122,9 @@ SMOKE OK        (exit 0)
 
 ## 4. What is UNPROVEN and will only be proven by CI (after the owner's push approval)
 
-- **Everything Windows:** MSVC compilation, `/W4 /permissive- /EHsc`, `/analyze`, ASan (`/fsanitize=address`, incl. the ASan runtime DLL being on PATH at test/discovery time), C++23 preset, Ninja on the runner, `VCPKG_INSTALLATION_ROOT` at configure time, vcpkg installing gtest 1.18.0 from the pinned baseline, binary-cache restore/save.
+- **Everything Windows — MOSTLY PROVEN by run #2 (see §6):** MSVC compilation (`/W4 /permissive- /EHsc`), the C++23 preset build, Ninja on the runner, the `third_party/vcpkg` submodule checkout + bootstrap, vcpkg installing gtest 1.18.0 from the pinned baseline, binary-cache restore/save, and the ASan test run (ASan runtime DLL on PATH at test time) all WORKED — Configure + Build passed in every job, and 6/7 tests passed in debug/release/asan. Still unproven: a fully green run (blocked on the two run #2 failures below) and the clang-tidy gate.
 - **The GoogleTest suite itself** (`qcore-base-tests`, 7 tests): cannot run locally (no gtest in the sandbox). The smoke test in §3.4 proves the same API, but the GTest binary, `gtest_discover_tests`, and the ctest run are CI-only.
-- **clang-tidy:** no clang-tidy binary exists in the sandbox; the `.clang-tidy` checks were chosen conservatively but have never executed against this code. The static-analysis job is the first real run.
+- **clang-tidy:** no clang-tidy binary exists in the sandbox; the `.clang-tidy` checks were chosen conservatively but had never executed against this code. Run #2 was the first real run: it FAILED — the runner's clang-tidy is LLVM 20.1.8 while the MSVC STL (toolset 14.52) requires Clang 22+ (`STL1000` static_assert in `yvals_core.h`). The MSVC `/analyze` half of the same job PASSED. See §6 for the proposed fix.
 - **The workflow file itself:** YAML parses and the pins are verified, but no Actions run exists yet. A bad assumption (e.g. `clang-tidy` not on PATH, `cl` banner step behaviour) will only surface in the first run.
 - **Tool versions on the runner** (MSVC/cl, Ninja, vcpkg, CMake): recorded only by the CI "Tool versions" step, which has not run.
 
@@ -137,8 +137,46 @@ SMOKE OK        (exit 0)
 5. **`HeaderFilterRegex: 'qcore-base'`** in `.clang-tidy`, so vcpkg-installed gtest headers are never analysed (they would otherwise flood the gate).
 6. **Cache key includes the baseline short SHA** (`ba33ef1a`), per the brief, so a baseline change invalidates the binary cache even if `vcpkg.json` is unchanged.
 
-## 6. CI: PENDING — awaiting owner's explicit push approval
+## 6. CI run #1 — FAILED (2026-11-29 ~06:27 EET)
 
-**No CI results exist yet.** After the owner approves the push, the first CI run must record: real cmake/ninja/cl/vcpkg versions from the Tool versions step, configure/build/test outcomes for debug/release/asan/cxx23, the static-analysis job outcome, and the gtest 1.18.0 resolution. **Do not proceed to Phase 02 until that run is green and its results are recorded here.**
+**Run:** https://github.com/ahmedqassimtv-commits/qassimz-core/actions/runs/46224844260 — commit `f0a6655`, overall **Failure**, total ~30s. All 5 jobs failed in ~20–25s each at the Configure step; no Build or Test step ever ran (0s each).
 
-*End of Phase 01 preparation record — 2026-11-29.*
+| Job | Result | Failed step |
+|---|---|---|
+| build+test (windows-msvc-debug) | Failure (25s) | Configure (2s) |
+| build+test (windows-msvc-release) | Failure (22s) | Configure (1s) |
+| build+test (windows-msvc-asan) | Failure (20s) | Configure |
+| build+test (windows-msvc-release-cxx23) | Failure (18s) | Configure |
+| static-analysis (MSVC /analyze + clang-tidy) | Failure (23s) | Configure + build with /analyze (1s) |
+
+**Root cause (proven from the Configure log):** `vcpkg install` failed because the runner's `C:\vcpkg` checkout (binary version 2026-10-29) does not contain the pinned baseline commit `ba33ef1a2fb3c6519e819cd767bb8fd1677f1323` (2026-11-27): `git show ... versions/baseline.json` exited 128 — `fatal: path 'versions/baseline.json' exists on disk, but not in 'ba33ef1a...'`. vcpkg's own hint: "This may be fixed by fetching commits with `git fetch`".
+
+**Tools PROVEN present (Tool versions step, debug job):** CMake **4.5.0**, ninja **1.13.2**, vcpkg **2026-10-29-139f2e53438b1529e178f6295bc563f4e0de734f**, git **2.56.1.windows.1**, MSVC **Visual Studio 18 Enterprise, toolset 14.52.37025**, Windows SDK **10.0.26100.0**; clang-tidy is present (its `--version` step passed in the static-analysis job — exact version not captured from run #1, to be recorded from run #2). The `cl` line printed only the usage line, not the version (fixed in the patch below). The "Ninja not found / compiler not set" errors are cascade noise from the configure aborting inside `project()` — ninja demonstrably exists (it printed 1.13.2 one step earlier).
+
+**Fix (what actually happened):** the first proposed fix (a `git fetch` step for the runner's `C:\vcpkg`) was SUPERSEDED by the owner at ~06:40 EET with a more professional approach — `microsoft/vcpkg` as a pinned Git submodule (`third_party/vcpkg` @ `ba33ef1a…`, same commit as `builtin-baseline`). Applied in commit `25bbe91` ("phase01: use vcpkg as a pinned submodule (fix run #1)", 2026-11-29T04:46:33Z) together with the two cleanups (split configure/build steps in static-analysis; `cl` version line fixed). The old `ci-fix.patch` (fetch step) is DEAD and was never used. Submodule verified on the repo page (`third_party/vcpkg @ ba33ef1a` → `microsoft/vcpkg/tree/ba33ef1a…`), and run #2 proves the approach works (Configure + Build green in all jobs).
+
+## 6b. CI run #2 — FAILED (2026-11-29 ~06:46 EET)
+
+**Run:** https://github.com/ahmedqassimtv-commits/qassimz-core/actions/runs/46226267750 — commit `25bbe91`, overall **Failure**, total 2m 33s. The submodule fix WORKED: Configure and Build passed in all build+test jobs. The failures moved to Test and clang-tidy.
+
+| Job | Result | Notes |
+|---|---|---|
+| build+test (windows-msvc-debug) | Failure (1m 58s) | Configure + Build OK; Test failed (6/7) |
+| build+test (windows-msvc-release) | Failure (2m 18s) | Configure + Build OK; Test failed (6/7) |
+| build+test (windows-msvc-asan) | Failure (2m 03s) | Configure + Build OK; Test failed (6/7) |
+| build+test (windows-msvc-release-cxx23) | **Success (2m 29s)** | Configure + Build OK; Test step skipped by design (`run-tests: false`) — no test count from this job |
+| static-analysis (MSVC /analyze + clang-tidy) | Failure (1m 52s) | Configure + Build with /analyze OK; **Build with clang-tidy failed**; Test (analyzed build) skipped (previous step failed) |
+
+**Tools PROVEN present (Tool versions steps, run #2):** CMake **4.5.0**, ninja **1.13.2**, **cl 19.52.37029** (the fixed line now prints the real version banner), vcpkg **2026-10-29-139f2e53438b1529e178f6295bc563f4e0de734f**, git **2.56.1.windows.1**, clang-tidy **LLVM 20.1.8**, MSVC **Visual Studio 18 Enterprise, toolset 14.52.37025**, Windows SDK **10.0.26100.0**; gtest **1.18.0** resolved and installed from the pinned baseline (Configure passed; the GTest suite ran).
+
+**GoogleTest results (debug/release/asan — 7 tests each):** 6 passed, 1 failed in each (86%). Passed: `Version.StringIsZeroOneZero`, `Version.ComponentsMatchString`, `Version.EngineNameIsQassimzCore`, `BuildInfo.CompilerNameAndVersionNonEmpty`, `BuildInfo.BuildTypeIsKnownValue`, `BuildInfo.GitCommitNonEmpty`. Failed in all three: `BuildInfo.CxxStandardIsAtLeastCpp20`. Total test time: debug 0.23s, release 0.12s, asan 0.31s.
+
+**Failure 1 — `BuildInfo.CxxStandardIsAtLeastCpp20` (debug/release/asan):** `qcore::cxx_standard()` returned **199711** instead of ≥ 202002L (`test_qcore_base.cpp(33): Expected: (qcore::cxx_standard()) >= (202002L), actual: 199711 vs 202002`). Root cause: MSVC reports `__cplusplus` as 199711L by default; the correct value requires **`/Zc:__cplusplus`**, which our flags lack. The test is CORRECT — it caught a real misconfiguration (without the flag, the engine would report the wrong C++ standard on MSVC; the local Linux smoke test passed only because GCC reports `__cplusplus` correctly). **Proposed fix (awaiting owner approval):** add `/Zc:__cplusplus` to the MSVC flags in `cmake/QassimzCompiler.cmake` (one line, alongside `/W4 /permissive- /EHsc`). It fixes all three jobs; the cxx23 preset (202302L) also satisfies the test.
+
+**Failure 2 — clang-tidy `STL1000` (static-analysis, Build with clang-tidy, 12s):** `yvals_core.h:923:1: error: STL1000: Unexpected compiler version, expected Clang 22 or newer. [clang-diagnostic-error]` (once per file: `build_info.cpp`, `version.cpp`, `test_qcore_base.cpp`; each followed by `34218 warnings and 1 error generated`). Root cause: the runner's clang-tidy is LLVM **20.1.8**, while the MSVC STL in toolset 14.52 requires Clang **22+**. `STL1000` is a `static_assert` inside the STL header — it cannot be suppressed from `.clang-tidy`. The VS-bundled LLVM was NOT relied on (its version is unconfirmed and most likely 21, still < 22). **Proposed fix (awaiting owner approval):** install the latest LLVM in the static-analysis job via WinGet (official `LLVM.LLVM` package, non-interactive `--accept-source-agreements --accept-package-agreements`), point `CMAKE_CXX_CLANG_TIDY` at the installed `clang-tidy.exe`, and print/record its version in the Tool versions step. Same approach as the Mumble project, which fixed this exact error (same MSVC 14.52 headers) by installing the latest LLVM in CI. The `/analyze` half already passes, so only the clang-tidy preset is affected.
+
+**Delivery plan after approval:** ONE combined patch (`cmake/QassimzCompiler.cmake` + `.github/workflows/ci.yml`) for the owner to apply + push in a single commit → run #3.
+
+**Run #3: PENDING** — starts when the run #2 fixes are applied + pushed. It must record: all 7 tests green in debug/release/asan, the clang-tidy version installed, and the static-analysis job fully green. **Do not proceed to Phase 02 until a run is green and its results are recorded here.**
+
+*Updated with CI run #2 results — 2026-11-29.*
