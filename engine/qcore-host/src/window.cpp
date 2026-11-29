@@ -398,6 +398,10 @@ qcore::result<std::unique_ptr<window>> window::create(const window_options& opti
                      " not found; using the default icon");
     }
   }
+  // IDI_APPLICATION / IDC_ARROW are MAKEINTRESOURCE constants: they
+  // resolve to LPWSTR only when UNICODE is defined (qcore-host defines
+  // UNICODE/_UNICODE in CMakeLists.txt). Without it they are LPSTR and
+  // LoadIconW/LoadCursorW fail with C2664 (run #29) — no cast needed.
   wc.hIcon = app_icon != nullptr
                  ? app_icon
                  : LoadIconW(nullptr, IDI_APPLICATION);

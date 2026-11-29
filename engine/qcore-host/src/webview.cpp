@@ -585,6 +585,14 @@ class webview_adapter : public webview {
           detail::hresult_to_error(settings_hr, "get_Settings"));
     }
     const bool devtools = options_.security.devtools_enabled;
+    // put_AreBrowserAcceleratorKeysEnabled lives on
+    // ICoreWebView2Settings3, not the base settings interface (SDK
+    // 1.0.4370.26) — calling it on `settings` is C2039 (run #29).
+    auto settings3 = detail::query_interface<ICoreWebView2Settings3>(
+        settings.get(), "query ICoreWebView2Settings3");
+    if (!settings3.has_value()) {
+      return qcore::result<void>::err(settings3.error());
+    }
     // §7 rule 5: no context menus. §7 rule 6: no script dialogs.
     // §7 rule 8: DevTools + browser accelerator keys in Debug only.
     // §7 rule 9: no zoom control. §7 rule 10: no status bar.
@@ -610,7 +618,7 @@ class webview_adapter : public webview {
       return step;
     }
     if (const qcore::result<void> step = checked(
-            settings->put_AreBrowserAcceleratorKeysEnabled(
+            settings3.value()->put_AreBrowserAcceleratorKeysEnabled(
                 devtools ? TRUE : FALSE),
             "put_AreBrowserAcceleratorKeysEnabled");
         !step.has_value()) {
@@ -656,8 +664,16 @@ class webview_adapter : public webview {
     }
     const std::wstring host_name = host_name_result.value();
     const std::wstring folder = options_.ui_folder.wstring();
+    // SetVirtualHostNameToFolderMapping lives on ICoreWebView2_3, not the
+    // base interface (SDK 1.0.4370.26) — calling it on `core_` is C2039
+    // (run #29).
+    auto core3 = detail::query_interface<ICoreWebView2_3>(
+        core_.get(), "query ICoreWebView2_3");
+    if (!core3.has_value()) {
+      return qcore::result<void>::err(core3.error());
+    }
     if (const qcore::result<void> step = checked(
-            core_->SetVirtualHostNameToFolderMapping(
+            core3.value()->SetVirtualHostNameToFolderMapping(
                 host_name.c_str(), folder.c_str(),
                 COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS),
             "SetVirtualHostNameToFolderMapping");
@@ -712,8 +728,18 @@ class webview_adapter : public webview {
         !step.has_value()) {
       return step;
     }
+    // add_ContextMenuRequested lives on ICoreWebView2_11, not the base
+    // interface (SDK 1.0.4370.26) — calling it on `core_` is C2039
+    // (run #29). Stored as a member: release_resources() removes the
+    // handler through the same interface.
+    auto core11_result = detail::query_interface<ICoreWebView2_11>(
+        core_.get(), "query ICoreWebView2_11");
+    if (!core11_result.has_value()) {
+      return qcore::result<void>::err(core11_result.error());
+    }
+    core11_ = core11_result.value();
     if (const qcore::result<void> step = checked(
-            core_->add_ContextMenuRequested(
+            core11_->add_ContextMenuRequested(
                 Microsoft::WRL::Callback<
                     ICoreWebView2ContextMenuRequestedEventHandler>(
                     [this](ICoreWebView2* /*sender*/,
@@ -742,8 +768,18 @@ class webview_adapter : public webview {
         !step.has_value()) {
       return step;
     }
+    // add_DownloadStarting lives on ICoreWebView2_4, not the base
+    // interface (SDK 1.0.4370.26) — calling it on `core_` is C2039
+    // (run #29). Stored as a member: release_resources() removes the
+    // handler through the same interface.
+    auto core4_result = detail::query_interface<ICoreWebView2_4>(
+        core_.get(), "query ICoreWebView2_4");
+    if (!core4_result.has_value()) {
+      return qcore::result<void>::err(core4_result.error());
+    }
+    core4_ = core4_result.value();
     if (const qcore::result<void> step = checked(
-            core_->add_DownloadStarting(
+            core4_->add_DownloadStarting(
                 Microsoft::WRL::Callback<
                     ICoreWebView2DownloadStartingEventHandler>(
                     [this](ICoreWebView2* /*sender*/,
@@ -1164,14 +1200,14 @@ class webview_adapter : public webview {
         if (permission_token_.value != 0) {
           core_->remove_PermissionRequested(permission_token_);
         }
-        if (context_menu_token_.value != 0) {
-          core_->remove_ContextMenuRequested(context_menu_token_);
+        if (context_menu_token_.value != 0 && core11_ != nullptr) {
+          core11_->remove_ContextMenuRequested(context_menu_token_);
         }
         if (script_dialog_token_.value != 0) {
           core_->remove_ScriptDialogOpening(script_dialog_token_);
         }
-        if (download_token_.value != 0) {
-          core_->remove_DownloadStarting(download_token_);
+        if (download_token_.value != 0 && core4_ != nullptr) {
+          core4_->remove_DownloadStarting(download_token_);
         }
         if (web_message_token_.value != 0) {
           core_->remove_WebMessageReceived(web_message_token_);
@@ -1193,6 +1229,8 @@ class webview_adapter : public webview {
       }
       controller2_.reset();
       controller_.reset();
+      core4_.reset();
+      core11_.reset();
       core_.reset();
       environment_.reset();
       parent_ = nullptr;
@@ -1207,6 +1245,11 @@ class webview_adapter : public webview {
   wil::com_ptr<ICoreWebView2Controller> controller_;
   wil::com_ptr<ICoreWebView2Controller2> controller2_;
   wil::com_ptr<ICoreWebView2> core_;
+  // Derived core interfaces, queried once at registration time (run #29)
+  // and reused for removal in release_resources(): ICoreWebView2_4
+  // (DownloadStarting) and ICoreWebView2_11 (ContextMenuRequested).
+  wil::com_ptr<ICoreWebView2_4> core4_;
+  wil::com_ptr<ICoreWebView2_11> core11_;
 
   std::function<void(std::string)> message_callback_;
   std::function<void(process_failure_kind)> process_failed_callback_;

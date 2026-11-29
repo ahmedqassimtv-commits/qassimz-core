@@ -13,6 +13,22 @@ add_library(qcore-host STATIC
   src/diagnostics.cpp
 )
 
+# UNICODE/_UNICODE (PRIVATE): the Win32 resource-ID macros
+# IDI_APPLICATION / IDC_ARROW are MAKEINTRESOURCE, which resolves to
+# LPWSTR only when UNICODE is defined — without it they are LPSTR and
+# LoadIconW/LoadCursorW in window.cpp fail with C2664 (run #29). A
+# compile definition is the standard fix (no reinterpret_cast, which
+# clang-tidy would flag) and applies uniformly to every qcore-host TU,
+# which a #define in webview2_include.hpp could not guarantee. PRIVATE
+# because the public headers never include Windows headers (isolation
+# rule, §2.1). Verified: no other qcore-host TU relies on an ANSI
+# variant — all other Win32 calls here are explicit W, and
+# GetProcAddress is always ANSI by design.
+target_compile_definitions(qcore-host PRIVATE
+  UNICODE
+  _UNICODE
+)
+
 target_include_directories(qcore-host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
