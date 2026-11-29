@@ -68,14 +68,19 @@ namespace qcore::host {
 
 // Protocol constants (§6).
 inline constexpr std::uint32_t kProtocolVersion = 1;
-inline constexpr std::size_t kMaxMessageBytes = 64 * 1024;  // 64 KiB (§6.2 step 2)
+// The product is computed in std::size_t (64ULL * 1024ULL = 65536): the
+// multiplication must happen in the wide type, not be widened from `int`
+// afterwards (bugprone-implicit-widening-of-multiplication-result).
+inline constexpr std::size_t kMaxMessageBytes = 64ULL * 1024ULL;  // 64 KiB (§6.2 step 2)
 inline constexpr std::size_t kMaxMessageIdLength = 64;      // (§6.2 step 4)
 inline constexpr std::size_t kMaxJsonDepth = 32;            // (§5.3)
 
 // Minimal JSON value: objects/strings/numbers/booleans/null only.
 class json_value {
  public:
-  enum class kind { null, boolean, number, string, object };
+// Fixed uint8_t base (performance-enum-size): the five kinds fit in one
+// byte; the default `int` base would waste three bytes per stored value.
+  enum class kind : std::uint8_t { null, boolean, number, string, object };
 
   // Insertion-ordered object: lookup is linear (protocol objects are tiny),
   // and order is preserved so serialization is deterministic.
@@ -141,6 +146,14 @@ struct message_error {
   std::string message;
 };
 
+// False positive (bugprone-exception-escape): the implicitly-defined
+// destructor only destroys a std::map (elements are std::string and
+// std::function, both noexcept-destructible; the allocator destroy /
+// deallocate calls are noexcept) and a raw non-owning pointer. libstdc++
+// marks the whole chain noexcept (_Rb_tree::~_Rb_tree is _GLIBCXX_NOEXCEPT);
+// the MSVC-STL trace clang-tidy follows is a destructor that is not
+// noexcept-MARKED but cannot actually throw for std::allocator.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 class bridge {
  public:
   using handler =
@@ -164,7 +177,10 @@ class bridge {
   // Same as above, but step 1 (origin) is enforced here: `origin` must
   // equal the mapped host origin. A bad origin drops the message and
   // returns err() with code "bad_origin" (no response string).
-  qcore::result<std::string> handle_incoming(const std::string& origin,
+  // `origin` is a string_view (not a second const std::string&): it is
+  // only compared, never stored — and two adjacent string parameters
+  // would be easily swappable.
+  qcore::result<std::string> handle_incoming(std::string_view origin,
                                              const std::string& raw);
 
   // Builds a one-way C++ -> JS event: {"v":1,"type":...,"payload":...}

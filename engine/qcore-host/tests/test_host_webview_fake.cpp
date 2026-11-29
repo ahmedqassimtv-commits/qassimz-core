@@ -202,7 +202,10 @@ TEST(FakeWebview, ProcessFailedCallbackBrowserFailureShutsDown) {
 TEST(FakeWebview, NavigationCallbackAppliesTheSecurityPolicy) {
   const security_policy policy;
   fake_webview fake;
-  fake.set_navigation_callback([policy](const std::string& url) {
+  // Captured by reference: the callback is invoked synchronously below, so
+  // `policy` outlives it; this also avoids copying the policy (and its
+  // std::string members) into the std::function.
+  fake.set_navigation_callback([&policy](const std::string& url) {
     return qcore::host::is_navigation_allowed(policy, url);
   });
   EXPECT_TRUE(fake.has_navigation_callback());

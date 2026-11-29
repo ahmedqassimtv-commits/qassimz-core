@@ -34,11 +34,13 @@
 
 namespace qcore::host {
 
-enum class recovery_state { healthy, degraded, recovering, failed };
+// Fixed uint8_t bases (performance-enum-size): every enumerator fits in
+// one byte; the default `int` base would waste three bytes per stored value.
+enum class recovery_state : std::uint8_t { healthy, degraded, recovering, failed };
 
-enum class process_failure_kind { renderer, frame, browser, utility, gpu, unknown };
+enum class process_failure_kind : std::uint8_t { renderer, frame, browser, utility, gpu, unknown };
 
-enum class recovery_action { none, reload, show_fallback, shutdown };
+enum class recovery_action : std::uint8_t { none, reload, show_fallback, shutdown };
 
 inline constexpr std::string_view recovery_state_name(
     recovery_state state) noexcept {

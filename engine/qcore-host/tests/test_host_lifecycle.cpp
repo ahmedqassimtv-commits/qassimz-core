@@ -19,21 +19,30 @@ constexpr std::array<lifecycle_state, 6> kAllStates = {
     lifecycle_state::stopped, lifecycle_state::failed,
 };
 
+// One transition, bundled so the two states cannot be swapped at the call
+// site (bugprone-easily-swappable-parameters).
+struct transition_probe {
+  lifecycle_state from;
+  lifecycle_state to;
+};
+
 // The frozen transition table. Must match lifecycle.hpp exactly.
-bool IsLegal(lifecycle_state from, lifecycle_state to) {
-  switch (from) {
+bool IsLegal(transition_probe probe) {
+  switch (probe.from) {
     case lifecycle_state::created:
-      return to == lifecycle_state::starting;
+      return probe.to == lifecycle_state::starting;
     case lifecycle_state::starting:
-      return to == lifecycle_state::running || to == lifecycle_state::failed;
+      return probe.to == lifecycle_state::running ||
+             probe.to == lifecycle_state::failed;
     case lifecycle_state::running:
-      return to == lifecycle_state::shutting_down;
+      return probe.to == lifecycle_state::shutting_down;
     case lifecycle_state::shutting_down:
-      return to == lifecycle_state::stopped || to == lifecycle_state::failed;
+      return probe.to == lifecycle_state::stopped ||
+             probe.to == lifecycle_state::failed;
     case lifecycle_state::stopped:
       return false;
     case lifecycle_state::failed:
-      return to == lifecycle_state::stopped;
+      return probe.to == lifecycle_state::stopped;
   }
   return false;
 }
@@ -138,7 +147,7 @@ TEST(LifecycleTransitions, EveryStateAgainstEveryTargetMatchesTheTable) {
     for (const lifecycle_state to : kAllStates) {
       lifecycle machine = LifecycleInState(from);
       const auto result = machine.transition(to);
-      if (IsLegal(from, to)) {
+      if (IsLegal({from, to})) {
         EXPECT_TRUE(result.has_value())
             << "from " << qcore::host::lifecycle_state_name(from) << " to "
             << qcore::host::lifecycle_state_name(to)

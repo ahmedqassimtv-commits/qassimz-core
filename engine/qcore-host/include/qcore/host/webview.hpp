@@ -40,8 +40,14 @@ qcore::result<std::filesystem::path> resolve_ui_folder();
 
 class webview {
  public:
-  virtual ~webview() = default;
+  // Non-copyable, non-movable (Phase 02 style): the adapter is owned
+  // through unique_ptr<webview>; only the destructor is defaulted.
+  webview(const webview&) = delete;
+  webview& operator=(const webview&) = delete;
+  webview(webview&&) = delete;
+  webview& operator=(webview&&) = delete;
 
+  virtual ~webview() = default;
   virtual qcore::result<void> create(void* parent_window) = 0;
   virtual qcore::result<void> navigate_home() = 0;  // the mapped UI only
   virtual qcore::result<void> reload() = 0;         // recovery path
@@ -53,6 +59,12 @@ class webview {
       std::function<void(process_failure_kind)> callback) = 0;
   virtual void set_navigation_callback(
       std::function<bool(const std::string&)> callback) = 0;
+
+ protected:
+  // Only derived adapters construct (the interface itself is abstract).
+  // Declared explicitly: declaring the copy constructor above suppresses
+  // the implicit default constructor, which derived classes need.
+  webview() = default;
 };
 
 // Builds the real WebView2 adapter. Implemented in Step 3.

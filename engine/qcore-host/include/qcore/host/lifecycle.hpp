@@ -13,6 +13,7 @@
 // category "host.lifecycle"). `failed` is terminal except to `stopped`.
 #pragma once
 
+#include <cstdint>
 #include <string_view>
 
 #include "qcore/error.hpp"
@@ -20,7 +21,9 @@
 
 namespace qcore::host {
 
-enum class lifecycle_state {
+// Fixed uint8_t base (performance-enum-size): the six states fit in one
+// byte; the default `int` base would waste three bytes per stored state.
+enum class lifecycle_state : std::uint8_t {
   created,
   starting,
   running,

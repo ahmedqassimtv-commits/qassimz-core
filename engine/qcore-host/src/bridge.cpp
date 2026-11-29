@@ -138,11 +138,13 @@ json_value success_response_json(const std::string& id, const json_value& result
   return json_value::object(std::move(root));
 }
 
-json_value error_response_json(const std::string& id, const std::string& code,
-                               const std::string& message) {
+// `message_error` bundles code + message, so the builder takes two
+// parameters of different types instead of three swappable strings.
+json_value error_response_json(const std::string& id,
+                               const message_error& error) {
   json_value::object_type error_object;
-  error_object.emplace_back("code", json_value::string(code));
-  error_object.emplace_back("message", json_value::string(message));
+  error_object.emplace_back("code", json_value::string(error.code));
+  error_object.emplace_back("message", json_value::string(error.message));
   json_value::object_type root;
   root.emplace_back("v", json_value::integer(1));
   root.emplace_back("id", json_value::string(id));
@@ -664,7 +666,8 @@ qcore::result<std::string> bridge::handle_incoming(const std::string& raw) {
   if (!parsed.has_value()) {
     log_rejected(logger_, "bad_json", "", raw.size());
     return qcore::result<std::string>::ok(
-        error_response_json("", "bad_json", parsed.error().message).to_string());
+        error_response_json("", message_error{"bad_json", parsed.error().message})
+            .to_string());
   }
   const json_value& top = parsed.value();
   const std::string echo_id = echo_id_for(top);
@@ -673,7 +676,7 @@ qcore::result<std::string> bridge::handle_incoming(const std::string& raw) {
   auto fail = [&](const std::string& code, const std::string& message) {
     log_rejected(logger_, code, echo_id, raw.size());
     return qcore::result<std::string>::ok(
-        error_response_json(echo_id, code, message).to_string());
+        error_response_json(echo_id, message_error{code, message}).to_string());
   };
 
   // Step 4 — envelope, checked in order: v, id, type, payload, then
@@ -740,14 +743,15 @@ qcore::result<std::string> bridge::handle_incoming(const std::string& raw) {
       success_response_json(id_text, dispatched.value()).to_string());
 }
 
-qcore::result<std::string> bridge::handle_incoming(const std::string& origin,
+qcore::result<std::string> bridge::handle_incoming(std::string_view origin,
                                                    const std::string& raw) {
   // Step 1 — origin: anything other than the mapped host origin is
   // dropped before parsing, no response string.
   if (origin != mapped_origin(security_policy{})) {
     log_rejected(logger_, "bad_origin", "", raw.size());
     return qcore::result<std::string>::err(
-        bridge_error("bad_origin: origin '" + origin + "' is not allowed"));
+        bridge_error("bad_origin: origin '" + std::string(origin) +
+                     "' is not allowed"));
   }
   return handle_incoming(raw);
 }
