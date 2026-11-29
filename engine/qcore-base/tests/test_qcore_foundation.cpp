@@ -159,8 +159,11 @@ TEST(Result, OrElseRecoversFromError) {
 
 TEST(Result, CopyableWhenValueIsCopyable) {
   const auto original = qcore::result<std::string>::ok("hello");
-  const auto copy = original;
+  auto copy = original;
   EXPECT_EQ(copy.value(), "hello");
+  // Assigning to the copy proves it is an independent copy, not a reference.
+  copy = qcore::result<std::string>::ok("world");
+  EXPECT_EQ(copy.value(), "world");
   EXPECT_EQ(original.value(), "hello");
 }
 
@@ -616,6 +619,9 @@ TEST(ScopeExit, MoveTransfersResponsibility) {
     qcore::scope_exit first(on_exit);
     qcore::scope_exit<decltype(on_exit)> second(std::move(first));
     EXPECT_EQ(calls, 0);
+    // Moved-from scope_exit is defined to be inactive; active() is the
+    // documented way to observe that (false positive for use-after-move).
+    // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
     EXPECT_FALSE(first.active());
     EXPECT_TRUE(second.active());
   }
@@ -633,6 +639,9 @@ TEST(ScopeExit, MoveAssignmentRunsOldCallable) {
     // Assigning runs second's OLD callable immediately...
     EXPECT_EQ(second_calls, 1);
     EXPECT_EQ(first_calls, 0);
+    // Moved-from scope_exit is defined to be inactive; active() is the
+    // documented way to observe that (false positive for use-after-move).
+    // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
     EXPECT_FALSE(first.active());
     EXPECT_TRUE(second.active());
   }
@@ -722,6 +731,9 @@ TEST(UniqueResource, MoveTransfersOwnership) {
     qcore::unique_resource<int, CountingDeleter> first(
         42, CountingDeleter{&releases, &last_value});
     qcore::unique_resource<int, CountingDeleter> second(std::move(first));
+    // Moved-from unique_resource is defined to be empty; operator bool is
+    // the documented way to observe that (false positive for use-after-move).
+    // NOLINTNEXTLINE(bugprone-use-after-move)
     EXPECT_FALSE(static_cast<bool>(first));
     EXPECT_TRUE(static_cast<bool>(second));
     EXPECT_EQ(second.get(), 42);
@@ -738,6 +750,9 @@ TEST(UniqueResource, ClosesDuringStackUnwinding) {
         42, CountingDeleter{&releases, &last_value});
     throw std::runtime_error("boom");
   } catch (const std::runtime_error&) {
+    // The catch only stops the exception: by the time it runs, the stack
+    // has unwound and the resource must already be released.
+    EXPECT_EQ(releases, 1);
   }
   EXPECT_EQ(releases, 1);
   EXPECT_EQ(last_value, 42);

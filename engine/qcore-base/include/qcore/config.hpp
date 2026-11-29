@@ -23,6 +23,12 @@
 
 namespace qcore {
 
+// The implicit move constructor is implicitly noexcept, but clang-tidy's
+// analyzer finds a throwing path through unordered_map's rehash fallback
+// (_Assign_grow). That path only triggers with unequal allocators, which
+// cannot happen with std::allocator, so the move is noexcept in practice;
+// this is a false positive for bugprone-exception-escape.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 class config {
  public:
   // Explicit default constructor, deliberately NOT noexcept: the implicit
