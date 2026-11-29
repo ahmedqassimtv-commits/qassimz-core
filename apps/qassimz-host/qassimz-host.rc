@@ -1,0 +1,5 @@
+// apps/qassimz-host/qassimz-host.rc — embeds the application manifest.
+// Step 1 wiring; version info lands with the Step 4 app.
+#include <winres.h>
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "qassimz-host.manifest"
