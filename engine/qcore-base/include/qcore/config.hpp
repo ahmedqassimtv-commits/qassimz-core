@@ -32,6 +32,13 @@ class config {
   // implicit noexcept).
   config();
 
+  config(const config&) = default;
+  config& operator=(const config&) = default;
+  // MSVC's unordered_map move can allocate; allow that exception to propagate.
+  config(config&&) noexcept(false) = default;
+  config& operator=(config&&) noexcept(false) = default;
+  ~config() = default;
+
   static result<config> load_file(const std::filesystem::path& path);
 
   // Parses the same format as load_file, without touching the filesystem.

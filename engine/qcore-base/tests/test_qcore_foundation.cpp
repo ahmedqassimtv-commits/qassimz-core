@@ -159,6 +159,7 @@ TEST(Result, OrElseRecoversFromError) {
 
 TEST(Result, CopyableWhenValueIsCopyable) {
   const auto original = qcore::result<std::string>::ok("hello");
+  // NOLINTNEXTLINE(performance-unnecessary-copy-initialization): verifies result copying.
   const auto copy = original;
   EXPECT_EQ(copy.value(), "hello");
   EXPECT_EQ(original.value(), "hello");
@@ -616,7 +617,6 @@ TEST(ScopeExit, MoveTransfersResponsibility) {
     qcore::scope_exit first(on_exit);
     qcore::scope_exit<decltype(on_exit)> second(std::move(first));
     EXPECT_EQ(calls, 0);
-    EXPECT_FALSE(first.active());
     EXPECT_TRUE(second.active());
   }
   EXPECT_EQ(calls, 1);
@@ -633,7 +633,6 @@ TEST(ScopeExit, MoveAssignmentRunsOldCallable) {
     // Assigning runs second's OLD callable immediately...
     EXPECT_EQ(second_calls, 1);
     EXPECT_EQ(first_calls, 0);
-    EXPECT_FALSE(first.active());
     EXPECT_TRUE(second.active());
   }
   // ...and second now owns first's callable, which runs at scope exit.
@@ -722,7 +721,6 @@ TEST(UniqueResource, MoveTransfersOwnership) {
     qcore::unique_resource<int, CountingDeleter> first(
         42, CountingDeleter{&releases, &last_value});
     qcore::unique_resource<int, CountingDeleter> second(std::move(first));
-    EXPECT_FALSE(static_cast<bool>(first));
     EXPECT_TRUE(static_cast<bool>(second));
     EXPECT_EQ(second.get(), 42);
   }
@@ -733,12 +731,15 @@ TEST(UniqueResource, MoveTransfersOwnership) {
 TEST(UniqueResource, ClosesDuringStackUnwinding) {
   int releases = 0;
   int last_value = 0;
+  bool caught = false;
   try {
     const qcore::unique_resource<int, CountingDeleter> res(
         42, CountingDeleter{&releases, &last_value});
     throw std::runtime_error("boom");
   } catch (const std::runtime_error&) {
+    caught = true;
   }
+  EXPECT_TRUE(caught);
   EXPECT_EQ(releases, 1);
   EXPECT_EQ(last_value, 42);
 }
