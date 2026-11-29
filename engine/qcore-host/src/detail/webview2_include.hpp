@@ -14,6 +14,7 @@
 //
 // Included headers, in order:
 //   <windows.h>  Win32 (window, messages, DPI, fullscreen, DWM)
+//   <objbase.h>  COM base interfaces and initialization APIs
 //   <WebView2.h> WebView2 SDK (adapter only; never in a public header)
 //   <wil/com.h>  WIL RAII COM pointers (wil::com_ptr) — throwing helpers
 //                are NEVER used; HRESULTs become qcore::error (§2.2)
@@ -32,6 +33,7 @@
 
 #include <windows.h>
 
+#include <objbase.h>
 #include <WebView2.h>
 #include <wil/com.h>
 #include <wrl.h>
