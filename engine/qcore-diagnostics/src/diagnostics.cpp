@@ -262,7 +262,7 @@ crash_report build_crash_report(EXCEPTION_POINTERS* exception_pointers) {
   report.compiler += qcore::compiler_version();
   const EXCEPTION_RECORD* exception_record =
       exception_pointers->ExceptionRecord;
-  report.exception_code = format_hex32(exception_record->ExceptionCode);
+  report.exception_code_hex = format_hex32(exception_record->ExceptionCode);
   report.exception_address = format_hex_address(
       reinterpret_cast<std::uintptr_t>(exception_record->ExceptionAddress));
   report.module_base =
@@ -372,7 +372,7 @@ qcore::result<void> write_crash_report(const std::filesystem::path& path,
   append_json_string(json, report.compiler);
   json += ",\n";
   json += "  \"exception_code\": ";
-  append_json_string(json, report.exception_code);
+  append_json_string(json, report.exception_code_hex);
   json += ",\n";
   json += "  \"exception_address\": ";
   append_json_string(json, report.exception_address);

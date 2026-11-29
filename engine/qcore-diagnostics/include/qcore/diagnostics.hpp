@@ -43,7 +43,10 @@ struct crash_report {
   std::string git_commit;
   std::string build_type;
   std::string compiler;
-  std::string exception_code;     // hex, e.g. "0xC0000005"
+  std::string exception_code_hex;  // hex, e.g. "0xC0000005" (named _hex:
+  // MSVC's excpt.h, pulled in by windows.h, defines `exception_code` as a
+  // macro for `_exception_code` — the plain name can never be a member in
+  // a TU that includes windows.h; run #8 failed with C2039 on it)
   std::string exception_address;  // hex
   std::string module_base;        // hex, base of the crashing module (needed
                                   // to compute RVAs for offline symbolization)

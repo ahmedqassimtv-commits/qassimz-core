@@ -65,7 +65,7 @@ TEST(WriteCrashReport, WritesJsonWithSetFields) {
   report.git_commit = "deadbee";
   report.build_type = "Release";
   report.compiler = "TestCompiler 1.0";
-  report.exception_code = "0xC0000005";
+  report.exception_code_hex = "0xC0000005";
   report.exception_address = "0x00007FF600001234";
   report.module_base = "0x00007FF600000000";
   report.stack_trace.push_back(qcore::diagnostics::stack_frame{
@@ -164,7 +164,7 @@ TEST(WriteCrashReport, EscapesSpecialCharactersInJson) {
   report.build_type = "Release";
   // UTF-8 bytes pass through unescaped (see append_json_string).
   report.compiler = "Test\xD9\x82\xD8\xA7\xD8\xB3\xD9\x85";
-  report.exception_code = "0xC0000005";
+  report.exception_code_hex = "0xC0000005";
   report.stack_trace.push_back(qcore::diagnostics::stack_frame{
       "0x00007FF600001234", "func\"with\x01" "control", "file\\name.cpp", 7});
   qcore::logging::record crumb;
