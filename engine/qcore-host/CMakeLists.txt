@@ -1,9 +1,14 @@
 # engine/qcore-host — the native Windows application host (Phase 3).
-# Step 1 wiring: the library target + its links. The real contracts and
-# implementation land in Step 2 (pure-logic core) and Step 3 (WebView2
-# adapter); the stub source below is replaced then.
+# Step 2 (pure-logic core) implemented: lifecycle, security, bridge,
+# recovery, diagnostics. Step 3 next (WebView2 adapter + window + host
+# wiring: window.cpp, webview.cpp, host.cpp completion).
 add_library(qcore-host STATIC
   src/host.cpp
+  src/lifecycle.cpp
+  src/security.cpp
+  src/bridge.cpp
+  src/recovery.cpp
+  src/diagnostics.cpp
 )
 
 target_include_directories(qcore-host PUBLIC
@@ -33,3 +38,35 @@ if(WIN32)
 endif()
 
 qassimz_configure_target(qcore-host)
+
+# --- Tests ------------------------------------------------------------------
+if(QASSIMZ_BUILD_TESTS)
+  find_package(GTest CONFIG REQUIRED)
+
+  add_executable(qcore-host-tests
+    tests/test_host_bridge.cpp
+    tests/test_host_security.cpp
+    tests/test_host_lifecycle.cpp
+    tests/test_host_recovery.cpp
+    tests/test_host_webview_fake.cpp
+    tests/test_host_diagnostics.cpp
+  )
+  target_link_libraries(qcore-host-tests PRIVATE
+    qcore-host
+    GTest::gtest
+    GTest::gtest_main
+  )
+  qassimz_configure_test_target(qcore-host-tests)
+
+  include(GoogleTest)
+  gtest_discover_tests(qcore-host-tests)
+
+  if(MSVC)
+    # PDBs must exist next to the test binary (Debug produces them by
+    # default; Release via /Zi + /DEBUG in QassimzCompiler.cmake).
+    add_test(NAME qcore-host-tests-pdb-files-exist
+      COMMAND ${CMAKE_COMMAND}
+        "-DFILES=$<TARGET_PDB_FILE:qcore-host-tests>"
+        -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
+  endif()
+endif()

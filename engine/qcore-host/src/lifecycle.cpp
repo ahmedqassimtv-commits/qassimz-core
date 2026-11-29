@@ -1,0 +1,57 @@
+// qcore::host::lifecycle — lifecycle state machine (Phase 3, Step 2).
+//
+// Pure logic, headless-testable. The transition table (§5.2 of the plan)
+// is a FROZEN contract — the only legal moves:
+//   created       -> starting
+//   starting      -> running | failed
+//   running       -> shutting_down
+//   shutting_down -> stopped | failed
+//   failed        -> stopped
+// Every other move returns err() (qcore::errors::kInvalidArgument,
+// category "host.lifecycle") and leaves the state unchanged.
+
+#include "qcore/host/lifecycle.hpp"
+
+#include <string>
+
+namespace qcore::host {
+
+qcore::result<void> lifecycle::transition(lifecycle_state next) {
+  bool legal = false;
+  switch (state_) {
+    case lifecycle_state::created:
+      legal = (next == lifecycle_state::starting);
+      break;
+    case lifecycle_state::starting:
+      legal = (next == lifecycle_state::running ||
+               next == lifecycle_state::failed);
+      break;
+    case lifecycle_state::running:
+      legal = (next == lifecycle_state::shutting_down);
+      break;
+    case lifecycle_state::shutting_down:
+      legal = (next == lifecycle_state::stopped ||
+               next == lifecycle_state::failed);
+      break;
+    case lifecycle_state::stopped:
+      legal = false;
+      break;
+    case lifecycle_state::failed:
+      legal = (next == lifecycle_state::stopped);
+      break;
+  }
+
+  if (!legal) {
+    return qcore::result<void>::err(qcore::error{
+        qcore::errors::kInvalidArgument,
+        std::string("illegal lifecycle transition from '") +
+            std::string(lifecycle_state_name(state_)) + "' to '" +
+            std::string(lifecycle_state_name(next)) + "'",
+        "host.lifecycle"});
+  }
+
+  state_ = next;
+  return qcore::result<void>::ok();
+}
+
+}  // namespace qcore::host
