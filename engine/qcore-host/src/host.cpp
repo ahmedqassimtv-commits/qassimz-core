@@ -1,10 +1,1096 @@
-// engine/qcore-host/src/host.cpp — Step 1 wiring stub.
-// The host library target exists so the wiring (vcpkg webview2, CMake
-// targets, manifest, WIN32 subsystem) can be verified in CI. The real
-// implementation lands in Step 2 (pure-logic core) and Step 3 (WebView2
-// adapter); this file is replaced then. Do not add API here.
+// engine/qcore-host/src/host.cpp — host wiring (Phase 3, Step 3).
+//
+// The host class wires the window, the WebView2 adapter, the bridge, and
+// the lifecycle/recovery machines together (§2.2, §5.8, §6.3, §6.4 of the
+// plan). One UI thread, STA: CoInitializeEx here, CoUninitialize at the
+// end of run(). No globals, no exceptions across the boundary — every
+// fallible call returns qcore::result or is checked and logged.
+//
+// SDK types arrive through exactly one include —
+// detail/webview2_include.hpp (isolation rule, plan §2.1). No <windows.h>,
+// <WebView2.h>, or <wil/...> include appears here directly.
+//
+// Ownership / lifetime (read before touching the callbacks):
+//   * The host object is heap-owned (create() returns
+//     result<std::unique_ptr<host>> — Phase 03 hardening, Wave 1). It
+//     NEVER moves after wiring: every callback below captures the heap
+//     address `self`, which is stable for the host's whole life. Moving
+//     the host object would dangle them — the adapter stores
+//     on_ready/on_startup_failed with no setter to re-point, so there is
+//     no way to fix captures up after a move. The move operations are
+//     deleted (see host.hpp). Ownership is transferred by moving the
+//     unique_ptr<host>, never the host itself.
+//   * Member-destruction order safety: bridge_ handlers capture `this`,
+//     but by the time the host object is destroyed (after run() returns)
+//     no callback can fire — the webview was closed and the window
+//     destroyed during request_shutdown() (or the process is exiting on
+//     the startup-failure path, with no message pumping left to deliver
+//     anything). Destruction order helps too: webview_ (which holds the
+//     adapter's callbacks) and window_ (which holds the window callbacks)
+//     are declared after bridge_, so they are destroyed first.
+//   * COM ownership: create() initializes COM (local RAII guard below —
+//     every failure path after a successful init uninitializes); on
+//     success ownership moves to the host (com_initialized_) and run()
+//     releases it exactly once at the very end. The destructor
+//     deliberately does NOT CoUninitialize (see ~host()).
+//   * Exit codes: the named kExit* constants in host.hpp (0 clean ·
+//     1 startup failure · 2 teardown failure · 3 WebView2 Runtime
+//     missing · 4 browser-process failure). No raw exit-code literal
+//     appears in this file.
+#include "detail/utf8.hpp"
+#include "detail/webview2_include.hpp"
+
+#include "qcore/host/host.hpp"
+
+#include "qcore/host/diagnostics.hpp"
+#include "qcore/host/security.hpp"
+#include "qcore/logging.hpp"
+
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <new>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace qcore::host {
-// Step 1: no symbols yet — the namespace declaration keeps the translation
-// unit non-empty so MSVC does not warn C4206.
+
+namespace {
+
+// Source tag for every log record from this file.
+inline constexpr const char* kLogSource = "host.host";
+
+// (Exit codes live in host.hpp as the named kExit* constants — this file
+// used to define its own local copies; Wave 1 removed the duplication.)
+
+// WM_TIMER id + interval for memory sampling (§2.2: every 5 s).
+inline constexpr std::uintptr_t kMemoryTimerId = 1;
+inline constexpr unsigned int kMemorySampleIntervalMs = 5000;
+
+// The Debug-only renderer-crash URL (§6.3).
+inline constexpr const char* kDebugCrashUrl = "chrome://crash";
+
+// The fallback page URL (§6.4) is DERIVED from the security policy's
+// allowed_host at the use site ("https://" + allowed_host +
+// "/fallback.html") — never a hardcoded host string. The default host
+// is kDefaultAllowedHost (security.hpp); an overridden allowed_host
+// moves the fallback page with it.
+
+void log_host(qcore::logging::level severity, const std::string& message,
+              std::vector<qcore::logging::field> fields = {}) {
+  qcore::logging::logger::instance().log(severity, message, kLogSource,
+                                         std::move(fields));
+}
+
+qcore::error host_error(int code, const std::string& message) {
+  return qcore::make_error(code, message, kLogSource);
+}
+
+const char* process_failure_kind_name(process_failure_kind kind) noexcept {
+  switch (kind) {
+    case process_failure_kind::renderer:
+      return "renderer";
+    case process_failure_kind::frame:
+      return "frame";
+    case process_failure_kind::browser:
+      return "browser";
+    case process_failure_kind::utility:
+      return "utility";
+    case process_failure_kind::gpu:
+      return "gpu";
+    case process_failure_kind::unknown:
+      return "unknown";
+  }
+  return "unknown";
+}
+
+// UTF-8 -> UTF-16 goes through the shared detail/utf8.hpp helper
+// (Wave 3, item 5): the local copy that used to live here is gone, and
+// the user-data folder derivation below routes the app_id through
+// detail::utf8_to_path (a UTF-8 std::string must never be appended to a
+// path directly — path(std::string) reads narrow strings in the native
+// ANSI encoding on Windows and mangles non-ASCII names).
+
+// Owns one CoInitializeEx/CoUninitialize pair until dismissed. The host
+// owns COM from create() until the end of run(): create() keeps a guard
+// locally so every failure path after a successful CoInitializeEx
+// uninitializes, and dismisses it on success — ownership then moves to
+// the host, tracked by host::com_initialized_, and run() releases it.
+// S_OK/S_FALSE are both ok (S_FALSE: COM was already initialized on this
+// thread — the matching CoUninitialize is still required).
+class com_init_guard {
+ public:
+  com_init_guard() = default;
+  com_init_guard(const com_init_guard&) = delete;
+  com_init_guard& operator=(const com_init_guard&) = delete;
+
+  qcore::result<void> init() {
+    const HRESULT hr =
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (SUCCEEDED(hr)) {
+      initialized_ = true;
+      return qcore::result<void>::ok();
+    }
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer),
+                  "CoInitializeEx failed (HRESULT 0x%08X)",
+                  static_cast<unsigned int>(hr));
+    return qcore::result<void>::err(
+        host_error(qcore::errors::kInternal, buffer));
+  }
+
+  void dismiss() noexcept { initialized_ = false; }
+
+  ~com_init_guard() {
+    if (initialized_) {
+      CoUninitialize();
+    }
+  }
+
+ private:
+  bool initialized_ = false;
+};
+
+}  // namespace
+
+// A host must NOT be moved after create(): its bridge/window/webview
+// callbacks capture `this`, and moving would dangle them (the adapter's
+// stored on_ready/on_startup_failed have no setter to re-point). The move
+// operations are deleted in host.hpp; there are no definitions here.
+// Ownership is transferred by moving the unique_ptr<host>, never the host
+// itself.
+
+// No CoUninitialize here: run() owns COM release (exactly once, only if
+// init succeeded). If run() is never called after a successful create(),
+// COM stays initialized until process exit — main() always calls run(),
+// so this is only the create-without-run programming-error path, and the
+// leak is benign at process exit.
+host::~host() = default;
+
+qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
+  // App identity is REQUIRED (Wave 2, item 4, host.hpp): a non-empty
+  // app_id drives the taskbar identity and the default user-data folder,
+  // and there is deliberately no silent default. Checked before COM
+  // init, so this failure path allocates nothing.
+  if (options.app_id.empty()) {
+    log_host(qcore::logging::level::fatal,
+             "host::create called with an empty app_id");
+    return qcore::result<std::unique_ptr<host>>::err(host_error(
+        qcore::errors::kInvalidArgument,
+        "app_id must not be empty: set host_options.app_id to the "
+        "application's Windows identity"));
+  }
+
+  com_init_guard com;
+  const qcore::result<void> com_init = com.init();
+  if (!com_init.has_value()) {
+    log_host(qcore::logging::level::fatal, "COM initialization failed",
+             {{"error", com_init.error().message}});
+    return qcore::result<std::unique_ptr<host>>::err(com_init.error());
+  }
+
+  // Application identity (Wave 2, item 4): the taskbar / toast identity
+  // for this process (shell32, Windows only). Set BEFORE the window is
+  // created so the taskbar shows the right identity from the first
+  // moment. A failure fails startup loudly — a wrong identity is worse
+  // than a loud failure — and the com guard above uninitializes COM on
+  // this path.
+  const qcore::result<std::wstring> app_id_wide_result =
+      detail::utf8_to_wide(options.app_id);
+  if (!app_id_wide_result.has_value()) {
+    log_host(qcore::logging::level::fatal,
+             "app_id is not valid UTF-8",
+             {{"app_id", options.app_id}});
+    return qcore::result<std::unique_ptr<host>>::err(host_error(
+        qcore::errors::kInvalidArgument,
+        "app_id is not valid UTF-8: '" + options.app_id + "'"));
+  }
+  const std::wstring app_id_wide = app_id_wide_result.value();
+  const HRESULT app_id_hr =
+      SetCurrentProcessExplicitAppUserModelID(app_id_wide.c_str());
+  if (FAILED(app_id_hr)) {
+    char buffer[96];
+    std::snprintf(buffer, sizeof(buffer),
+                  "SetCurrentProcessExplicitAppUserModelID failed "
+                  "(HRESULT 0x%08X)",
+                  static_cast<unsigned int>(app_id_hr));
+    log_host(qcore::logging::level::fatal,
+             "failed to set the application user model id",
+             {{"error", buffer}});
+    return qcore::result<std::unique_ptr<host>>::err(
+        host_error(qcore::errors::kInternal, buffer));
+  }
+
+  // `new` (not make_unique): the default ctor is private, and only this
+  // member function — not std::make_unique — may call it. nothrow: this
+  // file never lets an exception cross the boundary.
+  auto instance = std::unique_ptr<host>(new (std::nothrow) host());
+  if (instance == nullptr) {
+    return qcore::result<std::unique_ptr<host>>::err(host_error(
+        qcore::errors::kInternal, "out of memory creating the host"));
+  }
+  instance->options_ = options;
+  // Bridge logging: attach the process-wide logger BEFORE registering any
+  // handler, so bridge rejections are logged (type+id+size only, never
+  // payload contents). Assignment, not a member initializer: host.hpp may
+  // only gain exit_code_/com_initialized_ in this step.
+  instance->bridge_ = bridge(&qcore::logging::logger::instance());
+  // `self` is the heap address of the host: stable for the host's whole
+  // life (the caller owns it through unique_ptr<host> and never moves
+  // the object itself), so every callback below may capture it.
+  host* self = instance.get();
+
+  // --- Window ------------------------------------------------------------
+  auto created_window = window::create(instance->options_.window);
+  if (!created_window.has_value()) {
+    log_host(qcore::logging::level::fatal, "window creation failed",
+             {{"error", created_window.error().message}});
+    return qcore::result<std::unique_ptr<host>>::err(
+        created_window.error());
+  }
+  // The unique_ptr moves out of the result (take_value(), Wave 1) and the
+  // host owns it from here on. A null inside an ok() result would be a
+  // factory bug — fail closed instead of dereferencing it below.
+  instance->window_ = std::move(created_window).take_value();
+  if (instance->window_ == nullptr) {
+    log_host(qcore::logging::level::fatal,
+             "window creation returned a null window");
+    return qcore::result<std::unique_ptr<host>>::err(host_error(
+        qcore::errors::kInternal, "window::create returned null"));
+  }
+
+  // Close requested (close button / Alt+F4 / WM_CLOSE): start the safe
+  // shutdown. The result is logged, not propagated — the callback is void.
+  instance->window_->set_close_requested_callback([self] {
+    const qcore::result<void> shutdown = self->request_shutdown();
+    if (!shutdown.has_value()) {
+      log_host(qcore::logging::level::error,
+               "shutdown requested by window close failed",
+               {{"error", shutdown.error().message}});
+    }
+  });
+  // End of session (Windows restart/shutdown, WM_ENDSESSION with wParam
+  // TRUE — Wave 3, item 7b): synchronous cleanup only, via
+  // on_end_session() below. The window only invokes this when the
+  // session really is ending; a cancelled end never reaches it.
+  instance->window_->set_end_session_callback([self] {
+    self->on_end_session();
+  });
+  // The webview does not exist yet, so the resize/visibility/focus
+  // callbacks call through the host's webview_ member, guarded for null
+  // — a resize can arrive before the adapter exists (e.g. WM_SIZE during
+  // creation).
+  instance->window_->set_webview_resize_callback(
+      [self](int x, int y, int width, int height) {
+        if (self->webview_ == nullptr) {
+          return;
+        }
+        const qcore::result<void> resized =
+            self->webview_->resize(x, y, width, height);
+        if (!resized.has_value()) {
+          log_host(qcore::logging::level::warning, "webview resize failed",
+                   {{"error", resized.error().message}});
+        }
+      });
+  instance->window_->set_webview_visibility_callback([self](bool visible) {
+    if (self->webview_ == nullptr) {
+      return;
+    }
+    const qcore::result<void> shown = self->webview_->set_visible(visible);
+    if (!shown.has_value()) {
+      log_host(qcore::logging::level::warning,
+               "webview visibility change failed",
+               {{"error", shown.error().message}});
+    }
+  });
+  instance->window_->set_webview_focus_callback([self] {
+    if (self->webview_ == nullptr) {
+      return;
+    }
+    const qcore::result<void> focused = self->webview_->focus();
+    if (!focused.has_value()) {
+      log_host(qcore::logging::level::warning, "webview focus failed",
+               {{"error", focused.error().message}});
+    }
+  });
+  // Memory sampling (WM_TIMER, every 5 s — the window owns the timer and
+  // calls this callback). A sampling failure is a warning, not fatal:
+  // the app keeps running without that sample.
+  instance->window_->set_timer_callback([self] {
+    const qcore::result<diagnostics_snapshot> sampled =
+        sample_diagnostics(self->recovery_);
+    if (!sampled.has_value()) {
+      log_host(qcore::logging::level::warning, "memory sampling failed",
+               {{"error", sampled.error().message}});
+      return;
+    }
+    const std::uint64_t working_set =
+        sampled.value().memory.working_set_bytes;
+    if (working_set <= self->options_.memory_warning_bytes) {
+      return;
+    }
+    log_host(qcore::logging::level::warning,
+             "working set above the memory warning threshold",
+             {{"working_set_bytes", std::to_string(working_set)},
+              {"threshold_bytes",
+               std::to_string(self->options_.memory_warning_bytes)}});
+    if (self->webview_ == nullptr) {
+      return;
+    }
+    const std::string event = self->bridge_.make_event(
+        "host.event.memory_warning",
+        json_value::object({{"working_set_bytes",
+                             json_value::unsigned_integer(working_set)}}));
+    const qcore::result<void> posted = self->webview_->post_message(event);
+    if (!posted.has_value()) {
+      log_host(qcore::logging::level::warning,
+               "failed to post memory_warning event",
+               {{"error", posted.error().message}});
+    }
+  });
+
+  // --- UI folder -----------------------------------------------------------
+  // Resolved from the executable path, never the working directory
+  // (amendment 3). The host refuses to start when ui/index.html is
+  // missing or unreadable (kExitStartupFailure); end-to-end launch is
+  // proven in Steps 5/6, not here.
+  const qcore::result<std::filesystem::path> ui_folder =
+      resolve_ui_folder();
+  if (!ui_folder.has_value()) {
+    log_host(qcore::logging::level::fatal,
+             "failed to resolve the ui folder",
+             {{"error", ui_folder.error().message}});
+    return qcore::result<std::unique_ptr<host>>::err(ui_folder.error());
+  }
+  const std::filesystem::path index_path = ui_folder.value() / "index.html";
+  // Wave 3, item 5: paths are rendered to UTF-8 for logs/errors through
+  // detail::path_to_utf8 — the narrow-string accessor would return the
+  // ANSI code-page form on Windows and mangle a non-ASCII ui folder name.
+  const std::string index_path_text =
+      detail::path_to_utf8(index_path).value_or("<unrepresentable path>");
+  std::error_code fs_error;
+  if (!std::filesystem::is_regular_file(index_path, fs_error) || fs_error) {
+    log_host(qcore::logging::level::fatal, "ui/index.html is missing",
+             {{"path", index_path_text}});
+    return qcore::result<std::unique_ptr<host>>::err(host_error(
+        qcore::errors::kNotFound,
+        "ui/index.html is missing: " + index_path_text));
+  }
+  {
+    std::ifstream probe(index_path, std::ios::binary);
+    if (!probe) {
+      log_host(qcore::logging::level::fatal,
+               "ui/index.html is not readable",
+               {{"path", index_path_text}});
+      return qcore::result<std::unique_ptr<host>>::err(host_error(
+          qcore::errors::kIoError,
+          "ui/index.html is not readable: " + index_path_text));
+    }
+  }
+
+  // --- Isolated user-data folder -------------------------------------------
+  // Precedence (Wave 2, item 4, host.hpp):
+  //   1. An EXPLICIT webview.user_data_folder in the options is used
+  //      as-is (the app layer's override; app_id is not consulted).
+  //   2. Otherwise it is derived from app_id:
+  //      %LOCALAPPDATA%\<app_id>\host\WebView2 (§7 rule 13). With
+  //      app_id "QASSIMZ" this is exactly the plan-approved path
+  //      (§10 Q2); any other app_id gets its own isolated folder with
+  //      no hardcoded name. Created by the host, never auto-wiped.
+  std::filesystem::path user_data_folder;
+  if (!instance->options_.webview.user_data_folder.empty()) {
+    user_data_folder = instance->options_.webview.user_data_folder;
+  } else {
+    wil::unique_cotaskmem_string local_app_data;
+    const HRESULT folder_hr = SHGetKnownFolderPath(
+        FOLDERID_LocalAppData, 0, nullptr, local_app_data.put());
+    if (FAILED(folder_hr) || local_app_data.get() == nullptr) {
+      char buffer[96];
+      std::snprintf(buffer, sizeof(buffer),
+                    "SHGetKnownFolderPath failed (HRESULT 0x%08X)",
+                    static_cast<unsigned int>(folder_hr));
+      log_host(qcore::logging::level::fatal,
+               "failed to resolve the local app-data folder",
+               {{"error", buffer}});
+      return qcore::result<std::unique_ptr<host>>::err(
+          host_error(qcore::errors::kInternal, buffer));
+    }
+    // Wave 3, item 5: the known-folder path stays wide end to end
+    // (SHGetKnownFolderPath -> path from the wchar_t* — no conversion),
+    // and the app_id segment goes through detail::utf8_to_path (a UTF-8
+    // std::string must never be appended to a path directly). The
+    // app_id was already proven valid UTF-8 above, so this cannot fail
+    // in practice — the result is still checked, fail closed.
+    const qcore::result<std::filesystem::path> app_id_path =
+        detail::utf8_to_path(instance->options_.app_id);
+    if (!app_id_path.has_value()) {
+      log_host(qcore::logging::level::fatal,
+               "app_id is not valid UTF-8",
+               {{"app_id", instance->options_.app_id}});
+      return qcore::result<std::unique_ptr<host>>::err(host_error(
+          qcore::errors::kInvalidArgument,
+          "app_id is not valid UTF-8: '" + instance->options_.app_id +
+              "'"));
+    }
+    user_data_folder =
+        std::filesystem::path(local_app_data.get()) /
+        app_id_path.value() / "host" / "WebView2";
+  }
+  // Wave 3, item 5: UTF-8 rendering for the log/error below (see the
+  // index_path note above — never the narrow-string accessor on
+  // Windows).
+  const std::string user_data_folder_text =
+      detail::path_to_utf8(user_data_folder)
+          .value_or("<unrepresentable path>");
+  std::error_code dir_error;
+  std::filesystem::create_directories(user_data_folder, dir_error);
+  if (dir_error) {
+    log_host(qcore::logging::level::fatal,
+             "failed to create the WebView2 user-data folder",
+             {{"path", user_data_folder_text},
+              {"error", dir_error.message()}});
+    return qcore::result<std::unique_ptr<host>>::err(host_error(
+        qcore::errors::kIoError,
+        "failed to create the WebView2 user-data folder '" +
+            user_data_folder_text + "': " + dir_error.message()));
+  }
+
+  // --- WebView2 adapter ------------------------------------------------------
+  // The virtual host is an OVERRIDABLE DEFAULT (Wave 2, item 4): the
+  // caller-supplied allowed_host is used as-is; only an empty one is
+  // filled in with kDefaultAllowedHost ("app.qassimz.local",
+  // security.hpp). The old code overwrote it unconditionally — that was
+  // the second hardcoded copy, and it made the option a lie. DevTools
+  // are enabled in Debug only (§10 Q3). The ui/user-data folders are
+  // the ones resolved above.
+  if (instance->options_.webview.security.allowed_host.empty()) {
+    instance->options_.webview.security.allowed_host =
+        std::string(kDefaultAllowedHost);
+  }
+#ifndef NDEBUG
+  instance->options_.webview.security.devtools_enabled = true;
+#else
+  instance->options_.webview.security.devtools_enabled = false;
+#endif
+  instance->options_.webview.ui_folder = ui_folder.value();
+  instance->options_.webview.user_data_folder = user_data_folder;
+
+  webview_options adapter_options = instance->options_.webview;
+  // on_ready: first content ready (or the fallback path — the adapter
+  // invokes this ONCE, even when the first navigation fails, so the
+  // window is never left hidden). Shows the window (Zero White Flash)
+  // and moves the lifecycle to running. It normally fires while the
+  // lifecycle is `starting` (run() has begun); if it fires before run()
+  // — e.g. a caller pumps messages between create() and run() — the
+  // lifecycle is still `created`, so take the two legal steps
+  // created->starting->running instead; run() tolerates an
+  // already-running lifecycle.
+  adapter_options.on_ready = [self] {
+    if (self->lifecycle_.state() == lifecycle_state::created) {
+      const qcore::result<void> to_starting =
+          self->lifecycle_.transition(lifecycle_state::starting);
+      if (!to_starting.has_value()) {
+        log_host(qcore::logging::level::error,
+                 "on_ready: lifecycle transition to starting failed",
+                 {{"error", to_starting.error().message}});
+      }
+    }
+    if (self->lifecycle_.state() == lifecycle_state::starting) {
+      const qcore::result<void> to_running =
+          self->lifecycle_.transition(lifecycle_state::running);
+      if (!to_running.has_value()) {
+        log_host(qcore::logging::level::error,
+                 "on_ready: lifecycle transition to running failed",
+                 {{"error", to_running.error().message}});
+      } else {
+        log_host(qcore::logging::level::info, "host is running");
+      }
+    } else {
+      log_host(qcore::logging::level::warning,
+               "on_ready fired while the lifecycle was not starting",
+               {{"state",
+                 std::string(
+                     lifecycle_state_name(self->lifecycle_.state()))}});
+    }
+    if (self->window_ != nullptr) {
+      self->window_->show();
+    }
+  };
+  // on_startup_failed: the async startup chain failed (environment or
+  // controller creation). Records the exit code (kExitRuntimeMissing when
+  // the Runtime is missing, else kExitStartupFailure) and ends the message
+  // even when the loop has not started yet — the queued WM_QUIT ends
+  // run() immediately. This does NOT go through request_shutdown(): that
+  // is a no-op outside `running`, and a startup failure can arrive while
+  // the lifecycle is still `created` (before run()) or `starting`.
+  // Lifecycle bookkeeping: starting->failed is the only legal move to
+  // `failed`; from `created` there is none, so the state stays `created`
+  // and run() exits on the queued WM_QUIT instead. From `running` (a
+  // late failure after readiness) there is no legal move either — the
+  // quit alone ends the loop. A second failure while already failed /
+  // shutting_down / stopped is ignored: quit was already posted.
+  adapter_options.on_startup_failed = [self](const qcore::error& error) {
+    self->exit_code_ = (error.code == kErrorWebView2RuntimeMissing)
+                           ? kExitRuntimeMissing
+                           : kExitStartupFailure;
+    log_host(qcore::logging::level::fatal, "WebView2 startup failed",
+             {{"error", error.message},
+              {"code", std::to_string(error.code)},
+              {"exit_code", std::to_string(self->exit_code_)}});
+    if (self->window_ != nullptr) {
+      // The memory timer (if already set) dies with the window, but kill
+      // it now so no sampling callback can fire between the failure and
+      // teardown.
+      KillTimer(static_cast<HWND>(self->window_->native_handle()),
+                kMemoryTimerId);
+    }
+    switch (self->lifecycle_.state()) {
+      case lifecycle_state::created:
+        // No legal transition to `failed`; run() exits on the quit below.
+        PostQuitMessage(self->exit_code_);
+        break;
+      case lifecycle_state::starting: {
+        const qcore::result<void> to_failed =
+            self->lifecycle_.transition(lifecycle_state::failed);
+        if (!to_failed.has_value()) {
+          log_host(qcore::logging::level::error,
+                   "on_startup_failed: lifecycle transition to failed "
+                   "failed",
+                   {{"error", to_failed.error().message}});
+        }
+        PostQuitMessage(self->exit_code_);
+        break;
+      }
+      case lifecycle_state::running:
+        PostQuitMessage(self->exit_code_);
+        break;
+      default:
+        // failed / shutting_down / stopped: quit was already posted or
+        // the host is already tearing down; nothing more to do.
+        break;
+    }
+  };
+
+  auto made_webview = make_webview(adapter_options);
+  if (!made_webview.has_value()) {
+    log_host(qcore::logging::level::fatal, "webview adapter creation failed",
+             {{"error", made_webview.error().message}});
+    return qcore::result<std::unique_ptr<host>>::err(made_webview.error());
+  }
+  // make_webview cannot fail in practice (it only constructs the
+  // adapter), but the result must still be checked. The unique_ptr moves
+  // out of the result (take_value(), Wave 1) and the host owns it from
+  // here on; a null inside an ok() result fails closed, as for the window.
+  instance->webview_ = std::move(made_webview).take_value();
+  if (instance->webview_ == nullptr) {
+    log_host(qcore::logging::level::fatal,
+             "webview adapter creation returned a null adapter");
+    return qcore::result<std::unique_ptr<host>>::err(host_error(
+        qcore::errors::kInternal, "make_webview returned null"));
+  }
+
+  // Adapter callbacks: set before create() starts the async chain, so no
+  // message, failure, or navigation decision can arrive unwired.
+  instance->webview_->set_message_callback([self](std::string raw) {
+    const std::size_t size = raw.size();
+    // The adapter already origin-checked (the WebMessageReceived source
+    // must be the mapped host), so the single-arg overload is the right
+    // one. A response is posted back; a dropped message (err) is logged
+    // and gets no response.
+    const qcore::result<std::string> response =
+        self->bridge_.handle_incoming(raw);
+    if (!response.has_value()) {
+      // Dropped (bad_origin / message_too_large): the bridge already
+      // logged the rejection (code+id+size). This log carries size and
+      // the protocol code only — never any payload content (the type is
+      // not re-parsed here just for logging).
+      log_host(qcore::logging::level::warning,
+               "incoming bridge message dropped",
+               {{"size", std::to_string(size)},
+                {"error", response.error().message}});
+      return;
+    }
+    if (self->webview_ == nullptr) {
+      return;
+    }
+    const qcore::result<void> posted =
+        self->webview_->post_message(response.value());
+    if (!posted.has_value()) {
+      log_host(qcore::logging::level::warning,
+               "failed to post bridge response",
+               {{"size", std::to_string(size)},
+                {"error", posted.error().message}});
+    }
+  });
+  instance->webview_->set_process_failed_callback(
+      [self](process_failure_kind kind) {
+        const recovery_action action =
+            self->recovery_.on_process_failed(kind);
+        const std::string kind_name = process_failure_kind_name(kind);
+        switch (action) {
+          case recovery_action::reload: {
+            log_host(qcore::logging::level::warning,
+                     "renderer process failed; reloading the UI",
+                     {{"kind", kind_name}});
+            if (self->webview_ == nullptr) {
+              return;
+            }
+            const qcore::result<void> reloaded = self->webview_->reload();
+            if (!reloaded.has_value()) {
+              // The FSM stays `recovering`; a reload that crashes again
+              // surfaces as another ProcessFailed event which re-enters
+              // it. No on_recovered() — the reload was not issued.
+              log_host(qcore::logging::level::error,
+                       "renderer reload failed",
+                       {{"kind", kind_name},
+                        {"error", reloaded.error().message}});
+              return;
+            }
+            // The reload was issued successfully: count the recovery
+            // now. The adapter's on_ready fires only once, so there is
+            // no per-navigation signal to wait for; a reload that
+            // crashes again surfaces as another ProcessFailed event
+            // which re-enters the FSM. If operational tests prove this
+            // optimistic timing wrong, it is a one-line change to defer
+            // on_recovered() to an observed navigation success.
+            self->recovery_.on_recovered();
+            log_host(qcore::logging::level::info, "renderer recovered",
+                     {{"kind", kind_name},
+                      {"attempt",
+                       std::to_string(self->recovery_.recovery_count())}});
+            if (self->webview_ == nullptr) {
+              return;
+            }
+            const std::string event = self->bridge_.make_event(
+                "host.event.recovered",
+                json_value::object(
+                    {{"attempt", json_value::unsigned_integer(
+                                     self->recovery_.recovery_count())}}));
+            const qcore::result<void> posted =
+                self->webview_->post_message(event);
+            if (!posted.has_value()) {
+              log_host(qcore::logging::level::warning,
+                       "failed to post recovered event",
+                       {{"error", posted.error().message}});
+            }
+            return;
+          }
+          case recovery_action::show_fallback: {
+            log_host(qcore::logging::level::warning,
+                     "renderer failure budget exhausted; showing the "
+                     "fallback page",
+                     {{"kind", kind_name}});
+            if (self->webview_ == nullptr) {
+              return;
+            }
+            // The adapter checks the fallback file exists; if not, it
+            // logs and shows the window (Step 3 state). The fallback
+            // URL is derived from the policy's allowed_host (see the
+            // kDebugCrashUrl comment at file scope), so an overridden
+            // host moves it.
+            const std::string fallback_url =
+                "https://" +
+                self->options_.webview.security.allowed_host +
+                "/fallback.html";
+            const qcore::result<void> shown =
+                self->webview_->navigate_to(fallback_url);
+            if (!shown.has_value()) {
+              log_host(qcore::logging::level::error,
+                       "failed to navigate to the fallback page",
+                       {{"kind", kind_name},
+                        {"error", shown.error().message}});
+            }
+            return;
+          }
+          case recovery_action::shutdown: {
+            log_host(qcore::logging::level::fatal,
+                     "browser process failed; shutting down",
+                     {{"kind", kind_name}});
+            self->exit_code_ = kExitBrowserFailure;
+            const qcore::result<void> shutdown = self->request_shutdown();
+            if (!shutdown.has_value()) {
+              log_host(qcore::logging::level::error,
+                       "shutdown after browser-process failure failed",
+                       {{"error", shutdown.error().message}});
+            }
+            return;
+          }
+          case recovery_action::none: {
+            // gpu/utility/unknown: no reload — the renderer keeps
+            // running. Counted in diagnostics (other_failures()).
+            log_host(qcore::logging::level::warning,
+                     "non-renderer process failed; continuing without a "
+                     "reload",
+                     {{"kind", kind_name}});
+            return;
+          }
+        }
+      });
+  instance->webview_->set_navigation_callback(
+      [self](const std::string& url) {
+        // The security predicate, not a re-implementation. The policy
+        // here is the same one handed to the adapter above.
+        return is_navigation_allowed(self->options_.webview.security, url);
+      });
+
+  // --- Bridge handlers -------------------------------------------------------
+  // Builtins first, live handlers after. A registration failure is a
+  // startup failure — the host never runs with a half-wired bridge.
+  // Payload validation lives in the bridge's step-6 validators (Wave 2
+  // item 3), NOT in the handler bodies: a validator failure is code
+  // "bad_payload" and the handler never runs. The bodies below can
+  // therefore read the validated fields directly (as_boolean() asserts
+  // the kind in debug builds — the validator already proved it).
+  const qcore::result<void> builtins =
+      instance->bridge_.register_builtin_handlers();
+  if (!builtins.has_value()) {
+    log_host(qcore::logging::level::fatal,
+             "failed to register the builtin bridge handlers",
+             {{"error", builtins.error().message}});
+    return qcore::result<std::unique_ptr<host>>::err(builtins.error());
+  }
+  const qcore::result<void> shutdown_handler =
+      instance->bridge_.register_handler(
+          "host.shutdown",
+          [self](const json_value& /*payload*/) {
+            // Validated by validate_confirm_true: {"confirm": true}.
+            const qcore::result<void> shutdown = self->request_shutdown();
+            if (!shutdown.has_value()) {
+              return qcore::result<json_value>::err(shutdown.error());
+            }
+            return qcore::result<json_value>::ok(json_value::object(
+                {{"shutting_down", json_value::boolean(true)}}));
+          },
+          validate_confirm_true);
+  if (!shutdown_handler.has_value()) {
+    log_host(qcore::logging::level::fatal,
+             "failed to register the host.shutdown handler",
+             {{"error", shutdown_handler.error().message}});
+    return qcore::result<std::unique_ptr<host>>::err(shutdown_handler.error());
+  }
+  const qcore::result<void> reload_handler =
+      instance->bridge_.register_handler(
+          "host.reload_ui",
+          [self](const json_value& /*payload*/) {
+            // Validated by validate_empty_payload: {}.
+            if (self->webview_ == nullptr) {
+              return qcore::result<json_value>::err(host_error(
+                  qcore::errors::kInternal, "webview is not created"));
+            }
+            // Local UI only — never a process restart. The fallback
+            // page's Restart button uses this path.
+            const qcore::result<void> reloaded = self->webview_->reload();
+            if (!reloaded.has_value()) {
+              return qcore::result<json_value>::err(reloaded.error());
+            }
+            self->recovery_.on_recovered();
+            return qcore::result<json_value>::ok(json_value::object(
+                {{"reloaded", json_value::boolean(true)}}));
+          },
+          validate_empty_payload);
+  if (!reload_handler.has_value()) {
+    log_host(qcore::logging::level::fatal,
+             "failed to register the host.reload_ui handler",
+             {{"error", reload_handler.error().message}});
+    return qcore::result<std::unique_ptr<host>>::err(reload_handler.error());
+  }
+  const qcore::result<void> fullscreen_handler =
+      instance->bridge_.register_handler(
+          "host.set_fullscreen",
+          [self](const json_value& payload) {
+            // Validated by validate_fullscreen_payload: exactly
+            // {"fullscreen": <bool>} — the field is present and boolean.
+            const bool fullscreen =
+                payload.find("fullscreen")->as_boolean();
+            if (self->window_ == nullptr) {
+              return qcore::result<json_value>::err(host_error(
+                  qcore::errors::kInternal, "window is not created"));
+            }
+            const qcore::result<void> set =
+                self->window_->set_fullscreen(fullscreen);
+            if (!set.has_value()) {
+              return qcore::result<json_value>::err(set.error());
+            }
+            return qcore::result<json_value>::ok(json_value::object(
+                {{"fullscreen",
+                  json_value::boolean(self->window_->is_fullscreen())}}));
+          },
+          validate_fullscreen_payload);
+  if (!fullscreen_handler.has_value()) {
+    log_host(qcore::logging::level::fatal,
+             "failed to register the host.set_fullscreen handler",
+             {{"error", fullscreen_handler.error().message}});
+    return qcore::result<std::unique_ptr<host>>::err(fullscreen_handler.error());
+  }
+#ifndef NDEBUG
+  // Debug-only: in Release this type stays unregistered, so the bridge
+  // answers unknown_type (plan §6.3).
+  const qcore::result<void> crash_handler =
+      instance->bridge_.register_handler(
+          "host.debug_crash_renderer",
+          [self](const json_value& /*payload*/) {
+            // Validated by validate_empty_payload: {}.
+            if (self->webview_ == nullptr) {
+              return qcore::result<json_value>::err(host_error(
+                  qcore::errors::kInternal, "webview is not created"));
+            }
+            // chrome://crash is allowed by the navigation policy in
+            // Debug builds only; in Release the type is unregistered.
+            const qcore::result<void> crashed =
+                self->webview_->navigate_to(kDebugCrashUrl);
+            if (!crashed.has_value()) {
+              return qcore::result<json_value>::err(crashed.error());
+            }
+            // The plan does not specify a result for this type;
+            // {"crashed": true} mirrors the {"reloaded": true} /
+            // {"shutting_down": true} shape of the other host.* handlers.
+            return qcore::result<json_value>::ok(json_value::object(
+                {{"crashed", json_value::boolean(true)}}));
+          },
+          validate_empty_payload);
+  if (!crash_handler.has_value()) {
+    log_host(qcore::logging::level::fatal,
+             "failed to register the host.debug_crash_renderer handler",
+             {{"error", crash_handler.error().message}});
+    return qcore::result<std::unique_ptr<host>>::err(crash_handler.error());
+  }
+#endif
+
+  // --- Start the adapter -----------------------------------------------------
+  // create() starts the ASYNC environment chain and returns ok once
+  // started; it never blocks the UI thread. Readiness arrives via
+  // on_ready, failure via on_startup_failed.
+  const qcore::result<void> started =
+      instance->webview_->create(instance->window_->native_handle());
+  if (!started.has_value()) {
+    // A synchronous kErrorWebView2RuntimeMissing here means the Runtime
+    // is missing: preserve the error code — the caller maps it to
+    // kExitRuntimeMissing. Any other failure is a startup failure
+    // (kExitStartupFailure).
+    log_host(qcore::logging::level::fatal, "webview creation failed",
+             {{"error", started.error().message},
+              {"code", std::to_string(started.error().code)}});
+    return qcore::result<std::unique_ptr<host>>::err(started.error());
+  }
+
+  // --- Memory timer ----------------------------------------------------------
+  // SetTimer failure is a startup failure: without it the 5 s sampling
+  // (§2.2) never runs. The timer is killed in request_shutdown().
+  if (SetTimer(static_cast<HWND>(instance->window_->native_handle()),
+               kMemoryTimerId, kMemorySampleIntervalMs,
+               nullptr) == 0) {
+    log_host(qcore::logging::level::fatal,
+             "failed to start the memory sampling timer");
+    return qcore::result<std::unique_ptr<host>>::err(host_error(
+        qcore::errors::kInternal,
+        "SetTimer failed while starting memory sampling"));
+  }
+
+  // Success: COM ownership moves to the host (run() releases it), and
+  // ownership of the host object moves to the caller in the result's
+  // unique_ptr (moved out with take_value(), never released as a raw
+  // pointer).
+  com.dismiss();
+  instance->com_initialized_ = true;
+  log_host(qcore::logging::level::info, "host created");
+  return qcore::result<std::unique_ptr<host>>::ok(std::move(instance));
+}
+
+int host::run() {
+  int exit_code = kExitStartupFailure;
+  bool should_run_loop = false;
+  if (window_ == nullptr) {
+    log_host(qcore::logging::level::error,
+             "host::run called with no window");
+  } else if (lifecycle_.state() == lifecycle_state::running) {
+    // Already running: on_ready fired before run() was called and moved
+    // the lifecycle to running itself — enter the loop directly.
+    log_host(qcore::logging::level::info,
+             "host already running; entering the message loop");
+    should_run_loop = true;
+  } else {
+    const qcore::result<void> started =
+        lifecycle_.transition(lifecycle_state::starting);
+    if (!started.has_value()) {
+      // run() called twice, or on a host whose lifecycle already left
+      // `created`: nothing to run.
+      log_host(qcore::logging::level::error,
+               "host::run called on a host that is not newly created",
+               {{"error", started.error().message},
+                {"state",
+                 std::string(lifecycle_state_name(lifecycle_.state()))}});
+    } else if (lifecycle_.state() == lifecycle_state::failed) {
+      // A startup failure was already recorded (on_startup_failed fired
+      // before run()): return the pending exit code without entering the
+      // loop. (In practice on_startup_failed cannot move `created` to
+      // `failed`, so this is defensive — the queued WM_QUIT below ends
+      // the loop immediately instead.)
+      exit_code = exit_code_;
+    } else {
+      should_run_loop = true;
+    }
+  }
+  if (should_run_loop) {
+    // The loop returns the wParam of the posted WM_QUIT, which
+    // request_shutdown() / on_startup_failed() set to the pending exit
+    // code. A WM_QUIT posted before the loop started (startup failure)
+    // is already queued, so the loop returns immediately.
+    exit_code = window_->run_message_loop();
+    exit_code_ = exit_code;
+  }
+
+  // COM release: exactly once, only if create() initialized it. run()
+  // owns this — the destructor deliberately does not CoUninitialize.
+  if (com_initialized_) {
+    CoUninitialize();
+    com_initialized_ = false;
+  }
+  // Flush the logger; log but ignore the result — a flush timeout must
+  // not change the process exit code.
+  const qcore::result<void> flushed =
+      qcore::logging::logger::instance().flush();
+  if (!flushed.has_value()) {
+    log_host(qcore::logging::level::warning, "logger flush failed",
+             {{"error", flushed.error().message}});
+  }
+  return exit_code;
+}
+
+// WM_ENDSESSION (Wave 3, item 7b): Windows is ending the session
+// (restart/shutdown/logoff) and this process is about to be terminated.
+// The cleanup sequence, in order:
+//   1. Close the WebView2 controller (webview::close() — synchronous
+//      Close() + handler removal + COM release; it never waits on the
+//      async startup chain, and it is safe to call while startup is
+//      still pending: the adapter's closed_ guard makes a late
+//      completion a no-op).
+//   2. Flush the logger (logger::flush() — the flush API that exists in
+//      qcore/logging.hpp; it drains the async file queue, bounded by its
+//      documented 5 s timeout, and returns immediately when the queue is
+//      empty, which is the normal case. The 5 s bound is the one wait in
+//      this handler: it is the logger's own documented bound, not an
+//      unbounded block, and skipping the flush would lose the shutdown
+//      log lines. A flush failure is logged and ignored — it must not
+//      change anything about the session end.)
+// Deliberately NOT done here: no lifecycle transition (the process is
+// exiting — there is no state machine left to keep consistent), no
+// PostQuitMessage (nothing pumps messages anymore), no window
+// destruction (the system destroys windows at session end), no timer
+// kill (the window dies with the process), and no new async work of any
+// kind. Returns void and returns promptly: the window procedure returns
+// TRUE immediately after this callback. The window only invokes this
+// when WM_ENDSESSION's wParam is TRUE; a FALSE wParam (session end
+// cancelled) never reaches it.
+void host::on_end_session() {
+  log_host(qcore::logging::level::warning,
+           "Windows session is ending; closing the webview and flushing "
+           "the logs");
+  if (webview_ != nullptr) {
+    const qcore::result<void> closed = webview_->close();
+    if (!closed.has_value()) {
+      log_host(qcore::logging::level::warning,
+               "webview close failed during session end",
+               {{"error", closed.error().message}});
+    }
+  }
+  const qcore::result<void> flushed =
+      qcore::logging::logger::instance().flush();
+  if (!flushed.has_value()) {
+    log_host(qcore::logging::level::warning,
+             "logger flush failed during session end",
+             {{"error", flushed.error().message}});
+  }
+}
+
+qcore::result<void> host::request_shutdown() {
+  // Idempotent: the close button, Alt+F4, and host.shutdown can all fire.
+  // Outside `running` there is nothing to shut down — a close requested
+  // while `starting` is swallowed (the user closes again once running);
+  // a startup failure quits via on_startup_failed instead.
+  if (lifecycle_.state() != lifecycle_state::running) {
+    return qcore::result<void>::ok();
+  }
+  const qcore::result<void> shutting_down =
+      lifecycle_.transition(lifecycle_state::shutting_down);
+  if (!shutting_down.has_value()) {
+    log_host(qcore::logging::level::error,
+             "lifecycle transition to shutting_down failed",
+             {{"error", shutting_down.error().message}});
+    exit_code_ = kExitTeardownFailure;
+    return qcore::result<void>::err(shutting_down.error());
+  }
+
+  // Kill the memory timer first: no sampling callback may fire during
+  // teardown. (The timer would die with the window anyway.)
+  if (window_ != nullptr) {
+    KillTimer(static_cast<HWND>(window_->native_handle()), kMemoryTimerId);
+  }
+
+  // Close the WebView2 controller. On failure log, record
+  // kExitTeardownFailure, but CONTINUE tearing down.
+  if (webview_ != nullptr) {
+    const qcore::result<void> closed = webview_->close();
+    if (!closed.has_value()) {
+      log_host(qcore::logging::level::error, "webview close failed",
+               {{"error", closed.error().message}});
+      exit_code_ = kExitTeardownFailure;
+    }
+  }
+
+  // Destroy the window (its destructor destroys the HWND). From here no
+  // window message — and no webview callback — can fire: the controller
+  // is closed and the HWND is gone.
+  window_.reset();
+
+  const qcore::result<void> stopped =
+      lifecycle_.transition(lifecycle_state::stopped);
+  if (!stopped.has_value()) {
+    log_host(qcore::logging::level::error,
+             "lifecycle transition to stopped failed",
+             {{"error", stopped.error().message}});
+    exit_code_ = kExitTeardownFailure;
+  }
+
+  // PostQuitMessage exactly once: the running-state guard above plus the
+  // shutting_down transition make a second call a no-op, and the posted
+  // wParam is the pending exit code (kExitClean, or kExitTeardownFailure
+  // on teardown failure).
+  PostQuitMessage(exit_code_);
+  return qcore::result<void>::ok();
+}
+
+// App-layer extensibility (Wave 2, item 4 — see host.hpp): thin forwards
+// onto the bridge / webview. No new semantics here: duplicate rejection
+// is the bridge's, the event shape is make_event's, and a post failure
+// is the adapter's. UI-thread-only, like every other host method.
+qcore::result<void> host::register_handler(std::string type,
+                                           bridge::handler fn) {
+  return bridge_.register_handler(std::move(type), std::move(fn));
+}
+
+qcore::result<void> host::register_handler(
+    std::string type, bridge::handler fn,
+    bridge::payload_validator validator) {
+  return bridge_.register_handler(std::move(type), std::move(fn),
+                                  std::move(validator));
+}
+
+qcore::result<void> host::emit_event(const std::string& type,
+                                     const json_value& payload) {
+  if (!payload.is_object()) {
+    return qcore::result<void>::err(host_error(
+        qcore::errors::kInvalidArgument,
+        "emit_event: payload must be an object for event '" + type + "'"));
+  }
+  if (webview_ == nullptr) {
+    return qcore::result<void>::err(host_error(
+        qcore::errors::kInternal,
+        "emit_event: webview is not ready for event '" + type + "'"));
+  }
+  return webview_->post_message(bridge_.make_event(type, payload));
+}
+
 }  // namespace qcore::host

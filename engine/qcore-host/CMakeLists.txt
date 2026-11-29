@@ -1,9 +1,11 @@
 # engine/qcore-host — the native Windows application host (Phase 3).
 # Step 2 (pure-logic core) implemented: lifecycle, security, bridge,
-# recovery, diagnostics. Step 3 next (WebView2 adapter + window + host
-# wiring: window.cpp, webview.cpp, host.cpp completion).
+# recovery, diagnostics. Step 3 (WebView2 adapter + window + host wiring)
+# implemented: window.cpp, webview.cpp, host.cpp completion.
 add_library(qcore-host STATIC
   src/host.cpp
+  src/window.cpp
+  src/webview.cpp
   src/lifecycle.cpp
   src/security.cpp
   src/bridge.cpp
@@ -34,7 +36,10 @@ target_link_libraries(qcore-host PRIVATE
 if(WIN32)
   # dwmapi: DWMWA_USE_IMMERSIVE_DARK_MODE (dark title bar, best-effort) —
   # used by window.cpp from Step 3 onward.
-  target_link_libraries(qcore-host PRIVATE dwmapi)
+  # shell32: SetCurrentProcessExplicitAppUserModelID (application
+  # identity, Wave 2 item 4) + SHGetKnownFolderPath (user-data folder) —
+  # used by host.cpp.
+  target_link_libraries(qcore-host PRIVATE dwmapi shell32)
 endif()
 
 qassimz_configure_target(qcore-host)
@@ -50,6 +55,14 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_host_recovery.cpp
     tests/test_host_webview_fake.cpp
     tests/test_host_diagnostics.cpp
+    tests/test_host_identity.cpp
+    tests/test_host_utf8.cpp
+  )
+  # The utf8 suite includes the portable detail/utf8.hpp header directly
+  # (Wave 3, item 5); src/ is visible to the TEST target only — the
+  # library itself includes its detail headers by relative path.
+  target_include_directories(qcore-host-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
   )
   target_link_libraries(qcore-host-tests PRIVATE
     qcore-host

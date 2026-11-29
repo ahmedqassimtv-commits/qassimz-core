@@ -18,6 +18,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 
 #include "qcore/error.hpp"
@@ -25,16 +27,45 @@
 
 namespace qcore::host {
 
+// App identity (Wave 2, item 4): qcore-host carries NO hardcoded app
+// name. The title defaults to the neutral "Host"; an empty title falls
+// back to that same default in window::create (a bad title must never
+// fail window creation). The application sets its own title in its
+// options (the QASSIMZ application sets "QASSIMZ Host" in
+// apps/qassimz-host, Step 4) — no qcore-host edit is needed to rebrand.
 struct window_options {
-  std::string title = "QASSIMZ Host";
+  std::string title = "Host";
+  // Desired CLIENT size (Wave 3, item 6): the window rect is computed
+  // from these with AdjustWindowRectExForDpi at creation time, so the
+  // usable area is width x height at any DPI. (Before Wave 3 these were
+  // passed to CreateWindowExW as the window rect, so the client area
+  // came out smaller than requested by the frame.)
   int width = 1280;
   int height = 800;
   bool start_fullscreen = false;
+  // Optional Win32 icon resource id (from the application's .rc file).
+  // When set, the window class loads its large and small icons from
+  // this resource id (LoadIconW with MAKEINTRESOURCEW); when the
+  // resource cannot be loaded, window::create falls back to the system
+  // default icon (IDI_APPLICATION) and logs a warning — a missing icon
+  // never fails window creation. When unset (the default), NO custom
+  // icon is forced: the class uses IDI_APPLICATION exactly as before.
+  // The application sets this in its options; qcore-host never assumes
+  // a resource id of its own.
+  std::optional<std::uint16_t> icon_resource_id;
 };
 
 class window {
  public:
-  static qcore::result<window> create(const window_options& options);
+  // Creates the window (hidden — the host shows it after the first content
+  // is ready, Zero White Flash). Returns
+  // result<std::unique_ptr<window>>: the caller owns the window outright
+  // (~window() destroys the HWND). The unique_ptr moves out of the result
+  // via qcore::result<T>::take_value() (Phase 03 hardening, Wave 1) — the
+  // old raw-pointer shape is gone. On failure returns err() and nothing is
+  // allocated.
+  static qcore::result<std::unique_ptr<window>> create(
+      const window_options& options);
 
   window(const window&) = delete;
   window& operator=(const window&) = delete;
@@ -50,6 +81,29 @@ class window {
   void* native_handle() const;             // HWND, opaque on purpose
   qcore::result<void> resize_webview(int x, int y, int width, int height);
   void set_close_requested_callback(std::function<void()> callback);
+  void set_webview_resize_callback(
+      std::function<void(int x, int y, int width, int height)> callback);
+  void set_webview_visibility_callback(
+      std::function<void(bool visible)> callback);
+  void set_webview_focus_callback(std::function<void()> callback);
+  void set_timer_callback(std::function<void()> callback);
+  // End-of-session callback (Wave 3, item 7b): invoked from
+  // handle_window_message on WM_ENDSESSION with wParam TRUE only (the
+  // session really is ending; a FALSE wParam means the end was cancelled
+  // and this is not called). The callback must do synchronous cleanup
+  // only — the host closes the WebView2 controller and flushes the logs
+  // — and return promptly: the window procedure returns TRUE right after
+  // it. Never starts async work, never waits on the WebView2 async
+  // chain, never posts quit (the process is exiting anyway).
+  void set_end_session_callback(std::function<void()> callback);
+  // Window-procedure entry point (implemented in window.cpp). The Win32
+  // window procedure is a free function: it cannot call private members,
+  // and Windows types may not appear in this header (isolation rule,
+  // plan §2.1), so the procedure does the Win32 work (rects, styles) and
+  // forwards the message id + wParam here as plain integers for the
+  // callback dispatch. Not part of the host contract — the host never
+  // calls this directly.
+  void handle_window_message(unsigned message, unsigned long long w_param);
   // Runs the Win32 message loop until WM_QUIT. Returns the process exit code.
   int run_message_loop();
 
@@ -60,6 +114,16 @@ class window {
   void* handle_ = nullptr;  // HWND (opaque here; real type in window.cpp)
   bool fullscreen_ = false;
   std::function<void()> close_requested_callback_;
+  std::function<void(int x, int y, int width, int height)>
+      webview_resize_callback_;
+  std::function<void(bool visible)> webview_visibility_callback_;
+  std::function<void()> webview_focus_callback_;
+  std::function<void()> timer_callback_;
+  std::function<void()> end_session_callback_;
+  // Saved placement for borderless fullscreen (heap-owned WINDOWPLACEMENT;
+  // opaque here because Windows types may not appear in this header).
+  // Non-null only while fullscreen_ is true.
+  void* fullscreen_placement_ = nullptr;
 };
 
 }  // namespace qcore::host

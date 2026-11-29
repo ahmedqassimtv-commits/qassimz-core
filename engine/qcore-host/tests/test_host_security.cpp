@@ -18,6 +18,38 @@ TEST(SecurityPolicy, DefaultAllowedHostIsAppQassimzLocal) {
   EXPECT_FALSE(policy.devtools_enabled);
 }
 
+// The default host is an OVERRIDABLE DEFAULT (Wave 2, item 4): setting
+// allowed_host in the options moves the mapped origin, the navigation
+// allowlist, and the origin check together — the default host is denied
+// under the overridden policy, and the new host is denied under the
+// default policy. (host.cpp fills in the default only when the caller
+// left allowed_host empty; it never overwrites a set value.)
+TEST(SecurityPolicy, AllowedHostIsOverridableThroughOptions) {
+  security_policy custom;
+  custom.allowed_host = "app.example.test";
+  EXPECT_EQ(qcore::host::mapped_origin(custom), "https://app.example.test");
+  EXPECT_TRUE(qcore::host::is_navigation_allowed(
+      custom, "https://app.example.test/index.html"));
+  EXPECT_TRUE(qcore::host::is_message_origin_allowed(
+      custom, "https://app.example.test"));
+  // The old default host is now a foreign host under this policy.
+  EXPECT_FALSE(qcore::host::is_navigation_allowed(
+      custom, "https://app.qassimz.local/"));
+  EXPECT_FALSE(qcore::host::is_message_origin_allowed(
+      custom, "https://app.qassimz.local"));
+  // And the new host is foreign under the default policy.
+  const security_policy defaults;
+  EXPECT_FALSE(qcore::host::is_navigation_allowed(
+      defaults, "https://app.example.test/"));
+  EXPECT_FALSE(qcore::host::is_message_origin_allowed(
+      defaults, "https://app.example.test"));
+  // about:blank and the permission rule are host-independent.
+  EXPECT_TRUE(
+      qcore::host::is_navigation_allowed(custom, "about:blank"));
+  EXPECT_FALSE(
+      qcore::host::is_permission_allowed(custom, "geolocation"));
+}
+
 TEST(SecurityPolicy, MappedOriginIsHttpsHostWithNoPathOrPort) {
   const security_policy policy;
   EXPECT_EQ(qcore::host::mapped_origin(policy), "https://app.qassimz.local");

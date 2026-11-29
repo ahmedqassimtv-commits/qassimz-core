@@ -5,12 +5,15 @@
 // globals (amendment 4): one instance owns the window, the WebView2 adapter,
 // the bridge, and the lifecycle/recovery machines. No global state.
 //
-// Exit codes (§5.8, fixed): 0 clean shutdown · 1 startup failure ·
-// 2 lifecycle/teardown failure · 3 WebView2 Runtime missing ·
-// 4 browser-process failure.
+// Exit codes (§5.8, fixed): the named kExit* constants below — main()
+// returns host::run()'s result directly and never uses a raw number.
 //
 // main() stays thin: install the crash handler -> host::create(options) ->
-// on success host.run() -> return its exit code.
+// on success host.run() -> return its exit code. create() returns
+// result<std::unique_ptr<host>> directly, so main() just uses it and maps
+// the named runtime-missing error (kErrorWebView2RuntimeMissing,
+// webview.hpp) to kExitRuntimeMissing — no wrapping in unique_ptr, no raw
+// numbers.
 #pragma once
 
 #include <cstdint>
@@ -26,7 +29,57 @@
 
 namespace qcore::host {
 
+// Process exit codes (§5.8, fixed at implementation; plan §10 Q6) — the
+// SINGLE home for these values. main() returns host::run()'s result
+// directly and never depends on a raw number:
+//   kExitClean            clean shutdown
+//   kExitStartupFailure   startup failure
+//   kExitTeardownFailure  lifecycle/teardown failure
+//   kExitRuntimeMissing   WebView2 Runtime missing
+//   kExitBrowserFailure   browser-process failure
+inline constexpr int kExitClean = 0;
+inline constexpr int kExitStartupFailure = 1;
+inline constexpr int kExitTeardownFailure = 2;
+inline constexpr int kExitRuntimeMissing = 3;
+inline constexpr int kExitBrowserFailure = 4;
+
+// The WebView2-Runtime-missing error code is canonically defined in
+// webview.hpp as kErrorWebView2RuntimeMissing; it is visible in
+// this header through that include and is NOT redefined here — one
+// canonical definition, no second literal. (An alias under the same name
+// would be a redefinition in this namespace, and an alias under a
+// different name would give one value two names for no benefit.) The host
+// maps it to kExitRuntimeMissing (see on_startup_failed in host.cpp).
+
 struct host_options {
+  // Application identity (Wave 2, item 4): qcore-host carries NO
+  // hardcoded app name, id, icon, or user-data path. A future app
+  // rebrands entirely through these options plus host::register_handler
+  // / host::emit_event, with NO qcore-host edit:
+  //   * app_id (REQUIRED, non-empty): the Windows application identity.
+  //     Passed to SetCurrentProcessExplicitAppUserModelID in
+  //     host::create (taskbar / toast identity, shell32) and used to
+  //     derive the default WebView2 user-data folder (see below).
+  //     host::create() fails with kInvalidArgument when it is empty,
+  //     and with kInternal when the AppUserModelID call itself fails;
+  //     there is deliberately NO silent default — a wrong identity is
+  //     worse than a loud startup failure. The value must also be
+  //     usable as a single folder name (no path separators). The
+  //     QASSIMZ application sets app_id "QASSIMZ" in apps/qassimz-host
+  //     (Step 4), which restores the plan-approved user-data folder
+  //     %LOCALAPPDATA%\QASSIMZ\host\WebView2 (§7 rule 13, §10 Q2).
+  //   * window.title / window.icon_resource_id: the window title and
+  //     icon (window.hpp). An empty title falls back to "Host".
+  //   * webview.user_data_folder: when non-empty, this EXPLICIT path
+  //     is used as-is and app_id is not consulted for the folder. When
+  //     empty (the default), the folder is derived from app_id:
+  //     %LOCALAPPDATA%\<app_id>\host\WebView2 (created by the host,
+  //     never auto-wiped).
+  //   * webview.security.allowed_host: the virtual host; defaults to
+  //     kDefaultAllowedHost ("app.qassimz.local", security.hpp) and is
+  //     overridable — the host fills it in only when the caller left
+  //     it empty, and never overwrites a caller-supplied value.
+  std::string app_id;
   window_options window;
   webview_options webview;
   std::uint64_t memory_warning_bytes = 512ULL * 1024 * 1024;  // 512 MiB
@@ -36,12 +89,32 @@ struct host_options {
 
 class host {
  public:
-  static qcore::result<host> create(const host_options& options);
+  // Builds the host: COM init, window, WebView2 adapter, bridge handlers,
+  // memory timer. Returns result<std::unique_ptr<host>> — the caller owns
+  // the host outright; main() just uses it and maps the named
+  // runtime-missing error (kErrorWebView2RuntimeMissing, webview.hpp) to
+  // kExitRuntimeMissing. The unique_ptr moves out of the result via
+  // qcore::result<T>::take_value() (Phase 03 hardening, Wave 1) — the old
+  // raw-pointer shape is gone. The host object itself NEVER moves after
+  // wiring: its bridge/window/webview callbacks capture `this`, and the
+  // adapter stores on_ready/on_startup_failed with no setter to re-point
+  // them, so a by-value move after create() would dangle every callback —
+  // hence the move operations are deleted below and ownership is
+  // transferred by moving the unique_ptr<host>, never the host itself.
+  // On failure returns err() and nothing is left allocated (COM is
+  // uninitialized again, the window is destroyed).
+  static qcore::result<std::unique_ptr<host>> create(
+      const host_options& options);
 
   host(const host&) = delete;
   host& operator=(const host&) = delete;
-  host(host&&) noexcept;
-  host& operator=(host&&) noexcept;
+  // Deleted (Wave 1): with unique_ptr factories the host object itself
+  // never moves — the defaulted move operations the Step 3 tree declared
+  // were dead code on a wired host, and keeping them invited exactly the
+  // dangling-callback move they warned about. Nothing moves a host: the
+  // only transfer is the unique_ptr<host> out of create()'s result.
+  host(host&&) = delete;
+  host& operator=(host&&) = delete;
   ~host();
 
   // Runs the whole application (message loop). Returns the process exit code.
@@ -49,8 +122,46 @@ class host {
   // Starts the safe-shutdown sequence (called by the bridge on host.shutdown).
   qcore::result<void> request_shutdown();
 
+  // App-layer extensibility (Wave 2, item 4) — the two methods through
+  // which a future app customizes the host WITHOUT modifying qcore-host.
+  // Both are UI-thread-only (the bridge registry and the WebView2
+  // adapter are not thread-safe; the host guarantees one UI thread, STA).
+  //
+  // register_handler: registers a custom message handler from the app
+  // layer. Forwards to bridge::register_handler with the SAME
+  // semantics: exact-match types, duplicate registration / empty type /
+  // empty handler return err() (kInvalidArgument). The 3-argument form
+  // adds a step-6 payload validator (bridge.hpp): a validator returning
+  // false produces code "bad_payload" and the handler never runs. A
+  // handler registered after run() starts takes effect for subsequent
+  // messages; registering after request_shutdown() is harmless (no
+  // message can arrive anymore) but pointless.
+  qcore::result<void> register_handler(std::string type,
+                                       bridge::handler fn);
+  qcore::result<void> register_handler(std::string type,
+                                       bridge::handler fn,
+                                       bridge::payload_validator validator);
+  // emit_event: sends a one-way event to the UI from the app layer —
+  // bridge.make_event(type, payload) + webview post_message. `payload`
+  // must be an object (err kInvalidArgument otherwise). When the webview
+  // is not ready yet (before create() finishes the adapter setup, or
+  // after shutdown closed it) returns err() (kInternal) and nothing is
+  // posted: the app layer must handle that case (e.g. retry once the
+  // host is running — there is no queueing here, by design: an event
+  // the UI never received must not silently pile up). A post_message
+  // failure from the adapter is returned as-is.
+  qcore::result<void> emit_event(const std::string& type,
+                                 const json_value& payload);
+
  private:
   host() = default;
+
+  // WM_ENDSESSION handler (Wave 3, item 7b): synchronous session-end
+  // cleanup — closes the WebView2 controller and flushes the logger,
+  // then returns promptly. See the implementation in host.cpp for the
+  // exact sequence and what it deliberately does NOT do (no lifecycle
+  // transition, no PostQuitMessage, no async work).
+  void on_end_session();
 
   host_options options_;
   lifecycle lifecycle_;
@@ -58,6 +169,14 @@ class host {
   bridge bridge_;
   std::unique_ptr<window> window_;
   std::unique_ptr<webview> webview_;
+  // Pending process exit code (the named kExit* constants above).
+  // request_shutdown() posts it as the WM_QUIT wParam; run() returns it
+  // (or the loop's wParam, which is the same value).
+  int exit_code_ = kExitClean;
+  // True once create() has successfully initialized COM; run() releases
+  // it exactly once and clears the flag. The destructor deliberately does
+  // not CoUninitialize (see host.cpp).
+  bool com_initialized_ = false;
 };
 
 }  // namespace qcore::host

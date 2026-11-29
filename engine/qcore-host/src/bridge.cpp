@@ -167,13 +167,6 @@ std::string echo_id_for(const json_value& top) {
   return value;
 }
 
-// The v1 builtin types (host.ping, host.get_version, host.get_memory) are
-// the only types with a protocol-defined payload schema: an empty object.
-bool is_builtin_type(const std::string& type) {
-  return type == "host.ping" || type == "host.get_version" ||
-         type == "host.get_memory";
-}
-
 // Logging helpers: one record per incoming message — debug for a message
 // that was dispatched successfully, warning for any validation failure
 // (including drops). Fields carry type/id/size or code/id/size only,
@@ -515,6 +508,40 @@ class json_parser {
 }  // namespace
 
 // ---------------------------------------------------------------------------
+// Payload validators (§6.2 step 6 / §6.3, Wave 2 item 3) — the free
+// functions declared in bridge.hpp, defined here at qcore::host scope
+// (NOT in the anonymous namespace above: host.cpp and the tests call
+// them by their qualified names). Each is a pure predicate over an
+// envelope-validated payload (always an object by step 4; the is_object
+// checks below are defensive, for direct callers).
+// ---------------------------------------------------------------------------
+
+bool validate_empty_payload(const json_value& payload) {
+  return payload.is_object() && payload.as_object().empty();
+}
+
+bool validate_confirm_true(const json_value& payload) {
+  // Exactly {"confirm": true}: missing, non-boolean, false, or any extra
+  // field fails.
+  if (!payload.is_object() || payload.as_object().size() != 1) {
+    return false;
+  }
+  const json_value* confirm = payload.find("confirm");
+  return confirm != nullptr && confirm->is_boolean() &&
+         confirm->as_boolean();
+}
+
+bool validate_fullscreen_payload(const json_value& payload) {
+  // Exactly {"fullscreen": <bool>}: missing, non-boolean, or any extra
+  // field fails; true and false are both valid.
+  if (!payload.is_object() || payload.as_object().size() != 1) {
+    return false;
+  }
+  const json_value* field = payload.find("fullscreen");
+  return field != nullptr && field->is_boolean();
+}
+
+// ---------------------------------------------------------------------------
 // json_value
 // ---------------------------------------------------------------------------
 
@@ -637,6 +664,12 @@ qcore::result<json_value> parse_json(const std::string& text) {
 bridge::bridge(qcore::logging::logger* logger) : logger_(logger) {}
 
 qcore::result<void> bridge::register_handler(std::string type, handler fn) {
+  return register_handler(std::move(type), std::move(fn),
+                          payload_validator{});
+}
+
+qcore::result<void> bridge::register_handler(std::string type, handler fn,
+                                             payload_validator validator) {
   if (type.empty()) {
     return qcore::result<void>::err(bridge_error("type must not be empty"));
   }
@@ -646,6 +679,13 @@ qcore::result<void> bridge::register_handler(std::string type, handler fn) {
   if (handlers_.find(type) != handlers_.end()) {
     return qcore::result<void>::err(
         bridge_error("handler already registered for type '" + type + "'"));
+  }
+  // Store the validator BEFORE moving `type` into handlers_: the key is
+  // moved-from after that emplace. An empty validator stores nothing —
+  // the type then has no step-6 check, exactly like the 2-argument
+  // overload.
+  if (validator) {
+    validators_.emplace(type, std::move(validator));
   }
   handlers_.emplace(std::move(type), std::move(fn));
   return qcore::result<void>::ok();
@@ -725,11 +765,18 @@ qcore::result<std::string> bridge::handle_incoming(const std::string& raw) {
                 "unknown_type: type '" + type_text + "' is not registered");
   }
 
-  // Step 6 — payload schema: the builtin handlers require an empty object.
-  if (is_builtin_type(type_text) && !payload->as_object().empty()) {
+  // Step 6 — payload schema: the type's registered validator, if any.
+  // A validator failure is code "bad_payload" and the handler NEVER runs
+  // (Wave 2 item 3 — the old Step 3 gap #1, where a handler could only
+  // return an error that step 7 mapped to "handler_failed", is gone:
+  // payload validation lives here, not in handler bodies). A type with
+  // no validator has no step-6 check.
+  const auto validator_it = validators_.find(type_text);
+  if (validator_it != validators_.end() &&
+      !validator_it->second(*payload)) {
     return fail("bad_payload",
-                "bad_payload: payload must be an empty object for type '" +
-                    type_text + "'");
+                "bad_payload: payload is invalid for type '" + type_text +
+                    "'");
   }
 
   // Step 7 — dispatch. A handler error becomes "handler_failed" with the
@@ -743,17 +790,25 @@ qcore::result<std::string> bridge::handle_incoming(const std::string& raw) {
       success_response_json(id_text, dispatched.value()).to_string());
 }
 
-qcore::result<std::string> bridge::handle_incoming(std::string_view origin,
-                                                   const std::string& raw) {
-  // Step 1 — origin: anything other than the mapped host origin is
-  // dropped before parsing, no response string.
-  if (origin != mapped_origin(security_policy{})) {
+qcore::result<std::string> bridge::handle_incoming(
+    const security_policy& policy, std::string_view origin,
+    const std::string& raw) {
+  // Step 1 — origin: anything other than the policy's mapped host origin
+  // is dropped before parsing, no response string.
+  if (origin != mapped_origin(policy)) {
     log_rejected(logger_, "bad_origin", "", raw.size());
     return qcore::result<std::string>::err(
         bridge_error("bad_origin: origin '" + std::string(origin) +
                      "' is not allowed"));
   }
   return handle_incoming(raw);
+}
+
+qcore::result<std::string> bridge::handle_incoming(std::string_view origin,
+                                                   const std::string& raw) {
+  // The default policy (allowed_host kDefaultAllowedHost). Callers with
+  // an overridden allowed_host use the policy overload above.
+  return handle_incoming(security_policy{}, origin, raw);
 }
 
 std::string bridge::make_event(const std::string& type, const json_value& payload) {
@@ -765,29 +820,37 @@ std::string bridge::make_event(const std::string& type, const json_value& payloa
 }
 
 qcore::result<void> bridge::register_builtin_handlers() {
+  // The builtins use the same validator hook as every other handler
+  // (Wave 2 item 3): validate_empty_payload at step 6, so a non-empty
+  // payload is code "bad_payload" and the handler never runs.
   qcore::result<void> registered = register_handler(
-      "host.ping", [](const json_value&) {
+      "host.ping",
+      [](const json_value&) {
         json_value::object_type members;
         members.emplace_back("pong", json_value::boolean(true));
         return qcore::result<json_value>::ok(json_value::object(std::move(members)));
-      });
+      },
+      validate_empty_payload);
   if (!registered.has_value()) {
     return registered;
   }
   registered = register_handler(
-      "host.get_version", [](const json_value&) {
+      "host.get_version",
+      [](const json_value&) {
         json_value::object_type members;
         members.emplace_back("version", json_value::string(qcore::version_string()));
         members.emplace_back("commit", json_value::string(qcore::git_commit()));
         members.emplace_back("webview2_sdk",
                              json_value::string(std::string(kWebView2SdkVersion)));
         return qcore::result<json_value>::ok(json_value::object(std::move(members)));
-      });
+      },
+      validate_empty_payload);
   if (!registered.has_value()) {
     return registered;
   }
   return register_handler(
-      "host.get_memory", [](const json_value&) {
+      "host.get_memory",
+      [](const json_value&) {
         qcore::result<memory_snapshot> memory = qcore::current_process_memory();
         if (!memory.has_value()) {
           return qcore::result<json_value>::err(memory.error());
@@ -801,7 +864,8 @@ qcore::result<void> bridge::register_builtin_handlers() {
         members.emplace_back("peak_working_set_bytes",
                              json_value::unsigned_integer(snapshot.peak_working_set_bytes));
         return qcore::result<json_value>::ok(json_value::object(std::move(members)));
-      });
+      },
+      validate_empty_payload);
 }
 
 }  // namespace qcore::host

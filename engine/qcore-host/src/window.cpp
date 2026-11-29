@@ -1,0 +1,880 @@
+// qcore::host::window — Win32 window wrapper (Phase 3, Step 3).
+//
+// The only translation unit (besides the WebView2 adapter) that touches
+// Win32 directly. All SDK headers arrive through exactly one include —
+// detail/webview2_include.hpp (isolation rule, plan §2.1); no <windows.h>,
+// <WebView2.h>, or <wil/...> include appears here directly, and none
+// appears in any public header.
+//
+// Behaviour contract (plan §5.1, §6.4):
+//   * Created HIDDEN (no WS_VISIBLE) — Zero White Flash: the host shows
+//     the window only after the first content is ready (show()).
+//   * Window-class background is a solid #1D1D1D brush (dark gray);
+//     dark title bar via DWMWA_USE_IMMERSIVE_DARK_MODE,
+//     best-effort (failure ignored — older Windows).
+//   * WM_CLOSE invokes the close-requested callback and returns 0 — the
+//     window is NOT destroyed here; safe shutdown owns destruction.
+//   * WM_DESTROY deliberately does NOT call PostQuitMessage: the host
+//     posts quit itself with the process exit code after teardown
+//     (PostQuitMessage(exit_code)) — that is how the exit code travels
+//     out of run_message_loop().
+//   * WM_DPICHANGED repositions/resizes to the suggested rect (the
+//     manifest declares Per-Monitor V2 — SetProcessDpiAwarenessContext
+//     is NEVER called at runtime) and rescales the WebView bounds.
+//   * CREATION DPI (Wave 3, item 6): options.width/height are the desired
+//     CLIENT size; the window rect passed to CreateWindowExW comes from
+//     AdjustWindowRectExForDpi at the system DPI (GetDpiForSystem), and
+//     the WM_GETMINMAXINFO minimum is the 800x600 CLIENT minimum
+//     adjusted the same way at the window's current DPI
+//     (GetDpiForWindow). A window that lands on a different-DPI monitor
+//     is corrected after creation by WM_DPICHANGED, as before.
+//     AdjustWindowRectExForDpi needs Windows 10 1607+: it is resolved
+//     with GetProcAddress and the fallback is plain AdjustWindowRectEx
+//     (96-DPI frame metrics) — never a hard failure, never a link-time
+//     dependency on a 1607+ import.
+//   * WM_SETFOCUS forwards keyboard focus to the WebView (Wave 3,
+//     item 7a — verified end-to-end: WndProc -> handle_window_message
+//     -> webview_focus_callback_ -> host -> webview::focus() ->
+//     controller MoveFocus(PROGRAMMATIC)).
+//   * WM_ENDSESSION (Wave 3, item 7b): wParam TRUE (the session really
+//     is ending) runs the end-session callback — the host closes the
+//     WebView2 controller synchronously and flushes the logs — and the
+//     procedure returns TRUE promptly; wParam FALSE means the session
+//     end was cancelled and nothing is cleaned up. WM_QUERYENDSESSION
+//     is deliberately NOT handled: DefWindowProc consents (TRUE), and
+//     cleanup belongs in WM_ENDSESSION, not in the query.
+//   * UTF-8 (Wave 3, item 5): the window title goes through the shared
+//     detail/utf8.hpp helper (utf8_to_wide); the old local copy is gone.
+//     A bad title falls back to "Host" with a warning — a bad title must
+//     never fail window creation.
+//   * Borderless fullscreen (WS_OVERLAPPEDWINDOW -> WS_POPUP) saves the
+//     WINDOWPLACEMENT and restores it on exit; idempotent.
+//   * One UI thread, STA (plan §2.2): every call here runs on the UI
+//     thread; no thread-safety is added — the host guarantees it.
+//   * No exceptions cross the boundary: every fallible operation returns
+//     qcore::result; callbacks are std::function members, empty = no-op,
+//     and an empty callback is never invoked.
+
+#include "detail/utf8.hpp"
+#include "detail/webview2_include.hpp"
+
+#include "qcore/host/host.hpp"  // Only for the kExit* process exit codes:
+                                // run_message_loop()'s GetMessageW-failure
+                                // return is a process exit code
+                                // (kExitStartupFailure). window.cpp owns no
+                                // host state.
+#include "qcore/host/window.hpp"
+
+#include "qcore/logging.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <new>
+#include <string>
+#include <utility>
+
+namespace qcore::host {
+
+namespace {
+
+// DWMWA_USE_IMMERSIVE_DARK_MODE is 20; guard with #ifndef in case an
+// older SDK header lacks it (best-effort dark title bar, amendment 5).
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+
+// ---------------------------------------------------------------------------
+// Constants + small helpers (anonymous namespace — no globals, no new API).
+// ---------------------------------------------------------------------------
+
+// The window class name (wide: RegisterClassExW / CreateWindowExW).
+// Neutral: qcore-host carries no app name — the class name identifies
+// the library, not the application.
+inline constexpr wchar_t kClassName[] = L"QCORE_HOST_WINDOW";
+
+// Minimum window size, enforced in WM_GETMINMAXINFO (plan §5.1).
+// These are CLIENT-area minimums (Wave 3, item 6): the track size handed
+// to Windows is the window rect AdjustWindowRectExForDpi computes from
+// them at the window's current DPI, so the usable area is never smaller
+// than 800x600 however the frame scales.
+inline constexpr int kMinWidth = 800;
+inline constexpr int kMinHeight = 600;
+
+// Zero White Flash: the window-class background is dark gray #1D1D1D,
+// matching the UI background.
+inline constexpr COLORREF kDarkBackground = RGB(0x1D, 0x1D, 0x1D);
+
+// Source tag for every log record from this file.
+inline constexpr const char* kLogSource = "host.window";
+
+void log_window(qcore::logging::level severity, const std::string& message) {
+  qcore::logging::logger::instance().log(severity, message, kLogSource);
+}
+
+// Every error from this file carries category "host.window".
+qcore::error make_window_error(int code, const std::string& message) {
+  return qcore::make_error(code, message, "host.window");
+}
+
+// A failed Win32 call: "<context> (Win32 error <code>)", kInternal.
+qcore::error win32_error(const std::string& context, DWORD code) {
+  return make_window_error(
+      qcore::errors::kInternal,
+      context + " (Win32 error " + std::to_string(code) + ")");
+}
+
+// Converts an HWND stored as an opaque void* back to its real type.
+// (The public header must not name Windows types — isolation rule, §2.1.)
+HWND to_hwnd(void* handle) { return static_cast<HWND>(handle); }
+
+// Converts a heap-owned WINDOWPLACEMENT stored as an opaque void* back.
+WINDOWPLACEMENT* to_placement(void* placement) {
+  return static_cast<WINDOWPLACEMENT*>(placement);
+}
+
+// ---------------------------------------------------------------------------
+// DPI helpers (Wave 3, item 6).
+//
+// AdjustWindowRectExForDpi (Windows 10 1607+) converts a desired CLIENT
+// rect into the WINDOW rect (frame + title bar included) at a given DPI.
+// It is resolved with GetProcAddress on every call — no link-time
+// dependency on a 1607+ import — and the fallback on older systems is
+// plain AdjustWindowRectEx (96-DPI frame metrics). GetProcAddress is
+// cheap and this runs once per window creation and once per
+// WM_GETMINMAXINFO, so no caching (no globals in this file).
+// ---------------------------------------------------------------------------
+
+using adjust_window_rect_ex_for_dpi_fn = BOOL(WINAPI*)(LPRECT, DWORD, BOOL,
+                                                      DWORD, UINT);
+
+adjust_window_rect_ex_for_dpi_fn adjust_rect_for_dpi_fn() {
+  const HMODULE user32 = GetModuleHandleW(L"user32.dll");
+  if (user32 == nullptr) {
+    return nullptr;
+  }
+  return reinterpret_cast<adjust_window_rect_ex_for_dpi_fn>(
+      GetProcAddress(user32, "AdjustWindowRectExForDpi"));
+}
+
+// The system DPI (GetDpiForSystem, Windows 10 1607+); 96 (100% scaling)
+// when the API is unavailable. This is the DPI used BEFORE the window
+// exists: a window created on a different-DPI monitor is corrected
+// after creation by WM_DPICHANGED, which hands us the suggested rect.
+unsigned int system_dpi() {
+  const HMODULE user32 = GetModuleHandleW(L"user32.dll");
+  if (user32 == nullptr) {
+    return 96;
+  }
+  using get_dpi_for_system_fn = UINT (WINAPI*)();
+  const auto fn = reinterpret_cast<get_dpi_for_system_fn>(
+      GetProcAddress(user32, "GetDpiForSystem"));
+  if (fn == nullptr) {
+    return 96;
+  }
+  const UINT dpi = fn();
+  return dpi == 0 ? 96 : dpi;
+}
+
+// Converts a desired CLIENT size into the WINDOW rect at `dpi` (frame +
+// title bar included). Best-effort: if the adjustment itself fails, the
+// unadjusted client rect is returned and a warning is logged — a DPI
+// failure must never fail window creation.
+RECT client_rect_to_window_rect(int client_width, int client_height,
+                                DWORD style, DWORD ex_style,
+                                unsigned int dpi) {
+  RECT rect{0, 0, client_width, client_height};
+  BOOL adjusted = FALSE;
+  const auto fn = adjust_rect_for_dpi_fn();
+  if (fn != nullptr) {
+    adjusted = fn(&rect, style, FALSE, ex_style, dpi);
+  } else {
+    adjusted = AdjustWindowRectEx(&rect, style, FALSE, ex_style);
+  }
+  if (adjusted == FALSE) {
+    log_window(qcore::logging::level::warning,
+               "AdjustWindowRectEx(ForDpi) failed (Win32 error " +
+                   std::to_string(GetLastError()) +
+                   "); using the unadjusted rect");
+    rect.left = 0;
+    rect.top = 0;
+    rect.right = client_width;
+    rect.bottom = client_height;
+  }
+  return rect;
+}
+
+// Resizes the WebView to the window's current client rect through the
+// public resize_webview() (which invokes the stored resize callback, or
+// no-ops when the host has not wired one yet). No-op while the window has
+// no HWND yet — this runs during CreateWindowExW, before create() has
+// stored the handle.
+void resize_webview_to_client_rect(window& self) {
+  void* handle = self.native_handle();
+  if (handle == nullptr) {
+    return;
+  }
+  RECT client{};
+  if (GetClientRect(to_hwnd(handle), &client) == 0) {
+    log_window(qcore::logging::level::warning,
+               "GetClientRect failed (Win32 error " +
+                   std::to_string(GetLastError()) + ")");
+    return;
+  }
+  static_cast<void>(self.resize_webview(0, 0, client.right - client.left,
+                                        client.bottom - client.top));
+}
+
+// (Re-)points an HWND's GWLP_USERDATA at `self`. The window object is
+// movable (move ctor/assignment), so every move must re-point the stored
+// pointer — otherwise WndProc would call into a moved-from object.
+// Best-effort only: this runs from noexcept move operations, so a failure
+// is logged, not reported.
+void repoint_userdata(HWND hwnd, window* self) {
+  SetLastError(0);
+  if (SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                        reinterpret_cast<LONG_PTR>(self)) == 0) {
+    const DWORD code = GetLastError();
+    if (code != 0) {
+      log_window(qcore::logging::level::warning,
+                 "SetWindowLongPtrW(GWLP_USERDATA) failed (Win32 error " +
+                     std::to_string(code) + ")");
+    }
+  }
+}
+
+// The window procedure. Plumbing only: WM_NCCREATE stores the window
+// pointer (from CreateWindowExW's lpCreateParams) in GWLP_USERDATA;
+// WM_NCDESTROY clears it again. The pointer never escapes into a context
+// that can outlive the window: the HWND is destroyed by ~window(), and
+// DestroyWindow sends WM_NCDESTROY synchronously, so GWLP_USERDATA is
+// cleared before the window object can be destroyed. All callback
+// dispatch goes through window::handle_window_message() (public, plain
+// integers) — a free function cannot call private members, and Windows
+// types may not appear in the public header.
+LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
+                                 LPARAM l_param) {
+  if (message == WM_NCCREATE) {
+    const auto* create = reinterpret_cast<CREATESTRUCTW*>(l_param);
+    auto* self = static_cast<window*>(create->lpCreateParams);
+    if (self == nullptr) {
+      return DefWindowProcW(hwnd, message, w_param, l_param);
+    }
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    return DefWindowProcW(hwnd, message, w_param, l_param);
+  }
+
+  auto* self =
+      reinterpret_cast<window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (self == nullptr) {
+    return DefWindowProcW(hwnd, message, w_param, l_param);
+  }
+
+  switch (message) {
+    case WM_GETMINMAXINFO: {
+      // Wave 3, item 6: the 800x600 minimum is a CLIENT minimum — the
+      // track size is the window rect AdjustWindowRectExForDpi computes
+      // from it at the window's CURRENT DPI (GetDpiForWindow), with the
+      // window's actual style/ex-style, so the usable area stays 800x600
+      // at any scaling. Before this fix the raw 800x600 was handed over
+      // as the window rect, so the client area shrank under the frame at
+      // every DPI.
+      auto* info = reinterpret_cast<MINMAXINFO*>(l_param);
+      const unsigned int dpi = GetDpiForWindow(hwnd);
+      const DWORD style =
+          static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+      const DWORD ex_style =
+          static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+      const RECT min_rect = client_rect_to_window_rect(
+          kMinWidth, kMinHeight, style, ex_style, dpi == 0 ? 96 : dpi);
+      info->ptMinTrackSize.x = min_rect.right - min_rect.left;
+      info->ptMinTrackSize.y = min_rect.bottom - min_rect.top;
+      return 0;
+    }
+    case WM_DPICHANGED: {
+      // The manifest declares Per-Monitor V2, so the system hands us the
+      // suggested rect for the new DPI — adopt it verbatim.
+      const auto* suggested = reinterpret_cast<RECT*>(l_param);
+      const int width = suggested->right - suggested->left;
+      const int height = suggested->bottom - suggested->top;
+      if (SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, width,
+                       height, SWP_NOZORDER | SWP_NOACTIVATE) == 0) {
+        log_window(qcore::logging::level::warning,
+                   "SetWindowPos failed on WM_DPICHANGED (Win32 error " +
+                       std::to_string(GetLastError()) + ")");
+      }
+      log_window(qcore::logging::level::info,
+                 "DPI changed to " + std::to_string(LOWORD(w_param)) + "x" +
+                     std::to_string(HIWORD(w_param)));
+      self->handle_window_message(message, w_param);
+      return 0;
+    }
+    case WM_SIZE:
+    case WM_SETFOCUS:
+    case WM_TIMER:
+    case WM_CLOSE: {
+      self->handle_window_message(message, w_param);
+      return 0;
+    }
+    case WM_ENDSESSION: {
+      // Wave 3, item 7b: the session is ending (wParam TRUE) or the end
+      // was cancelled (wParam FALSE — handle_window_message only runs
+      // the cleanup callback for TRUE). Returns TRUE: processed, the
+      // session may end. The handler must return promptly — the host's
+      // callback does synchronous cleanup only (close the WebView2
+      // controller, flush the logs), starts no async work, and never
+      // waits on the WebView2 async chain.
+      self->handle_window_message(message, w_param);
+      return TRUE;
+    }
+    case WM_DESTROY: {
+      // Deliberately NO PostQuitMessage here. The host owns shutdown:
+      // after the WebView2 controller is closed and the window destroyed,
+      // the host posts quit itself with the process exit code
+      // (PostQuitMessage(exit_code)) — that is how the exit code travels
+      // out of run_message_loop(). Posting quit here would cut teardown
+      // short and lose the exit code.
+      return 0;
+    }
+    case WM_NCDESTROY: {
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+      return DefWindowProcW(hwnd, message, w_param, l_param);
+    }
+    default: {
+      return DefWindowProcW(hwnd, message, w_param, l_param);
+    }
+  }
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Creation
+// ---------------------------------------------------------------------------
+
+qcore::result<std::unique_ptr<window>> window::create(const window_options& options) {
+  if (options.width <= 0 || options.height <= 0) {
+    return qcore::result<std::unique_ptr<window>>::err(make_window_error(
+        qcore::errors::kInvalidArgument,
+        "window width and height must be positive (got " +
+            std::to_string(options.width) + "x" +
+            std::to_string(options.height) + ")"));
+  }
+
+  const HINSTANCE module = GetModuleHandleW(nullptr);
+  if (module == nullptr) {
+    return qcore::result<std::unique_ptr<window>>::err(
+        win32_error("GetModuleHandleW failed", GetLastError()));
+  }
+
+  // Dark class background (#1D1D1D) — Zero White Flash. On success the
+  // brush belongs to the window class for the life of the process (single
+  // instance only) and is intentionally never deleted; on any failure
+  // below it is released again.
+  HBRUSH background = CreateSolidBrush(kDarkBackground);
+  if (background == nullptr) {
+    return qcore::result<std::unique_ptr<window>>::err(
+        win32_error("CreateSolidBrush failed", GetLastError()));
+  }
+
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.style = CS_HREDRAW | CS_VREDRAW;
+  wc.lpfnWndProc = &window_wnd_proc;
+  wc.cbClsExtra = 0;
+  wc.cbWndExtra = 0;
+  wc.hInstance = module;
+  // Icon (Wave 2, item 4): when the app set icon_resource_id, the class
+  // icon comes from that resource; a missing resource falls back to the
+  // system default icon with a warning, never a creation failure. When
+  // unset, no custom icon is forced — IDI_APPLICATION, as before.
+  HICON app_icon = nullptr;
+  if (options.icon_resource_id.has_value()) {
+    app_icon = LoadIconW(
+        module, MAKEINTRESOURCEW(options.icon_resource_id.value()));
+    if (app_icon == nullptr) {
+      log_window(qcore::logging::level::warning,
+                 "icon resource " +
+                     std::to_string(options.icon_resource_id.value()) +
+                     " not found; using the default icon");
+    }
+  }
+  wc.hIcon = app_icon != nullptr
+                 ? app_icon
+                 : LoadIconW(nullptr, IDI_APPLICATION);
+  wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  wc.hbrBackground = background;
+  wc.lpszMenuName = nullptr;
+  wc.lpszClassName = kClassName;
+  wc.hIconSm = app_icon;
+
+  if (RegisterClassExW(&wc) == 0) {
+    const DWORD code = GetLastError();
+    if (code == ERROR_CLASS_ALREADY_EXISTS) {
+      // Single instance only: the class is already registered (a previous
+      // window in this process). The brush we just created was not adopted
+      // by the class, so release it and proceed.
+      static_cast<void>(DeleteObject(background));
+      log_window(qcore::logging::level::debug,
+                 "window class already registered; reusing it");
+    } else {
+      static_cast<void>(DeleteObject(background));
+      return qcore::result<std::unique_ptr<window>>::err(
+          win32_error("RegisterClassExW failed", code));
+    }
+  }
+
+  // Heap-owned from the start: CreateWindowExW stores this pointer in
+  // GWLP_USERDATA (WM_NCCREATE), so the object must never move afterwards
+  // — a unique_ptr gives it a stable address, and the unique_ptr is moved
+  // out of the result at the end (see the create() comment in window.hpp).
+  // `new` (not make_unique): the default ctor is private, and only this
+  // member function — not std::make_unique — may call it. nothrow: this
+  // file never lets an exception cross the boundary.
+  auto instance = std::unique_ptr<window>(new (std::nothrow) window());
+  if (instance == nullptr) {
+    return qcore::result<std::unique_ptr<window>>::err(make_window_error(
+        qcore::errors::kInternal, "out of memory creating the window"));
+  }
+  instance->options_ = options;
+
+  // Created HIDDEN (no WS_VISIBLE) — Zero White Flash: the host shows the
+  // window only after the first content is ready (show()). An empty
+  // title falls back to the neutral default "Host" (window.hpp). The
+  // title goes through the shared detail/utf8 helper (Wave 3, item 5):
+  // on invalid UTF-8 the default title is used with a warning — a bad
+  // title must never fail window creation.
+  const std::string title_text =
+      options.title.empty() ? "Host" : options.title;
+  std::wstring title;
+  const qcore::result<std::wstring> title_wide =
+      detail::utf8_to_wide(title_text);
+  if (title_wide.has_value()) {
+    title = title_wide.value();
+  } else {
+    log_window(qcore::logging::level::warning,
+               "window title is not valid UTF-8; using the default title");
+    title = L"Host";
+  }
+  // Wave 3, item 6: options.width/height are the desired CLIENT size —
+  // the window rect comes from AdjustWindowRectExForDpi at the system
+  // DPI, so the usable area is options.width x options.height at any
+  // scaling. (A window that lands on a different-DPI monitor is
+  // corrected after creation by WM_DPICHANGED, as before.)
+  const unsigned int creation_dpi = system_dpi();
+  const RECT window_rect = client_rect_to_window_rect(
+      options.width, options.height, WS_OVERLAPPEDWINDOW, 0, creation_dpi);
+  const int window_width = window_rect.right - window_rect.left;
+  const int window_height = window_rect.bottom - window_rect.top;
+  HWND hwnd = CreateWindowExW(0, kClassName, title.c_str(),
+                              WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                              CW_USEDEFAULT, window_width, window_height,
+                              nullptr, nullptr, module, instance.get());
+  if (hwnd == nullptr) {
+    return qcore::result<std::unique_ptr<window>>::err(
+        win32_error("CreateWindowExW failed", GetLastError()));
+  }
+  instance->handle_ = hwnd;
+
+  // Dark title bar (Windows 11, amendment 5). Best-effort: failure is
+  // ignored — older Windows has no DWMWA_USE_IMMERSIVE_DARK_MODE.
+  // (dwmapi is linked in engine/qcore-host/CMakeLists.txt; the value-20
+  // guard lives at file scope above.)
+  BOOL use_dark_mode = TRUE;
+  const HRESULT dark_hr = DwmSetWindowAttribute(
+      hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &use_dark_mode,
+      sizeof(use_dark_mode));
+  if (FAILED(dark_hr)) {
+    log_window(qcore::logging::level::debug,
+               "dark title bar not applied (DwmSetWindowAttribute failed)");
+  }
+
+  if (options.start_fullscreen) {
+    auto fullscreen_result = instance->set_fullscreen(true);
+    if (!fullscreen_result.has_value()) {
+      static_cast<void>(DestroyWindow(hwnd));
+      instance->handle_ = nullptr;
+      return qcore::result<std::unique_ptr<window>>::err(fullscreen_result.error());
+    }
+  }
+
+  log_window(qcore::logging::level::info,
+             "window created (client " + std::to_string(options.width) +
+                 "x" + std::to_string(options.height) + ", window " +
+                 std::to_string(window_width) + "x" +
+                 std::to_string(window_height) + " at " +
+                 std::to_string(creation_dpi) + " DPI)");
+  return qcore::result<std::unique_ptr<window>>::ok(std::move(instance));
+}
+
+// ---------------------------------------------------------------------------
+// Lifetime (move + destroy)
+// ---------------------------------------------------------------------------
+
+window::window(window&& other) noexcept
+    : options_(std::move(other.options_)),
+      handle_(other.handle_),
+      fullscreen_(other.fullscreen_),
+      close_requested_callback_(
+          std::move(other.close_requested_callback_)),
+      webview_resize_callback_(std::move(other.webview_resize_callback_)),
+      webview_visibility_callback_(
+          std::move(other.webview_visibility_callback_)),
+      webview_focus_callback_(std::move(other.webview_focus_callback_)),
+      timer_callback_(std::move(other.timer_callback_)),
+      end_session_callback_(std::move(other.end_session_callback_)),
+      fullscreen_placement_(other.fullscreen_placement_) {
+  other.handle_ = nullptr;
+  other.fullscreen_ = false;
+  other.fullscreen_placement_ = nullptr;
+  if (handle_ != nullptr) {
+    // The HWND's GWLP_USERDATA pointed at `other`; re-point it at this
+    // object, which now owns the HWND.
+    repoint_userdata(to_hwnd(handle_), this);
+  }
+}
+
+window& window::operator=(window&& other) noexcept {
+  if (this == &other) {
+    return *this;
+  }
+  if (handle_ != nullptr) {
+    if (DestroyWindow(to_hwnd(handle_)) == 0) {
+      log_window(qcore::logging::level::warning,
+                 "DestroyWindow failed in move assignment (Win32 error " +
+                     std::to_string(GetLastError()) + ")");
+    }
+    handle_ = nullptr;
+  }
+  delete to_placement(fullscreen_placement_);
+  fullscreen_placement_ = nullptr;
+
+  options_ = std::move(other.options_);
+  handle_ = other.handle_;
+  fullscreen_ = other.fullscreen_;
+  close_requested_callback_ = std::move(other.close_requested_callback_);
+  webview_resize_callback_ = std::move(other.webview_resize_callback_);
+  webview_visibility_callback_ =
+      std::move(other.webview_visibility_callback_);
+  webview_focus_callback_ = std::move(other.webview_focus_callback_);
+  timer_callback_ = std::move(other.timer_callback_);
+  end_session_callback_ = std::move(other.end_session_callback_);
+  fullscreen_placement_ = other.fullscreen_placement_;
+
+  other.handle_ = nullptr;
+  other.fullscreen_ = false;
+  other.fullscreen_placement_ = nullptr;
+  if (handle_ != nullptr) {
+    repoint_userdata(to_hwnd(handle_), this);
+  }
+  return *this;
+}
+
+window::~window() {
+  if (handle_ != nullptr) {
+    const HWND hwnd = to_hwnd(handle_);
+    // DestroyWindow sends WM_NCDESTROY synchronously, which clears the
+    // GWLP_USERDATA pointer, so no WndProc call can touch this object
+    // after this returns.
+    if (DestroyWindow(hwnd) == 0) {
+      log_window(qcore::logging::level::warning,
+                 "DestroyWindow failed in ~window (Win32 error " +
+                     std::to_string(GetLastError()) + ")");
+    }
+    handle_ = nullptr;
+  }
+  delete to_placement(fullscreen_placement_);
+  fullscreen_placement_ = nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// Visibility + message loop
+// ---------------------------------------------------------------------------
+
+void window::show() {
+  if (handle_ == nullptr) {
+    return;
+  }
+  // ShowWindow's return value reports the previous visibility, not
+  // success or failure — there is nothing to check here.
+  static_cast<void>(ShowWindow(to_hwnd(handle_), SW_SHOW));
+}
+
+void window::hide() {
+  if (handle_ == nullptr) {
+    return;
+  }
+  static_cast<void>(ShowWindow(to_hwnd(handle_), SW_HIDE));
+}
+
+int window::run_message_loop() {
+  MSG msg{};
+  while (true) {
+    const BOOL result = GetMessageW(&msg, nullptr, 0, 0);
+    if (result == 0) {
+      break;  // WM_QUIT — wParam carries the process exit code.
+    }
+    if (result == -1) {
+      log_window(qcore::logging::level::error,
+                 "GetMessageW failed (Win32 error " +
+                     std::to_string(GetLastError()) + ")");
+      // A message-loop failure is a startup failure (the loop is the
+      // application's run path); the named exit code, never a literal.
+      return kExitStartupFailure;
+    }
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+  return static_cast<int>(msg.wParam);
+}
+
+// ---------------------------------------------------------------------------
+// Fullscreen
+// ---------------------------------------------------------------------------
+
+qcore::result<void> window::set_fullscreen(bool fullscreen) {
+  if (fullscreen == fullscreen_) {
+    return qcore::result<void>::ok();  // Idempotent no-op.
+  }
+  if (handle_ == nullptr) {
+    return qcore::result<void>::err(make_window_error(
+        qcore::errors::kInvalidArgument,
+        "set_fullscreen called on a window with no native handle"));
+  }
+  const HWND hwnd = to_hwnd(handle_);
+
+  if (fullscreen) {
+    // Save the current placement first — it is restored on exit.
+    WINDOWPLACEMENT* saved = new (std::nothrow) WINDOWPLACEMENT{};
+    if (saved == nullptr) {
+      return qcore::result<void>::err(make_window_error(
+          qcore::errors::kInternal,
+          "out of memory saving the window placement"));
+    }
+    saved->length = sizeof(WINDOWPLACEMENT);
+    if (GetWindowPlacement(hwnd, saved) == 0) {
+      const DWORD code = GetLastError();
+      delete saved;
+      return qcore::result<void>::err(
+          win32_error("GetWindowPlacement failed", code));
+    }
+    const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    if (monitor == nullptr) {
+      delete saved;
+      return qcore::result<void>::err(make_window_error(
+          qcore::errors::kInternal, "MonitorFromWindow returned null"));
+    }
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(monitor, &info) == 0) {
+      const DWORD code = GetLastError();
+      delete saved;
+      return qcore::result<void>::err(
+          win32_error("GetMonitorInfoW failed", code));
+    }
+
+    // Borderless: drop the overlapped frame, then cover the monitor.
+    // (The window is never shown here — no SWP_SHOWWINDOW: the host
+    // alone decides when the window becomes visible.)
+    SetLastError(0);
+    if (SetWindowLongPtrW(hwnd, GWL_STYLE,
+                          static_cast<LONG_PTR>(WS_POPUP)) == 0) {
+      const DWORD code = GetLastError();
+      if (code != 0) {
+        delete saved;
+        return qcore::result<void>::err(
+            win32_error("SetWindowLongPtrW failed entering fullscreen",
+                        code));
+      }
+    }
+    const RECT& monitor_rect = info.rcMonitor;
+    if (SetWindowPos(hwnd, HWND_TOP, monitor_rect.left, monitor_rect.top,
+                     monitor_rect.right - monitor_rect.left,
+                     monitor_rect.bottom - monitor_rect.top,
+                     SWP_FRAMECHANGED | SWP_NOACTIVATE) == 0) {
+      const DWORD code = GetLastError();
+      // Best-effort rollback: restore the overlapped style and placement.
+      static_cast<void>(SetWindowLongPtrW(
+          hwnd, GWL_STYLE, static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW)));
+      static_cast<void>(SetWindowPlacement(hwnd, saved));
+      static_cast<void>(SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                                         SWP_FRAMECHANGED | SWP_NOACTIVATE));
+      delete saved;
+      return qcore::result<void>::err(
+          win32_error("SetWindowPos failed entering fullscreen", code));
+    }
+
+    delete to_placement(fullscreen_placement_);  // Defensive: must be null.
+    fullscreen_placement_ = saved;
+    fullscreen_ = true;
+    log_window(qcore::logging::level::info, "entered fullscreen");
+    return qcore::result<void>::ok();
+  }
+
+  // Leaving fullscreen: restore the overlapped style, then the saved
+  // placement (size, position, and maximized/minimized state).
+  SetLastError(0);
+  if (SetWindowLongPtrW(hwnd, GWL_STYLE,
+                        static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW)) == 0) {
+    const DWORD code = GetLastError();
+    if (code != 0) {
+      return qcore::result<void>::err(win32_error(
+          "SetWindowLongPtrW failed leaving fullscreen", code));
+    }
+  }
+  WINDOWPLACEMENT* saved = to_placement(fullscreen_placement_);
+  if (saved == nullptr) {
+    // Should not happen — entering fullscreen always saves a placement.
+    // Fall back to a frame refresh; the window keeps its current rect.
+    log_window(qcore::logging::level::warning,
+               "no saved placement when leaving fullscreen");
+    if (SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                         SWP_FRAMECHANGED | SWP_NOACTIVATE) == 0) {
+      log_window(qcore::logging::level::warning,
+                 "SetWindowPos failed leaving fullscreen (Win32 error " +
+                     std::to_string(GetLastError()) + ")");
+    }
+    fullscreen_ = false;
+    return qcore::result<void>::ok();
+  }
+  if (SetWindowPlacement(hwnd, saved) == 0) {
+    const DWORD code = GetLastError();
+    // The style is already restored; the saved placement is kept so a
+    // retry of set_fullscreen(false) can still restore the rect.
+    return qcore::result<void>::err(
+        win32_error("SetWindowPlacement failed leaving fullscreen", code));
+  }
+  if (SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED |
+                       SWP_NOACTIVATE) == 0) {
+    log_window(qcore::logging::level::warning,
+               "SetWindowPos failed leaving fullscreen (Win32 error " +
+                   std::to_string(GetLastError()) + ")");
+  }
+  delete saved;
+  fullscreen_placement_ = nullptr;
+  fullscreen_ = false;
+  log_window(qcore::logging::level::info, "left fullscreen");
+  return qcore::result<void>::ok();
+}
+
+bool window::is_fullscreen() const { return fullscreen_; }
+
+std::uint32_t window::dpi() const {
+  if (handle_ == nullptr) {
+    return 96;  // 100% scaling fallback; no HWND yet.
+  }
+  return GetDpiForWindow(to_hwnd(handle_));
+}
+
+void* window::native_handle() const { return handle_; }
+
+// ---------------------------------------------------------------------------
+// WebView wiring + callbacks
+// ---------------------------------------------------------------------------
+
+qcore::result<void> window::resize_webview(int x, int y, int width,
+                                           int height) {
+  if (!webview_resize_callback_) {
+    return qcore::result<void>::ok();  // No-op when the host has not wired it.
+  }
+  webview_resize_callback_(x, y, width, height);
+  return qcore::result<void>::ok();
+}
+
+void window::set_close_requested_callback(std::function<void()> callback) {
+  close_requested_callback_ = std::move(callback);
+}
+
+void window::set_webview_resize_callback(
+    std::function<void(int x, int y, int width, int height)> callback) {
+  webview_resize_callback_ = std::move(callback);
+}
+
+void window::set_webview_visibility_callback(
+    std::function<void(bool visible)> callback) {
+  webview_visibility_callback_ = std::move(callback);
+}
+
+void window::set_webview_focus_callback(std::function<void()> callback) {
+  webview_focus_callback_ = std::move(callback);
+}
+
+void window::set_timer_callback(std::function<void()> callback) {
+  timer_callback_ = std::move(callback);
+}
+
+void window::set_end_session_callback(std::function<void()> callback) {
+  end_session_callback_ = std::move(callback);
+}
+
+// Callback dispatch for the window procedure (see the header comment).
+// The procedure has already done the Win32 work for the message
+// (WM_DPICHANGED: SetWindowPos to the suggested rect); this only maps the
+// message to the stored callback. Every callback is guarded: an empty
+// std::function is never invoked.
+void window::handle_window_message(unsigned message,
+                                   unsigned long long w_param) {
+  switch (message) {
+    case WM_DPICHANGED: {
+      // The window was already moved/resized to the suggested rect;
+      // rescale the WebView bounds to the new client rect.
+      resize_webview_to_client_rect(*this);
+      break;
+    }
+    case WM_SIZE: {
+      if (w_param == SIZE_MINIMIZED) {
+        if (webview_visibility_callback_) {
+          webview_visibility_callback_(false);
+        }
+      } else {
+        if (webview_visibility_callback_) {
+          webview_visibility_callback_(true);
+        }
+        resize_webview_to_client_rect(*this);
+      }
+      break;
+    }
+    case WM_SETFOCUS: {
+      if (webview_focus_callback_) {
+        webview_focus_callback_();
+      }
+      break;
+    }
+    case WM_TIMER: {
+      if (timer_callback_) {
+        timer_callback_();
+      }
+      break;
+    }
+    case WM_ENDSESSION: {
+      // Wave 3, item 7b: wParam TRUE means the session really is ending
+      // — run the end-session callback (the host closes the WebView2
+      // controller synchronously and flushes the logs). wParam FALSE
+      // means the session end was cancelled after WM_QUERYENDSESSION:
+      // nothing is cleaned up and the app keeps running.
+      if (w_param != 0) {
+        if (end_session_callback_) {
+          end_session_callback_();
+        }
+      } else {
+        log_window(qcore::logging::level::info,
+                   "WM_ENDSESSION with wParam FALSE: session end "
+                   "cancelled; continuing");
+      }
+      break;
+    }
+    case WM_CLOSE: {
+      if (close_requested_callback_) {
+        close_requested_callback_();
+      }
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+}
+
+}  // namespace qcore::host

@@ -41,6 +41,7 @@ TEST(RecoveryInitial, StartsHealthyWithZeroCounts) {
   EXPECT_EQ(rec.failure_count(), 0u);
   EXPECT_EQ(rec.total_failures(), 0u);
   EXPECT_EQ(rec.recovery_count(), 0u);
+  EXPECT_EQ(rec.other_failures(), 0u);
 }
 
 TEST(RecoveryRenderer, FirstFailureReloadsAndEntersRecovering) {
@@ -286,6 +287,81 @@ TEST(RecoveryState, StateNamesAreStable) {
       "show_fallback");
   EXPECT_EQ(qcore::host::recovery_action_name(recovery_action::shutdown),
             "shutdown");
+}
+
+// --- other_failures() counter (Step 3) -------------------------------------
+// gpu/utility/unknown failures count here and NOWHERE else: they do not
+// touch total_failures() or the windowed failure_count(), and
+// on_recovered() does not reset them.
+
+TEST(RecoveryOtherFailures, GpuFailureCountsAndDoesNotTouchTotal) {
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::gpu),
+            recovery_action::none);
+  EXPECT_EQ(rec.other_failures(), 1u);
+  EXPECT_EQ(rec.total_failures(), 0u);
+  EXPECT_EQ(rec.failure_count(), 0u);
+}
+
+TEST(RecoveryOtherFailures, UtilityFailureCounts) {
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::utility),
+            recovery_action::none);
+  EXPECT_EQ(rec.other_failures(), 1u);
+  EXPECT_EQ(rec.total_failures(), 0u);
+}
+
+TEST(RecoveryOtherFailures, UnknownFailureCounts) {
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::unknown),
+            recovery_action::none);
+  EXPECT_EQ(rec.other_failures(), 1u);
+  EXPECT_EQ(rec.total_failures(), 0u);
+}
+
+TEST(RecoveryOtherFailures, FailuresAccumulateAcrossKinds) {
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::gpu),
+            recovery_action::none);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::utility),
+            recovery_action::none);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::unknown),
+            recovery_action::none);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::gpu),
+            recovery_action::none);
+  EXPECT_EQ(rec.other_failures(), 4u);
+  EXPECT_EQ(rec.total_failures(), 0u);
+  EXPECT_EQ(rec.failure_count(), 0u);
+}
+
+TEST(RecoveryOtherFailures, OnRecoveredDoesNotResetOtherFailures) {
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::gpu),
+            recovery_action::none);
+  EXPECT_EQ(rec.other_failures(), 1u);
+  rec.on_recovered();
+  EXPECT_EQ(rec.state(), recovery_state::healthy);
+  EXPECT_EQ(rec.recovery_count(), 1u);
+  // The count survives recovery: it is a lifetime total, not windowed.
+  EXPECT_EQ(rec.other_failures(), 1u);
+}
+
+TEST(RecoveryOtherFailures, RendererAndBrowserFailuresDoNotCount) {
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::frame),
+            recovery_action::reload);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::browser),
+            recovery_action::shutdown);
+  EXPECT_EQ(rec.other_failures(), 0u);
+  EXPECT_EQ(rec.total_failures(), 2u);
 }
 
 }  // namespace

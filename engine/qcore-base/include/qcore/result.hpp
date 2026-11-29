@@ -10,6 +10,13 @@
 // and_then / transform / or_else are invoked with a const reference to the
 // held value (or error), so they can read move-only values but cannot move
 // out of them; they must return a value type, not a reference.
+//
+// Move-out (ADDITIVE, Phase 03 hardening Wave 1 — an explicit user order
+// to extend this frozen Phase 02 contract): value() && and take_value()
+// && move the held value out of an rvalue result. The const value()
+// overloads below are UNCHANGED — every existing caller keeps its exact
+// behaviour — and no existing signature changed. After moving a value out
+// the result is left in a valid but moved-from state and must be discarded.
 #pragma once
 
 #include <cassert>
@@ -37,6 +44,23 @@ class result {
   const T& value() const&& {
     assert(value_.has_value());
     return *value_;
+  }
+  // Move the held value out as an rvalue reference (rvalue-qualified
+  // only). ADDITIVE — see the file header note. This is what lets a
+  // factory return result<std::unique_ptr<T>>: the caller writes
+  // `std::unique_ptr<T> owned = std::move(result).value();`.
+  T&& value() && {
+    assert(value_.has_value());
+    return std::move(*value_);
+  }
+  // Move the held value out by value (rvalue-qualified only). ADDITIVE —
+  // see the file header note. Prefer this at factory call sites:
+  // `owned = std::move(result).take_value();` — the result object itself
+  // is then discarded. A take_value() call on an error result asserts in
+  // debug builds, exactly like value() does.
+  T take_value() && {
+    assert(value_.has_value());
+    return std::move(*value_);
   }
 
   const E& error() const& {

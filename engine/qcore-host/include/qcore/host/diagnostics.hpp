@@ -20,6 +20,11 @@ struct diagnostics_snapshot {
   std::uint64_t uptime_ms = 0;
   std::uint32_t renderer_crashes = 0;  // recovery.total_failures()
   std::uint32_t recoveries = 0;        // recovery.recovery_count()
+  // gpu/utility/unknown process failures (recovery.other_failures()).
+  // Defaulted, so existing callers/tests are unaffected. Added in Step 3:
+  // this closes the §6.4 "counted in diagnostics" gap for
+  // gpu/utility/unknown failures, which previously had no snapshot field.
+  std::uint32_t other_process_failures = 0;
 };
 
 qcore::result<diagnostics_snapshot> sample_diagnostics(

@@ -7,7 +7,7 @@
 //
 // Validation pipeline (§6.2, in order — first failure wins):
 //   1. Origin: enforced by the caller (the Step 3 WebView2 adapter) or by
-//      the two-argument handle_incoming() overload below. Anything else is
+//      the handle_incoming() origin overloads below. Anything else is
 //      dropped before parsing -> err() with code "bad_origin".
 //   2. Size: raw message <= 64 KiB, else dropped -> err() "message_too_large".
 //   3. JSON: strict parse (no duplicate keys, no trailing data, depth <= 32).
@@ -17,8 +17,21 @@
 //      then unknown fields.)
 //   5. Type allowlist: exact match against the registered handlers.
 //   6. Payload schema: per-type validation (required fields, types, ranges).
+//      Each handler may declare a payload validator at registration
+//      (bridge::register_handler 3-argument overload, Wave 2 item 3):
+//      a validator returning false produces code "bad_payload" BEFORE the
+//      handler runs. The builtin handlers (host.ping, host.get_version,
+//      host.get_memory) use validate_empty_payload through this same
+//      mechanism — there is no special-case type check in step 6 anymore.
+//      A handler registered WITHOUT a validator has no step-6 check: its
+//      payload reaches the handler unchecked (the test.echo pattern).
 //   7. Dispatch: the handler runs; its result becomes the response `result`,
-//      its error becomes the response `error`.
+//      its error becomes the response `error` (code "handler_failed").
+//      A handler can no longer produce a "bad_payload" CODE by returning
+//      an error: step 7 maps every handler error to "handler_failed", so
+//      payload validation belongs in the step-6 validator, never in the
+//      handler body (the old "bad_payload: " message prefix from a handler
+//      was the known Step 3 gap #1 — fixed in Wave 2).
 //
 // How failures are reported: steps 1-2 DROP the message — handle_incoming()
 // returns err() (qcore::error, category "host.bridge", message starting with
@@ -44,11 +57,13 @@
 //                          "webview2_sdk": "1.0.4370.26"}
 //   host.get_memory  {} -> {"working_set_bytes": N, "private_bytes": N,
 //                          "peak_working_set_bytes": N}
-// These three require an EMPTY object payload; any payload field is
-// bad_payload. Handlers needing the window/webview/host (host.shutdown,
-// host.reload_ui, host.set_fullscreen, host.debug_crash_renderer) are wired
-// in Step 3 — they stay UNREGISTERED in Step 2, so they answer unknown_type
-// (correct per the plan: the type is simply not registered yet).
+// These three require an EMPTY object payload (validate_empty_payload,
+// registered through the same validator hook as every other handler).
+// Handlers needing the window/webview/host (host.shutdown,
+// host.reload_ui, host.set_fullscreen, host.debug_crash_renderer) are
+// wired in Step 3 with their own validators (validate_confirm_true,
+// validate_empty_payload, validate_fullscreen_payload — see below);
+// they answer unknown_type until the host registers them.
 #pragma once
 
 #include <cstddef>
@@ -61,10 +76,37 @@
 #include <vector>
 
 #include "qcore/error.hpp"
+#include "qcore/host/security.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/result.hpp"
 
 namespace qcore::host {
+
+// Forward declaration: the validators below take json_value by reference
+// (defined further down this header); the reference needs only the name.
+class json_value;
+
+// Payload validators (§6.2 step 6, Wave 2 item 3) — pure predicates over
+// an already-envelope-validated payload (always an object by step 4).
+// Shared by the bridge's builtin handlers and the host's live handlers
+// (host.cpp registers them through the validator hook), so the schema for
+// a type lives in exactly one place and is unit-testable headlessly:
+//   validate_empty_payload     payload must be {} (host.ping,
+//                              host.get_version, host.get_memory,
+//                              host.reload_ui, host.debug_crash_renderer).
+//   validate_confirm_true      payload must be exactly {"confirm": true}
+//                              (host.shutdown, §6.3: confirm must be
+//                              true or the request is rejected — missing,
+//                              non-boolean, false, or any extra field
+//                              fails).
+//   validate_fullscreen_payload payload must be exactly
+//                              {"fullscreen": <bool>} (host.set_fullscreen:
+//                              missing, non-boolean, or any extra field
+//                              fails; true and false are both valid).
+bool validate_empty_payload(const json_value& payload);
+bool validate_confirm_true(const json_value& payload);
+bool validate_fullscreen_payload(const json_value& payload);
+
 
 // Protocol constants (§6).
 inline constexpr std::uint32_t kProtocolVersion = 1;
@@ -159,13 +201,29 @@ class bridge {
   using handler =
       std::function<qcore::result<json_value>(const json_value& payload)>;
 
+  // A per-type payload validator (§6.2 step 6, Wave 2 item 3): returns
+  // true when the payload is valid for its type. Runs BEFORE the handler;
+  // a false result produces code "bad_payload" and the handler never runs.
+  // An empty validator means "no step-6 check" (the payload reaches the
+  // handler unchecked).
+  using payload_validator =
+      std::function<bool(const json_value& payload)>;
+
   // `logger` is non-owning and may be null (no logging then). When set,
   // logs carry type + id + size only, never payload contents.
   explicit bridge(qcore::logging::logger* logger = nullptr);
 
   // Registers an exact-match handler type. Duplicate registration, an empty
-  // type, or an empty handler returns err() (kInvalidArgument).
+  // type, or an empty handler returns err() (kInvalidArgument). No
+  // step-6 payload check: use the 3-argument overload to add one.
   qcore::result<void> register_handler(std::string type, handler fn);
+
+  // Same as above, plus a step-6 payload validator for the type. The
+  // validator is stored alongside the handler; the duplicate/empty checks
+  // are identical, and an empty validator behaves exactly like the
+  // 2-argument overload (no step-6 check).
+  qcore::result<void> register_handler(std::string type, handler fn,
+                                       payload_validator validator);
 
   // Validates + dispatches one raw JS message and returns the response JSON
   // (success or error response). Origin is assumed already checked by the
@@ -174,12 +232,23 @@ class bridge {
   // response — see the header comment.
   qcore::result<std::string> handle_incoming(const std::string& raw);
 
-  // Same as above, but step 1 (origin) is enforced here: `origin` must
-  // equal the mapped host origin. A bad origin drops the message and
-  // returns err() with code "bad_origin" (no response string).
+  // Same as above, but step 1 (origin) is enforced here against a
+  // caller-supplied policy: `origin` must equal mapped_origin(policy).
+  // A bad origin drops the message and returns err() with code
+  // "bad_origin" (no response string). This is the overload the host
+  // uses when its allowed_host is overridden — the 2-argument overload
+  // below is the same check against the DEFAULT policy.
   // `origin` is a string_view (not a second const std::string&): it is
   // only compared, never stored — and two adjacent string parameters
   // would be easily swappable.
+  qcore::result<std::string> handle_incoming(
+      const security_policy& policy, std::string_view origin,
+      const std::string& raw);
+
+  // Same as above, against the default policy (allowed_host
+  // kDefaultAllowedHost, security.hpp). Kept for direct callers and the
+  // tests; the host's WebView2 adapter origin-checks with the host's own
+  // (possibly overridden) policy and calls the single-argument overload.
   qcore::result<std::string> handle_incoming(std::string_view origin,
                                              const std::string& raw);
 
@@ -195,6 +264,9 @@ class bridge {
  private:
   qcore::logging::logger* logger_;
   std::map<std::string, handler> handlers_;
+  // Step-6 payload validators, keyed by the same exact-match type as
+  // handlers_. A type with no entry has no step-6 check.
+  std::map<std::string, payload_validator> validators_;
 };
 
 }  // namespace qcore::host

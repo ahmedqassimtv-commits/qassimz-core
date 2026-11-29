@@ -41,6 +41,10 @@ recovery_action recovery::on_process_failed(process_failure_kind kind) {
     case process_failure_kind::utility:
     case process_failure_kind::gpu:
     case process_failure_kind::unknown:
+      // Counted, not windowed, and never reset by on_recovered() (Step 3):
+      // the plan's §6.4 counts gpu/utility failures in diagnostics, and
+      // the count must survive a later recovery.
+      ++other_failures_;
       if (state_ == recovery_state::healthy) {
         state_ = recovery_state::degraded;
       }

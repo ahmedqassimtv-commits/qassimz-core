@@ -54,6 +54,32 @@ class fake_webview : public webview {
     return qcore::result<void>::ok();
   }
 
+  qcore::result<void> resize(int x, int y, int width, int height) override {
+    resize_called_ = true;
+    last_resize_x_ = x;
+    last_resize_y_ = y;
+    last_resize_width_ = width;
+    last_resize_height_ = height;
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> set_visible(bool visible) override {
+    set_visible_called_ = true;
+    last_visible_ = visible;
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> focus() override {
+    focus_called_ = true;
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> navigate_to(const std::string& url) override {
+    navigate_to_called_ = true;
+    last_navigate_to_url_ = url;
+    return qcore::result<void>::ok();
+  }
+
   void set_message_callback(std::function<void(std::string)> callback) override {
     message_callback_ = std::move(callback);
   }
@@ -93,6 +119,18 @@ class fake_webview : public webview {
   bool reload_called() const { return reload_called_; }
   bool post_message_called() const { return post_message_called_; }
   bool close_called() const { return close_called_; }
+  bool resize_called() const { return resize_called_; }
+  bool set_visible_called() const { return set_visible_called_; }
+  bool focus_called() const { return focus_called_; }
+  bool navigate_to_called() const { return navigate_to_called_; }
+  int last_resize_x() const { return last_resize_x_; }
+  int last_resize_y() const { return last_resize_y_; }
+  int last_resize_width() const { return last_resize_width_; }
+  int last_resize_height() const { return last_resize_height_; }
+  bool last_visible() const { return last_visible_; }
+  const std::string& last_navigate_to_url() const {
+    return last_navigate_to_url_;
+  }
   const std::string& last_posted_message() const {
     return last_posted_message_;
   }
@@ -110,6 +148,16 @@ class fake_webview : public webview {
   bool reload_called_ = false;
   bool post_message_called_ = false;
   bool close_called_ = false;
+  bool resize_called_ = false;
+  bool set_visible_called_ = false;
+  bool focus_called_ = false;
+  bool navigate_to_called_ = false;
+  int last_resize_x_ = 0;
+  int last_resize_y_ = 0;
+  int last_resize_width_ = 0;
+  int last_resize_height_ = 0;
+  bool last_visible_ = false;
+  std::string last_navigate_to_url_;
   std::string last_posted_message_;
   std::function<void(std::string)> message_callback_;
   std::function<void(process_failure_kind)> process_failed_callback_;

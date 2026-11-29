@@ -193,6 +193,43 @@ TEST(Result, MovableWhenValueIsMoveOnly) {
   EXPECT_EQ(doubled.value(), 84);
 }
 
+// Move-out (ADDITIVE, Phase 03 hardening Wave 1): value() && and
+// take_value() && move the held value out of an rvalue result, which the
+// const-only API could not express. These tests are the compatibility
+// proof that the new overloads work AND that the old const overloads
+// above still behave exactly as before.
+TEST(Result, TakeValueMovesUniquePtrOut) {
+  auto move_only =
+      qcore::result<std::unique_ptr<int>>::ok(std::make_unique<int>(9));
+  std::unique_ptr<int> taken = std::move(move_only).take_value();
+  ASSERT_NE(taken, nullptr);
+  EXPECT_EQ(*taken, 9);
+}
+
+TEST(Result, ValueRvalueOverloadMovesOut) {
+  auto move_only =
+      qcore::result<std::unique_ptr<int>>::ok(std::make_unique<int>(7));
+  // value() && returns T&&: it move-constructs the unique_ptr out.
+  std::unique_ptr<int> taken = std::move(move_only).value();
+  ASSERT_NE(taken, nullptr);
+  EXPECT_EQ(*taken, 7);
+  // And on a copyable value it still yields the value.
+  EXPECT_EQ(qcore::result<int>::ok(5).value(), 5);
+  EXPECT_EQ(std::move(qcore::result<std::string>::ok("hi")).take_value(),
+            "hi");
+}
+
+TEST(Result, ConstValueOverloadUnchanged) {
+  // The pre-existing const overloads keep their exact behaviour: a const
+  // result still yields a const reference, and copying still copies.
+  const auto r = qcore::result<std::string>::ok("hello");
+  const std::string& ref = r.value();
+  EXPECT_EQ(ref, "hello");
+  const auto copy = r;
+  EXPECT_EQ(copy.value(), "hello");
+  EXPECT_EQ(r.value(), "hello");
+}
+
 // ---------------------------------------------------------------------------
 // result<void>
 // ---------------------------------------------------------------------------

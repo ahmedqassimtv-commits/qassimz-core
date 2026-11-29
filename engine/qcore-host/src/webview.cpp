@@ -1,0 +1,1278 @@
+// qcore::host::webview — the WebView2 adapter (Phase 3, Step 3).
+//
+// This is the ONLY translation unit that touches WebView2 / COM / Win32
+// (isolation rule, §2.1 of the plan). All SDK types come through
+// detail/webview2_include.hpp; all HRESULTs are converted at the boundary
+// by detail::hresult_to_error() (detail/com_helpers.hpp) — WIL is used for
+// RAII COM pointers ONLY, its throwing helpers are never used (§2.2).
+//
+// Threading: one UI thread, STA. Every WebView2 call happens on the UI
+// thread; create() starts an ASYNC chain and never blocks waiting for it
+// (the completion handlers run on this same STA thread, so blocking would
+// deadlock). Readiness is signalled via webview_options::on_ready, failure
+// via webview_options::on_startup_failed.
+//
+// Callback lifetime: every Microsoft::WRL::Callback below captures `this`.
+// That is safe ONLY because (a) the completion handlers are one-shot —
+// WebView2 releases them after they fire; (b) the event handlers are
+// removed in close() before the controller is closed and the com_ptrs are
+// released; and (c) every handler checks closed_ first, so a callback that
+// fires after close() (object still alive) is a no-op. The remaining host
+// contract, which this file cannot enforce: the host must not DESTROY the
+// adapter while its async startup is still pending — i.e. destruction
+// happens after on_ready / on_startup_failed has fired, via close() at
+// shutdown. Each capture site carries a short comment pointing here.
+//
+// No exceptions cross a COM boundary: every callback is noexcept and wraps
+// its body in try/catch(...) (log and swallow). Messages are data only —
+// never eval, never script injection from C++ (§7 rule 12).
+//
+// Security rules (§7) enforced here: see the rule -> location mapping in
+// the Step 3 report; each enforcement site is marked with its rule number.
+#include "qcore/host/webview.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <new>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include "detail/com_helpers.hpp"
+#include "detail/utf8.hpp"
+#include "detail/webview2_include.hpp"
+#include "qcore/error.hpp"
+#include "qcore/host/recovery.hpp"
+#include "qcore/host/security.hpp"
+#include "qcore/logging.hpp"
+#include "qcore/result.hpp"
+
+namespace qcore::host {
+namespace {
+
+// Log source tag for every record from this file (§3.1).
+constexpr std::string_view kLogSource = "host.webview";
+
+// Dark background #1D1D1D — opaque, matching the
+// window-class background. COREWEBVIEW2_COLOR is {A, R, G, B}. Set on the
+// controller BEFORE the first navigation (Zero White Flash, §5.1/§5.5).
+constexpr COREWEBVIEW2_COLOR kDarkBackground{255, 0x1D, 0x1D, 0x1D};
+
+// The mapped UI origin, built from the policy (never hard-coded here).
+std::string home_url(const security_policy& policy) {
+  return mapped_origin(policy) + "/";
+}
+
+// Name of the safe-fallback page under ui_folder (§6.4).
+constexpr std::wstring_view kFallbackFileName = L"fallback.html";
+
+void log_msg(qcore::logging::level severity, std::string message,
+             std::vector<qcore::logging::field> fields = {}) {
+  qcore::logging::logger::instance().log(severity, std::move(message),
+                                         std::string(kLogSource),
+                                         std::move(fields));
+}
+
+// Builds a void error in the host.webview category.
+qcore::result<void> void_error(std::string message, int code) {
+  return qcore::result<void>::err(qcore::make_error(
+      code, std::move(message), std::string(detail::kWebViewCategory)));
+}
+
+// UTF-8 <-> UTF-16 conversions (WebView2 is UTF-16; the public interface
+// is UTF-8) go through the shared detail/utf8.hpp helper (Wave 3,
+// item 5) — the local copies that used to live here are gone. A
+// conversion failure is an error the caller must handle; it is never a
+// silent empty string.
+std::string cotaskmem_to_utf8(const wil::unique_cotaskmem_string& text) {
+  // A null CoTaskMem string (a getter that was never filled) converts
+  // to "". An invalid UTF-16 string (lone surrogates — not expected
+  // from the OS, but fail-closed) logs a warning and converts to "":
+  // the callers log the drop and never forward a mangled string.
+  if (text.get() == nullptr) {
+    return {};
+  }
+  const qcore::result<std::string> converted =
+      detail::wide_to_utf8(text.get());
+  if (!converted.has_value()) {
+    log_msg(qcore::logging::level::warning,
+            "COM string is not valid UTF-16; dropping it");
+    return {};
+  }
+  return converted.value();
+}
+
+// §7 rule 4: permission-kind names for is_permission_allowed(). v1 denies
+// ALL permissions; the predicate is the single source of that policy, so
+// the adapter maps the COM enum to a name and asks it instead of deciding
+// here. Unknown / future kinds map to "unknown" (still denied).
+std::string_view permission_kind_name(COREWEBVIEW2_PERMISSION_KIND kind) {
+  switch (kind) {
+    case COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION:
+      return "geolocation";
+    case COREWEBVIEW2_PERMISSION_KIND_CAMERA:
+      return "camera";
+    case COREWEBVIEW2_PERMISSION_KIND_MICROPHONE:
+      return "microphone";
+    case COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS:
+      return "notifications";
+    case COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS:
+      return "other_sensors";
+    case COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ:
+      return "clipboard-read";
+    default:
+      return "unknown";
+  }
+}
+
+// §5.5: the raw COM enum never leaks — mapped to process_failure_kind at
+// this boundary. Render-process unresponsiveness counts as a renderer
+// failure (the recovery machine reloads); sandbox-helper / PPAPI kinds
+// have no qcore counterpart and map to unknown (log-only, no reload).
+process_failure_kind map_process_failed_kind(
+    COREWEBVIEW2_PROCESS_FAILED_KIND kind) {
+  switch (kind) {
+    case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED:
+    case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE:
+      return process_failure_kind::renderer;
+    case COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED:
+      return process_failure_kind::frame;
+    case COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED:
+      return process_failure_kind::browser;
+    case COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED:
+      return process_failure_kind::utility;
+    case COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED:
+      return process_failure_kind::gpu;
+    default:
+      return process_failure_kind::unknown;
+  }
+}
+
+std::string_view process_failed_kind_name(process_failure_kind kind) {
+  switch (kind) {
+    case process_failure_kind::renderer:
+      return "renderer";
+    case process_failure_kind::frame:
+      return "frame";
+    case process_failure_kind::browser:
+      return "browser";
+    case process_failure_kind::utility:
+      return "utility";
+    case process_failure_kind::gpu:
+      return "gpu";
+    case process_failure_kind::unknown:
+      return "unknown";
+  }
+  return "unknown";
+}
+
+class webview_adapter : public webview {
+ public:
+  explicit webview_adapter(webview_options options)
+      : options_(std::move(options)) {}
+
+  ~webview_adapter() override { release_resources(); }
+
+  webview_adapter(const webview_adapter&) = delete;
+  webview_adapter& operator=(const webview_adapter&) = delete;
+  webview_adapter(webview_adapter&&) = delete;
+  webview_adapter& operator=(webview_adapter&&) = delete;
+
+  qcore::result<void> create(void* parent_window) override {
+    if (parent_window == nullptr) {
+      return void_error("create: parent window is null",
+                        qcore::errors::kInvalidArgument);
+    }
+    if (closed_) {
+      return void_error("create: webview is closed",
+                        qcore::errors::kInvalidArgument);
+    }
+    if (started_) {
+      return void_error("create: already started",
+                        qcore::errors::kInvalidArgument);
+    }
+    parent_ = static_cast<HWND>(parent_window);
+
+    // Synchronous runtime pre-check (§4.2): if the Runtime is missing this
+    // fails here with err(kErrorWebView2RuntimeMissing) — no crash, no
+    // exception, no async chain started. The host maps the code to
+    // kExitRuntimeMissing (host.hpp).
+    wil::unique_cotaskmem_string version;
+    const HRESULT version_hr =
+        ::GetAvailableCoreWebView2BrowserVersionString(nullptr, &version);
+    if (FAILED(version_hr)) {
+      return void_error("WebView2 Runtime not found on this machine",
+                        kErrorWebView2RuntimeMissing);
+    }
+    log_msg(qcore::logging::level::info,
+            "WebView2 Runtime version " + cotaskmem_to_utf8(version));
+
+    if (options_.user_data_folder.empty()) {
+      // §7 rule 13 wants an isolated per-app folder; the host always sets
+      // one. Passing nullptr here would silently fall back to the shared
+      // Edge profile, so warn loudly instead of failing the start.
+      log_msg(qcore::logging::level::warning,
+              "user data folder is empty; using the WebView2 default profile");
+    }
+    started_ = true;
+
+    const std::wstring user_data_folder =
+        options_.user_data_folder.empty()
+            ? std::wstring{}
+            : options_.user_data_folder.wstring();
+    // NOTE (Wave 3, item 5): .wstring() is the native wide form — no
+    // conversion takes place here, so there is nothing lossy to route
+    // through detail/utf8.hpp. The lossy direction would be the
+    // narrow-string accessor (ANSI on Windows); it is never used for a
+    // Win32 boundary.
+    // One-shot completion handler; `this` capture is bounded as documented
+    // in the file header (host destroys the adapter only after startup
+    // settles; closed_ guards the close-before-completion case).
+    const HRESULT hr = ::CreateCoreWebView2EnvironmentWithOptions(
+        nullptr,
+        user_data_folder.empty() ? nullptr : user_data_folder.c_str(),
+        nullptr,  // no environment options: no --remote-debugging-port,
+                  // ever (§7 rule 15)
+        Microsoft::WRL::Callback<
+            ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+            [this](HRESULT error_code,
+                   ICoreWebView2Environment* environment) -> HRESULT {
+              return on_environment_created(error_code, environment);
+            })
+            .Get());
+    if (FAILED(hr)) {
+      return qcore::result<void>::err(detail::hresult_to_error(
+          hr, "CreateCoreWebView2EnvironmentWithOptions"));
+    }
+    // create() returns once the chain has started. Readiness arrives via
+    // on_ready, failure via on_startup_failed. NEVER block here: the
+    // completion handlers run on this STA UI thread, so waiting would
+    // deadlock.
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> navigate_home() override {
+    return navigate_to(home_url(options_.security));
+  }
+
+  qcore::result<void> reload() override {
+    if (core_ == nullptr) {
+      return void_error("reload: webview is not created yet",
+                        qcore::errors::kInternal);
+    }
+    const HRESULT hr = core_->Reload();
+    if (FAILED(hr)) {
+      return qcore::result<void>::err(
+          detail::hresult_to_error(hr, "Reload"));
+    }
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> post_message(const std::string& json) override {
+    if (json.empty()) {
+      return void_error("post_message: empty JSON",
+                        qcore::errors::kInvalidArgument);
+    }
+    if (core_ == nullptr) {
+      return void_error("post_message: webview is not created yet",
+                        qcore::errors::kInternal);
+    }
+    // Wave 3, item 5: invalid UTF-8 fails the call — the old code
+    // posted an empty string to the page in that case.
+    const qcore::result<std::wstring> wide =
+        detail::utf8_to_wide(json);
+    if (!wide.has_value()) {
+      return void_error("post_message: message is not valid UTF-8",
+                        qcore::errors::kInvalidArgument);
+    }
+    const HRESULT hr = core_->PostWebMessageAsJson(wide.value().c_str());
+    if (FAILED(hr)) {
+      return qcore::result<void>::err(
+          detail::hresult_to_error(hr, "PostWebMessageAsJson"));
+    }
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> close() override {
+    release_resources();
+    return qcore::result<void>::ok();
+  }
+
+  void set_message_callback(
+      std::function<void(std::string)> callback) override {
+    message_callback_ = std::move(callback);
+  }
+
+  void set_process_failed_callback(
+      std::function<void(process_failure_kind)> callback) override {
+    process_failed_callback_ = std::move(callback);
+  }
+
+  void set_navigation_callback(
+      std::function<bool(const std::string&)> callback) override {
+    navigation_callback_ = std::move(callback);
+  }
+
+  qcore::result<void> resize(int x, int y, int width, int height) override {
+    if (controller_ == nullptr) {
+      return void_error("resize: webview is not created yet",
+                        qcore::errors::kInternal);
+    }
+    const LONG left = static_cast<LONG>(x);
+    const LONG top = static_cast<LONG>(y);
+    const RECT bounds{left, top, left + static_cast<LONG>(width),
+                      top + static_cast<LONG>(height)};
+    const HRESULT hr = controller_->put_Bounds(bounds);
+    if (FAILED(hr)) {
+      return qcore::result<void>::err(
+          detail::hresult_to_error(hr, "put_Bounds"));
+    }
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> set_visible(bool visible) override {
+    if (controller_ == nullptr) {
+      return void_error("set_visible: webview is not created yet",
+                        qcore::errors::kInternal);
+    }
+    const HRESULT hr =
+        controller_->put_IsVisible(visible ? TRUE : FALSE);
+    if (FAILED(hr)) {
+      return qcore::result<void>::err(
+          detail::hresult_to_error(hr, "put_IsVisible"));
+    }
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> focus() override {
+    if (controller_ == nullptr) {
+      return void_error("focus: webview is not created yet",
+                        qcore::errors::kInternal);
+    }
+    const HRESULT hr = controller_->MoveFocus(
+        COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+    if (FAILED(hr)) {
+      return qcore::result<void>::err(
+          detail::hresult_to_error(hr, "MoveFocus"));
+    }
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> navigate_to(const std::string& url) override {
+    // §7 rule 2, via the policy predicate (the host sets the navigation
+    // callback to the same predicate for NavigationStarting; this is the
+    // programmatic-navigation half of it, e.g. chrome://crash in Debug).
+    if (!is_navigation_allowed(options_.security, url)) {
+      return void_error("navigation denied: " + url,
+                        qcore::errors::kInvalidArgument);
+    }
+    if (core_ == nullptr) {
+      return void_error("navigate_to: webview is not created yet",
+                        qcore::errors::kInternal);
+    }
+    // Wave 3, item 5: invalid UTF-8 fails the call instead of
+    // navigating to an empty URL.
+    const qcore::result<std::wstring> wide = detail::utf8_to_wide(url);
+    if (!wide.has_value()) {
+      return void_error("navigate_to: URL is not valid UTF-8",
+                        qcore::errors::kInvalidArgument);
+    }
+    const HRESULT hr = core_->Navigate(wide.value().c_str());
+    if (FAILED(hr)) {
+      return qcore::result<void>::err(
+          detail::hresult_to_error(hr, "Navigate"));
+    }
+    return qcore::result<void>::ok();
+  }
+
+ private:
+  // Maps an async-startup HRESULT to a qcore::error. REGDB_E_CLASSNOTREG
+  // (0x80040154) means the Runtime is not registered on this machine and
+  // maps to kErrorWebView2RuntimeMissing (host exit code kExitRuntimeMissing,
+  // host.hpp); everything else goes through hresult_to_error().
+  static qcore::error map_startup_error(HRESULT hr,
+                                        std::string_view context) {
+    if (hr == REGDB_E_CLASSNOTREG) {
+      return qcore::make_error(
+          kErrorWebView2RuntimeMissing,
+          std::string(context) +
+              ": WebView2 Runtime is not registered (REGDB_E_CLASSNOTREG)",
+          std::string(detail::kWebViewCategory));
+    }
+    return detail::hresult_to_error(hr, context);
+  }
+
+  // Logs the failure and invokes on_startup_failed at most once. Never
+  // fires after on_ready (startup failure precedes readiness by
+  // construction, but the guard makes the ordering explicit).
+  void fail_startup(qcore::error error) {
+    log_msg(qcore::logging::level::error,
+            "WebView2 startup failed: " + error.to_string());
+    if (startup_failed_signalled_ || ready_signalled_) {
+      return;
+    }
+    startup_failed_signalled_ = true;
+    if (options_.on_startup_failed != nullptr) {
+      try {
+        options_.on_startup_failed(error);
+      } catch (...) {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in on_startup_failed callback");
+      }
+    }
+  }
+
+  // Invokes on_ready exactly once. Called on the first successful
+  // NavigationCompleted, and on the fallback path (see
+  // on_navigation_completed) so the window is shown and never stays
+  // hidden even when the UI cannot load.
+  void signal_ready() {
+    if (ready_signalled_) {
+      return;
+    }
+    ready_signalled_ = true;
+    if (options_.on_ready != nullptr) {
+      try {
+        options_.on_ready();
+      } catch (...) {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in on_ready callback");
+      }
+    }
+  }
+
+  HRESULT on_environment_created(HRESULT error_code,
+                                 ICoreWebView2Environment* environment) noexcept {
+    try {
+      if (closed_) {
+        return S_OK;
+      }
+      if (FAILED(error_code)) {
+        fail_startup(map_startup_error(error_code,
+                                       "CreateCoreWebView2Environment"));
+        return S_OK;
+      }
+      if (environment == nullptr) {
+        fail_startup(qcore::make_error(
+            qcore::errors::kInternal,
+            "CreateCoreWebView2Environment returned a null environment",
+            std::string(detail::kWebViewCategory)));
+        return S_OK;
+      }
+      environment_ = environment;
+      // One-shot completion handler; `this` capture bounded as documented
+      // in the file header.
+      const HRESULT hr = environment_->CreateCoreWebView2Controller(
+          parent_,
+          Microsoft::WRL::Callback<
+              ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+              [this](HRESULT controller_error,
+                     ICoreWebView2Controller* controller) -> HRESULT {
+                return on_controller_created(controller_error, controller);
+              })
+              .Get());
+      if (FAILED(hr)) {
+        fail_startup(
+            detail::hresult_to_error(hr, "CreateCoreWebView2Controller"));
+      }
+      return S_OK;
+    } catch (...) {
+      log_msg(qcore::logging::level::error,
+              "unexpected exception in environment completion handler");
+      return S_OK;
+    }
+  }
+
+  HRESULT on_controller_created(HRESULT error_code,
+                                ICoreWebView2Controller* controller) noexcept {
+    try {
+      if (closed_) {
+        return S_OK;
+      }
+      if (FAILED(error_code)) {
+        fail_startup(map_startup_error(error_code,
+                                       "CreateCoreWebView2Controller"));
+        return S_OK;
+      }
+      if (controller == nullptr) {
+        fail_startup(qcore::make_error(
+            qcore::errors::kInternal,
+            "CreateCoreWebView2Controller returned a null controller",
+            std::string(detail::kWebViewCategory)));
+        return S_OK;
+      }
+      controller_ = controller;
+      // Controller2 carries DefaultBackgroundColor (Zero White Flash).
+      auto controller2 =
+          detail::query_interface<ICoreWebView2Controller2>(
+              controller_.get(), "query ICoreWebView2Controller2");
+      if (!controller2.has_value()) {
+        fail_startup(controller2.error());
+        return S_OK;
+      }
+      controller2_ = controller2.value();
+      wil::com_ptr<ICoreWebView2> core;
+      const HRESULT core_hr = controller_->get_CoreWebView2(&core);
+      if (FAILED(core_hr)) {
+        fail_startup(
+            detail::hresult_to_error(core_hr, "get_CoreWebView2"));
+        return S_OK;
+      }
+      core_ = core;
+      const qcore::result<void> applied =
+          apply_settings_and_register_handlers();
+      if (!applied.has_value()) {
+        fail_startup(applied.error());
+        return S_OK;
+      }
+      const qcore::result<void> navigated = navigate_home();
+      if (!navigated.has_value()) {
+        fail_startup(navigated.error());
+        return S_OK;
+      }
+      return S_OK;
+    } catch (...) {
+      log_msg(qcore::logging::level::error,
+              "unexpected exception in controller completion handler");
+      return S_OK;
+    }
+  }
+
+  // Applies the §7 settings, the virtual-host mapping, and registers ALL
+  // event handlers — all BEFORE the first navigation (navigate_home() runs
+  // after this returns). A failure here fails startup via fail_startup();
+  // any handlers already registered are removed by close() (their tokens
+  // are stored below) or by the destructor.
+  qcore::result<void> apply_settings_and_register_handlers() {
+    // Converts one COM call's HRESULT into a result; every call below is
+    // checked through it — no unchecked COM calls in this file.
+    const auto checked = [](HRESULT call_result, std::string_view context) {
+      if (FAILED(call_result)) {
+        return qcore::result<void>::err(
+            detail::hresult_to_error(call_result, context));
+      }
+      return qcore::result<void>::ok();
+    };
+
+    // §7 rule 5/Zero White Flash: dark background BEFORE the first
+    // navigation, so no white flash appears while the page loads.
+    if (const qcore::result<void> step = checked(
+            controller2_->put_DefaultBackgroundColor(kDarkBackground),
+            "put_DefaultBackgroundColor");
+        !step.has_value()) {
+      return step;
+    }
+
+    // Controller bounds = parent client rect.
+    RECT bounds{};
+    if (::GetClientRect(parent_, &bounds) == FALSE) {
+      return void_error("GetClientRect failed",
+                        qcore::errors::kInternal);
+    }
+    if (const qcore::result<void> step =
+            checked(controller_->put_Bounds(bounds), "put_Bounds");
+        !step.has_value()) {
+      return step;
+    }
+
+    wil::com_ptr<ICoreWebView2Settings> settings;
+    const HRESULT settings_hr = core_->get_Settings(&settings);
+    if (FAILED(settings_hr)) {
+      return qcore::result<void>::err(
+          detail::hresult_to_error(settings_hr, "get_Settings"));
+    }
+    const bool devtools = options_.security.devtools_enabled;
+    // §7 rule 5: no context menus. §7 rule 6: no script dialogs.
+    // §7 rule 8: DevTools + browser accelerator keys in Debug only.
+    // §7 rule 9: no zoom control. §7 rule 10: no status bar.
+    // §7 rule 11: script enabled (the local UI needs JS, local origin
+    // only). §7 rule 16: NO host objects — AddHostObjectToScript is never
+    // used anywhere; the bridge is messages only.
+    if (const qcore::result<void> step = checked(
+            settings->put_AreDefaultContextMenusEnabled(FALSE),
+            "put_AreDefaultContextMenusEnabled");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            settings->put_AreDefaultScriptDialogsEnabled(FALSE),
+            "put_AreDefaultScriptDialogsEnabled");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            settings->put_AreDevToolsEnabled(devtools ? TRUE : FALSE),
+            "put_AreDevToolsEnabled");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            settings->put_AreBrowserAcceleratorKeysEnabled(
+                devtools ? TRUE : FALSE),
+            "put_AreBrowserAcceleratorKeysEnabled");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            settings->put_IsZoomControlEnabled(FALSE),
+            "put_IsZoomControlEnabled");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            settings->put_IsStatusBarEnabled(FALSE),
+            "put_IsStatusBarEnabled");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step =
+            checked(settings->put_IsScriptEnabled(TRUE),
+                    "put_IsScriptEnabled");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            settings->put_AreHostObjectsAllowed(FALSE),
+            "put_AreHostObjectsAllowed");
+        !step.has_value()) {
+      return step;
+    }
+
+    // §7 rule 1: the UI is served ONLY through the virtual host, with CORS
+    // denied. Host name and folder come from the policy/options, and the
+    // folder is the exe-relative ui/ folder (never the working directory).
+    // Wave 3, item 5: the host name is UTF-8 in the policy and UTF-16 in
+    // the API — an invalid-UTF-8 host name fails startup instead of
+    // mapping an empty host. The folder uses .wstring() (native wide,
+    // no conversion — see the note at the user-data folder above).
+    const qcore::result<std::wstring> host_name_result =
+        detail::utf8_to_wide(options_.security.allowed_host);
+    if (!host_name_result.has_value()) {
+      return void_error("allowed_host is not valid UTF-8",
+                        qcore::errors::kInvalidArgument);
+    }
+    const std::wstring host_name = host_name_result.value();
+    const std::wstring folder = options_.ui_folder.wstring();
+    if (const qcore::result<void> step = checked(
+            core_->SetVirtualHostNameToFolderMapping(
+                host_name.c_str(), folder.c_str(),
+                COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS),
+            "SetVirtualHostNameToFolderMapping");
+        !step.has_value()) {
+      return step;
+    }
+
+    // Event handlers. Each Callback captures `this`, bounded as documented
+    // in the file header (removed in close() before Close()/release).
+    if (const qcore::result<void> step = checked(
+            core_->add_NavigationStarting(
+                Microsoft::WRL::Callback<
+                    ICoreWebView2NavigationStartingEventHandler>(
+                    [this](ICoreWebView2* /*sender*/,
+                           ICoreWebView2NavigationStartingEventArgs* args)
+                        -> HRESULT {
+                      return on_navigation_starting(args);
+                    })
+                    .Get(),
+                &navigation_starting_token_),
+            "add_NavigationStarting");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            core_->add_NewWindowRequested(
+                Microsoft::WRL::Callback<
+                    ICoreWebView2NewWindowRequestedEventHandler>(
+                    [this](ICoreWebView2* /*sender*/,
+                           ICoreWebView2NewWindowRequestedEventArgs* args)
+                        -> HRESULT {
+                      return on_new_window_requested(args);
+                    })
+                    .Get(),
+                &new_window_token_),
+            "add_NewWindowRequested");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            core_->add_PermissionRequested(
+                Microsoft::WRL::Callback<
+                    ICoreWebView2PermissionRequestedEventHandler>(
+                    [this](ICoreWebView2* /*sender*/,
+                           ICoreWebView2PermissionRequestedEventArgs* args)
+                        -> HRESULT {
+                      return on_permission_requested(args);
+                    })
+                    .Get(),
+                &permission_token_),
+            "add_PermissionRequested");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            core_->add_ContextMenuRequested(
+                Microsoft::WRL::Callback<
+                    ICoreWebView2ContextMenuRequestedEventHandler>(
+                    [this](ICoreWebView2* /*sender*/,
+                           ICoreWebView2ContextMenuRequestedEventArgs* args)
+                        -> HRESULT {
+                      return on_context_menu_requested(args);
+                    })
+                    .Get(),
+                &context_menu_token_),
+            "add_ContextMenuRequested");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            core_->add_ScriptDialogOpening(
+                Microsoft::WRL::Callback<
+                    ICoreWebView2ScriptDialogOpeningEventHandler>(
+                    [this](ICoreWebView2* /*sender*/,
+                           ICoreWebView2ScriptDialogOpeningEventArgs* args)
+                        -> HRESULT {
+                      return on_script_dialog_opening(args);
+                    })
+                    .Get(),
+                &script_dialog_token_),
+            "add_ScriptDialogOpening");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            core_->add_DownloadStarting(
+                Microsoft::WRL::Callback<
+                    ICoreWebView2DownloadStartingEventHandler>(
+                    [this](ICoreWebView2* /*sender*/,
+                           ICoreWebView2DownloadStartingEventArgs* args)
+                        -> HRESULT {
+                      return on_download_starting(args);
+                    })
+                    .Get(),
+                &download_token_),
+            "add_DownloadStarting");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            core_->add_WebMessageReceived(
+                Microsoft::WRL::Callback<
+                    ICoreWebView2WebMessageReceivedEventHandler>(
+                    [this](ICoreWebView2* /*sender*/,
+                           ICoreWebView2WebMessageReceivedEventArgs* args)
+                        -> HRESULT {
+                      return on_web_message_received(args);
+                    })
+                    .Get(),
+                &web_message_token_),
+            "add_WebMessageReceived");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            core_->add_ProcessFailed(
+                Microsoft::WRL::Callback<
+                    ICoreWebView2ProcessFailedEventHandler>(
+                    [this](ICoreWebView2* /*sender*/,
+                           ICoreWebView2ProcessFailedEventArgs* args)
+                        -> HRESULT {
+                      return on_process_failed(args);
+                    })
+                    .Get(),
+                &process_failed_token_),
+            "add_ProcessFailed");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            core_->add_NavigationCompleted(
+                Microsoft::WRL::Callback<
+                    ICoreWebView2NavigationCompletedEventHandler>(
+                    [this](ICoreWebView2* /*sender*/,
+                           ICoreWebView2NavigationCompletedEventArgs* args)
+                        -> HRESULT {
+                      return on_navigation_completed(args);
+                    })
+                    .Get(),
+                &navigation_completed_token_),
+            "add_NavigationCompleted");
+        !step.has_value()) {
+      return step;
+    }
+    return qcore::result<void>::ok();
+  }
+
+  // §7 rule 2: NavigationStarting — the host's callback is
+  // is_navigation_allowed; a denied navigation is cancelled. Fail closed:
+  // an unreadable URI, a missing callback, or a throwing callback all
+  // deny. (The predicate already allows chrome://crash only in
+  // non-NDEBUG builds.)
+  HRESULT on_navigation_starting(
+      ICoreWebView2NavigationStartingEventArgs* args) noexcept {
+    try {
+      if (closed_ || args == nullptr) {
+        return S_OK;
+      }
+      wil::unique_cotaskmem_string uri;
+      const HRESULT uri_hr = args->get_Uri(&uri);
+      if (FAILED(uri_hr)) {
+        log_msg(qcore::logging::level::error,
+                "NavigationStarting: could not read the URI; cancelling");
+        const HRESULT cancel_hr = args->put_Cancel(TRUE);
+        if (FAILED(cancel_hr)) {
+          log_msg(qcore::logging::level::error,
+                  "NavigationStarting: put_Cancel failed: " +
+                      detail::hresult_to_error(cancel_hr, "put_Cancel")
+                          .to_string());
+        }
+        return S_OK;
+      }
+      const std::string url = cotaskmem_to_utf8(uri);
+      bool allowed = false;
+      if (navigation_callback_ != nullptr) {
+        try {
+          allowed = navigation_callback_(url);
+        } catch (...) {
+          log_msg(qcore::logging::level::error,
+                  "navigation callback threw; denying navigation");
+          allowed = false;
+        }
+      }
+      if (!allowed) {
+        const HRESULT cancel_hr = args->put_Cancel(TRUE);
+        if (FAILED(cancel_hr)) {
+          log_msg(qcore::logging::level::error,
+                  "NavigationStarting: put_Cancel failed: " +
+                      detail::hresult_to_error(cancel_hr, "put_Cancel")
+                          .to_string());
+        }
+        log_msg(qcore::logging::level::warning,
+                "navigation cancelled: " + url);
+      }
+      return S_OK;
+    } catch (...) {
+      log_msg(qcore::logging::level::error,
+              "unexpected exception in NavigationStarting handler");
+      return S_OK;
+    }
+  }
+
+  // §7 rule 3: popups — always handled (cancelled), no new windows.
+  HRESULT on_new_window_requested(
+      ICoreWebView2NewWindowRequestedEventArgs* args) noexcept {
+    try {
+      if (closed_ || args == nullptr) {
+        return S_OK;
+      }
+      const HRESULT handled_hr = args->put_Handled(TRUE);
+      if (FAILED(handled_hr)) {
+        log_msg(qcore::logging::level::error,
+                "NewWindowRequested: put_Handled failed: " +
+                    detail::hresult_to_error(handled_hr, "put_Handled")
+                        .to_string());
+      }
+      log_msg(qcore::logging::level::debug,
+              "new window request denied");
+      return S_OK;
+    } catch (...) {
+      log_msg(qcore::logging::level::error,
+              "unexpected exception in NewWindowRequested handler");
+      return S_OK;
+    }
+  }
+
+  // §7 rule 4: permissions — deny all, via is_permission_allowed() (the
+  // single source of the policy; always false in v1).
+  HRESULT on_permission_requested(
+      ICoreWebView2PermissionRequestedEventArgs* args) noexcept {
+    try {
+      if (closed_ || args == nullptr) {
+        return S_OK;
+      }
+      COREWEBVIEW2_PERMISSION_KIND kind{};
+      const HRESULT kind_hr = args->get_PermissionKind(&kind);
+      if (FAILED(kind_hr)) {
+        kind = static_cast<COREWEBVIEW2_PERMISSION_KIND>(0);
+      }
+      const std::string_view kind_name = permission_kind_name(kind);
+      const bool allowed = is_permission_allowed(
+          options_.security, std::string(kind_name));
+      const HRESULT state_hr =
+          args->put_State(allowed ? COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                                  : COREWEBVIEW2_PERMISSION_STATE_DENY);
+      if (FAILED(state_hr)) {
+        log_msg(qcore::logging::level::error,
+                "PermissionRequested: put_State failed: " +
+                    detail::hresult_to_error(state_hr, "put_State")
+                        .to_string());
+      }
+      if (!allowed) {
+        log_msg(qcore::logging::level::debug,
+                "permission denied: " + std::string(kind_name));
+      }
+      return S_OK;
+    } catch (...) {
+      log_msg(qcore::logging::level::error,
+              "unexpected exception in PermissionRequested handler");
+      return S_OK;
+    }
+  }
+
+  // §7 rule 5: context menu suppressed (also disabled in settings).
+  HRESULT on_context_menu_requested(
+      ICoreWebView2ContextMenuRequestedEventArgs* args) noexcept {
+    try {
+      if (closed_ || args == nullptr) {
+        return S_OK;
+      }
+      const HRESULT handled_hr = args->put_Handled(TRUE);
+      if (FAILED(handled_hr)) {
+        log_msg(qcore::logging::level::error,
+                "ContextMenuRequested: put_Handled failed: " +
+                    detail::hresult_to_error(handled_hr, "put_Handled")
+                        .to_string());
+      }
+      return S_OK;
+    } catch (...) {
+      log_msg(qcore::logging::level::error,
+              "unexpected exception in ContextMenuRequested handler");
+      return S_OK;
+    }
+  }
+
+  // §7 rule 6: script dialogs denied. NOTE — the SDK exposes NO Handled
+  // flag on these args (verified against the WebView2 Win32 reference:
+  // members are Accept / get_Uri / get_Kind / get_Message /
+  // get_ResultText / put_ResultText / get_DefaultText / GetDeferral). The
+  // documented way to deny is to return WITHOUT calling Accept(): that
+  // answers Cancel/false/null to confirm/prompt, dismisses alert, and no
+  // default dialog ever appears because AreDefaultScriptDialogsEnabled is
+  // FALSE (this event only fires in that case). The dialog message itself
+  // is never logged (page content).
+  HRESULT on_script_dialog_opening(
+      ICoreWebView2ScriptDialogOpeningEventArgs* args) noexcept {
+    try {
+      if (closed_ || args == nullptr) {
+        return S_OK;
+      }
+      log_msg(qcore::logging::level::debug,
+              "script dialog denied (not shown, not accepted)");
+      return S_OK;
+    } catch (...) {
+      log_msg(qcore::logging::level::error,
+              "unexpected exception in ScriptDialogOpening handler");
+      return S_OK;
+    }
+  }
+
+  // §7 rule 7: downloads — always cancelled.
+  HRESULT on_download_starting(
+      ICoreWebView2DownloadStartingEventArgs* args) noexcept {
+    try {
+      if (closed_ || args == nullptr) {
+        return S_OK;
+      }
+      const HRESULT cancel_hr = args->put_Cancel(TRUE);
+      if (FAILED(cancel_hr)) {
+        log_msg(qcore::logging::level::error,
+                "DownloadStarting: put_Cancel failed: " +
+                    detail::hresult_to_error(cancel_hr, "put_Cancel")
+                        .to_string());
+      }
+      log_msg(qcore::logging::level::debug, "download cancelled");
+      return S_OK;
+    } catch (...) {
+      log_msg(qcore::logging::level::error,
+              "unexpected exception in DownloadStarting handler");
+      return S_OK;
+    }
+  }
+
+  // §7 rule 12: WebMessageReceived — origin is checked FIRST, before any
+  // parsing. A bad origin is dropped (warning log, no response, no
+  // parsing). A good origin is handed to the message callback as raw JSON
+  // (the host feeds it to bridge.handle_incoming and posts the response
+  // back). Messages are data only — never eval, never script injection.
+  // The log carries the size only, never payload contents.
+  HRESULT on_web_message_received(
+      ICoreWebView2WebMessageReceivedEventArgs* args) noexcept {
+    try {
+      if (closed_ || args == nullptr) {
+        return S_OK;
+      }
+      wil::unique_cotaskmem_string source;
+      const HRESULT source_hr = args->get_Source(&source);
+      if (FAILED(source_hr)) {
+        log_msg(qcore::logging::level::error,
+                "WebMessageReceived: could not read the source; dropping");
+        return S_OK;
+      }
+      const std::string origin = cotaskmem_to_utf8(source);
+      if (!is_message_origin_allowed(options_.security, origin)) {
+        log_msg(qcore::logging::level::warning,
+                "dropped WebMessage from disallowed origin: " + origin);
+        return S_OK;
+      }
+      wil::unique_cotaskmem_string json;
+      const HRESULT json_hr = args->get_WebMessageAsJson(&json);
+      if (FAILED(json_hr)) {
+        log_msg(qcore::logging::level::error,
+                "WebMessageReceived: could not read the message; dropping");
+        return S_OK;
+      }
+      const std::string raw = cotaskmem_to_utf8(json);
+      if (message_callback_ == nullptr) {
+        log_msg(qcore::logging::level::warning,
+                "WebMessage received with no message callback set; dropping");
+        return S_OK;
+      }
+      log_msg(qcore::logging::level::debug, "WebMessage received",
+              {{"size", std::to_string(raw.size())}});
+      try {
+        message_callback_(raw);
+      } catch (...) {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in message callback");
+      }
+      return S_OK;
+    } catch (...) {
+      log_msg(qcore::logging::level::error,
+              "unexpected exception in WebMessageReceived handler");
+      return S_OK;
+    }
+  }
+
+  // §6.4: ProcessFailed — the raw COM kind is mapped to
+  // process_failure_kind at this boundary and handed to the host's
+  // recovery machine; this adapter takes no recovery action itself.
+  HRESULT on_process_failed(
+      ICoreWebView2ProcessFailedEventArgs* args) noexcept {
+    try {
+      if (closed_ || args == nullptr) {
+        return S_OK;
+      }
+      // Value-initialised kind would be 0 (BROWSER_PROCESS_EXITED), so a
+      // failed getter must NOT fall through to the map — it is unknown.
+      COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+      const HRESULT kind_hr = args->get_ProcessFailedKind(&kind);
+      const process_failure_kind mapped =
+          SUCCEEDED(kind_hr) ? map_process_failed_kind(kind)
+                             : process_failure_kind::unknown;
+      log_msg(qcore::logging::level::warning,
+              "WebView2 process failed: " +
+                  std::string(process_failed_kind_name(mapped)));
+      if (process_failed_callback_ != nullptr) {
+        try {
+          process_failed_callback_(mapped);
+        } catch (...) {
+          log_msg(qcore::logging::level::error,
+                  "unexpected exception in process-failed callback");
+        }
+      }
+      return S_OK;
+    } catch (...) {
+      log_msg(qcore::logging::level::error,
+              "unexpected exception in ProcessFailed handler");
+      return S_OK;
+    }
+  }
+
+  // First successful completion signals on_ready (exactly once). A failed
+  // completion BEFORE readiness takes the fallback branch: if
+  // ui/fallback.html exists, navigate to it once (its own successful
+  // completion then signals on_ready); if it does NOT exist yet — the
+  // Step 3 state, ui/ lands in Step 4 — log and signal on_ready anyway so
+  // the window is shown and never stays hidden. After readiness, a failed
+  // completion is only logged: recovery from later failures belongs to the
+  // host's recovery machine (reload vs. fallback), not to this adapter.
+  HRESULT on_navigation_completed(
+      ICoreWebView2NavigationCompletedEventArgs* args) noexcept {
+    try {
+      if (closed_ || args == nullptr) {
+        return S_OK;
+      }
+      BOOL success = FALSE;
+      const HRESULT success_hr = args->get_IsSuccess(&success);
+      if (FAILED(success_hr)) {
+        log_msg(qcore::logging::level::error,
+                "NavigationCompleted: could not read IsSuccess");
+        success = FALSE;
+      }
+      if (success == TRUE) {
+        signal_ready();
+        return S_OK;
+      }
+      if (ready_signalled_) {
+        log_msg(qcore::logging::level::warning,
+                "navigation failed after startup");
+        return S_OK;
+      }
+      if (!fallback_attempted_) {
+        fallback_attempted_ = true;
+        const std::filesystem::path fallback =
+            options_.ui_folder / std::filesystem::path(kFallbackFileName);
+        std::error_code ec;
+        if (std::filesystem::exists(fallback, ec) && !ec) {
+          log_msg(qcore::logging::level::warning,
+                  "initial navigation failed; loading the fallback page");
+          const qcore::result<void> navigated = navigate_to(
+              home_url(options_.security) + "fallback.html");
+          if (!navigated.has_value()) {
+            log_msg(qcore::logging::level::error,
+                    "fallback navigation failed: " +
+                        navigated.error().to_string());
+            signal_ready();
+          }
+          return S_OK;
+        }
+      }
+      log_msg(qcore::logging::level::warning,
+              "initial navigation failed and no fallback page exists yet "
+              "(ui/ lands in Step 4); showing the window anyway");
+      signal_ready();
+      return S_OK;
+    } catch (...) {
+      log_msg(qcore::logging::level::error,
+              "unexpected exception in NavigationCompleted handler");
+      return S_OK;
+    }
+  }
+
+  // Idempotent teardown: safe to call from close() and from the
+  // destructor, and safe when close() was already called. Removes every
+  // registered handler (tokens still at their default value 0 were never
+  // registered and are skipped), then controller Close(), then releases
+  // all com_ptrs. Never throws (destructor safety).
+  void release_resources() noexcept {
+    try {
+      if (closed_) {
+        return;
+      }
+      // Set first: any callback that fires during teardown sees closed_
+      // and returns immediately.
+      closed_ = true;
+      if (core_ != nullptr) {
+        if (navigation_starting_token_.value != 0) {
+          core_->remove_NavigationStarting(navigation_starting_token_);
+        }
+        if (new_window_token_.value != 0) {
+          core_->remove_NewWindowRequested(new_window_token_);
+        }
+        if (permission_token_.value != 0) {
+          core_->remove_PermissionRequested(permission_token_);
+        }
+        if (context_menu_token_.value != 0) {
+          core_->remove_ContextMenuRequested(context_menu_token_);
+        }
+        if (script_dialog_token_.value != 0) {
+          core_->remove_ScriptDialogOpening(script_dialog_token_);
+        }
+        if (download_token_.value != 0) {
+          core_->remove_DownloadStarting(download_token_);
+        }
+        if (web_message_token_.value != 0) {
+          core_->remove_WebMessageReceived(web_message_token_);
+        }
+        if (process_failed_token_.value != 0) {
+          core_->remove_ProcessFailed(process_failed_token_);
+        }
+        if (navigation_completed_token_.value != 0) {
+          core_->remove_NavigationCompleted(navigation_completed_token_);
+        }
+      }
+      if (controller_ != nullptr) {
+        const HRESULT hr = controller_->Close();
+        if (FAILED(hr)) {
+          log_msg(qcore::logging::level::warning,
+                  "controller Close failed: " +
+                      detail::hresult_to_error(hr, "Close").to_string());
+        }
+      }
+      controller2_.reset();
+      controller_.reset();
+      core_.reset();
+      environment_.reset();
+      parent_ = nullptr;
+    } catch (...) {
+      // close() / the destructor must never throw.
+    }
+  }
+
+  webview_options options_;
+  HWND parent_ = nullptr;
+  wil::com_ptr<ICoreWebView2Environment> environment_;
+  wil::com_ptr<ICoreWebView2Controller> controller_;
+  wil::com_ptr<ICoreWebView2Controller2> controller2_;
+  wil::com_ptr<ICoreWebView2> core_;
+
+  std::function<void(std::string)> message_callback_;
+  std::function<void(process_failure_kind)> process_failed_callback_;
+  std::function<bool(const std::string&)> navigation_callback_;
+
+  EventRegistrationToken navigation_starting_token_{};
+  EventRegistrationToken new_window_token_{};
+  EventRegistrationToken permission_token_{};
+  EventRegistrationToken context_menu_token_{};
+  EventRegistrationToken script_dialog_token_{};
+  EventRegistrationToken download_token_{};
+  EventRegistrationToken web_message_token_{};
+  EventRegistrationToken process_failed_token_{};
+  EventRegistrationToken navigation_completed_token_{};
+
+  bool started_ = false;
+  bool closed_ = false;
+  bool ready_signalled_ = false;
+  bool startup_failed_signalled_ = false;
+  bool fallback_attempted_ = false;
+};
+
+}  // namespace
+
+// Resolves the ui/ folder from the executable path (GetModuleFileNameW),
+// never from the current working directory (amendment 3). A 32 KiB buffer
+// covers long paths; a return value equal to the buffer size would mean
+// truncation and is treated as a failure.
+// Wave 3, item 5: the executable path stays wide end to end
+// (GetModuleFileNameW -> std::filesystem::path from the wstring) — no
+// UTF-8 is involved at this boundary, so there is no conversion to route
+// through detail/utf8.hpp, and no narrow-string accessor (ANSI) call
+// to lose a non-ASCII directory name on the way.
+qcore::result<std::filesystem::path> resolve_ui_folder() {
+  std::wstring buffer(32768, L'\0');
+  const DWORD length = ::GetModuleFileNameW(
+      nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+  if (length == 0 || length >= buffer.size()) {
+    return qcore::result<std::filesystem::path>::err(qcore::make_error(
+        qcore::errors::kInternal,
+        "GetModuleFileNameW failed while resolving the ui folder",
+        std::string(detail::kWebViewCategory)));
+  }
+  buffer.resize(length);
+  const std::filesystem::path exe_path{buffer};
+  const std::filesystem::path exe_dir = exe_path.parent_path();
+  if (exe_dir.empty()) {
+    return qcore::result<std::filesystem::path>::err(qcore::make_error(
+        qcore::errors::kInternal,
+        "executable path has no parent directory",
+        std::string(detail::kWebViewCategory)));
+  }
+  return qcore::result<std::filesystem::path>::ok(exe_dir / "ui");
+}
+
+qcore::result<std::unique_ptr<webview>> make_webview(const webview_options& options) {
+  // The unique_ptr moves out of the result via take_value() (Phase 03
+  // hardening, Wave 1) — the old raw-pointer shape is gone.
+  // std::nothrow: allocation failure is reported as an error, never thrown.
+  std::unique_ptr<webview> adapter(new (std::nothrow) webview_adapter(options));
+  if (adapter == nullptr) {
+    return qcore::result<std::unique_ptr<webview>>::err(qcore::make_error(
+        qcore::errors::kInternal, "adapter allocation failed",
+        std::string(detail::kWebViewCategory)));
+  }
+  return qcore::result<std::unique_ptr<webview>>::ok(std::move(adapter));
+}
+
+}  // namespace qcore::host

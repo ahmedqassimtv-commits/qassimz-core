@@ -5,7 +5,10 @@
 
 #include <windows.h>
 
-int WINAPI wWinMain(HINSTANCE /*instance*/, HINSTANCE /*prev_instance*/,
-                    PWSTR /*command_line*/, int /*show_command*/) {
+// SAL annotations match the wWinMain declaration in winbase.h — without
+// them MSVC /analyze reports C28251 ("inconsistent annotation").
+// _In_opt_ on prev_instance: it is always NULL on modern Windows.
+int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_instance*/,
+                    _In_ PWSTR /*command_line*/, _In_ int /*show_command*/) {
   return 0;
 }

@@ -9,6 +9,7 @@
 
 #include "qcore/build_info.hpp"
 #include "qcore/host/bridge.hpp"
+#include "qcore/host/security.hpp"
 #include "qcore/version.hpp"
 
 namespace {
@@ -629,6 +630,286 @@ TEST(BridgeBuiltins, RegisterBuiltinsTwiceFails) {
   EXPECT_TRUE(b.register_builtin_handlers().has_value());
   // The second call hits the duplicate registration of host.ping first.
   EXPECT_FALSE(b.register_builtin_handlers().has_value());
+}
+
+// ---------------------------------------------------------------------------
+// Live-handler payload validators (Wave 2, item 3 — §6.2 step 6).
+//
+// host::create cannot run headlessly (it needs Win32/WebView2), so the
+// live handlers are reproduced here with STUB bodies that record
+// invocation instead of touching a window/webview — registered with the
+// SAME validators host.cpp registers (validate_confirm_true,
+// validate_empty_payload, validate_fullscreen_payload). A bad payload
+// must answer code "bad_payload" (not "handler_failed") and the stub
+// must NOT run; a valid payload must dispatch. The host bodies add no
+// further payload check, so this wiring is the whole contract.
+// ---------------------------------------------------------------------------
+
+// Records whether each live-handler stub ran (and, for set_fullscreen,
+// which value it saw).
+struct LiveProbe {
+  bool shutdown_ran = false;
+  bool reload_ran = false;
+  bool fullscreen_ran = false;
+  bool crash_ran = false;
+  bool last_fullscreen = false;
+};
+
+// A bridge wired exactly like the host's live handlers (host.cpp), with
+// stub bodies. `probe` must outlive the returned bridge.
+bridge LiveBridge(LiveProbe& probe) {
+  bridge b;
+  EXPECT_TRUE(b.register_builtin_handlers().has_value());
+  EXPECT_TRUE(
+      b.register_handler(
+           "host.shutdown",
+           [&probe](const json_value& /*payload*/) {
+             probe.shutdown_ran = true;
+             return qcore::result<json_value>::ok(json_value::object(
+                 {{"shutting_down", json_value::boolean(true)}}));
+           },
+           qcore::host::validate_confirm_true)
+          .has_value());
+  EXPECT_TRUE(
+      b.register_handler(
+           "host.reload_ui",
+           [&probe](const json_value& /*payload*/) {
+             probe.reload_ran = true;
+             return qcore::result<json_value>::ok(json_value::object(
+                 {{"reloaded", json_value::boolean(true)}}));
+           },
+           qcore::host::validate_empty_payload)
+          .has_value());
+  EXPECT_TRUE(
+      b.register_handler(
+           "host.set_fullscreen",
+           [&probe](const json_value& payload) {
+             probe.fullscreen_ran = true;
+             probe.last_fullscreen =
+                 payload.find("fullscreen")->as_boolean();
+             return qcore::result<json_value>::ok(json_value::object(
+                 {{"fullscreen",
+                   json_value::boolean(probe.last_fullscreen)}}));
+           },
+           qcore::host::validate_fullscreen_payload)
+          .has_value());
+  EXPECT_TRUE(
+      b.register_handler(
+           "host.debug_crash_renderer",
+           [&probe](const json_value& /*payload*/) {
+             probe.crash_ran = true;
+             return qcore::result<json_value>::ok(json_value::object(
+                 {{"crashed", json_value::boolean(true)}}));
+           },
+           qcore::host::validate_empty_payload)
+          .has_value());
+  return b;
+}
+
+TEST(LivePayloads, ShutdownBadPayloadIsBadPayloadNotHandlerFailed) {
+  const std::vector<std::string> bad_payloads = {
+      "{}",                          // missing confirm
+      "{\"confirm\":false}",        // confirm must be true
+      "{\"confirm\":\"true\"}",      // non-boolean
+      "{\"confirm\":1}",            // non-boolean
+      "{\"confirm\":true,\"x\":1}",  // extra field
+  };
+  for (const std::string& payload : bad_payloads) {
+    LiveProbe probe;
+    bridge b = LiveBridge(probe);
+    const std::string response =
+        MustHandle(b, Request("req-1", "host.shutdown", payload));
+    ExpectErrorResponse(response, "bad_payload", "req-1");
+    EXPECT_FALSE(probe.shutdown_ran) << "handler ran for payload " << payload;
+  }
+}
+
+TEST(LivePayloads, ShutdownValidPayloadDispatches) {
+  LiveProbe probe;
+  bridge b = LiveBridge(probe);
+  const std::string response = MustHandle(
+      b, Request("req-1", "host.shutdown", "{\"confirm\":true}"));
+  EXPECT_TRUE(ResponseOkOf(response));
+  EXPECT_TRUE(probe.shutdown_ran);
+  const json_value parsed = MustParse(response);
+  const json_value* result = parsed.find("result");
+  ASSERT_NE(result, nullptr);
+  const json_value* shutting_down = result->find("shutting_down");
+  ASSERT_NE(shutting_down, nullptr);
+  EXPECT_TRUE(shutting_down->as_boolean());
+}
+
+TEST(LivePayloads, ReloadUiBadPayloadIsBadPayloadNotHandlerFailed) {
+  const std::vector<std::string> bad_payloads = {"{\"x\":1}",
+                                                 "{\"reload\":true}"};
+  for (const std::string& payload : bad_payloads) {
+    LiveProbe probe;
+    bridge b = LiveBridge(probe);
+    const std::string response =
+        MustHandle(b, Request("req-1", "host.reload_ui", payload));
+    ExpectErrorResponse(response, "bad_payload", "req-1");
+    EXPECT_FALSE(probe.reload_ran) << "handler ran for payload " << payload;
+  }
+}
+
+TEST(LivePayloads, ReloadUiValidPayloadDispatches) {
+  LiveProbe probe;
+  bridge b = LiveBridge(probe);
+  const std::string response =
+      MustHandle(b, Request("req-1", "host.reload_ui", "{}"));
+  EXPECT_TRUE(ResponseOkOf(response));
+  EXPECT_TRUE(probe.reload_ran);
+}
+
+TEST(LivePayloads, SetFullscreenBadPayloadIsBadPayloadNotHandlerFailed) {
+  const std::vector<std::string> bad_payloads = {
+      "{}",                             // missing fullscreen
+      "{\"fullscreen\":\"true\"}",      // non-boolean
+      "{\"fullscreen\":1}",            // non-boolean
+      "{\"fullscreen\":true,\"x\":1}",  // extra field
+  };
+  for (const std::string& payload : bad_payloads) {
+    LiveProbe probe;
+    bridge b = LiveBridge(probe);
+    const std::string response =
+        MustHandle(b, Request("req-1", "host.set_fullscreen", payload));
+    ExpectErrorResponse(response, "bad_payload", "req-1");
+    EXPECT_FALSE(probe.fullscreen_ran)
+        << "handler ran for payload " << payload;
+  }
+}
+
+TEST(LivePayloads, SetFullscreenValidPayloadsDispatchAndEcho) {
+  for (const bool value : {true, false}) {
+    LiveProbe probe;
+    bridge b = LiveBridge(probe);
+    const std::string payload =
+        std::string("{\"fullscreen\":") + (value ? "true}" : "false}");
+    const std::string response =
+        MustHandle(b, Request("req-1", "host.set_fullscreen", payload));
+    EXPECT_TRUE(ResponseOkOf(response)) << "payload " << payload;
+    EXPECT_TRUE(probe.fullscreen_ran);
+    EXPECT_EQ(probe.last_fullscreen, value);
+    const json_value parsed = MustParse(response);
+    const json_value* result = parsed.find("result");
+    ASSERT_NE(result, nullptr);
+    const json_value* fullscreen = result->find("fullscreen");
+    ASSERT_NE(fullscreen, nullptr);
+    EXPECT_EQ(fullscreen->as_boolean(), value);
+  }
+}
+
+TEST(LivePayloads, DebugCrashBadPayloadIsBadPayloadNotHandlerFailed) {
+  LiveProbe probe;
+  bridge b = LiveBridge(probe);
+  const std::string response = MustHandle(
+      b, Request("req-1", "host.debug_crash_renderer", "{\"x\":1}"));
+  ExpectErrorResponse(response, "bad_payload", "req-1");
+  EXPECT_FALSE(probe.crash_ran);
+}
+
+TEST(LivePayloads, DebugCrashValidPayloadDispatches) {
+  LiveProbe probe;
+  bridge b = LiveBridge(probe);
+  const std::string response =
+      MustHandle(b, Request("req-1", "host.debug_crash_renderer", "{}"));
+  EXPECT_TRUE(ResponseOkOf(response));
+  EXPECT_TRUE(probe.crash_ran);
+}
+
+TEST(LivePayloads, ValidatorFunctionsArePurePredicates) {
+  // Direct unit checks, including non-object payloads (the bridge only
+  // ever hands them objects — step 4 guarantees it — but the predicates
+  // must be safe for direct callers too).
+  EXPECT_TRUE(qcore::host::validate_empty_payload(MustParse("{}")));
+  EXPECT_FALSE(qcore::host::validate_empty_payload(MustParse("{\"x\":1}")));
+  EXPECT_FALSE(qcore::host::validate_empty_payload(MustParse("\"x\"")));
+  EXPECT_FALSE(qcore::host::validate_empty_payload(MustParse("null")));
+
+  EXPECT_TRUE(
+      qcore::host::validate_confirm_true(MustParse("{\"confirm\":true}")));
+  EXPECT_FALSE(
+      qcore::host::validate_confirm_true(MustParse("{\"confirm\":false}")));
+  EXPECT_FALSE(
+      qcore::host::validate_confirm_true(MustParse("{\"confirm\":1}")));
+  EXPECT_FALSE(qcore::host::validate_confirm_true(MustParse("{}")));
+  EXPECT_FALSE(qcore::host::validate_confirm_true(
+      MustParse("{\"confirm\":true,\"x\":1}")));
+
+  EXPECT_TRUE(qcore::host::validate_fullscreen_payload(
+      MustParse("{\"fullscreen\":true}")));
+  EXPECT_TRUE(qcore::host::validate_fullscreen_payload(
+      MustParse("{\"fullscreen\":false}")));
+  EXPECT_FALSE(qcore::host::validate_fullscreen_payload(MustParse("{}")));
+  EXPECT_FALSE(qcore::host::validate_fullscreen_payload(
+      MustParse("{\"fullscreen\":\"true\"}")));
+  EXPECT_FALSE(qcore::host::validate_fullscreen_payload(
+      MustParse("{\"fullscreen\":true,\"x\":1}")));
+}
+
+TEST(LivePayloads, BadPayloadBeatsHandlerError) {
+  // Step 6 runs before step 7: a validator failure is bad_payload even
+  // when the handler body would itself fail, and a valid payload lets
+  // the handler error surface as handler_failed.
+  bridge b;
+  const auto registered = b.register_handler(
+      "test.guarded",
+      [](const json_value& /*payload*/) {
+        return qcore::result<json_value>::err(
+            qcore::make_error(qcore::errors::kInternal, "boom", "test"));
+      },
+      qcore::host::validate_empty_payload);
+  EXPECT_TRUE(registered.has_value());
+  ExpectErrorResponse(MustHandle(b, Request("req-1", "test.guarded",
+                                            "{\"x\":1}")),
+                      "bad_payload", "req-1");
+  ExpectErrorResponse(
+      MustHandle(b, Request("req-2", "test.guarded", "{}")),
+      "handler_failed", "req-2");
+}
+
+TEST(LivePayloads, DuplicateRegistrationWithValidatorIsRejected) {
+  bridge b;
+  const auto first = b.register_handler(
+      "test.guarded",
+      [](const json_value& payload) {
+        return qcore::result<json_value>::ok(payload);
+      },
+      qcore::host::validate_empty_payload);
+  EXPECT_TRUE(first.has_value());
+  const auto second = b.register_handler(
+      "test.guarded",
+      [](const json_value& payload) {
+        return qcore::result<json_value>::ok(payload);
+      },
+      qcore::host::validate_empty_payload);
+  EXPECT_FALSE(second.has_value());
+}
+
+TEST(LivePayloads, CustomPolicyOriginIsAcceptedByThePolicyOverload) {
+  // The allowed_host is overridable (Wave 2, item 4): a policy with a
+  // custom host accepts its own origin and rejects the default one —
+  // through the bridge's policy overload, not just the predicates.
+  qcore::host::security_policy policy;
+  policy.allowed_host = "app.example.test";
+  LiveProbe probe;
+  bridge b = LiveBridge(probe);
+  const auto accepted = b.handle_incoming(
+      policy, "https://app.example.test",
+      Request("req-1", "host.ping", "{}"));
+  EXPECT_TRUE(accepted.has_value());
+  EXPECT_EQ(accepted.value(),
+            "{\"v\":1,\"id\":\"req-1\",\"ok\":true,\"result\":{\"pong\":true}}");
+  const auto rejected = b.handle_incoming(
+      policy, "https://app.qassimz.local",
+      Request("req-1", "host.ping", "{}"));
+  EXPECT_FALSE(rejected.has_value());
+  EXPECT_TRUE(rejected.error().message.starts_with("bad_origin"));
+  // And the default overload still only accepts the default origin.
+  const auto default_rejects_custom = b.handle_incoming(
+      "https://app.example.test", Request("req-1", "host.ping", "{}"));
+  EXPECT_FALSE(default_rejects_custom.has_value());
+  EXPECT_TRUE(default_rejects_custom.error().message.starts_with("bad_origin"));
 }
 
 // ---------------------------------------------------------------------------

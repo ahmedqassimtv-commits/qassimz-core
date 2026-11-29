@@ -37,6 +37,9 @@ qcore::result<diagnostics_snapshot> sample_diagnostics(
           .count());
   snapshot.renderer_crashes = recovery_state_holder.total_failures();
   snapshot.recoveries = recovery_state_holder.recovery_count();
+  // Closes the §6.4 "counted in diagnostics" gap for gpu/utility/unknown
+  // failures (Step 3 counter).
+  snapshot.other_process_failures = recovery_state_holder.other_failures();
   return qcore::result<diagnostics_snapshot>::ok(snapshot);
 }
 

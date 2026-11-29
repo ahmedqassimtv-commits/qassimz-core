@@ -4,7 +4,9 @@
 //   renderer/frame failure  -> reload (1st and 2nd failure within the window)
 //   3rd failure in the window -> failed -> safe fallback page (show_fallback)
 //   browser-process failure -> not recoverable in place -> shutdown (exit 4)
-//   gpu/utility/unknown failure -> log only, no reload (action none)
+//   gpu/utility/unknown failure -> log only, no reload (action none),
+//     but COUNTED in other_failures() (Step 3, user decision) so the
+//     plan's §6.4 "counted in diagnostics" holds for these kinds too.
 //   on_recovered()          -> healthy, failure history cleared
 // Failures outside the window do not accumulate (the window is pruned on
 // every failure). `failed` is sticky for renderer failures (further renderer
@@ -100,6 +102,11 @@ class recovery {
   std::uint32_t total_failures() const { return total_failures_; }
   // Successful recoveries (diagnostics: recoveries).
   std::uint32_t recovery_count() const { return recovery_count_; }
+  // All gpu/utility/unknown failures ever recorded (diagnostics:
+  // other_process_failures). Counts ALL such failures ever — not
+  // windowed, and NOT reset by on_recovered() (unlike the renderer
+  // failure window, which on_recovered() clears). Added in Step 3.
+  std::uint32_t other_failures() const { return other_failures_; }
 
  private:
   void prune_old_failures(std::chrono::steady_clock::time_point now) const;
@@ -109,6 +116,7 @@ class recovery {
   mutable std::vector<std::chrono::steady_clock::time_point> failures_;
   std::uint32_t total_failures_ = 0;
   std::uint32_t recovery_count_ = 0;
+  std::uint32_t other_failures_ = 0;
 };
 
 }  // namespace qcore::host

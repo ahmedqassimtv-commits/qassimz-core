@@ -38,6 +38,7 @@ TEST(DiagnosticsSnapshot, FreshRecoveryHasSaneMemoryAndZeroCounts) {
   EXPECT_GE(snapshot.value().uptime_ms, 0ULL);
   EXPECT_EQ(snapshot.value().renderer_crashes, 0u);
   EXPECT_EQ(snapshot.value().recoveries, 0u);
+  EXPECT_EQ(snapshot.value().other_process_failures, 0u);
 }
 
 TEST(DiagnosticsSnapshot, TwoRendererFailuresCountAsTwoCrashes) {
@@ -82,6 +83,41 @@ TEST(DiagnosticsSnapshot, BrowserFailureDoesNotCountAsRendererCrash) {
   ASSERT_TRUE(snapshot.has_value());
   EXPECT_EQ(snapshot.value().renderer_crashes, 0u);
   EXPECT_EQ(snapshot.value().recoveries, 0u);
+}
+
+// --- other_process_failures (Step 3) ---------------------------------------
+// gpu/utility/unknown failures surface here and nowhere else in the
+// snapshot; the count survives a later recovery.
+
+TEST(DiagnosticsSnapshot, GpuAndUtilityFailuresCountAsOtherProcessFailures) {
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::gpu),
+            qcore::host::recovery_action::none);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::utility),
+            qcore::host::recovery_action::none);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::unknown),
+            qcore::host::recovery_action::none);
+
+  const auto snapshot = qcore::host::sample_diagnostics(rec);
+  ASSERT_TRUE(snapshot.has_value());
+  EXPECT_EQ(snapshot.value().other_process_failures, 3u);
+  EXPECT_EQ(snapshot.value().renderer_crashes, 0u);
+  EXPECT_EQ(snapshot.value().recoveries, 0u);
+}
+
+TEST(DiagnosticsSnapshot, OtherProcessFailuresSurviveRecovery) {
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::gpu),
+            qcore::host::recovery_action::none);
+  rec.on_recovered();
+
+  const auto snapshot = qcore::host::sample_diagnostics(rec);
+  ASSERT_TRUE(snapshot.has_value());
+  EXPECT_EQ(snapshot.value().other_process_failures, 1u);
+  EXPECT_EQ(snapshot.value().recoveries, 1u);
+  EXPECT_EQ(snapshot.value().renderer_crashes, 0u);
 }
 
 TEST(DiagnosticsSnapshot, UptimeDoesNotGoBackwards) {
