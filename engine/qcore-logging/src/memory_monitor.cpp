@@ -72,7 +72,7 @@ qcore::result<memory_snapshot> current_process_memory() {
   snapshot.private_bytes = static_cast<std::uint64_t>(counters.PrivateUsage);
   snapshot.peak_working_set_bytes =
       static_cast<std::uint64_t>(counters.PeakWorkingSetSize);
-  return qcore::result<memory_snapshot>::ok(std::move(snapshot));
+  return qcore::result<memory_snapshot>::ok(snapshot);
 #elif defined(__linux__)
   std::ifstream status("/proc/self/status");
   if (!status.is_open()) {
@@ -102,7 +102,7 @@ qcore::result<memory_snapshot> current_process_memory() {
         qcore::errors::kInternal,
         "VmRSS/VmPeak missing from /proc/self/status", "diagnostics"));
   }
-  return qcore::result<memory_snapshot>::ok(std::move(snapshot));
+  return qcore::result<memory_snapshot>::ok(snapshot);
 #else
   return qcore::result<memory_snapshot>::err(qcore::make_error(
       qcore::errors::kUnsupported,

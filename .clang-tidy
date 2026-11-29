@@ -4,9 +4,14 @@
 # clean tiny codebase can pass. Style-only modernize checks (use-auto,
 # use-using, identifier-naming) are deliberately NOT enabled here;
 # revisit in a later phase if the team wants them.
+# -clang-analyzer-optin.core.EnumCastOutOfRange: false positive in the MSVC
+# STL <filesystem> header (xfilesystem_abi.h:135 casts a flag combination to
+# __std_fs_stats_flags); a system header we cannot fix or NOLINT. Run #9
+# proved it fails the build otherwise.
 Checks: >
   bugprone-*,
   clang-analyzer-*,
+  -clang-analyzer-optin.core.EnumCastOutOfRange,
   modernize-use-nullptr,
   performance-*,
   readability-braces-around-statements,
