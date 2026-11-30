@@ -95,7 +95,7 @@ class IpcTransportTest : public ::testing::Test {
 
   channel::response_callback ignore_responses() {
     return [](std::uint64_t /*id*/,
-              qcore::result<envelope> /*outcome*/) {};
+              const qcore::result<envelope>& /*outcome*/) {};
   }
 
   std::string unique_pipe_name() {
@@ -290,20 +290,23 @@ class IpcTransportTest : public ::testing::Test {
     return exe.value();
   }
 
-  // Launches the real worker exe on `pipe_name` with the given token
-  // (hex) inside `job` (may be null). Returns nullptr on failure and
-  // records the error in launch_error_ — the caller decides whether
-  // that is a FAIL or a GTEST_SKIP (the job-kill test skips when the
-  // runner forbids nested jobs; the graceful-shutdown test fails,
-  // so a real launch bug is never hidden by a skip).
+  // Launches the real worker exe on `pipe_name` with the given session
+  // token (hex-encoded for the environment) inside `job` (may be null).
+  // Returns nullptr on failure and records the error in launch_error_ —
+  // the caller decides whether that is a FAIL or a GTEST_SKIP (the
+  // job-kill test skips when the runner forbids nested jobs; the
+  // graceful-shutdown test fails, so a real launch bug is never hidden
+  // by a skip).
   std::unique_ptr<child_process> launch_worker(
-      const std::string& pipe_name, const std::string& token_hex,
+      const std::string& pipe_name, const session_token& token,
       job_object* job) {
     const std::string exe = worker_exe_path();
     if (exe.empty()) {
       launch_error_ = "worker exe not found next to the test binary";
       return nullptr;
     }
+    const std::string token_hex =
+        qcore::ipc::detail::hex_encode(token.data(), token.size());
     child_process_options options;
     options.exe_path = exe;
     options.arguments = pipe_name;
@@ -432,8 +435,6 @@ TEST_F(IpcTransportTest, WorkerCrashAndRecover) {
       deterministic_token_source::default_token();
   auto tokens =
       std::make_shared<deterministic_token_source>(token);
-  const std::string token_hex =
-      qcore::ipc::detail::hex_encode(token.data(), token.size());
   auto host_channel = make_channel(role::worker, tokens,
                                    capture_responses(), nullptr);
   ASSERT_NE(host_channel, nullptr);
@@ -442,7 +443,7 @@ TEST_F(IpcTransportTest, WorkerCrashAndRecover) {
   ASSERT_TRUE(job_made.has_value()) << job_made.error().to_string();
   auto job = std::move(job_made).take_value();
 
-  auto worker = launch_worker(pipe, token_hex, job.get());
+  auto worker = launch_worker(pipe, token, job.get());
   ASSERT_NE(worker, nullptr) << launch_error_;
   auto host_transport =
       make_transport(pipe, true, host_channel.get(), worker->pid());
@@ -483,7 +484,7 @@ TEST_F(IpcTransportTest, WorkerCrashAndRecover) {
   // worker has a NEW pid: re-bind it before reconnecting, so the PID
   // check stays enforced for the new worker too.
   responses_.clear();
-  auto worker2 = launch_worker(pipe, token_hex, job.get());
+  auto worker2 = launch_worker(pipe, token, job.get());
   ASSERT_NE(worker2, nullptr) << launch_error_;
   ASSERT_NE(worker2->pid(), worker->pid());
   host_transport->set_expected_peer_pid(worker2->pid());
@@ -505,8 +506,17 @@ TEST_F(IpcTransportTest, WorkerCrashAndRecover) {
             (std::vector<std::uint8_t>{'2'}));
 
   // Clean shutdown of the replacement worker (no orphan left).
+  responses_.clear();
   const auto shut = host_channel->send_request("demo.shutdown", {});
   ASSERT_TRUE(shut.has_value()) << shut.error().to_string();
+  // Pump so the request is written and the "bye" response returns
+  // (send_request only queues; pump() writes).
+  ASSERT_TRUE(pump_until([&] { return !responses_.empty(); },
+                         std::chrono::milliseconds(5000),
+                         host_transport.get()))
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "}";
+  ASSERT_TRUE(responses_.front().second.has_value());
   const auto exit2 =
       worker2->wait_for_exit(std::chrono::milliseconds(5000));
   ASSERT_TRUE(exit2.has_value()) << exit2.error().to_string();
@@ -895,10 +905,12 @@ TEST_F(IpcTransportTest, MissingPidRejected) {
   // A client with no listening server must time out on the PID-bound path.
   // Use a FRESH pipe name: the server transport above still owns an instance
   // of `pipe`, so a client on that name would connect.
-  auto lonely_client_channel = make_channel(role::host, tokens, ignore_responses(), &worker_router_);
+  auto lonely_client_channel = make_channel(
+      role::host, tokens, ignore_responses(), &worker_router_);
   ASSERT_NE(lonely_client_channel, nullptr);
-  auto lonely_client = make_transport(unique_pipe_name(), false, lonely_client_channel.get(),
-                                      std::nullopt, self, std::chrono::milliseconds(200));
+  auto lonely_client = make_transport(
+      unique_pipe_name(), false, lonely_client_channel.get(),
+      std::nullopt, self, std::chrono::milliseconds(200));
   ASSERT_NE(lonely_client, nullptr);
   const auto client_waited = lonely_client->connect();
   ASSERT_FALSE(client_waited.has_value());
@@ -916,8 +928,6 @@ TEST_F(IpcTransportTest, GracefulShutdownNoOrphans) {
       deterministic_token_source::default_token();
   auto tokens =
       std::make_shared<deterministic_token_source>(token);
-  const std::string token_hex =
-      qcore::ipc::detail::hex_encode(token.data(), token.size());
   auto host_channel = make_channel(role::worker, tokens,
                                    capture_responses(), nullptr);
   ASSERT_NE(host_channel, nullptr);
@@ -926,7 +936,7 @@ TEST_F(IpcTransportTest, GracefulShutdownNoOrphans) {
   ASSERT_TRUE(job_made.has_value()) << job_made.error().to_string();
   auto job = std::move(job_made).take_value();
 
-  auto worker = launch_worker(pipe, token_hex, job.get());
+  auto worker = launch_worker(pipe, token, job.get());
   ASSERT_NE(worker, nullptr) << launch_error_;
   auto host_transport = make_transport(pipe, true, host_channel.get(),
                                        worker->pid());
@@ -975,8 +985,6 @@ TEST_F(IpcTransportTest, JobKillOnClose) {
       deterministic_token_source::default_token();
   auto tokens =
       std::make_shared<deterministic_token_source>(token);
-  const std::string token_hex =
-      qcore::ipc::detail::hex_encode(token.data(), token.size());
   auto host_channel = make_channel(role::worker, tokens,
                                    capture_responses(), nullptr);
   ASSERT_NE(host_channel, nullptr);
@@ -985,7 +993,7 @@ TEST_F(IpcTransportTest, JobKillOnClose) {
   ASSERT_TRUE(job_made.has_value()) << job_made.error().to_string();
   auto job = std::move(job_made).take_value();
 
-  auto worker = launch_worker(pipe, token_hex, job.get());
+  auto worker = launch_worker(pipe, token, job.get());
   if (worker == nullptr) {
     GTEST_SKIP() << "worker launch failed (nested job on this runner?): "
                  << launch_error_;

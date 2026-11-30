@@ -1,7 +1,8 @@
 // GTest suite for qcore::ipc framing fuzz (Phase 04, Step 2).
 //
-// Deterministic by construction: a fixed-seed std::mt19937_64 drives
-// every input — no time, no random_device, no environment. 10,000
+// Deterministic by construction: a std::mt19937_64 seeded through
+// std::seed_seq from a fixed constant drives every input — no time,
+// no random_device, no environment. 10,000
 // inputs feed frame_decoder::feed (pure random bytes alternating with
 // mutated valid frames, delivered in random chunks), so the run is
 // bit-for-bit reproducible on every machine and runs under
@@ -32,6 +33,19 @@ using namespace qcore::ipc;
 constexpr std::uint64_t kFuzzSeed = 20261130ULL;
 constexpr int kFuzzInputs = 10000;
 constexpr int kFuzzDeterminismInputs = 1000;
+
+// Deterministic engine: seeded through std::seed_seq from the fixed
+// constant, so the run is reproducible on every machine (seed_seq's
+// output is fully specified by the standard) without seeding the
+// engine directly from an integer constant.
+std::mt19937_64 MakeFuzzRng() {
+  const std::seed_seq::result_type low =
+      static_cast<std::seed_seq::result_type>(kFuzzSeed & 0xFFFFFFFFU);
+  const std::seed_seq::result_type high =
+      static_cast<std::seed_seq::result_type>(kFuzzSeed >> 32U);
+  std::seed_seq sequence{low, high};
+  return std::mt19937_64(sequence);
+}
 
 std::vector<std::uint8_t> RandomBytes(std::mt19937_64& rng,
                                       std::size_t size) {
@@ -93,7 +107,7 @@ void CheckDecoded(const std::vector<envelope>& decoded) {
 }
 
 TEST(FramingFuzz, TenThousandFixedSeedInputs) {
-  std::mt19937_64 rng(kFuzzSeed);
+  std::mt19937_64 rng = MakeFuzzRng();
   frame_decoder decoder;
   std::size_t decoded_total = 0;
   std::size_t error_total = 0;
@@ -141,7 +155,7 @@ TEST(FramingFuzz, TenThousandFixedSeedInputs) {
 }
 
 TEST(FramingFuzz, SplitFeedIsDeterministic) {
-  std::mt19937_64 rng(kFuzzSeed);
+  std::mt19937_64 rng = MakeFuzzRng();
   for (int i = 0; i < kFuzzDeterminismInputs; ++i) {
     std::vector<std::uint8_t> input;
     if (i % 2 == 0) {
