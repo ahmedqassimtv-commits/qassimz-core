@@ -138,7 +138,10 @@ namespace detail {
 // only caller, and the public API cannot reach the skip branch any
 // other way (ids are channel-generated, monotonic from 1 — a busy id
 // is only reachable on u64 wraparound). See
-// ChannelIds.NextFreeIdSkipsBusyId for the proof.
+// ChannelIds.NextFreeIdSkipsBusyId for the proof. The companion seam
+// for the REAL send_request proof is set_next_id_for_test() below:
+// it positions the counter so a test can drive send_request with a
+// busy id (ChannelIds.SendRequestSkipsBusyId).
 template <typename IsOccupied>
 std::uint64_t next_free_id_from(std::uint64_t start,
                                 IsOccupied is_occupied,
@@ -241,8 +244,9 @@ class channel {
   // request — the caller never supplies an id (send_request generates
   // it), so rejecting would punish the caller for an id the channel
   // itself generated. The probe is detail::next_free_id_from; see
-  // ChannelIds.NextFreeIdSkipsBusyId for the proof that a busy id is
-  // skipped and the request succeeds with a different id.
+  // ChannelIds.NextFreeIdSkipsBusyId for the probe-level proof, and
+  // ChannelIds.SendRequestSkipsBusyId for the real send_request()
+  // proof (driven through the test-only seam set_next_id_for_test()).
   qcore::result<std::uint64_t> send_request(
       std::string type, std::vector<std::uint8_t> payload);
 
@@ -279,6 +283,15 @@ class channel {
 
   // Introspection (tests + the Step 2 transport).
   std::uint64_t next_correlation_id() const noexcept { return next_id_; }
+  // TEST ONLY — positions the next correlation id. Production code
+  // must never call this: it breaks the monotonic-id invariant by
+  // design (the counter normally only advances past issued ids).
+  // Exists solely so ChannelIds.SendRequestSkipsBusyId can drive the
+  // REAL send_request() with a busy id: through the public API the
+  // counter is monotonic, so without this seam the skip branch is
+  // only reachable on u64 wraparound. The value is used verbatim as
+  // the next probe start (0 means 1, like the probe).
+  void set_next_id_for_test(std::uint64_t id) noexcept { next_id_ = id; }
   std::size_t pending_count() const noexcept { return pending_.size(); }
   std::uint32_t heartbeat_misses() const noexcept {
     return heartbeat_misses_;

@@ -29,6 +29,8 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -103,7 +105,10 @@ int wmain(int argc, wchar_t* argv[]) {
     std::fprintf(stderr, "usage: qassimz-ipc-worker <pipe-name>\n");
     return 1;
   }
-  const auto pipe_name = qcore::ipc::detail::wide_to_utf8(argv[1]);
+  // NOT const: take_value() is &&-qualified, and moving a const result
+  // yields const&& (C2662 — run #43, same class as run #32; see
+  // CI_GUARDRAILS.md §2/§6.1).
+  auto pipe_name = qcore::ipc::detail::wide_to_utf8(argv[1]);
   if (!pipe_name.has_value()) {
     std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
                  pipe_name.error().to_string().c_str());

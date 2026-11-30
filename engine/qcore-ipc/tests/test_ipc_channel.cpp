@@ -988,6 +988,37 @@ TEST(ChannelIds, NextFreeIdSkipsBusyId) {
             0U);
 }
 
+TEST(ChannelIds, SendRequestSkipsBusyId) {
+  // Real send_request proof (Step 2 second fix batch): with id 2
+  // already pending, a send_request that would otherwise take 2 takes
+  // 3 and succeeds — next_free_id() skips the busy id. The counter is
+  // positioned with the test-only seam set_next_id_for_test(): through
+  // the public API the counter is monotonic, so without the seam this
+  // branch is only reachable on u64 wraparound.
+  auto clock = std::make_shared<manual_clock>();
+  channel_options options;
+  auto chan = make_connected_channel(clock, options);
+  ASSERT_NE(chan, nullptr);
+  const auto first = chan->send_request("worker.echo", BytesOf("a"));
+  ASSERT_TRUE(first.has_value()) << first.error().to_string();
+  const std::uint64_t first_id = first.value();
+  EXPECT_EQ(first_id, 1U);
+  const auto second = chan->send_request("worker.echo", BytesOf("b"));
+  ASSERT_TRUE(second.has_value()) << second.error().to_string();
+  const std::uint64_t second_id = second.value();
+  EXPECT_EQ(second_id, 2U);
+  EXPECT_EQ(chan->pending_count(), 2U);
+  // Position the counter back onto the busy id 2.
+  chan->set_next_id_for_test(2);
+  EXPECT_EQ(chan->next_correlation_id(), 2U);
+  const auto third = chan->send_request("worker.echo", BytesOf("c"));
+  ASSERT_TRUE(third.has_value()) << third.error().to_string();
+  const std::uint64_t third_id = third.value();
+  EXPECT_EQ(third_id, 3U);
+  EXPECT_EQ(chan->pending_count(), 3U);
+  EXPECT_EQ(chan->next_correlation_id(), 4U);
+}
+
 TEST(ChannelLimits, HandshakeAndRequestCountTogetherAgainstOutboundCap) {
   // Ceiling audit (Step 2 fix batch): the handshake frame and the
   // request frame are BOTH counted against the outbound cap — the

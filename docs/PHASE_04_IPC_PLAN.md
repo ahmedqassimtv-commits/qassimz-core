@@ -235,7 +235,13 @@ real pipes on the runner — see the per-scenario notes):
     wraparound UINT64_MAX → 1, start 0 → 1, exhaustion → 0).
     `send_request()` also fails closed on id 0 now. The §8.1 wording
     above ("resolved by allocating the next free id, NOT by failing
-    the request") matches the implementation.
+    the request") matches the implementation. The real-API proof is
+    `ChannelIds.SendRequestSkipsBusyId` (second fix batch): with id 2
+    pending, `send_request()` takes 3 and succeeds — driven through
+    the test-only seam `channel::set_next_id_for_test()` (positions
+    the counter; the public API is monotonic, so the branch is
+    otherwise reachable only on u64 wraparound). Production behavior
+    unchanged.
   - **Destructor contract, docs strengthened** (`channel.hpp`):
     `close()` MUST be called before destruction when the failure
     notifications are needed (was "if needed"). Audit of every
@@ -249,6 +255,21 @@ real pipes on the runner — see the per-scenario notes):
     `resource_empty<R>::value()`), specialized for HANDLE (NULL or
     INVALID_HANDLE_VALUE); `unique_resource` ctor and `reset()` use it.
     Proven by `UniqueHandle.NullHandleOwnsNothing` (Windows-only).
+    Plus `UniqueHandle.ResetToNullReleasesAndEmpties` (second fix
+    batch): `reset(NULL)` on a real event handle releases it and
+    empties; `reset(NULL)` on an already-empty handle is a no-op.
+  - **Second fix batch — C2662 + Windows pre-push checklist**: run
+    #43 failed on `const auto pipe_name` + `take_value()` in the
+    worker `main.cpp` (same error class as run #32, already banned by
+    §2 — the fix batch reintroduced it). Fix: `const` dropped from
+    `pipe_name`. Lesson recorded as `CI_GUARDRAILS.md` §6 (mandatory
+    5-point line-by-line checklist before any push touching Windows
+    code: const/value categories, Win32 mutable-pointer signatures,
+    explicit includes + windows.h first, /W4 narrowing, focused
+    manual review). The batch also added the missing explicit
+    standard includes (`<cstdint>`, `<string>`, `<memory>`,
+    `<chrono>`, `<cstddef>`) to `main.cpp`, `process_win32.cpp` and
+    `transport_win32.cpp` per §6.3.
   - **Threading contract, documented** (`channel.hpp`, `transport.hpp`):
     single pump thread owns ALL channel/transport calls; NO call is
     safe from any other thread (no thread-safety was added — the

@@ -841,6 +841,26 @@ TEST(UniqueHandle, NullHandleOwnsNothing) {
   EXPECT_FALSE(static_cast<bool>(handle));
   EXPECT_EQ(handle.get(), nullptr);
 }
+
+TEST(UniqueHandle, ResetToNullReleasesAndEmpties) {
+  // (second fix batch): reset(NULL) releases a real handle and
+  // transitions to empty; reset(NULL) on an already-empty handle is a
+  // no-op. The release path IS exercised here (a real event handle is
+  // closed by the reset); observed through the bool/get() seam, as in
+  // NullHandleOwnsNothing.
+  qcore::unique_handle handle(
+      ::CreateEventW(nullptr, TRUE, FALSE, nullptr));
+  ASSERT_NE(handle.get(), INVALID_HANDLE_VALUE);
+  ASSERT_NE(handle.get(), nullptr);
+  EXPECT_TRUE(static_cast<bool>(handle));
+  handle.reset(nullptr);
+  EXPECT_FALSE(static_cast<bool>(handle));
+  EXPECT_EQ(handle.get(), nullptr);
+  // Resetting an already-empty handle to NULL is a no-op.
+  handle.reset(nullptr);
+  EXPECT_FALSE(static_cast<bool>(handle));
+  EXPECT_EQ(handle.get(), nullptr);
+}
 #endif
 
 }  // namespace

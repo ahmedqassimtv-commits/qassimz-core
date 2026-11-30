@@ -17,7 +17,11 @@
 // happens on the pump thread, so no locks are needed.
 #include "qcore/ipc/transport.hpp"
 
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
