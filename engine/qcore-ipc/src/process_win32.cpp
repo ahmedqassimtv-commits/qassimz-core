@@ -1,0 +1,261 @@
+// qcore::ipc process management implementation (Phase 4, Step 2).
+// Windows only: Job Objects (KILL_ON_JOB_CLOSE) + child process
+// launch with a per-process environment block.
+//
+// The child is created suspended when a job is given, assigned to the
+// job, then resumed — so it can never run outside the job. The session
+// token travels in the environment block (QASSIMZ_IPC_TOKEN), never on
+// the command line.
+#include "qcore/ipc/process.hpp"
+
+#include <utility>
+#include <vector>
+#include <wchar.h>
+
+#include "detail/win32_util.hpp"
+#include "qcore/error.hpp"
+
+namespace qcore::ipc {
+namespace {
+
+qcore::error ipc_error(int code, const std::string& message) {
+  return qcore::make_error(code, message, "qcore.ipc");
+}
+
+qcore::error transport_error(const std::string& what, DWORD code) {
+  return qcore::make_error(errors::kIpcTransportError,
+                           what + " (win32=" + std::to_string(code) + ")",
+                           "qcore.ipc");
+}
+
+// Parses a double-NUL-terminated environment block into entries.
+std::vector<std::wstring> parse_env_block(LPWCH block) {
+  std::vector<std::wstring> entries;
+  for (LPWCH cursor = block; *cursor != L'\0';) {
+    std::wstring entry(cursor);
+    entries.push_back(entry);
+    cursor += entry.size() + 1U;
+  }
+  return entries;
+}
+
+// Builds a double-NUL-terminated environment block: the parent
+// environment plus `extra` (an entry replaces a same-named parent
+// variable — names compare case-insensitively, as on Windows).
+qcore::result<std::vector<wchar_t>> build_env_block(
+    const std::vector<std::pair<std::string, std::string>>& extra) {
+  LPWCH parent = ::GetEnvironmentStringsW();
+  if (parent == nullptr) {
+    return qcore::result<std::vector<wchar_t>>::err(
+        transport_error("GetEnvironmentStrings failed", ::GetLastError()));
+  }
+  std::vector<std::wstring> entries = parse_env_block(parent);
+  ::FreeEnvironmentStringsW(parent);
+  for (const auto& [name, value] : extra) {
+    auto name_wide = detail::utf8_to_wide(name);
+    if (!name_wide.has_value()) {
+      return qcore::result<std::vector<wchar_t>>::err(name_wide.error());
+    }
+    auto value_wide = detail::utf8_to_wide(value);
+    if (!value_wide.has_value()) {
+      return qcore::result<std::vector<wchar_t>>::err(value_wide.error());
+    }
+    const std::wstring& name_value = name_wide.value();
+    std::wstring entry = name_value + L"=" + value_wide.value();
+    bool replaced = false;
+    for (auto& existing : entries) {
+      const std::size_t equals = existing.find(L'=');
+      if (equals != std::wstring::npos && equals > 0U &&
+          name_value.size() == equals &&
+          ::_wcsnicmp(existing.c_str(), name_value.c_str(), equals) == 0) {
+        existing = entry;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      entries.push_back(entry);
+    }
+  }
+  std::vector<wchar_t> block;
+  for (const auto& entry : entries) {
+    block.insert(block.end(), entry.begin(), entry.end());
+    block.push_back(L'\0');
+  }
+  block.push_back(L'\0');
+  return qcore::result<std::vector<wchar_t>>::ok(std::move(block));
+}
+
+}  // namespace
+
+struct job_object::impl {
+  HANDLE job = nullptr;
+};
+
+qcore::result<std::unique_ptr<job_object>> job_object::create() {
+  HANDLE raw = ::CreateJobObjectW(nullptr, nullptr);
+  if (raw == nullptr) {
+    return qcore::result<std::unique_ptr<job_object>>::err(
+        transport_error("CreateJobObject failed", ::GetLastError()));
+  }
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+  info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  if (::SetInformationJobObject(raw, JobObjectExtendedLimitInformation,
+                                &info, sizeof(info)) == FALSE) {
+    const DWORD error = ::GetLastError();
+    ::CloseHandle(raw);
+    return qcore::result<std::unique_ptr<job_object>>::err(
+        transport_error("SetInformationJobObject failed", error));
+  }
+  auto job = std::unique_ptr<job_object>(new job_object());
+  job->impl_ = std::make_unique<impl>();
+  job->impl_->job = raw;
+  return qcore::result<std::unique_ptr<job_object>>::ok(std::move(job));
+}
+
+job_object::~job_object() { close(); }
+
+qcore::result<void> job_object::assign(std::uint32_t pid) {
+  HANDLE process = ::OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE,
+                                 FALSE, pid);
+  if (process == nullptr) {
+    return qcore::result<void>::err(
+        transport_error("OpenProcess failed", ::GetLastError()));
+  }
+  const BOOL assigned = ::AssignProcessToJobObject(impl_->job, process);
+  const DWORD error = ::GetLastError();
+  ::CloseHandle(process);
+  if (assigned == FALSE) {
+    return qcore::result<void>::err(
+        transport_error("AssignProcessToJobObject failed", error));
+  }
+  return qcore::result<void>::ok();
+}
+
+void job_object::close() noexcept {
+  if (impl_->job != nullptr) {
+    ::CloseHandle(impl_->job);
+    impl_->job = nullptr;
+  }
+}
+
+bool job_object::is_valid() const noexcept {
+  return impl_->job != nullptr;
+}
+
+struct child_process::impl {
+  HANDLE process = nullptr;
+  std::uint32_t pid = 0;
+};
+
+qcore::result<std::unique_ptr<child_process>> child_process::launch(
+    const child_process_options& options, job_object* job) {
+  if (options.exe_path.empty()) {
+    return qcore::result<std::unique_ptr<child_process>>::err(
+        ipc_error(qcore::errors::kInvalidArgument,
+                  "exe_path must not be empty"));
+  }
+  auto exe = detail::utf8_to_wide(options.exe_path);
+  if (!exe.has_value()) {
+    return qcore::result<std::unique_ptr<child_process>>::err(exe.error());
+  }
+  auto args = detail::utf8_to_wide(options.arguments);
+  if (!args.has_value()) {
+    return qcore::result<std::unique_ptr<child_process>>::err(args.error());
+  }
+  auto env = build_env_block(options.env_extra);
+  if (!env.has_value()) {
+    return qcore::result<std::unique_ptr<child_process>>::err(env.error());
+  }
+  // CreateProcessW may modify the command line: pass a mutable buffer.
+  std::wstring command_line = L"\"" + exe.value() + L"\"";
+  if (!args.value().empty()) {
+    command_line += L" ";
+    command_line += args.value();
+  }
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION info{};
+  DWORD flags = CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
+  if (job != nullptr) {
+    flags |= CREATE_SUSPENDED;
+  }
+  const BOOL created = ::CreateProcessW(
+      exe.value().c_str(), command_line.data(), nullptr, nullptr, FALSE,
+      flags, env.value().data(), nullptr, &startup, &info);
+  if (created == FALSE) {
+    return qcore::result<std::unique_ptr<child_process>>::err(
+        transport_error("CreateProcess failed", ::GetLastError()));
+  }
+  if (job != nullptr) {
+    const auto assigned = job->assign(info.dwProcessId);
+    if (!assigned.has_value()) {
+      ::TerminateProcess(info.hProcess, 1);
+      ::CloseHandle(info.hThread);
+      ::CloseHandle(info.hProcess);
+      return qcore::result<std::unique_ptr<child_process>>::err(
+          assigned.error());
+    }
+    if (::ResumeThread(info.hThread) == static_cast<DWORD>(-1)) {
+      const DWORD error = ::GetLastError();
+      ::TerminateProcess(info.hProcess, 1);
+      ::CloseHandle(info.hThread);
+      ::CloseHandle(info.hProcess);
+      return qcore::result<std::unique_ptr<child_process>>::err(
+          transport_error("ResumeThread failed", error));
+    }
+  }
+  ::CloseHandle(info.hThread);
+  auto child = std::unique_ptr<child_process>(new child_process());
+  child->impl_ = std::make_unique<impl>();
+  child->impl_->process = info.hProcess;
+  child->impl_->pid = info.dwProcessId;
+  return qcore::result<std::unique_ptr<child_process>>::ok(std::move(child));
+}
+
+child_process::~child_process() { close(); }
+
+std::uint32_t child_process::pid() const noexcept { return impl_->pid; }
+
+qcore::result<std::uint32_t> child_process::wait_for_exit(
+    std::chrono::milliseconds timeout) {
+  const DWORD waited = ::WaitForSingleObject(
+      impl_->process, detail::to_wait_ms(timeout));
+  if (waited == WAIT_TIMEOUT) {
+    return qcore::result<std::uint32_t>::err(
+        ipc_error(errors::kIpcTimeout,
+                  "timed out waiting for the child process"));
+  }
+  if (waited != WAIT_OBJECT_0) {
+    return qcore::result<std::uint32_t>::err(
+        transport_error("WaitForSingleObject failed", ::GetLastError()));
+  }
+  DWORD code = 0;
+  if (::GetExitCodeProcess(impl_->process, &code) == FALSE) {
+    return qcore::result<std::uint32_t>::err(
+        transport_error("GetExitCodeProcess failed", ::GetLastError()));
+  }
+  return qcore::result<std::uint32_t>::ok(code);
+}
+
+bool child_process::is_running() const noexcept {
+  if (impl_->process == nullptr) {
+    return false;
+  }
+  return ::WaitForSingleObject(impl_->process, 0) == WAIT_TIMEOUT;
+}
+
+void child_process::terminate() noexcept {
+  if (impl_->process != nullptr) {
+    ::TerminateProcess(impl_->process, 1);
+  }
+}
+
+void child_process::close() noexcept {
+  if (impl_->process != nullptr) {
+    ::CloseHandle(impl_->process);
+    impl_->process = nullptr;
+  }
+}
+
+}  // namespace qcore::ipc

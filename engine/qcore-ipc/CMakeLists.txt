@@ -1,12 +1,15 @@
-# engine/qcore-ipc — pure IPC layer (Phase 4, Step 1).
+# engine/qcore-ipc — pure IPC layer (Phase 4, Steps 1+2).
 # Platform-independent: wire protocol, framing, channel FSM, auth,
-# router. No Windows headers, no transport, no I/O, no sleeps; the
-# Win32 Named Pipes + Job Objects transport lands in Step 2.
+# router. Step 2 adds the Windows-only Named Pipes transport +
+# Job Objects process management (src/transport_win32.cpp,
+# src/process_win32.cpp) and the demo worker app (apps/).
 add_library(qcore-ipc STATIC
   src/framing.cpp
   src/channel.cpp
   src/auth.cpp
   src/router.cpp
+  $<$<BOOL:${WIN32}>:src/transport_win32.cpp>
+  $<$<BOOL:${WIN32}>:src/process_win32.cpp>
 )
 
 target_include_directories(qcore-ipc PUBLIC
@@ -21,6 +24,14 @@ target_link_libraries(qcore-ipc PUBLIC
   qcore-logging
 )
 
+if(WIN32)
+  # BCryptGenRandom (CNG token source) + SetEntriesInAclW (pipe DACL).
+  target_link_libraries(qcore-ipc PRIVATE
+    Bcrypt
+    Advapi32
+  )
+endif()
+
 # --- Tests ------------------------------------------------------------------
 if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
@@ -31,6 +42,8 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_ipc_channel.cpp
     tests/test_ipc_auth.cpp
     tests/test_ipc_router.cpp
+    tests/test_ipc_framing_fuzz.cpp
+    $<$<BOOL:${WIN32}>:tests/test_ipc_transport_win32.cpp>
   )
   target_link_libraries(qcore-ipc-tests PRIVATE
     qcore-ipc
@@ -38,6 +51,24 @@ if(QASSIMZ_BUILD_TESTS)
     GTest::gtest_main
   )
   qassimz_configure_test_target(qcore-ipc-tests)
+
+  if(WIN32)
+    # The transport tests spawn the demo worker exe: it must sit next
+    # to the test binary. Both targets share one output dir (the
+    # default CMake layout puts them in different per-target dirs;
+    # a global output dir is NOT used — ci.yml references the
+    # crash-test exe by its default path). The build dependency
+    # (worker built before the tests run) lives in the worker's own
+    # CMakeLists — the worker target does not exist yet at this point
+    # in the configure order.
+    set_target_properties(qcore-ipc-tests PROPERTIES
+      RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    # The Win32 transport test uses the ipc detail helpers
+    # (hex_encode, wide_to_utf8) — the ipc src dir is visible to
+    # this TU only.
+    set_source_files_properties(tests/test_ipc_transport_win32.cpp
+      PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  endif()
 
   include(GoogleTest)
   gtest_discover_tests(qcore-ipc-tests)

@@ -41,4 +41,6 @@ add_subdirectory(engine/qcore-ipc)
 if(WIN32)
   add_subdirectory(engine/qcore-host)
   add_subdirectory(apps/qassimz-host)
+  # Phase 4 Step 2 demo worker (Windows only: Named Pipes transport).
+  add_subdirectory(apps/qassimz-ipc-worker)
 endif()

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -49,23 +50,26 @@ struct endpoint {
       std::make_shared<deterministic_token_source>();
   std::shared_ptr<default_authorizer> authorizer;
   router router_;
-  std::unique_ptr<channel> chan;
   std::map<std::uint64_t, qcore::result<envelope>> responses;
   std::vector<envelope> events;
+  // The channel is declared LAST so it is destroyed FIRST: the
+  // response callback writes into `responses`, so the channel must
+  // never outlive the state its callbacks touch. (The destructor
+  // itself no longer invokes callbacks — this order is defense in
+  // depth for any future callback path during teardown.)
+  std::unique_ptr<channel> chan;
 };
 
 // Builds one endpoint. `peer_role` is the role of the OTHER end (the
 // authorizer on this side governs what the peer may call); `allowlist`
 // is this side's worker allowlist (types a worker peer may call).
-std::unique_ptr<endpoint> make_endpoint(role peer_role,
-                                        std::vector<std::string> allowlist = {}) {
+std::unique_ptr<endpoint> make_endpoint_with_options(
+    role peer_role, std::vector<std::string> allowlist,
+    channel_options options) {
   auto ep = std::make_unique<endpoint>();
   ep->authorizer =
       std::make_shared<default_authorizer>(std::move(allowlist));
   endpoint* raw = ep.get();
-  // Default-construct then assign: a designated initializer here
-  // trips -Wmissing-field-initializers for the omitted members.
-  channel_options options;
   options.peer_role = peer_role;
   auto created = channel::create(
       options, ep->clock, ep->tokens, ep->authorizer, &ep->router_,
@@ -78,6 +82,15 @@ std::unique_ptr<endpoint> make_endpoint(role peer_role,
   }
   ep->chan = std::move(created).take_value();
   return ep;
+}
+
+std::unique_ptr<endpoint> make_endpoint(role peer_role,
+                                        std::vector<std::string> allowlist = {}) {
+  // Default-construct then assign: a designated initializer here
+  // trips -Wmissing-field-initializers for the omitted members.
+  channel_options options;
+  return make_endpoint_with_options(peer_role, std::move(allowlist),
+                                    options);
 }
 
 // Moves bytes between two endpoints until neither has outbound bytes.
@@ -99,6 +112,20 @@ void pump(endpoint& a, endpoint& b) {
     if (!moved) {
       break;
     }
+  }
+}
+
+// Moves bytes one way only: from -> to. The reverse direction is left
+// queued, which lets a test cancel a request after the peer dispatched
+// it but before the response comes back.
+void pump_one_way(endpoint& from, endpoint& to) {
+  for (int i = 0; i < 100; ++i) {
+    if (!from.chan->has_outbound()) {
+      break;
+    }
+    const std::vector<std::uint8_t> bytes = from.chan->take_outbound();
+    const auto fed = to.chan->on_bytes_received(bytes.data(), bytes.size());
+    EXPECT_TRUE(fed.has_value()) << fed.error().to_string();
   }
 }
 
@@ -662,6 +689,229 @@ TEST(ChannelState, Names) {
   EXPECT_EQ(channel_state_name(channel_state::reconnecting),
             "reconnecting");
   EXPECT_EQ(channel_state_name(channel_state::closed), "closed");
+}
+
+TEST(ChannelLimits, PendingCapValidationRejectsBadValues) {
+  channel_options options;
+  options.limits.max_pending_requests = 0;
+  const auto zero = validate_channel_options(options);
+  ASSERT_FALSE(zero.has_value());
+  EXPECT_EQ(zero.error().code, qcore::errors::kInvalidArgument);
+  options.limits.max_pending_requests = kHardMaxPendingRequests + 1;
+  const auto over = validate_channel_options(options);
+  ASSERT_FALSE(over.has_value());
+  EXPECT_EQ(over.error().code, qcore::errors::kInvalidArgument);
+  options.limits.max_pending_requests = kHardMaxPendingRequests;
+  EXPECT_TRUE(validate_channel_options(options).has_value());
+  options.limits.max_pending_requests = kDefaultMaxPendingRequests;
+  options.limits.max_outbound_bytes = 0;
+  const auto zero_out = validate_channel_options(options);
+  ASSERT_FALSE(zero_out.has_value());
+  EXPECT_EQ(zero_out.error().code, qcore::errors::kInvalidArgument);
+  options.limits.max_outbound_bytes = kHardMaxOutboundBytes + 1;
+  const auto over_out = validate_channel_options(options);
+  ASSERT_FALSE(over_out.has_value());
+  EXPECT_EQ(over_out.error().code, qcore::errors::kInvalidArgument);
+  options.limits.max_outbound_bytes = kHardMaxOutboundBytes;
+  EXPECT_TRUE(validate_channel_options(options).has_value());
+}
+
+TEST(ChannelLimits, PendingCapEnforcedAtRuntime) {
+  channel_options options;
+  options.limits.max_pending_requests = 2;
+  auto host = make_endpoint_with_options(role::worker, {"host.echo"},
+                                         options);
+  auto worker = make_worker();
+  ASSERT_NE(host, nullptr);
+  ASSERT_NE(worker, nullptr);
+  connect_pair(*host, *worker);
+  ASSERT_TRUE(host->chan->send_request("worker.echo", {}).has_value());
+  ASSERT_TRUE(host->chan->send_request("worker.echo", {}).has_value());
+  EXPECT_EQ(host->chan->pending_count(), 2U);
+  const auto third = host->chan->send_request("worker.echo", {});
+  ASSERT_FALSE(third.has_value());
+  EXPECT_EQ(third.error().code, errors::kIpcTooManyPending);
+  EXPECT_EQ(host->chan->pending_count(), 2U);
+  // Cancelling one frees the slot: the next send succeeds.
+  ASSERT_TRUE(host->chan->cancel_request(1).has_value());
+  EXPECT_EQ(host->chan->pending_count(), 1U);
+  ASSERT_TRUE(host->chan->send_request("worker.echo", {}).has_value());
+  EXPECT_EQ(host->chan->pending_count(), 2U);
+}
+
+TEST(ChannelLimits, OutboundCapEnforced) {
+  // 128 bytes fits the 71-byte handshake frame but not a 137-byte
+  // echo request (4 + 22 + 11 + 100).
+  channel_options options;
+  options.limits.max_outbound_bytes = 128;
+  auto host = make_endpoint_with_options(role::worker, {"host.echo"},
+                                         options);
+  auto worker = make_worker();
+  ASSERT_NE(host, nullptr);
+  ASSERT_NE(worker, nullptr);
+  connect_pair(*host, *worker);
+  EXPECT_EQ(host->chan->outbound_bytes(), 0U);
+  const std::vector<std::uint8_t> big(100, 0x41);
+  const auto oversize = host->chan->send_request("worker.echo", big);
+  ASSERT_FALSE(oversize.has_value());
+  EXPECT_EQ(oversize.error().code, errors::kIpcOutboundFull);
+  EXPECT_EQ(host->chan->pending_count(), 0U);
+  EXPECT_EQ(host->chan->outbound_bytes(), 0U);
+  // A small request (38 bytes) still fits and registers.
+  ASSERT_TRUE(host->chan->send_request("worker.echo", BytesOf("x"))
+                  .has_value());
+  EXPECT_EQ(host->chan->pending_count(), 1U);
+  EXPECT_EQ(host->chan->outbound_bytes(), 38U);
+}
+
+TEST(ChannelCancel, CancelsPendingWithExactlyOnce) {
+  auto host = make_host();
+  auto worker = make_worker();
+  ASSERT_NE(host, nullptr);
+  ASSERT_NE(worker, nullptr);
+  register_worker_echo(*worker);
+  connect_pair(*host, *worker);
+  const auto sent = host->chan->send_request("worker.echo", BytesOf("hi"));
+  ASSERT_TRUE(sent.has_value());
+  const std::uint64_t id = sent.value();
+  // Deliver the request to the worker (it dispatches the echo) but
+  // hold the response back on the worker side.
+  pump_one_way(*host, *worker);
+  EXPECT_TRUE(host->responses.empty());
+  ASSERT_TRUE(host->chan->cancel_request(id).has_value());
+  EXPECT_EQ(host->chan->pending_count(), 0U);
+  const auto found = host->responses.find(id);
+  ASSERT_TRUE(found != host->responses.end());
+  const qcore::result<envelope>& outcome = found->second;
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_EQ(outcome.error().code, errors::kIpcCancelled);
+  // A second cancel of the same id is rejected: the callback must
+  // never fire twice for one request.
+  const auto again = host->chan->cancel_request(id);
+  ASSERT_FALSE(again.has_value());
+  EXPECT_EQ(again.error().code, qcore::errors::kNotFound);
+  // The late echo response arrives now: it is dropped (unknown id)
+  // and the channel stays up with exactly one recorded outcome.
+  pump_one_way(*worker, *host);
+  EXPECT_EQ(host->chan->state(), channel_state::connected);
+  EXPECT_EQ(host->responses.size(), 1U);
+}
+
+TEST(ChannelCancel, UnknownIdRejected) {
+  auto host = make_host();
+  auto worker = make_worker();
+  ASSERT_NE(host, nullptr);
+  ASSERT_NE(worker, nullptr);
+  connect_pair(*host, *worker);
+  const auto missing = host->chan->cancel_request(999);
+  ASSERT_FALSE(missing.has_value());
+  EXPECT_EQ(missing.error().code, qcore::errors::kNotFound);
+}
+
+// Drives a bare channel (created with channel::create, no endpoint
+// helper) to connected by feeding it a peer handshake carrying the
+// deterministic default token.
+void drive_to_connected(channel& chan, const ipc_options& limits) {
+  ASSERT_TRUE(chan.on_transport_connected().has_value());
+  ASSERT_TRUE(chan.begin_handshake().has_value());
+  const session_token token = deterministic_token_source::default_token();
+  envelope peer_handshake;
+  peer_handshake.kind = message_kind::handshake;
+  peer_handshake.type = std::string(kHandshakeType);
+  peer_handshake.payload.assign(token.begin(), token.end());
+  const auto framed = encode_frame(peer_handshake, limits);
+  ASSERT_TRUE(framed.has_value()) << framed.error().to_string();
+  const auto fed =
+      chan.on_bytes_received(framed.value().data(), framed.value().size());
+  ASSERT_TRUE(fed.has_value()) << fed.error().to_string();
+  ASSERT_EQ(chan.state(), channel_state::connected);
+}
+
+TEST(ChannelClose, DestroyingChannelDropsPendingSilently) {
+  // Regression (ASan heap-use-after-free, Step 2): destroying a
+  // channel with pending requests must NOT invoke the response
+  // callback — the callback may touch state its owner already
+  // destroyed (an endpoint that destroys its response map before the
+  // channel). Call close() explicitly to receive the notifications
+  // (see ExplicitCloseDeliversPendingFailures).
+  int callbacks = 0;
+  channel_options options;
+  auto created = channel::create(
+      options, std::make_shared<manual_clock>(),
+      std::make_shared<deterministic_token_source>(),
+      std::make_shared<default_authorizer>(), nullptr,
+      [&callbacks](std::uint64_t /*id*/,
+                   const qcore::result<envelope>& /*outcome*/) {
+        ++callbacks;
+      });
+  ASSERT_TRUE(created.has_value()) << created.error().to_string();
+  auto chan = std::move(created).take_value();
+  drive_to_connected(*chan, options.limits);
+  const auto sent = chan->send_request("worker.echo", {});
+  ASSERT_TRUE(sent.has_value()) << sent.error().to_string();
+  EXPECT_EQ(chan->pending_count(), 1U);
+  EXPECT_EQ(callbacks, 0);
+  // Destroy the channel with the request still pending: no callback.
+  chan.reset();
+  EXPECT_EQ(callbacks, 0);
+}
+
+TEST(ChannelClose, ExplicitCloseDeliversPendingFailures) {
+  // The positive control for the test above: an explicit close() DOES
+  // deliver the failure notification for a pending request, exactly
+  // once, with kIpcNotConnected.
+  int callbacks = 0;
+  int last_error_code = 0;
+  channel_options options;
+  auto created = channel::create(
+      options, std::make_shared<manual_clock>(),
+      std::make_shared<deterministic_token_source>(),
+      std::make_shared<default_authorizer>(), nullptr,
+      [&callbacks, &last_error_code](
+          std::uint64_t /*id*/,
+          const qcore::result<envelope>& outcome) {
+        ++callbacks;
+        if (!outcome.has_value()) {
+          last_error_code = outcome.error().code;
+        }
+      });
+  ASSERT_TRUE(created.has_value()) << created.error().to_string();
+  auto chan = std::move(created).take_value();
+  drive_to_connected(*chan, options.limits);
+  const auto sent = chan->send_request("worker.echo", {});
+  ASSERT_TRUE(sent.has_value()) << sent.error().to_string();
+  EXPECT_EQ(chan->pending_count(), 1U);
+  chan->close();
+  EXPECT_EQ(callbacks, 1);
+  EXPECT_EQ(last_error_code, errors::kIpcNotConnected);
+  EXPECT_EQ(chan->pending_count(), 0U);
+  EXPECT_EQ(chan->state(), channel_state::closed);
+}
+
+TEST(ChannelIds, UniqueAcrossPendingTable) {
+  channel_options options;
+  options.limits.max_pending_requests = 256;
+  auto host = make_endpoint_with_options(role::worker, {"host.echo"},
+                                         options);
+  auto worker = make_worker();
+  ASSERT_NE(host, nullptr);
+  ASSERT_NE(worker, nullptr);
+  connect_pair(*host, *worker);
+  std::set<std::uint64_t> ids;
+  std::uint64_t previous = 0;
+  for (int i = 0; i < 200; ++i) {
+    const auto sent = host->chan->send_request("worker.echo", {});
+    ASSERT_TRUE(sent.has_value()) << "request " << i;
+    const std::uint64_t id = sent.value();
+    // Monotonic and never seen before: the table never holds two
+    // entries with the same id (next_free_id() skips occupied ids;
+    // only reachable on u64 wraparound).
+    EXPECT_GT(id, previous);
+    EXPECT_TRUE(ids.insert(id).second) << "duplicate id " << id;
+    previous = id;
+  }
+  EXPECT_EQ(ids.size(), 200U);
+  EXPECT_EQ(host->chan->pending_count(), 200U);
 }
 
 }  // namespace

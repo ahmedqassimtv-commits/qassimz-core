@@ -70,6 +70,18 @@ qcore::result<void> validate_ipc_options(const ipc_options& options) {
         qcore::errors::kInvalidArgument,
         "max_frame_bytes must be in [1, 16 MiB]"));
   }
+  if (options.max_pending_requests == 0 ||
+      options.max_pending_requests > kHardMaxPendingRequests) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument,
+        "max_pending_requests must be in [1, 1024]"));
+  }
+  if (options.max_outbound_bytes == 0 ||
+      options.max_outbound_bytes > kHardMaxOutboundBytes) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument,
+        "max_outbound_bytes must be in [1, 16 MiB]"));
+  }
   return qcore::result<void>::ok();
 }
 

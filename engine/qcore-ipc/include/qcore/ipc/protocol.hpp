@@ -38,6 +38,15 @@ inline constexpr std::array<std::uint8_t, 4> kIpcMagic{{'Q', 'I', 'P', 'C'}};
 inline constexpr std::size_t kDefaultMaxFrameBytes = 1024ULL * 1024ULL;
 inline constexpr std::size_t kHardMaxFrameBytes = 16ULL * 1024ULL * 1024ULL;
 
+// Pending-request and outbound-queue limits (Step 2, bounded queues):
+// defaults 64 pending requests / 4 MiB queued outbound bytes; the hard
+// caps are 1024 pending requests / 16 MiB outbound. A configured limit
+// of 0 or above the hard cap is rejected at validation, never clamped.
+inline constexpr std::size_t kDefaultMaxPendingRequests = 64;
+inline constexpr std::size_t kHardMaxPendingRequests = 1024;
+inline constexpr std::size_t kDefaultMaxOutboundBytes = 4ULL * 1024ULL * 1024ULL;
+inline constexpr std::size_t kHardMaxOutboundBytes = 16ULL * 1024ULL * 1024ULL;
+
 // Type names are 1..128 bytes (a zero-length or over-long type is a
 // malformed envelope).
 inline constexpr std::size_t kMaxTypeLength = 128;
@@ -86,10 +95,17 @@ struct envelope {
 
 struct ipc_options {
   std::size_t max_frame_bytes = kDefaultMaxFrameBytes;
+  // Bounded queues (Step 2): a pending-request cap and an outbound-byte
+  // cap. Both are validated (see validate_ipc_options): 0 or above the
+  // hard cap is rejected, never silently clamped.
+  std::size_t max_pending_requests = kDefaultMaxPendingRequests;
+  std::size_t max_outbound_bytes = kDefaultMaxOutboundBytes;
 };
 
 // Validates an ipc_options value: max_frame_bytes must be in
-// [1, kHardMaxFrameBytes]. Returns err(kInvalidArgument) otherwise.
+// [1, kHardMaxFrameBytes], max_pending_requests in
+// [1, kHardMaxPendingRequests], max_outbound_bytes in
+// [1, kHardMaxOutboundBytes]. Returns err(kInvalidArgument) otherwise.
 qcore::result<void> validate_ipc_options(const ipc_options& options);
 
 namespace errors {
@@ -110,6 +126,10 @@ inline constexpr int kIpcNotConnected = 1011;
 inline constexpr int kIpcInvalidToken = 1012;
 inline constexpr int kIpcPeerMismatch = 1013;
 inline constexpr int kIpcReconnectExhausted = 1014;
+inline constexpr int kIpcCancelled = 1015;
+inline constexpr int kIpcTooManyPending = 1016;
+inline constexpr int kIpcOutboundFull = 1017;
+inline constexpr int kIpcTransportError = 1018;
 
 }  // namespace errors
 
@@ -123,5 +143,9 @@ inline constexpr std::string_view kCodeUnauthorized = "unauthorized";
 inline constexpr std::string_view kCodeHandshakeRequired = "handshake_required";
 inline constexpr std::string_view kCodeTimeout = "timeout";
 inline constexpr std::string_view kCodeNotConnected = "not_connected";
+inline constexpr std::string_view kCodeCancelled = "cancelled";
+inline constexpr std::string_view kCodeTooManyPending = "too_many_pending";
+inline constexpr std::string_view kCodeOutboundFull = "outbound_full";
+inline constexpr std::string_view kCodeTransportError = "transport_error";
 
 }  // namespace qcore::ipc

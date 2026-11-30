@@ -54,6 +54,18 @@ int code_for_string(std::string_view code) {
   if (code == kCodeNotConnected) {
     return errors::kIpcNotConnected;
   }
+  if (code == kCodeCancelled) {
+    return errors::kIpcCancelled;
+  }
+  if (code == kCodeTooManyPending) {
+    return errors::kIpcTooManyPending;
+  }
+  if (code == kCodeOutboundFull) {
+    return errors::kIpcOutboundFull;
+  }
+  if (code == kCodeTransportError) {
+    return errors::kIpcTransportError;
+  }
   return errors::kIpcHandlerFailed;
 }
 
@@ -175,7 +187,18 @@ channel::channel(channel_options options, std::shared_ptr<clock_source> clock,
       logger_(logger),
       decoder_(options_.limits) {}
 
-channel::~channel() { close(); }
+channel::~channel() {
+  // Never invoke user callbacks from the destructor: the callback may
+  // touch state its owner already destroyed (ASan heap-use-after-free,
+  // Step 2: an endpoint that destroys its response map before the
+  // channel). Pending requests are dropped silently here; the state is
+  // still marked closed and the queues are cleared, so no further work
+  // happens. Call close() explicitly before destroying the channel to
+  // receive the failure notifications.
+  state_ = channel_state::closed;
+  pending_.clear();
+  outbound_.clear();
+}
 
 qcore::result<void> channel::on_transport_connected() {
   if (state_ == channel_state::closed) {
@@ -293,6 +316,38 @@ qcore::result<void> channel::validate_peer_pid(std::uint32_t pid) const {
   return qcore::result<void>::ok();
 }
 
+qcore::result<void> channel::cancel_request(std::uint64_t id) {
+  const auto found = pending_.find(id);
+  if (found == pending_.end()) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kNotFound, "no pending request with that id"));
+  }
+  // Build the outcome BEFORE erasing: if the error construction
+  // throws (allocation), the entry stays pending and the caller may
+  // retry; the callback still fires exactly once per cancellation.
+  auto outcome = qcore::result<envelope>::err(
+      ipc_error(errors::kIpcCancelled, "request cancelled"));
+  pending_.erase(found);
+  invoke_response(id, std::move(outcome));
+  return qcore::result<void>::ok();
+}
+
+std::uint64_t channel::next_free_id() {
+  // Probe consecutive ids from next_id_: at most pending_.size() of
+  // them can be occupied, so pending_.size() + 1 probes always find a
+  // free one. The sequence never emits 0 (reserved): UINT64_MAX wraps
+  // to 1, and 0 is skipped by construction.
+  std::uint64_t id = next_id_;
+  for (std::size_t probes = 0; probes <= pending_.size(); ++probes) {
+    if (pending_.find(id) == pending_.end()) {
+      return id;
+    }
+    id = (id == UINT64_MAX) ? 1 : id + 1;
+  }
+  // Unreachable (see above): the caller fails closed instead.
+  return id;
+}
+
 qcore::result<std::uint64_t> channel::send_request(
     std::string type, std::vector<std::uint8_t> payload) {
   if (state_ != channel_state::connected) {
@@ -303,7 +358,18 @@ qcore::result<std::uint64_t> channel::send_request(
     return qcore::result<std::uint64_t>::err(ipc_error(
         qcore::errors::kInvalidArgument, "type must be 1..128 bytes"));
   }
-  const std::uint64_t id = next_id_;
+  if (pending_.size() >= options_.limits.max_pending_requests) {
+    return qcore::result<std::uint64_t>::err(ipc_error(
+        errors::kIpcTooManyPending, "pending request table is full"));
+  }
+  const std::uint64_t id = next_free_id();
+  if (pending_.find(id) != pending_.end()) {
+    // Unreachable: next_free_id() probes pending_.size() + 1 ids and
+    // the table is bounded, so a free id always exists. Fail closed
+    // rather than ever holding two entries with the same id.
+    return qcore::result<std::uint64_t>::err(
+        ipc_error(qcore::errors::kInternal, "no free correlation id"));
+  }
   envelope request;
   request.kind = message_kind::request;
   request.flags = 0;
@@ -509,6 +575,10 @@ qcore::result<void> channel::queue_frame(const envelope& message) {
   // encoded is a non-const local result: take_value() after move is
   // the guardrails-approved pattern (never const before take_value).
   std::vector<std::uint8_t> bytes = std::move(encoded).take_value();
+  if (outbound_.size() + bytes.size() > options_.limits.max_outbound_bytes) {
+    return qcore::result<void>::err(
+        ipc_error(errors::kIpcOutboundFull, "outbound queue is full"));
+  }
   log_frame("out", message, "queued");
   outbound_.insert(outbound_.end(), bytes.begin(), bytes.end());
   return qcore::result<void>::ok();

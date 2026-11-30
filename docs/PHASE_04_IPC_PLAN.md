@@ -151,43 +151,131 @@ delay 100 ms exponential ×2, max delay 5000 ms.
   them are wrapped so no exception escapes. Logging inside noexcept
   paths goes through `detail::log_best_effort_noexcept`.
 
-## 8. Step 2 preview (NOT started)
+## 8. Step 2 (implemented)
 
 Win32 Named Pipes + Job Objects transport + a demo worker, proving
-these 7 fault scenarios:
+these 7 fault scenarios (tests in
+`engine/qcore-ipc/tests/test_ipc_transport_win32.cpp`, Windows-only,
+real pipes on the runner — see the per-scenario notes):
 
-1. Standalone worker runs and handles a request.
-2. Worker crash: detected and recovered from.
-3. Connection / request timeout.
-4. IPC disconnect & reconnection.
-5. Malformed / oversized message.
-6. Unauthorized request (invalid token or mismatched PID).
-7. Host shutdown kills workers cleanly — no orphans.
+### 8.1 Pure-layer additions (Step 2, Linux-compilable)
 
-Mandatory hardening (owner order):
+- **Bounded queues** (`ipc_options` / `channel_options`): `max_pending_requests`
+  (default 64, hard cap 1024) and `max_outbound_bytes` (default 4 MiB,
+  hard cap 16 MiB). A configured limit of 0 or above the hard cap is
+  REJECTED at validation (`kInvalidArgument`), never silently clamped
+  (Step 1 principle). At runtime a full pending table fails with
+  `kIpcTooManyPending` (1016), a full outbound queue with
+  `kIpcOutboundFull` (1017); neither registers anything.
+- **`cancel_request(id)`**: removes the pending entry and delivers
+  `err(kIpcCancelled)` (1015) to its response callback exactly once.
+  Unknown id → `err(kNotFound)`. The error outcome is built BEFORE
+  erasing, so a failed allocation leaves the request pending and the
+  caller may retry. A late response for a cancelled id is dropped
+  (unknown-id path) and the channel stays up.
+- **Duplicate correlation_id**: the channel never holds two pending
+  entries with the same id. `send_request` advances past still-pending
+  ids (`next_free_id()`); a defensive pre-check returns `err(kInternal)`
+  if the id were still occupied (unreachable — fail closed). Note: a
+  duplicate is resolved by allocating the next free id, NOT by failing
+  the request — the invariant (no two entries, same id) holds and the
+  request succeeds.
+- **Destructor drops pending silently (ASan fix, Step 2)**: destroying
+  a channel with pending requests does NOT invoke the response
+  callback — the callback may touch state its owner already destroyed
+  (an endpoint that destroys its response map before the channel
+  produced a heap-use-after-free under ASan). `close()` is the only
+  path that delivers the failure notifications: call it explicitly
+  before destroying the channel when they are needed. Proven by
+  `ChannelClose.DestroyingChannelDropsPendingSilently` /
+  `ExplicitCloseDeliversPendingFailures`.
+- **Deterministic fuzz test** (`tests/test_ipc_framing_fuzz.cpp`, 2
+  tests, fixed seed 20261130, `std::mt19937_64` raw engine output only
+  — no `std::uniform_int_distribution`, whose algorithm is
+  implementation-defined and would differ between libstdc++ and MSVC
+  STL): 10,000 inputs alternating pure random bytes and mutated valid
+  frames, fed in 1–3 random chunks; decoder errors are only in
+  {bad_magic, unsupported_version, frame_too_large, bad_envelope};
+  plus a split-feed determinism check (1,000 inputs, whole vs
+  byte-by-byte, outcomes must match exactly).
 
-- `FILE_FLAG_FIRST_PIPE_INSTANCE` + `PIPE_REJECT_REMOTE_CLIENTS`
-  (no pipe squatting, no network clients).
-- Pipe DACL restricted to the current user SID only.
-- Client identity via `GetNamedPipeClientProcessId`, matched against
-  the PID of the worker the host actually launched.
-- Session token passed via `stdin` or a dedicated per-process
-  environment variable — NEVER the command line (visible in Task
-  Manager).
-- `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: all workers die automatically
-  if the host dies, with a graceful-shutdown path before the forced
-  kill.
+### 8.2 Transport (`engine/qcore-ipc/include/qcore/ipc/transport.hpp`, `process.hpp`)
+
+- **Public headers stay pure C++20** (no `<windows.h>`); Win32 lives
+  in `src/transport_win32.cpp`, `src/process_win32.cpp` and
+  `src/detail/win32_util.hpp` only.
+- **Single-threaded pump model**: the app calls `pump()` in a loop on
+  ONE thread; `pump()` drives `channel.tick()` every round (timeouts,
+  heartbeats, reconnect backoff all run off the same loop) and does one
+  overlapped I/O round. No locks (the channel is not thread-safe).
+  The transport does NOT own the channel — destroy the transport
+  BEFORE the channel (declare the channel first).
+- **Hardening, all implemented**: `FILE_FLAG_FIRST_PIPE_INSTANCE` +
+  `PIPE_REJECT_REMOTE_CLIENTS`; pipe DACL = current-user SID only
+  (`EXPLICIT_ACCESS` + `SetEntriesInAclW`); client identity via
+  `GetNamedPipeClientProcessId` matched against the launched worker's
+  PID (server-side `expected_peer_pid`) and server identity via
+  `GetNamedPipeServerProcessId` (client-side `expected_host_pid`);
+  session token via the per-process env var `QASSIMZ_IPC_TOKEN`
+  (64 hex chars) — NEVER the command line (pipe name on argv is not a
+  secret). On a PID mismatch the server rejects with
+  `kIpcPeerMismatch` and the pipe keeps listening (same instance,
+  `DisconnectNamedPipe`, re-usable for the next client).
+- **Job Objects** (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`): the child is
+  created `CREATE_SUSPENDED`, assigned to the job, then resumed — so
+  it can never run outside the job. If the assign fails, the child is
+  terminated before it runs. Graceful shutdown (`demo.shutdown`) runs
+  before any forced kill.
+- **Production token source**: `cng_token_source` uses
+  `BCryptGenRandom` (`BCRYPT_USE_SYSTEM_PREFERRED_RNG`), a fresh
+  token per call; the channel caches the first one for the session.
+- **Demo worker** (`apps/qassimz-ipc-worker`, console exe, Windows
+  only): connects as a pipe client, handles `demo.echo` (payload
+  unchanged), `demo.delay` (sleeps 300 ms, then replies — lets the
+  host prove a request timeout) and `demo.shutdown` (replies "bye",
+  flushes, exits 0). On a pipe break it does NOT exit — it retries
+  through the channel's reconnect machine (bounded attempts + backoff
+  + crash-loop stop). Exit codes: 0 clean shutdown, 1 startup
+  failure, 2 channel closed unexpectedly. The worker exe is built
+  next to the test binary (shared `RUNTIME_OUTPUT_DIRECTORY`) and the
+  tests locate it via `GetModuleFileNameW` — no `-D` path (backslash
+  escape corruption). A global output dir was NOT used: `ci.yml`
+  references the crash-test exe by its default path.
+
+### 8.3 The 7 fault scenarios — evidence
+
+| # | Scenario | Proof |
+|---|----------|-------|
+| 1 | Standalone worker handles a request | `EchoRoundTrip` (in-process pair over a real pipe) + `GracefulShutdownNoOrphans` / `WorkerCrashAndRecover` (real worker exe, echo works before the fault). |
+| 2 | Worker crash → detect + recover | `WorkerCrashAndRecover`: real worker terminated (`TerminateProcess`); host enters `reconnecting`; relaunched worker (same pipe, same job) serves echo again; clean shutdown after. |
+| 3 | Connection / request timeout | `ConnectTimeout`: no server → `kIpcTimeout`. `RequestTimeoutOverPipe`: `demo.delay` (300 ms) vs 100 ms request timeout → callback `kIpcTimeout` exactly once, late response dropped, channel stays connected, later echo works. Pure part: `ChannelRequest.Timeout`. |
+| 4 | Disconnect + reconnection | `DisconnectAndReconnect`: worker drops its handle → both channels `reconnecting` → re-rendezvous → echo works. Pure part: `ChannelReconnect.HappyPath` / `CrashLoopStop`. |
+| 5 | Malformed / oversized message | `MalformedMessageClosesChannel` (bare client writes garbage → channel closed) and `OversizedMessageRejected` (length prefix 0xFFFFFFFF → closed on the prefix alone). Pure part: `FramingStrict.BadMagic`, `FramingLimits.OversizeFeedFailsOnPrefixAlone`. |
+| 6 | Unauthorized request (invalid token / PID mismatch) | `WrongTokenRejected`: mismatched tokens → BOTH channels close. `PidMismatchRejected`: server-side (wrong `expected_peer_pid` → `kIpcPeerMismatch`, pipe keeps listening — second client gets the same rejection) and client-side (wrong `expected_host_pid` → `kIpcPeerMismatch`). Pure part: `ChannelHandshake.InvalidTokenClosesChannel`, `ChannelPid.ValidatePeerPid`. |
+| 7 | Host closes → workers terminated cleanly, no orphans | `GracefulShutdownNoOrphans`: `demo.shutdown` → "bye" → worker exits 0, `is_running() == false`. `JobKillOnClose`: closing the Job Object kills the worker (`KILL_ON_JOB_CLOSE`) — `wait_for_exit` succeeds, no orphan. The job test SKIPs (not fails) when the runner forbids assigning a process to a job (nested-job restriction); the graceful test uses the same launch path and would fail on a real launch bug, so the skip cannot hide one. |
 
 ## 9. Open points
 
-- The production `token_source` (BCryptGenRandom) is Step 2 work; the
-  pure layer only defines the interface and the deterministic test
-  source.
+- RESOLVED (Step 2): the production `token_source` is
+  `cng_token_source` (BCryptGenRandom) — see §8.2. The pure layer
+  keeps only the interface + the deterministic test source.
+- **Transport `expected_peer_pid` is fixed at creation**: a relaunched
+  worker has a NEW pid, so a host that validates pids must create a
+  fresh transport (with the new pid) for the relaunched worker — the
+  crash-recovery test therefore runs WITHOUT the pid check, and the
+  pid check itself is proven separately (`PidMismatchRejected`). A
+  future step may add a setter or a rebind if the host needs to keep
+  one transport across relaunches.
+- **Host integration is a later step**: `engine/qcore-host` and
+  `apps/qassimz-host` are UNTOUCHED in Step 2. The transport +
+  worker are proven standalone; wiring them into the host (session
+  management, worker supervision, restart policy) is the next step.
 - Error responses carry the code string as payload bytes; the channel
   maps the string back to a numeric code for the response callback.
   If a future version needs structured error payloads, the mapping
   table in `channel.cpp` (`code_for_string`) is the single place to
-  extend.
+  extend. Step 2 added the `cancelled` / `too_many_pending` /
+  `outbound_full` / `transport_error` strings there (codes 1015–1018).
 - The `verify_crash.ps1` `-ExpectedVersion` derivation (run #35 fix)
   is unaffected: the IPC protocol version is independent of the app
   version by design.

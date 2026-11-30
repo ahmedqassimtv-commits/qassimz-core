@@ -122,6 +122,14 @@ class channel {
       response_callback on_response,
       qcore::logging::logger* logger = nullptr);
 
+  // The destructor drops any still-pending requests SILENTLY: it does
+  // NOT invoke the response callback. Invoking user callbacks from a
+  // destructor is unsafe by construction — the callback may touch
+  // state its owner already destroyed (ASan proved it: an endpoint
+  // that destroys its response map before the channel gets a
+  // heap-use-after-free when the destructor fires the callbacks).
+  // Call close() explicitly before destroying the channel if the
+  // failure notifications are needed.
   ~channel();
 
   channel(const channel&) = delete;
@@ -155,9 +163,24 @@ class channel {
   // (kIpcPeerMismatch) on a mismatch.
   qcore::result<void> validate_peer_pid(std::uint32_t pid) const;
 
+  // Cancels one pending request: the entry is removed and its response
+  // callback fires exactly once with err() (kIpcCancelled). A late
+  // response for the id afterwards is dropped (unknown id) and the
+  // channel stays up. An id with no pending request returns err()
+  // (kNotFound). The error outcome is built BEFORE the entry is
+  // erased, so a failed allocation leaves the request pending and the
+  // caller may retry.
+  qcore::result<void> cancel_request(std::uint64_t id);
+
   // Sends a request; returns the correlation id. Requires connected;
   // otherwise err() (kIpcNotConnected). An oversize payload returns
-  // err() (kIpcFrameTooLarge) and registers nothing.
+  // err() (kIpcFrameTooLarge) and registers nothing. A full pending
+  // table returns err() (kIpcTooManyPending); a full outbound queue
+  // returns err() (kIpcOutboundFull); neither registers anything.
+  // Correlation ids are unique across the pending table: the id is
+  // advanced past any still-pending id (only reachable on u64
+  // wraparound), so the channel never holds two entries with the
+  // same id.
   qcore::result<std::uint64_t> send_request(
       std::string type, std::vector<std::uint8_t> payload);
 
@@ -168,6 +191,8 @@ class channel {
   // Bytes the transport must write (drains the outbound queue).
   std::vector<std::uint8_t> take_outbound();
   bool has_outbound() const noexcept { return !outbound_.empty(); }
+  // Queued outbound bytes (bounded by limits.max_outbound_bytes).
+  std::size_t outbound_bytes() const noexcept { return outbound_.size(); }
 
   // Bytes read from the peer. Decodes frames and processes them in
   // order. A structural violation returns err() and closes the
@@ -181,7 +206,10 @@ class channel {
   void tick() noexcept;
 
   // Graceful close: fails pending requests with kIpcNotConnected and
-  // moves to closed. Idempotent.
+  // moves to closed. Idempotent. This is the ONLY path that delivers
+  // failure notifications for still-pending requests — call it
+  // explicitly before destroying the channel when those notifications
+  // are needed (the destructor drops them silently, see ~channel()).
   void close() noexcept;
 
   // Introspection (tests + the Step 2 transport).
@@ -215,6 +243,10 @@ class channel {
 
   qcore::result<void> queue_frame(const envelope& message);
   void fail_pending(const qcore::error& error) noexcept;
+  // Next correlation id not currently pending. The pending table is
+  // bounded (limits.max_pending_requests <= hard cap), so a free id
+  // always exists within pending_.size() + 1 probes.
+  std::uint64_t next_free_id();
   void enter_reconnecting() noexcept;
   void invoke_response(std::uint64_t id,
                        qcore::result<envelope> outcome) noexcept;
