@@ -79,7 +79,11 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   options.app_id = "QASSIMZ.Host";
   options.window.title = "QASSIMZ Host";
 
-  const qcore::result<std::unique_ptr<qcore::host::host>> created =
+  // NOTE (run #32): NOT const — take_value() below is &&-qualified, so
+  // std::move(created) must be a non-const rvalue; declaring this const
+  // made the build fail with C2662 ("cannot convert 'this' pointer from
+  // 'const result<...>' to 'result<...> &&'").
+  qcore::result<std::unique_ptr<qcore::host::host>> created =
       qcore::host::host::create(options);
   if (!created.has_value()) {
     // The runtime-missing error maps to its named exit code (host.hpp);
