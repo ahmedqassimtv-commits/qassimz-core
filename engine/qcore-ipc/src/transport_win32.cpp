@@ -61,9 +61,9 @@ qcore::error transport_error(const std::string& what, DWORD code) {
 // error either way (timeout / wait failure). The wait is INFINITE by
 // design: returning early would reintroduce the exact bug this
 // helper exists to prevent.
-void cancel_and_reap_connect(HANDLE pipe, HANDLE event, OVERLAPPED& ov) {
+void cancel_and_reap_connect(HANDLE pipe, OVERLAPPED& ov) {
   static_cast<void>(::CancelIoEx(pipe, &ov));
-  static_cast<void>(::WaitForSingleObject(event, INFINITE));
+  static_cast<void>(::WaitForSingleObject(ov.hEvent, INFINITE));
   DWORD transferred = 0;
   static_cast<void>(::GetOverlappedResult(pipe, &ov, &transferred, FALSE));
 }
@@ -76,6 +76,8 @@ struct handle_guard {
   ~handle_guard() { reset(); }
   handle_guard(const handle_guard&) = delete;
   handle_guard& operator=(const handle_guard&) = delete;
+  handle_guard(handle_guard&&) = delete;
+  handle_guard& operator=(handle_guard&&) = delete;
   void reset(HANDLE value = nullptr) {
     if (handle != nullptr && handle != INVALID_HANDLE_VALUE) {
       ::CloseHandle(handle);
@@ -108,6 +110,8 @@ struct user_only_security {
   }
   user_only_security(const user_only_security&) = delete;
   user_only_security& operator=(const user_only_security&) = delete;
+  user_only_security(user_only_security&&) = delete;
+  user_only_security& operator=(user_only_security&&) = delete;
 };
 
 qcore::result<void> build_user_only_security(user_only_security& out) {
@@ -299,7 +303,7 @@ void named_pipe_transport::set_expected_host_pid(std::uint32_t pid) noexcept {
 qcore::result<void> named_pipe_transport::impl::connect_server() {
   if (pipe == INVALID_HANDLE_VALUE) {
     user_only_security security;
-    const auto security_ok = build_user_only_security(security);
+    auto security_ok = build_user_only_security(security);
     if (!security_ok.has_value()) {
       return security_ok;
     }
@@ -337,7 +341,7 @@ qcore::result<void> named_pipe_transport::impl::connect_server() {
         // not die while the operation is still pending. (The old code
         // called CancelIo() and returned at once — the pending
         // ConnectNamedPipe could then complete into freed stack.)
-        cancel_and_reap_connect(pipe, connect_event, ov);
+        cancel_and_reap_connect(pipe, ov);
         return qcore::result<void>::err(ipc_error(
             errors::kIpcTimeout, "timed out waiting for a client"));
       }
@@ -346,7 +350,7 @@ qcore::result<void> named_pipe_transport::impl::connect_server() {
         // the thread's last-error value.
         const DWORD wait_error = ::GetLastError();
         // Same lifetime rule as above: reap before returning.
-        cancel_and_reap_connect(pipe, connect_event, ov);
+        cancel_and_reap_connect(pipe, ov);
         return qcore::result<void>::err(
             transport_error("waiting for a client failed", wait_error));
       }
@@ -383,7 +387,7 @@ qcore::result<void> named_pipe_transport::impl::connect_server() {
         "client PID does not match the launched worker"));
   }
   connected = true;
-  const auto notified = channel->on_transport_connected();
+  auto notified = channel->on_transport_connected();
   if (!notified.has_value()) {
     disconnect_pipe();
     connected = false;
@@ -396,7 +400,11 @@ qcore::result<void> named_pipe_transport::impl::connect_server() {
                     {{"pid", std::to_string(peer_pid)}});
     }
   });
-  return issue_read();
+  // The first read is issued by the next pump() (it already does
+  // `if (connected && !read_pending) issue_read()`), NOT here: a read
+  // issued on the connecting thread is cancelled if that thread exits
+  // before the pumping thread collects it (ERROR_OPERATION_ABORTED).
+  return qcore::result<void>::ok();
 }
 
 qcore::result<void> named_pipe_transport::impl::connect_client() {
@@ -458,7 +466,7 @@ qcore::result<void> named_pipe_transport::impl::connect_client() {
         "pipe server PID does not match the host"));
   }
   connected = true;
-  const auto notified = channel->on_transport_connected();
+  auto notified = channel->on_transport_connected();
   if (!notified.has_value()) {
     ::CloseHandle(pipe);
     pipe = INVALID_HANDLE_VALUE;
@@ -466,7 +474,11 @@ qcore::result<void> named_pipe_transport::impl::connect_client() {
     peer_pid = 0;
     return notified;
   }
-  return issue_read();
+  // The first read is issued by the next pump() (it already does
+  // `if (connected && !read_pending) issue_read()`), NOT here: a read
+  // issued on the connecting thread is cancelled if that thread exits
+  // before the pumping thread collects it (ERROR_OPERATION_ABORTED).
+  return qcore::result<void>::ok();
 }
 
 qcore::result<void> named_pipe_transport::pump() {
@@ -505,7 +517,7 @@ qcore::result<void> named_pipe_transport::pump() {
         ::GetOverlappedResult(im.pipe, &im.read_ov, &bytes, FALSE);
     if (done == TRUE) {
       im.read_pending = false;
-      const auto completed = im.complete_read(bytes);
+      auto completed = im.complete_read(bytes);
       if (!completed.has_value()) {
         return completed;
       }
@@ -521,7 +533,7 @@ qcore::result<void> named_pipe_transport::pump() {
         ::GetOverlappedResult(im.pipe, &im.write_ov, &bytes, FALSE);
     if (done == TRUE) {
       im.write_pending = false;
-      const auto completed = im.complete_write(bytes);
+      auto completed = im.complete_write(bytes);
       if (!completed.has_value()) {
         return completed;
       }
@@ -532,13 +544,13 @@ qcore::result<void> named_pipe_transport::pump() {
     }
   }
   if (im.connected && !im.read_pending) {
-    const auto issued = im.issue_read();
+    auto issued = im.issue_read();
     if (!issued.has_value()) {
       return issued;
     }
   }
   if (im.connected && !im.write_pending && im.channel->has_outbound()) {
-    const auto flushed = im.issue_write();
+    auto flushed = im.issue_write();
     if (!flushed.has_value()) {
       return flushed;
     }
@@ -605,7 +617,7 @@ qcore::result<void> named_pipe_transport::impl::complete_read(DWORD bytes) {
     return qcore::result<void>::err(
         ipc_error(errors::kIpcNotConnected, "peer closed the pipe"));
   }
-  const auto fed = channel->on_bytes_received(
+  auto fed = channel->on_bytes_received(
       read_buffer.data(), static_cast<std::size_t>(bytes));
   if (!fed.has_value()) {
     // The channel closed itself (structural violation): drop the pipe.

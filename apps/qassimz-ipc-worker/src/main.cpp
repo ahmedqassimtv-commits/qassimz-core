@@ -218,7 +218,7 @@ int wmain(int argc, wchar_t* argv[]) {
       options, std::make_shared<qcore::ipc::system_clock_source>(), tokens,
       std::make_shared<qcore::ipc::default_authorizer>(), &router,
       [](std::uint64_t /*id*/,
-         qcore::result<qcore::ipc::envelope> /*outcome*/) {});
+         const qcore::result<qcore::ipc::envelope>& /*outcome*/) {});
   if (!channel_made.has_value()) {
     std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
                  channel_made.error().to_string().c_str());

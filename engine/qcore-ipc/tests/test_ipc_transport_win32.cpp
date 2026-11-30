@@ -114,6 +114,17 @@ class IpcTransportTest : public ::testing::Test {
     return static_cast<std::uint32_t>(::GetCurrentProcessId());
   }
 
+  // One-line state snapshot for failure diagnostics (Instinct patch):
+  // appended to the failing pump_until ASSERTs so CI #45 shows WHY a
+  // connection never completed, not just that it timed out.
+  static std::string describe(const channel* c,
+                              const named_pipe_transport* t) {
+    return "state=" + std::to_string(static_cast<int>(c->state())) +
+           " connected=" + (t->is_connected() ? "1" : "0") +
+           " peer_pid=" + std::to_string(t->peer_pid()) +
+           " outbound=" + (c->has_outbound() ? "1" : "0");
+  }
+
   std::unique_ptr<channel> make_channel(
       role peer_role, const std::shared_ptr<token_source>& tokens,
       channel::response_callback on_response, router* router,
@@ -318,22 +329,39 @@ class IpcTransportTest : public ::testing::Test {
     if (!name.has_value()) {
       return false;
     }
-    if (::WaitNamedPipeW(name.value().c_str(), 5000) != TRUE) {
-      return false;
+    // Retry for up to 5 s: the server instance may not exist yet
+    // (FILE_NOT_FOUND / SEM_TIMEOUT) or may be momentarily busy
+    // (PIPE_BUSY) — a single shot races the listener thread.
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+      if (::WaitNamedPipeW(name.value().c_str(), 200) != TRUE) {
+        const DWORD error = ::GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_SEM_TIMEOUT) {
+          return false;
+        }
+        ::Sleep(5);
+        continue;
+      }
+      HANDLE rogue = ::CreateFileW(name.value().c_str(),
+                                   GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                   OPEN_EXISTING, 0, nullptr);
+      if (rogue == INVALID_HANDLE_VALUE) {
+        if (::GetLastError() == ERROR_PIPE_BUSY) {
+          ::Sleep(5);
+          continue;
+        }
+        return false;
+      }
+      DWORD written = 0;
+      const BOOL ok = ::WriteFile(rogue, bytes.data(),
+                                  static_cast<DWORD>(bytes.size()), &written,
+                                  nullptr);
+      ::CloseHandle(rogue);
+      return ok == TRUE &&
+             written == static_cast<DWORD>(bytes.size());
     }
-    HANDLE rogue = ::CreateFileW(name.value().c_str(),
-                                 GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                                 OPEN_EXISTING, 0, nullptr);
-    if (rogue == INVALID_HANDLE_VALUE) {
-      return false;
-    }
-    DWORD written = 0;
-    const BOOL ok = ::WriteFile(rogue, bytes.data(),
-                                static_cast<DWORD>(bytes.size()), &written,
-                                nullptr);
-    ::CloseHandle(rogue);
-    return ok == TRUE &&
-           written == static_cast<DWORD>(bytes.size());
+    return false;
   }
 
   router worker_router_;
@@ -372,7 +400,10 @@ TEST_F(IpcTransportTest, EchoRoundTrip) {
                worker_channel->state() == channel_state::connected;
       },
       std::chrono::milliseconds(5000), host_transport.get(),
-      worker_transport.get()));
+      worker_transport.get()))
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "} worker{"
+      << describe(worker_channel.get(), worker_transport.get()) << "}";
 
   const auto sent = host_channel->send_request(
       "demo.echo", std::vector<std::uint8_t>{'h', 'e', 'l', 'l', 'o'});
@@ -419,7 +450,9 @@ TEST_F(IpcTransportTest, WorkerCrashAndRecover) {
   connect_host_to_worker(host_transport.get(), host_channel.get());
   ASSERT_TRUE(pump_until(
       [&] { return host_channel->state() == channel_state::connected; },
-      std::chrono::milliseconds(5000), host_transport.get()));
+      std::chrono::milliseconds(5000), host_transport.get()))
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "}";
 
   const auto sent = host_channel->send_request(
       "demo.echo", std::vector<std::uint8_t>{'1'});
@@ -441,7 +474,9 @@ TEST_F(IpcTransportTest, WorkerCrashAndRecover) {
       [&] {
         return host_channel->state() == channel_state::reconnecting;
       },
-      std::chrono::milliseconds(5000), host_transport.get()));
+      std::chrono::milliseconds(5000), host_transport.get()))
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "}";
 
   // Relaunch on the same pipe (the server instance survived the
   // disconnect — connect_server reuses it) and serve again. The new
@@ -455,7 +490,9 @@ TEST_F(IpcTransportTest, WorkerCrashAndRecover) {
   connect_host_to_worker(host_transport.get(), host_channel.get());
   ASSERT_TRUE(pump_until(
       [&] { return host_channel->state() == channel_state::connected; },
-      std::chrono::milliseconds(5000), host_transport.get()));
+      std::chrono::milliseconds(5000), host_transport.get()))
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "}";
   const auto sent2 = host_channel->send_request(
       "demo.echo", std::vector<std::uint8_t>{'2'});
   ASSERT_TRUE(sent2.has_value()) << sent2.error().to_string();
@@ -530,7 +567,10 @@ TEST_F(IpcTransportTest, RequestTimeoutOverPipe) {
                worker_channel->state() == channel_state::connected;
       },
       std::chrono::milliseconds(5000), host_transport.get(),
-      worker_transport.get()));
+      worker_transport.get()))
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "} worker{"
+      << describe(worker_channel.get(), worker_transport.get()) << "}";
 
   const auto sent = host_channel->send_request(
       "demo.delay", std::vector<std::uint8_t>{'x'});
@@ -589,7 +629,10 @@ TEST_F(IpcTransportTest, DisconnectAndReconnect) {
                worker_channel->state() == channel_state::connected;
       },
       std::chrono::milliseconds(5000), host_transport.get(),
-      worker_transport.get()));
+      worker_transport.get()))
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "} worker{"
+      << describe(worker_channel.get(), worker_transport.get()) << "}";
 
   worker_transport->disconnect();
   ASSERT_TRUE(pump_until(
@@ -716,7 +759,10 @@ TEST_F(IpcTransportTest, WrongTokenRejected) {
                worker_channel->state() == channel_state::closed;
       },
       std::chrono::milliseconds(5000), host_transport.get(),
-      worker_transport.get()));
+      worker_transport.get()))
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "} worker{"
+      << describe(worker_channel.get(), worker_transport.get()) << "}";
 }
 
 // Scenario 6b — unauthorized request, PID mismatch (both directions):
@@ -810,7 +856,10 @@ TEST_F(IpcTransportTest, PidMismatchRejected) {
 // contacted). Binding the PID via the setter makes the next connect()
 // proceed past the check (it then fails on the missing peer, not the
 // config — and the server-side timeout exercises the CancelIoEx reap
-// path in connect_server).
+// path in connect_server). The client part uses a FRESH pipe name
+// with no server: the server transport above still owns an instance
+// of `pipe`, so a client on that name would connect instead of
+// timing out.
 TEST_F(IpcTransportTest, MissingPidRejected) {
   const std::string pipe = unique_pipe_name();
   auto tokens = std::make_shared<deterministic_token_source>(
@@ -843,7 +892,15 @@ TEST_F(IpcTransportTest, MissingPidRejected) {
   ASSERT_FALSE(server_waited.has_value());
   EXPECT_EQ(server_waited.error().code, qcore::ipc::errors::kIpcTimeout);
   client_transport->set_expected_host_pid(self);
-  const auto client_waited = client_transport->connect();
+  // A client with no listening server must time out on the PID-bound path.
+  // Use a FRESH pipe name: the server transport above still owns an instance
+  // of `pipe`, so a client on that name would connect.
+  auto lonely_client_channel = make_channel(role::host, tokens, ignore_responses(), &worker_router_);
+  ASSERT_NE(lonely_client_channel, nullptr);
+  auto lonely_client = make_transport(unique_pipe_name(), false, lonely_client_channel.get(),
+                                      std::nullopt, self, std::chrono::milliseconds(200));
+  ASSERT_NE(lonely_client, nullptr);
+  const auto client_waited = lonely_client->connect();
   ASSERT_FALSE(client_waited.has_value());
   EXPECT_EQ(client_waited.error().code, qcore::ipc::errors::kIpcTimeout);
 }
