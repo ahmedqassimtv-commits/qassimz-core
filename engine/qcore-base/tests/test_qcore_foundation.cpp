@@ -173,7 +173,12 @@ TEST(Result, ValueAndErrorOnRvalue) {
   EXPECT_EQ(qcore::result<int>::ok(5).value(), 5);
   EXPECT_EQ(std::move(qcore::result<int>::ok(5)).value(), 5);
   const auto err = qcore::result<int>::err(TestError(qcore::errors::kNotFound));
-  EXPECT_EQ(std::move(err).error().code, qcore::errors::kNotFound);
+  // NOTE: std::move on the const result is deliberate — it selects the
+  // const&& error() overload under test here (local clang-tidy 18 flags
+  // performance-move-const-arg; CI clang-tidy 22.1.8 does not, run #31).
+  // static_cast spells the same overload selection without the move.
+  EXPECT_EQ(static_cast<const qcore::result<int>&&>(err).error().code,
+            qcore::errors::kNotFound);
   auto move_only =
       qcore::result<std::unique_ptr<int>>::ok(std::make_unique<int>(9));
   EXPECT_EQ(*std::move(move_only).value(), 9);

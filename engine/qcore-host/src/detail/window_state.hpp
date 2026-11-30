@@ -74,13 +74,17 @@ inline void skip_space(std::string_view text, std::size_t& pos) {
 }
 
 // Parses a JSON integer (optional '-' + digits) at `pos`; on success
-// advances `pos` past it and stores the value. Rejects empty input,
+// advances `pos` past it and returns the value. Rejects empty input,
 // a lone '-', non-digits, and values whose magnitude exceeds 1,000,000
 // (far above the accepted ranges — the guard exists only so the
 // accumulation below can never overflow).
-inline bool parse_int(std::string_view text, std::size_t& pos, int& value) {
+// NOTE (run #33): returns std::optional<int> instead of taking an
+// `int&` out-parameter — the adjacent `std::size_t& pos` + `int& value`
+// tripped bugprone-easily-swappable-parameters.
+inline std::optional<int> parse_int(std::string_view text,
+                                     std::size_t& pos) {
   if (pos >= text.size()) {
-    return false;
+    return std::nullopt;
   }
   bool negative = false;
   if (text[pos] == '-') {
@@ -88,18 +92,17 @@ inline bool parse_int(std::string_view text, std::size_t& pos, int& value) {
     ++pos;
   }
   if (pos >= text.size() || text[pos] < '0' || text[pos] > '9') {
-    return false;
+    return std::nullopt;
   }
   long long acc = 0;
   while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
     acc = acc * 10 + (text[pos] - '0');
     if (acc > 1000000) {
-      return false;
+      return std::nullopt;
     }
     ++pos;
   }
-  value = static_cast<int>(negative ? -acc : acc);
-  return true;
+  return static_cast<int>(negative ? -acc : acc);
 }
 
 // Parses a JSON string literal (no escapes — the keys are fixed ASCII
@@ -126,19 +129,21 @@ inline bool parse_string(std::string_view text, std::size_t& pos,
   return true;
 }
 
-// Parses a JSON literal `true`/`false` at `pos`.
-inline bool parse_bool(std::string_view text, std::size_t& pos, bool& value) {
+// Parses a JSON literal `true`/`false` at `pos`; on success advances
+// `pos` past it and returns the value.
+// NOTE (run #33): returns std::optional<bool> for the same reason as
+// parse_int (bugprone-easily-swappable-parameters on `pos` + `value`).
+inline std::optional<bool> parse_bool(std::string_view text,
+                                       std::size_t& pos) {
   if (text.substr(pos, 4) == "true") {
-    value = true;
     pos += 4;
     return true;
   }
   if (text.substr(pos, 5) == "false") {
-    value = false;
     pos += 5;
-    return true;
+    return false;
   }
-  return false;
+  return std::nullopt;
 }
 
 inline bool in_coord_range(int v) {
@@ -199,34 +204,46 @@ inline std::optional<window_state> parse_window_state(
     unsigned bit = 0;
     if (key == "v") {
       bit = 1u << 0;
-      if (!parse_int(text, pos, version)) {
+      const std::optional<int> parsed = parse_int(text, pos);
+      if (!parsed.has_value()) {
         return std::nullopt;
       }
+      version = parsed.value();
     } else if (key == "x") {
       bit = 1u << 1;
-      if (!parse_int(text, pos, x)) {
+      const std::optional<int> parsed = parse_int(text, pos);
+      if (!parsed.has_value()) {
         return std::nullopt;
       }
+      x = parsed.value();
     } else if (key == "y") {
       bit = 1u << 2;
-      if (!parse_int(text, pos, y)) {
+      const std::optional<int> parsed = parse_int(text, pos);
+      if (!parsed.has_value()) {
         return std::nullopt;
       }
+      y = parsed.value();
     } else if (key == "width") {
       bit = 1u << 3;
-      if (!parse_int(text, pos, width)) {
+      const std::optional<int> parsed = parse_int(text, pos);
+      if (!parsed.has_value()) {
         return std::nullopt;
       }
+      width = parsed.value();
     } else if (key == "height") {
       bit = 1u << 4;
-      if (!parse_int(text, pos, height)) {
+      const std::optional<int> parsed = parse_int(text, pos);
+      if (!parsed.has_value()) {
         return std::nullopt;
       }
+      height = parsed.value();
     } else if (key == "maximized") {
       bit = 1u << 5;
-      if (!parse_bool(text, pos, maximized)) {
+      const std::optional<bool> parsed = parse_bool(text, pos);
+      if (!parsed.has_value()) {
         return std::nullopt;
       }
+      maximized = parsed.value();
     } else {
       return std::nullopt;  // Unknown key.
     }

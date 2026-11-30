@@ -274,11 +274,20 @@ TEST(WindowStateParse, RoundTrip) {
       serialize_window_state(window_state{100, 120, 1280, 800, true});
   const std::optional<window_state> parsed = parse_window_state(text);
   ASSERT_TRUE(parsed.has_value());
-  EXPECT_EQ(parsed->x, 100);
-  EXPECT_EQ(parsed->y, 120);
-  EXPECT_EQ(parsed->width, 1280);
-  EXPECT_EQ(parsed->height, 800);
-  EXPECT_TRUE(parsed->maximized);
+  // NOTE (run #33): clang-tidy's bugprone-unchecked-optional-access
+  // does not model ASSERT_TRUE as a guard, so this explicit check is
+  // what proves the .value() below safe — the original `parsed->...`
+  // accesses were flagged 5 times in this test alone.
+  if (!parsed.has_value()) {
+    FAIL();
+    return;
+  }
+  const auto& state = parsed.value();
+  EXPECT_EQ(state.x, 100);
+  EXPECT_EQ(state.y, 120);
+  EXPECT_EQ(state.width, 1280);
+  EXPECT_EQ(state.height, 800);
+  EXPECT_TRUE(state.maximized);
 }
 
 TEST(WindowStateParse, AcceptsReorderedKeysAndWhitespace) {
@@ -286,9 +295,16 @@ TEST(WindowStateParse, AcceptsReorderedKeysAndWhitespace) {
       "{\n  \"maximized\" : false, \"height\" : 600,\n"
       "  \"width\" : 960, \"y\" : 0, \"x\" : -50, \"v\" : 1 }");
   ASSERT_TRUE(parsed.has_value());
-  EXPECT_EQ(parsed->x, -50);
-  EXPECT_EQ(parsed->width, 960);
-  EXPECT_FALSE(parsed->maximized);
+  // NOTE (run #33): same explicit guard as RoundTrip — ASSERT_TRUE
+  // alone does not satisfy bugprone-unchecked-optional-access.
+  if (!parsed.has_value()) {
+    FAIL();
+    return;
+  }
+  const auto& state = parsed.value();
+  EXPECT_EQ(state.x, -50);
+  EXPECT_EQ(state.width, 960);
+  EXPECT_FALSE(state.maximized);
 }
 
 TEST(WindowStateParse, RejectsMissingKey) {

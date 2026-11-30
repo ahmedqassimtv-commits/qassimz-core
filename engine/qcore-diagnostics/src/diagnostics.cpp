@@ -332,7 +332,13 @@ std::vector<stack_frame> capture_stack_trace_impl(std::size_t max_frames) {
     }
     frames.push_back(std::move(frame));
   }
-  std::free(symbols);
+  // NOTE (local gate): explicit cast — passing char** where void* is
+  // expected is a multi-level implicit conversion
+  // (bugprone-multi-level-implicit-pointer-conversion). This Linux-only
+  // branch is compiled out on the Windows CI runner, so CI can never
+  // catch it; the cast keeps the local gate clean. reinterpret_cast is
+  // required here: static_cast<void*> is still flagged by the check.
+  std::free(reinterpret_cast<void*>(symbols));
   return frames;
 }
 
