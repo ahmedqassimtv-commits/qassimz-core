@@ -830,6 +830,37 @@ TEST(UniqueHandle, InvalidHandleOwnsNothing) {
   EXPECT_FALSE(static_cast<bool>(handle));
   EXPECT_EQ(handle.get(), INVALID_HANDLE_VALUE);
 }
+
+TEST(UniqueHandle, NullHandleOwnsNothing) {
+  // (f): NULL is an empty value too — many Win32 APIs return NULL on
+  // failure (CreateEventW, CreateJobObjectW). A NULL handle reads as
+  // empty, and destroying it must not call CloseHandle on NULL (the
+  // deleter itself no-ops on NULL; the observable seam here is the
+  // bool/get() state, as in InvalidHandleOwnsNothing).
+  const qcore::unique_handle handle(nullptr);
+  EXPECT_FALSE(static_cast<bool>(handle));
+  EXPECT_EQ(handle.get(), nullptr);
+}
+
+TEST(UniqueHandle, ResetToNullReleasesAndEmpties) {
+  // (second fix batch): reset(NULL) releases a real handle and
+  // transitions to empty; reset(NULL) on an already-empty handle is a
+  // no-op. The release path IS exercised here (a real event handle is
+  // closed by the reset); observed through the bool/get() seam, as in
+  // NullHandleOwnsNothing.
+  qcore::unique_handle handle(
+      ::CreateEventW(nullptr, TRUE, FALSE, nullptr));
+  ASSERT_NE(handle.get(), INVALID_HANDLE_VALUE);
+  ASSERT_NE(handle.get(), nullptr);
+  EXPECT_TRUE(static_cast<bool>(handle));
+  handle.reset(nullptr);
+  EXPECT_FALSE(static_cast<bool>(handle));
+  EXPECT_EQ(handle.get(), nullptr);
+  // Resetting an already-empty handle to NULL is a no-op.
+  handle.reset(nullptr);
+  EXPECT_FALSE(static_cast<bool>(handle));
+  EXPECT_EQ(handle.get(), nullptr);
+}
 #endif
 
 }  // namespace

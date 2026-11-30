@@ -54,6 +54,18 @@ int code_for_string(std::string_view code) {
   if (code == kCodeNotConnected) {
     return errors::kIpcNotConnected;
   }
+  if (code == kCodeCancelled) {
+    return errors::kIpcCancelled;
+  }
+  if (code == kCodeTooManyPending) {
+    return errors::kIpcTooManyPending;
+  }
+  if (code == kCodeOutboundFull) {
+    return errors::kIpcOutboundFull;
+  }
+  if (code == kCodeTransportError) {
+    return errors::kIpcTransportError;
+  }
   return errors::kIpcHandlerFailed;
 }
 
@@ -123,6 +135,11 @@ qcore::result<void> validate_channel_options(const channel_options& options) {
         qcore::errors::kInvalidArgument,
         "reconnect_max_delay must be >= reconnect_base_delay"));
   }
+  if (options.timeouts.reconnect_stability_period.count() < 0) {
+    return qcore::result<void>::err(
+        ipc_error(qcore::errors::kInvalidArgument,
+                  "reconnect_stability_period must be >= 0"));
+  }
   return qcore::result<void>::ok();
 }
 
@@ -175,7 +192,18 @@ channel::channel(channel_options options, std::shared_ptr<clock_source> clock,
       logger_(logger),
       decoder_(options_.limits) {}
 
-channel::~channel() { close(); }
+channel::~channel() {
+  // Never invoke user callbacks from the destructor: the callback may
+  // touch state its owner already destroyed (ASan heap-use-after-free,
+  // Step 2: an endpoint that destroys its response map before the
+  // channel). Pending requests are dropped silently here; the state is
+  // still marked closed and the queues are cleared, so no further work
+  // happens. Call close() explicitly before destroying the channel to
+  // receive the failure notifications.
+  state_ = channel_state::closed;
+  pending_.clear();
+  outbound_.clear();
+}
 
 qcore::result<void> channel::on_transport_connected() {
   if (state_ == channel_state::closed) {
@@ -192,6 +220,10 @@ qcore::result<void> channel::on_transport_connected() {
   handshake_received_ = false;
   handshake_complete_ = false;
   reconnect_due_ = false;
+  // A new connection starts with a clean decoder: stale partial bytes
+  // from the previous stream must never pollute the new one.
+  decoder_.reset();
+  connected_since_.reset();
   state_ = channel_state::connecting;
   return qcore::result<void>::ok();
 }
@@ -201,6 +233,9 @@ void channel::on_transport_disconnected() noexcept {
     if (state_ == channel_state::closed) {
       return;
     }
+    // Stale partial bytes from the dead connection must never pollute
+    // the next one: drop whatever the decoder buffered.
+    decoder_.reset();
     fail_pending(ipc_error(errors::kIpcNotConnected,
                            "transport disconnected"));
     if (options_.timeouts.reconnect_max_attempts == 0) {
@@ -208,6 +243,50 @@ void channel::on_transport_disconnected() noexcept {
       state_ = channel_state::closed;
       outbound_.clear();
       return;
+    }
+    // Flapping protection (Step 2 fix batch): the reconnect budget is
+    // only reset after a STABLE connection. A connection that survived
+    // the stability period resets both counters; anything else — a
+    // fast disconnect, or a disconnect before the handshake completed
+    // — consumes budget (consecutive_failures_++). A peer that
+    // connects, handshakes and immediately disconnects in a loop
+    // therefore exhausts the budget and the channel closes, instead
+    // of flapping forever. Stability is measured in time since the
+    // handshake completed, not in traffic: a peer that connects and
+    // then goes silent is declared dead by the heartbeat-miss check
+    // (3 s) before it can ever become stable, so repeated
+    // silent-connect cycles exhaust the budget too.
+    const bool had_connection =
+        state_ == channel_state::connecting ||
+        state_ == channel_state::handshaking ||
+        state_ == channel_state::connected;
+    if (had_connection) {
+      const auto now = clock_->now();
+      const bool stable =
+          connected_since_.has_value() &&
+          (now - connected_since_.value() >=
+           options_.timeouts.reconnect_stability_period);
+      connected_since_.reset();
+      if (stable) {
+        reconnect_attempts_ = 0;
+        consecutive_failures_ = 0;
+      } else {
+        ++consecutive_failures_;
+      }
+      if (reconnect_budget_exhausted()) {
+        detail::log_best_effort_noexcept([this] {
+          if (logger_ != nullptr) {
+            logger_->error("ipc: reconnect exhausted", kLogSource,
+                           {{"attempts",
+                             std::to_string(reconnect_attempts_)},
+                            {"consecutive_failures",
+                             std::to_string(consecutive_failures_)}});
+          }
+        });
+        state_ = channel_state::closed;
+        outbound_.clear();
+        return;
+      }
     }
     enter_reconnecting();
   } catch (...) {
@@ -229,7 +308,7 @@ void channel::on_reconnect_failed() noexcept {
     reconnect_due_ = false;
     next_retry_time_ =
         clock_->now() + reconnect_delay_for_attempt(reconnect_attempts_);
-    if (reconnect_attempts_ >= options_.timeouts.reconnect_max_attempts) {
+    if (reconnect_budget_exhausted()) {
       // Crash-loop stop: the budget is exhausted — report and close
       // instead of retrying forever.
       detail::log_best_effort_noexcept([this] {
@@ -293,6 +372,40 @@ qcore::result<void> channel::validate_peer_pid(std::uint32_t pid) const {
   return qcore::result<void>::ok();
 }
 
+qcore::result<void> channel::cancel_request(std::uint64_t id) {
+  const auto found = pending_.find(id);
+  if (found == pending_.end()) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kNotFound, "no pending request with that id"));
+  }
+  // Build the outcome BEFORE erasing: if the error construction
+  // throws (allocation), the entry stays pending and the caller may
+  // retry; the callback still fires exactly once per cancellation.
+  auto outcome = qcore::result<envelope>::err(
+      ipc_error(errors::kIpcCancelled, "request cancelled"));
+  pending_.erase(found);
+  invoke_response(id, std::move(outcome));
+  return qcore::result<void>::ok();
+}
+
+std::uint64_t channel::next_free_id() {
+  // The probe lives in detail::next_free_id_from (test seam): it
+  // returns 0 when no free id exists within the probe budget
+  // (unreachable — the table is bounded, so pending_.size() + 1
+  // probes always find one); send_request() fails closed on 0.
+  return detail::next_free_id_from(
+      next_id_,
+      [this](std::uint64_t candidate) {
+        return pending_.find(candidate) != pending_.end();
+      },
+      pending_.size() + 1);
+}
+
+bool channel::reconnect_budget_exhausted() const noexcept {
+  return reconnect_attempts_ >= options_.timeouts.reconnect_max_attempts ||
+         consecutive_failures_ >= options_.timeouts.reconnect_max_attempts;
+}
+
 qcore::result<std::uint64_t> channel::send_request(
     std::string type, std::vector<std::uint8_t> payload) {
   if (state_ != channel_state::connected) {
@@ -303,7 +416,20 @@ qcore::result<std::uint64_t> channel::send_request(
     return qcore::result<std::uint64_t>::err(ipc_error(
         qcore::errors::kInvalidArgument, "type must be 1..128 bytes"));
   }
-  const std::uint64_t id = next_id_;
+  if (pending_.size() >= options_.limits.max_pending_requests) {
+    return qcore::result<std::uint64_t>::err(ipc_error(
+        errors::kIpcTooManyPending, "pending request table is full"));
+  }
+  const std::uint64_t id = next_free_id();
+  if (id == kReservedCorrelationId ||
+      pending_.find(id) != pending_.end()) {
+    // Unreachable: next_free_id() probes pending_.size() + 1 ids and
+    // the table is bounded, so a free id always exists. Fail closed
+    // rather than ever holding two entries with the same id (or the
+    // reserved id 0).
+    return qcore::result<std::uint64_t>::err(
+        ipc_error(qcore::errors::kInternal, "no free correlation id"));
+  }
   envelope request;
   request.kind = message_kind::request;
   request.flags = 0;
@@ -435,8 +561,7 @@ void channel::tick() noexcept {
     }
     if (state_ == channel_state::reconnecting) {
       if (now >= next_retry_time_) {
-        if (reconnect_attempts_ >=
-            options_.timeouts.reconnect_max_attempts) {
+        if (reconnect_budget_exhausted()) {
           detail::log_best_effort_noexcept([this] {
             if (logger_ != nullptr) {
               logger_->error("ipc: reconnect exhausted", kLogSource,
@@ -509,6 +634,10 @@ qcore::result<void> channel::queue_frame(const envelope& message) {
   // encoded is a non-const local result: take_value() after move is
   // the guardrails-approved pattern (never const before take_value).
   std::vector<std::uint8_t> bytes = std::move(encoded).take_value();
+  if (outbound_.size() + bytes.size() > options_.limits.max_outbound_bytes) {
+    return qcore::result<void>::err(
+        ipc_error(errors::kIpcOutboundFull, "outbound queue is full"));
+  }
   log_frame("out", message, "queued");
   outbound_.insert(outbound_.end(), bytes.begin(), bytes.end());
   return qcore::result<void>::ok();
@@ -583,11 +712,15 @@ void channel::fail_pending(const qcore::error& error) noexcept {
 }
 
 void channel::enter_reconnecting() noexcept {
+  // The reconnect budget is NOT reset here: it survives across
+  // reconnect cycles until a connection proves stable (see
+  // on_transport_disconnected). Resetting it here would let a
+  // flapping peer — connect, handshake, disconnect, repeat — retry
+  // forever.
   state_ = channel_state::reconnecting;
   handshake_sent_ = false;
   handshake_received_ = false;
   handshake_complete_ = false;
-  reconnect_attempts_ = 0;
   reconnect_due_ = false;
   // Drop queued outbound bytes: they belong to the dead session and
   // must never leak into the next one (a stale heartbeat sent after a
@@ -713,8 +846,11 @@ qcore::result<void> channel::process_handshake(const envelope& message) {
   const auto now = clock_->now();
   state_ = channel_state::connected;
   handshake_complete_ = true;
-  reconnect_attempts_ = 0;
-  consecutive_failures_ = 0;
+  // The reconnect budget is NOT reset here: only a connection that
+  // survives the stability period resets it (see
+  // on_transport_disconnected). Record when this connection became
+  // healthy instead.
+  connected_since_ = now;
   reconnect_due_ = false;
   heartbeat_misses_ = 0;
   last_peer_activity_ = now;
