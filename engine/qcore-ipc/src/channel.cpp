@@ -515,17 +515,28 @@ qcore::result<void> channel::queue_frame(const envelope& message) {
 }
 
 void channel::fail_pending(const qcore::error& error) noexcept {
-  // Move the table out first: invoking callbacks while iterating the
-  // member map could re-enter and invalidate the iteration, and no
-  // allocation may happen inside this noexcept function (MSVC STL
-  // vector::reserve can throw — run #37 fix). A moved-from map stays
-  // valid; clear() guarantees it is empty without allocating.
-  std::map<std::uint64_t, pending_request> pending =
-      std::move(pending_);
-  pending_.clear();
-  for (const auto& [id, pending_entry] : pending) {
-    (void)pending_entry;
-    invoke_response(id, qcore::result<envelope>::err(error));
+  // Drain one node at a time with extract(): node extraction transfers
+  // the node out of the table without allocating, so nothing in this
+  // noexcept function can throw. Run #38 lesson: the previous move-out
+  // fix — std::map pending = std::move(pending_) — allocates a
+  // sentinel node in the MSVC STL map move constructor (and a local
+  // empty map would allocate the same way), which clang-tidy 22.1.8
+  // flagged as bugprone-exception-escape. Neither move nor swap can be
+  // used to drain a node-based container inside noexcept on MSVC STL;
+  // extract() is the allocation-free transfer.
+  // The loop is bounded to the entries present on entry and holds no
+  // iterator across the callback: a response callback may re-enter and
+  // queue a new request (such entries stay pending, as with the old
+  // move-out drain) or trigger a re-entrant close() that empties the
+  // table (the empty() guard keeps extract() away from end(), whose
+  // node would have no key to read).
+  const std::size_t count = pending_.size();
+  for (std::size_t i = 0; i < count; ++i) {
+    if (pending_.empty()) {
+      break;
+    }
+    auto node = pending_.extract(pending_.begin());
+    invoke_response(node.key(), qcore::result<envelope>::err(error));
   }
 }
 

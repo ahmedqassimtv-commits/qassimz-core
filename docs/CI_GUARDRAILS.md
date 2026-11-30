@@ -65,11 +65,28 @@
   ذاكرة على الـ Heap — لأن MSVC STL قد يخصّص (ويُرمي) حيث لا يفعل
   ذلك libstdc++ بالضرورة. الحل: استخدم Transparent Lookup بـ
   `std::string_view` (مع `std::less<>` كمقارن شفاف للـ `map`)، أو
-  انقل الحاوية بـ `std::exchange` / `std::move` وتكرّر على النسخة
-  المحلية مباشرة، أو أزل `noexcept`.
+  أزل `noexcept`.
   (الدرس: `router::has_handler` كانت تبني `std::string(type)` داخل
   `find`، و`channel::fail_pending` كانت تستدعي
   `ids.reserve(pending_.size())` — كلاهما `noexcept`.)
+- **قاعدة تفريغ الحاويات العقدية داخل `noexcept`**: نقل حاوية عقدية
+  (`std::map` / `std::set`) بـ `std::move` أو `swap` **ليس** بديلًا
+  آمنًا عن التخصيص — ففي MSVC STL يُخصَّص عقدة الحارس (sentinel)
+  عند إنشاء الـ `map` بالنقل **وعند إنشائها فارغةً أيضًا**، فيُرمى
+  الاستثناء داخل `noexcept` نفسه. الحل الوحيد لتفريغها دون تخصيص
+  هو `extract()` عقدةً عقدةً (لا يخصّص، و`noexcept` حسب المعيار)،
+  مع حلقة محدودة بعدد العناصر الموجودة عند الدخول ودون الاحتفاظ
+  بأي مكرِّر (iterator) عبر استدعاء ردّ (callback) قد يعيد الدخول.
+  أما حاويات التسلسل (`std::vector`) فنقلها آمن — إنه تبديل
+  مؤشرات فقط.
+  (الدرس: تشغيل CI رقم #38 (2026-11-30) — إصلاح التشغيل #37 نفسه
+  `std::map pending = std::move(pending_)` داخل `fail_pending`
+  فشل في `channel.cpp:524` بخطأ `bugprone-exception-escape` واحد،
+  لأن منشئ النقل لـ `map` في MSVC STL يستدعي
+  `_Alloc_sentinel_and_proxy`. الـ `clang-tidy 18` المحلي مع
+  libstdc++ لا يكشف هذا إطلاقًا — نقل الـ `map` عندهم لا يخصّص —
+  و`clang-tidy 22.1.8` مع MSVC STL هو الحكم النهائي في هذه
+  الحالات.)
 - **قاعدة المعاملات بالقيمة**: أي معامل غير بدائي (`std::string`،
   `std::vector`، `std::function`) يُمرَّر بالقيمة يجب نقله صراحةً
   عبر `std::move` في **جميع** المسارات التي يصل إليها؛ وإلا يُمرَّر
