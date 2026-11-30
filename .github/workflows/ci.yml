@@ -11,9 +11,23 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSE'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSE'
   workflow_dispatch:
+
+# A newer push to the same ref supersedes the in-flight run (saves runner
+# minutes on rapid successive pushes; each run still verifies its own HEAD).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -234,7 +248,19 @@ jobs:
         if: always()
         run: |
           $commit = (git rev-parse --short HEAD).Trim()
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File engine\qcore-diagnostics\tools\crash-test\verify_crash.ps1 -DumpDir .\crash-dumps -ExePath .\out\build\windows-msvc-release\engine\qcore-diagnostics\qcore-crash-test.exe -ExpectedVersion 0.1.0 -ExpectedCommit $commit -SymbolizerPath "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-symbolizer.exe" -ReadobjPath "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-readobj.exe"
+          # ExpectedVersion is derived from the project VERSION in
+          # CMakeLists.txt (the same source the binary reports) instead
+          # of a hardcoded literal — a version bump must never again
+          # break this gate (run #35 failed on hardcoded 0.1.0 vs 0.2.0).
+          # The regex anchors on the project() block so the
+          # cmake_minimum_required(VERSION 3.28) line cannot match.
+          $cmakeLists = Get-Content CMakeLists.txt -Raw
+          if ($cmakeLists -notmatch 'project\(\s*qassimz-core\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)') {
+            throw "could not parse project VERSION from CMakeLists.txt"
+          }
+          $version = $Matches[1]
+          Write-Output "ExpectedVersion = $version (from CMakeLists.txt)"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File engine\qcore-diagnostics\tools\crash-test\verify_crash.ps1 -DumpDir .\crash-dumps -ExePath .\out\build\windows-msvc-release\engine\qcore-diagnostics\qcore-crash-test.exe -ExpectedVersion $version -ExpectedCommit $commit -SymbolizerPath "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-symbolizer.exe" -ReadobjPath "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-readobj.exe"
       - name: Upload crash-test evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
