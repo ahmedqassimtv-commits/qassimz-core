@@ -781,7 +781,11 @@ TEST_F(IpcTransportTest, WrongTokenRejected) {
 // (a second client gets the same rejection, not a transport error);
 // (b) the client expects a host pid that is not the server's —
 // connect() fails with kIpcPeerMismatch on the client side.
-// Pure-logic part already covered by ChannelPid.ValidatePeerPid.
+// Only the rejecting end's error code is deterministic and asserted:
+// the other end's connect() result is racy by design (the rejecter
+// can disconnect before the peer queries the pid, win32=233), so the
+// peer may fail or succeed. Pure-logic part already covered by
+// ChannelPid.ValidatePeerPid.
 TEST_F(IpcTransportTest, PidMismatchRejected) {
   // (a) Server-side: expected pid is the test process pid + 1.
   const std::string pipe_a = unique_pipe_name();
@@ -805,23 +809,18 @@ TEST_F(IpcTransportTest, PidMismatchRejected) {
     auto client_transport_a = make_transport(
         pipe_a, false, client_channel_a.get(), std::nullopt, self_pid());
     ASSERT_NE(client_transport_a, nullptr);
-    bool client_connected = false;
-    std::string client_error;
     std::thread client_thread([&] {
       const auto connected = client_transport_a->connect();
-      client_connected = connected.has_value();
-      if (!connected.has_value()) {
-        client_error = connected.error().to_string();
-      }
+      (void)connected;  // may fail with 233 if the server already rejected
     });
     const auto server_connected = host_transport_a->connect();
     client_thread.join();
     ASSERT_FALSE(server_connected.has_value());
     EXPECT_EQ(server_connected.error().code,
               qcore::ipc::errors::kIpcPeerMismatch);
-    // The client itself connected (it cannot see the server-side
-    // rejection until its next pump); the rejection is the server's.
-    EXPECT_TRUE(client_connected) << client_error;
+    // The client's own connect() may fail (the server can reject and
+    // disconnect before the client queries the server pid) or succeed:
+    // only the server-side rejection is deterministic and asserted above.
   }
 
   // (b) Client-side: the server expects the test process pid (the
@@ -844,11 +843,14 @@ TEST_F(IpcTransportTest, PidMismatchRejected) {
   ASSERT_NE(client_transport_b, nullptr);
   bool server_connected = false;
   std::string server_error;
+  bool server_rejected_as_mismatch = false;
   std::thread server_thread([&] {
     const auto connected = host_transport_b->connect();
     server_connected = connected.has_value();
     if (!connected.has_value()) {
       server_error = connected.error().to_string();
+      server_rejected_as_mismatch =
+          connected.error().code == qcore::ipc::errors::kIpcPeerMismatch;
     }
   });
   const auto client_connected = client_transport_b->connect();
@@ -856,7 +858,11 @@ TEST_F(IpcTransportTest, PidMismatchRejected) {
   ASSERT_FALSE(client_connected.has_value());
   EXPECT_EQ(client_connected.error().code,
             qcore::ipc::errors::kIpcPeerMismatch);
-  EXPECT_TRUE(server_connected) << server_error;
+  // The server must not have rejected the client as a PID mismatch.
+  // It may have lost the race against the client closing its end
+  // after the client's own (expected) mismatch, so "connected" is not
+  // required: only the absence of kIpcPeerMismatch.
+  EXPECT_FALSE(server_rejected_as_mismatch) << server_error;
 }
 
 // Scenario 6c — mandatory PID check: connect() rejects a missing PID
