@@ -47,12 +47,16 @@ class router {
   // Registers an exact-match handler type. Duplicate registration, an
   // empty or over-long type (>128 bytes), or an empty handler returns
   // err() (kInvalidArgument). No payload check: use the 3-argument
-  // overload to add one.
-  qcore::result<void> register_handler(std::string type, handler fn);
+  // overload to add one. The type is taken by const reference: it is
+  // copied once into the map, never moved-from (run #37 fix —
+  // performance-unnecessary-value-param).
+  qcore::result<void> register_handler(const std::string& type,
+                                       handler fn);
 
   // Same as above, plus a payload validator for the type. An empty
   // validator behaves exactly like the 2-argument overload (no check).
-  qcore::result<void> register_handler(std::string type, handler fn,
+  qcore::result<void> register_handler(const std::string& type,
+                                       handler fn,
                                        payload_validator validator);
 
   // Dispatches one incoming request envelope and builds the response
@@ -85,9 +89,14 @@ class router {
                           std::string_view code) const;
 
   qcore::logging::logger* logger_;
-  std::map<std::string, handler> handlers_;
-  std::map<std::string, payload_validator> validators_;
-  std::map<std::string, std::vector<event_callback>> subscribers_;
+  // Transparent comparator (std::less<>): lookups accept
+  // std::string_view with NO allocation — a noexcept lookup must never
+  // construct a std::string (run #37 fix — bugprone-exception-escape
+  // in has_handler, MSVC STL allocates on std::string construction).
+  std::map<std::string, handler, std::less<>> handlers_;
+  std::map<std::string, payload_validator, std::less<>> validators_;
+  std::map<std::string, std::vector<event_callback>, std::less<>>
+      subscribers_;
 };
 
 }  // namespace qcore::ipc

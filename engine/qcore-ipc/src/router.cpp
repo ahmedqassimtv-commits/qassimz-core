@@ -21,12 +21,13 @@ std::vector<std::uint8_t> code_payload(std::string_view code) {
 
 router::router(qcore::logging::logger* logger) : logger_(logger) {}
 
-qcore::result<void> router::register_handler(std::string type, handler fn) {
-  return register_handler(std::move(type), std::move(fn),
-                          payload_validator{});
+qcore::result<void> router::register_handler(const std::string& type,
+                                             handler fn) {
+  return register_handler(type, std::move(fn), payload_validator{});
 }
 
-qcore::result<void> router::register_handler(std::string type, handler fn,
+qcore::result<void> router::register_handler(const std::string& type,
+                                             handler fn,
                                              payload_validator validator) {
   if (type.empty() || type.size() > kMaxTypeLength) {
     return qcore::result<void>::err(ipc_error(
@@ -176,7 +177,8 @@ qcore::result<void> router::deliver_event(const envelope& event) {
 }
 
 bool router::has_handler(std::string_view type) const noexcept {
-  return handlers_.find(std::string(type)) != handlers_.end();
+  // Transparent lookup: no std::string construction, no allocation.
+  return handlers_.find(type) != handlers_.end();
 }
 
 envelope router::error_response(const envelope& request,

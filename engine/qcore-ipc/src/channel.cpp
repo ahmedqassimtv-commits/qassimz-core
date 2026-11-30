@@ -515,16 +515,16 @@ qcore::result<void> channel::queue_frame(const envelope& message) {
 }
 
 void channel::fail_pending(const qcore::error& error) noexcept {
-  // Copy the ids first: invoking callbacks while iterating the map
-  // would invalidate the iteration.
-  std::vector<std::uint64_t> ids;
-  ids.reserve(pending_.size());
-  for (const auto& [id, pending] : pending_) {
-    (void)pending;
-    ids.push_back(id);
-  }
+  // Move the table out first: invoking callbacks while iterating the
+  // member map could re-enter and invalidate the iteration, and no
+  // allocation may happen inside this noexcept function (MSVC STL
+  // vector::reserve can throw — run #37 fix). A moved-from map stays
+  // valid; clear() guarantees it is empty without allocating.
+  std::map<std::uint64_t, pending_request> pending =
+      std::move(pending_);
   pending_.clear();
-  for (const std::uint64_t id : ids) {
+  for (const auto& [id, pending_entry] : pending) {
+    (void)pending_entry;
     invoke_response(id, qcore::result<envelope>::err(error));
   }
 }
