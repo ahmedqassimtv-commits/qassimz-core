@@ -1,0 +1,338 @@
+// GTest suite for qcore::ipc router (Phase 04, Step 1). Pins the
+// 3-argument register_handler pattern (validator runs before the
+// handler), the dispatch error responses (unknown_type / bad_payload /
+// handler_failed, echoing the correlation id), and the event fan-out.
+#include "gtest/gtest.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "qcore/ipc/protocol.hpp"
+#include "qcore/ipc/router.hpp"
+
+namespace {
+
+using namespace qcore::ipc;
+
+std::vector<std::uint8_t> BytesOf(const std::string& text) {
+  return std::vector<std::uint8_t>(text.begin(), text.end());
+}
+
+std::string StringOf(const std::vector<std::uint8_t>& bytes) {
+  return std::string(bytes.begin(), bytes.end());
+}
+
+envelope MakeRequest(std::uint64_t id, const std::string& type,
+                     std::vector<std::uint8_t> payload = {}) {
+  envelope request;
+  request.kind = message_kind::request;
+  request.flags = 0;
+  request.correlation_id = id;
+  request.type = type;
+  request.payload = std::move(payload);
+  return request;
+}
+
+envelope MakeEvent(const std::string& type,
+                   std::vector<std::uint8_t> payload = {}) {
+  envelope event;
+  event.kind = message_kind::event;
+  event.flags = 0;
+  event.correlation_id = kReservedCorrelationId;
+  event.type = type;
+  event.payload = std::move(payload);
+  return event;
+}
+
+// Dispatches `request` on `router`; the test fails if dispatch itself
+// errors (dispatch returns ok() holding a response envelope, even for
+// error responses).
+envelope MustDispatch(router& router, const envelope& request) {
+  auto response = router.dispatch(request);
+  EXPECT_TRUE(response.has_value()) << response.error().to_string();
+  if (!response.has_value()) {
+    return envelope{};
+  }
+  return std::move(response).take_value();
+}
+
+TEST(RouterRegister, Ok) {
+  router router;
+  const auto registered = router.register_handler(
+      "test.echo",
+      [](const std::vector<std::uint8_t>& payload) {
+        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
+      });
+  EXPECT_TRUE(registered.has_value());
+  EXPECT_TRUE(router.has_handler("test.echo"));
+}
+
+TEST(RouterRegister, DuplicateIsRejected) {
+  router router;
+  const router::handler echo =
+      [](const std::vector<std::uint8_t>& payload) {
+        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
+      };
+  ASSERT_TRUE(router.register_handler("test.echo", echo).has_value());
+  const auto duplicate = router.register_handler("test.echo", echo);
+  ASSERT_FALSE(duplicate.has_value());
+  EXPECT_EQ(duplicate.error().code, qcore::errors::kInvalidArgument);
+}
+
+TEST(RouterRegister, EmptyTypeRejected) {
+  router router;
+  const auto registered = router.register_handler(
+      "",
+      [](const std::vector<std::uint8_t>& payload) {
+        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
+      });
+  ASSERT_FALSE(registered.has_value());
+  EXPECT_EQ(registered.error().code, qcore::errors::kInvalidArgument);
+}
+
+TEST(RouterRegister, LongTypeRejected) {
+  router router;
+  const auto registered = router.register_handler(
+      std::string(129, 'a'),
+      [](const std::vector<std::uint8_t>& payload) {
+        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
+      });
+  ASSERT_FALSE(registered.has_value());
+  EXPECT_EQ(registered.error().code, qcore::errors::kInvalidArgument);
+}
+
+TEST(RouterRegister, EmptyHandlerRejected) {
+  router router;
+  const auto registered =
+      router.register_handler("test.echo", router::handler{});
+  ASSERT_FALSE(registered.has_value());
+  EXPECT_EQ(registered.error().code, qcore::errors::kInvalidArgument);
+}
+
+TEST(RouterDispatch, HappyPathEchoesCorrelationId) {
+  router router;
+  ASSERT_TRUE(router.register_handler(
+      "test.echo",
+      [](const std::vector<std::uint8_t>& payload) {
+        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
+      }).has_value());
+  const envelope response =
+      MustDispatch(router, MakeRequest(77, "test.echo", BytesOf("hello")));
+  EXPECT_EQ(response.kind, message_kind::response);
+  EXPECT_EQ(response.flags, kFlagAck);
+  EXPECT_EQ(response.correlation_id, 77U);
+  EXPECT_EQ(response.type, "test.echo");
+  EXPECT_EQ(StringOf(response.payload), "hello");
+}
+
+TEST(RouterDispatch, UnknownType) {
+  router router;
+  const envelope response = MustDispatch(router, MakeRequest(5, "nope"));
+  EXPECT_EQ(response.kind, message_kind::response);
+  EXPECT_EQ(response.flags, kFlagError);
+  EXPECT_EQ(response.correlation_id, 5U);
+  EXPECT_EQ(StringOf(response.payload), "unknown_type");
+}
+
+TEST(RouterDispatch, BadPayloadValidatorRunsFirst) {
+  router router;
+  int handler_calls = 0;
+  ASSERT_TRUE(router.register_handler(
+      "test.checked",
+      [&handler_calls](const std::vector<std::uint8_t>& payload) {
+        ++handler_calls;
+        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
+      },
+      [](const std::vector<std::uint8_t>& payload) {
+        return payload.size() == 4;
+      }).has_value());
+  const envelope response =
+      MustDispatch(router, MakeRequest(1, "test.checked", {1, 2}));
+  EXPECT_EQ(response.flags, kFlagError);
+  EXPECT_EQ(StringOf(response.payload), "bad_payload");
+  EXPECT_EQ(handler_calls, 0);
+}
+
+TEST(RouterDispatch, ValidatorPassLetsHandlerRun) {
+  router router;
+  ASSERT_TRUE(router.register_handler(
+      "test.checked",
+      [](const std::vector<std::uint8_t>& payload) {
+        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
+      },
+      [](const std::vector<std::uint8_t>& payload) {
+        return payload.size() == 4;
+      }).has_value());
+  const envelope response = MustDispatch(
+      router, MakeRequest(1, "test.checked", {1, 2, 3, 4}));
+  EXPECT_EQ(response.flags, kFlagAck);
+  EXPECT_EQ(response.payload, std::vector<std::uint8_t>({1, 2, 3, 4}));
+}
+
+TEST(RouterDispatch, NoValidatorMeansNoCheck) {
+  router router;
+  ASSERT_TRUE(router.register_handler(
+      "test.free",
+      [](const std::vector<std::uint8_t>& payload) {
+        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
+      }).has_value());
+  const envelope response =
+      MustDispatch(router, MakeRequest(1, "test.free", {1}));
+  EXPECT_EQ(response.flags, kFlagAck);
+}
+
+TEST(RouterDispatch, HandlerFailure) {
+  router router;
+  ASSERT_TRUE(router.register_handler(
+      "test.fail",
+      [](const std::vector<std::uint8_t>& payload) {
+        (void)payload;
+        return qcore::result<std::vector<std::uint8_t>>::err(
+            qcore::make_error(qcore::errors::kInternal, "boom",
+                              "qcore.ipc"));
+      }).has_value());
+  const envelope response = MustDispatch(router, MakeRequest(9, "test.fail"));
+  EXPECT_EQ(response.flags, kFlagError);
+  EXPECT_EQ(response.correlation_id, 9U);
+  EXPECT_EQ(StringOf(response.payload), "handler_failed");
+}
+
+TEST(RouterDispatch, ThrowingHandlerBecomesHandlerFailed) {
+  router router;
+  ASSERT_TRUE(router.register_handler(
+      "test.throw",
+      [](const std::vector<std::uint8_t>& payload)
+          -> qcore::result<std::vector<std::uint8_t>> {
+        (void)payload;
+        throw 42;
+      }).has_value());
+  const envelope response =
+      MustDispatch(router, MakeRequest(3, "test.throw"));
+  EXPECT_EQ(response.flags, kFlagError);
+  EXPECT_EQ(StringOf(response.payload), "handler_failed");
+}
+
+TEST(RouterDispatch, ThrowingValidatorBecomesBadPayload) {
+  router router;
+  ASSERT_TRUE(router.register_handler(
+      "test.throw",
+      [](const std::vector<std::uint8_t>& payload) {
+        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
+      },
+      [](const std::vector<std::uint8_t>& payload) -> bool {
+        (void)payload;
+        throw 42;
+      }).has_value());
+  const envelope response =
+      MustDispatch(router, MakeRequest(3, "test.throw", {1}));
+  EXPECT_EQ(response.flags, kFlagError);
+  EXPECT_EQ(StringOf(response.payload), "bad_payload");
+}
+
+TEST(RouterDispatch, NonRequestIsRejected) {
+  router router;
+  const auto response = router.dispatch(MakeEvent("test.event"));
+  ASSERT_FALSE(response.has_value());
+  EXPECT_EQ(response.error().code, qcore::errors::kInvalidArgument);
+}
+
+TEST(RouterEvent, MakeEventShape) {
+  router router;
+  auto event = router.make_event("test.event", BytesOf("ping"));
+  ASSERT_TRUE(event.has_value());
+  const envelope& made = event.value();
+  EXPECT_EQ(made.kind, message_kind::event);
+  EXPECT_EQ(made.flags, 0);
+  EXPECT_EQ(made.correlation_id, kReservedCorrelationId);
+  EXPECT_EQ(made.type, "test.event");
+  EXPECT_EQ(StringOf(made.payload), "ping");
+}
+
+TEST(RouterEvent, MakeEventBadType) {
+  router router;
+  const auto event = router.make_event("", {});
+  ASSERT_FALSE(event.has_value());
+  EXPECT_EQ(event.error().code, qcore::errors::kInvalidArgument);
+}
+
+TEST(RouterEvent, SubscribeAndDeliver) {
+  router router;
+  std::vector<envelope> received;
+  ASSERT_TRUE(router.subscribe(
+      "test.event",
+      [&received](const envelope& event) { received.push_back(event); })
+                  .has_value());
+  const auto delivered =
+      router.deliver_event(MakeEvent("test.event", BytesOf("data")));
+  EXPECT_TRUE(delivered.has_value());
+  ASSERT_EQ(received.size(), 1U);
+  EXPECT_EQ(received[0].type, "test.event");
+  EXPECT_EQ(StringOf(received[0].payload), "data");
+}
+
+TEST(RouterEvent, MultipleSubscribersInOrder) {
+  router router;
+  std::vector<int> order;
+  ASSERT_TRUE(router.subscribe(
+      "test.event",
+      [&order](const envelope& event) {
+        (void)event;
+        order.push_back(1);
+      }).has_value());
+  ASSERT_TRUE(router.subscribe(
+      "test.event",
+      [&order](const envelope& event) {
+        (void)event;
+        order.push_back(2);
+      }).has_value());
+  ASSERT_TRUE(router.deliver_event(MakeEvent("test.event")).has_value());
+  EXPECT_EQ(order, std::vector<int>({1, 2}));
+}
+
+TEST(RouterEvent, UnknownTypeDroppedSilently) {
+  router router;
+  const auto delivered =
+      router.deliver_event(MakeEvent("nobody.listens"));
+  EXPECT_TRUE(delivered.has_value());
+}
+
+TEST(RouterEvent, DeliverNonEventRejected) {
+  router router;
+  const auto delivered =
+      router.deliver_event(MakeRequest(1, "test.request"));
+  ASSERT_FALSE(delivered.has_value());
+  EXPECT_EQ(delivered.error().code, qcore::errors::kInvalidArgument);
+}
+
+TEST(RouterEvent, ThrowingSubscriberCannotEscape) {
+  router router;
+  bool second_called = false;
+  ASSERT_TRUE(router.subscribe(
+      "test.event",
+      [](const envelope& event) {
+        (void)event;
+        throw 42;
+      }).has_value());
+  ASSERT_TRUE(router.subscribe(
+      "test.event",
+      [&second_called](const envelope& event) {
+        (void)event;
+        second_called = true;
+      }).has_value());
+  const auto delivered =
+      router.deliver_event(MakeEvent("test.event"));
+  EXPECT_TRUE(delivered.has_value());
+  EXPECT_TRUE(second_called);
+}
+
+TEST(RouterEvent, SubscribeBadTypeRejected) {
+  router router;
+  const auto subscribed = router.subscribe(
+      "", [](const envelope& event) { (void)event; });
+  ASSERT_FALSE(subscribed.has_value());
+  EXPECT_EQ(subscribed.error().code, qcore::errors::kInvalidArgument);
+}
+
+}  // namespace

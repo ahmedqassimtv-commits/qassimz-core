@@ -1,0 +1,260 @@
+// qcore::ipc channel — the pure connection state machine (Phase 4,
+// Step 1: pure logic, no transport, no I/O, no sleeps).
+//
+// The channel owns the wire state machine only: handshake, pending
+// request table with timeout sweep, heartbeat send/miss counting,
+// reconnection backoff + crash-loop stop, and authorization of incoming
+// requests. The transport (Step 2: Windows Named Pipes) moves bytes:
+// it calls take_outbound() to get what to write and on_bytes_received()
+// for what it read, and it drives reconnects through
+// on_transport_connected() / on_reconnect_failed().
+//
+// Time comes from an injected clock_source (never wall-clock sleeps):
+// tick() is the only time-driven entry point, and tests drive it with a
+// manual clock.
+//
+// State machine:
+//   disconnected --on_transport_connected--> connecting
+//     --begin_handshake--> handshaking --valid peer handshake-->
+//     connected (both sides sent AND received a valid handshake)
+//   connected --miss threshold / transport loss--> reconnecting
+//     --backoff elapsed--> retry due --transport reconnect-->
+//     connecting ... --attempts exhausted--> closed
+//   any state --close()--> closed (terminal; pending requests fail
+//   with kIpcNotConnected).
+//
+// A frame-level protocol violation (request/response/event before the
+// handshake, bad token, handshake while connected) closes the channel:
+// fail closed, never trust a corrupt stream. The one exception is a
+// response with an unknown correlation id (a late response after a
+// timeout): it is dropped with a warning and the channel stays up.
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "qcore/error.hpp"
+#include "qcore/ipc/auth.hpp"
+#include "qcore/ipc/framing.hpp"
+#include "qcore/ipc/protocol.hpp"
+#include "qcore/ipc/router.hpp"
+#include "qcore/logging.hpp"
+#include "qcore/result.hpp"
+
+namespace qcore::ipc {
+
+// Injectable time source for the channel FSM. Production uses
+// system_clock_source (std::chrono::steady_clock); tests inject a
+// manual clock.
+class clock_source {
+ public:
+  clock_source() = default;
+  clock_source(const clock_source&) = delete;
+  clock_source& operator=(const clock_source&) = delete;
+  clock_source(clock_source&&) = delete;
+  clock_source& operator=(clock_source&&) = delete;
+  virtual ~clock_source() = default;
+  virtual std::chrono::steady_clock::time_point now() const noexcept = 0;
+};
+
+class system_clock_source : public clock_source {
+ public:
+  std::chrono::steady_clock::time_point now() const noexcept override;
+};
+
+struct timeout_policy {
+  std::chrono::milliseconds request_timeout{5000};
+  std::chrono::milliseconds heartbeat_interval{1000};
+  std::uint32_t heartbeat_miss_threshold{3};
+  std::uint32_t reconnect_max_attempts{5};
+  std::chrono::milliseconds reconnect_base_delay{100};
+  std::chrono::milliseconds reconnect_max_delay{5000};
+};
+
+enum class channel_state : std::uint8_t {
+  disconnected,
+  connecting,
+  handshaking,
+  connected,
+  reconnecting,
+  closed,
+};
+
+std::string_view channel_state_name(channel_state state);
+
+struct channel_options {
+  ipc_options limits;
+  timeout_policy timeouts;
+  // Role of the PEER (authorizes its incoming requests).
+  role peer_role = role::worker;
+  // Optional PID the peer must have. Step 2 binds it via
+  // GetNamedPipeClientProcessId; unset in Step 1.
+  std::optional<std::uint32_t> expected_peer_pid;
+};
+
+qcore::result<void> validate_channel_options(const channel_options& options);
+
+class channel {
+ public:
+  // Delivered when a request completes: ok(envelope) for a success
+  // response, err() for timeout / disconnect / protocol failure.
+  using response_callback = std::function<void(
+      std::uint64_t correlation_id, qcore::result<envelope> outcome)>;
+
+  // Validates the options and the injected dependencies. `router` is
+  // non-owning and may be null (requests then answer "unknown_type").
+  // `logger` is non-owning and may be null (no logging then). A null
+  // clock, token source or response callback returns err()
+  // (kInvalidArgument). A null authorizer is replaced with a
+  // default_authorizer with an empty worker allowlist.
+  static qcore::result<std::unique_ptr<channel>> create(
+      channel_options options, std::shared_ptr<clock_source> clock,
+      std::shared_ptr<token_source> tokens,
+      std::shared_ptr<authorizer> authorizer, router* router,
+      response_callback on_response,
+      qcore::logging::logger* logger = nullptr);
+
+  ~channel();
+
+  channel(const channel&) = delete;
+  channel& operator=(const channel&) = delete;
+  channel(channel&&) = delete;
+  channel& operator=(channel&&) = delete;
+
+  channel_state state() const noexcept { return state_; }
+
+  // Transport notification: the pipe connected (fresh or
+  // re-established). disconnected/reconnecting -> connecting. Any
+  // other state returns err() (kInvalidArgument); closed is terminal.
+  qcore::result<void> on_transport_connected();
+
+  // Transport notification: the pipe broke. Any non-closed state ->
+  // reconnecting (or closed when reconnect is disabled: max attempts
+  // 0). Pending requests fail with kIpcNotConnected.
+  void on_transport_disconnected() noexcept;
+
+  // Transport notification: a reconnect attempt failed (pipe connect
+  // refused). Schedules the next backoff step; when the attempt budget
+  // is exhausted the channel closes (crash-loop stop).
+  void on_reconnect_failed() noexcept;
+
+  // Starts the handshake: generates the session token and queues the
+  // handshake frame. connecting -> handshaking.
+  qcore::result<void> begin_handshake();
+
+  // Validates the peer PID learned by the transport (Step 2). When no
+  // expected PID is set, any PID is accepted. Returns err()
+  // (kIpcPeerMismatch) on a mismatch.
+  qcore::result<void> validate_peer_pid(std::uint32_t pid) const;
+
+  // Sends a request; returns the correlation id. Requires connected;
+  // otherwise err() (kIpcNotConnected). An oversize payload returns
+  // err() (kIpcFrameTooLarge) and registers nothing.
+  qcore::result<std::uint64_t> send_request(
+      std::string type, std::vector<std::uint8_t> payload);
+
+  // Sends a one-way event (id 0). Requires connected.
+  qcore::result<void> send_event(std::string type,
+                                 std::vector<std::uint8_t> payload);
+
+  // Bytes the transport must write (drains the outbound queue).
+  std::vector<std::uint8_t> take_outbound();
+  bool has_outbound() const noexcept { return !outbound_.empty(); }
+
+  // Bytes read from the peer. Decodes frames and processes them in
+  // order. A structural violation returns err() and closes the
+  // channel.
+  qcore::result<void> on_bytes_received(const std::uint8_t* data,
+                                        std::size_t size);
+
+  // Time-driven maintenance: request timeout sweep, heartbeat send,
+  // heartbeat miss counting (-> reconnecting), reconnect backoff
+  // expiry. Never throws; user callbacks are invoked best-effort.
+  void tick() noexcept;
+
+  // Graceful close: fails pending requests with kIpcNotConnected and
+  // moves to closed. Idempotent.
+  void close() noexcept;
+
+  // Introspection (tests + the Step 2 transport).
+  std::uint64_t next_correlation_id() const noexcept { return next_id_; }
+  std::size_t pending_count() const noexcept { return pending_.size(); }
+  std::uint32_t heartbeat_misses() const noexcept {
+    return heartbeat_misses_;
+  }
+  std::uint32_t reconnect_attempts() const noexcept {
+    return reconnect_attempts_;
+  }
+  std::uint32_t consecutive_failures() const noexcept {
+    return consecutive_failures_;
+  }
+  bool reconnect_due() const noexcept { return reconnect_due_; }
+  bool handshake_complete() const noexcept { return handshake_complete_; }
+  // Backoff for attempt N (0-based): base * 2^N, capped at max delay.
+  // Pure and saturating: safe for any attempt count.
+  std::chrono::milliseconds reconnect_delay_for_attempt(
+      std::uint32_t attempt) const noexcept;
+
+ private:
+  struct pending_request {
+    std::chrono::steady_clock::time_point deadline;
+  };
+
+  channel(channel_options options, std::shared_ptr<clock_source> clock,
+          std::shared_ptr<token_source> tokens,
+          std::shared_ptr<authorizer> authorizer, router* router,
+          response_callback on_response, qcore::logging::logger* logger);
+
+  qcore::result<void> queue_frame(const envelope& message);
+  void fail_pending(const qcore::error& error) noexcept;
+  void enter_reconnecting() noexcept;
+  void invoke_response(std::uint64_t id,
+                       qcore::result<envelope> outcome) noexcept;
+  void log_frame(std::string_view direction, const envelope& message,
+                 std::string_view what) noexcept;
+  qcore::result<void> process_envelope(const envelope& message);
+  qcore::result<void> process_handshake(const envelope& message);
+  qcore::result<void> process_request(const envelope& message);
+  qcore::result<void> process_response(const envelope& message);
+  qcore::result<void> process_event(const envelope& message);
+  qcore::result<void> process_heartbeat(const envelope& message);
+
+  channel_options options_;
+  std::shared_ptr<clock_source> clock_;
+  std::shared_ptr<token_source> tokens_;
+  std::shared_ptr<authorizer> authorizer_;
+  router* router_;  // non-owning, may be null
+  response_callback on_response_;
+  qcore::logging::logger* logger_;  // non-owning, may be null
+
+  channel_state state_ = channel_state::disconnected;
+  frame_decoder decoder_;
+  std::vector<std::uint8_t> outbound_;
+  std::map<std::uint64_t, pending_request> pending_;
+  std::uint64_t next_id_ = 1;
+
+  bool handshake_sent_ = false;
+  bool handshake_received_ = false;
+  bool handshake_complete_ = false;
+  std::optional<session_token> session_token_;
+
+  std::chrono::steady_clock::time_point last_peer_activity_{};
+  std::chrono::steady_clock::time_point next_heartbeat_send_{};
+  std::chrono::steady_clock::time_point next_miss_check_{};
+  std::uint32_t heartbeat_misses_ = 0;
+
+  std::uint32_t reconnect_attempts_ = 0;
+  std::uint32_t consecutive_failures_ = 0;
+  bool reconnect_due_ = false;
+  std::chrono::steady_clock::time_point next_retry_time_{};
+};
+
+}  // namespace qcore::ipc

@@ -1,0 +1,83 @@
+// qcore::ipc auth — session tokens and per-role authorization
+// (Phase 4, Step 1: pure logic).
+//
+// The session token is 32 raw bytes exchanged in the handshake payload.
+// The token_source produces the token the local side expects the peer to
+// present; the production source (Step 2, BCryptGenRandom on Windows) is
+// NOT in this pure layer — tests use deterministic_token_source, and both
+// ends of a test channel share one fixed token.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "qcore/error.hpp"
+#include "qcore/ipc/protocol.hpp"
+#include "qcore/result.hpp"
+
+namespace qcore::ipc {
+
+using session_token = std::array<std::uint8_t, kSessionTokenBytes>;
+
+// Produces the session token for this side. The same token must be
+// returned for the whole session (the peer presents the token it was
+// given out-of-band; the channel compares against this value).
+class token_source {
+ public:
+  token_source() = default;
+  token_source(const token_source&) = delete;
+  token_source& operator=(const token_source&) = delete;
+  token_source(token_source&&) = delete;
+  token_source& operator=(token_source&&) = delete;
+  virtual ~token_source() = default;
+  virtual qcore::result<session_token> next_token() = 0;
+};
+
+// Test/seeded source: always returns the token given at construction.
+// The default token is the byte sequence 0x00..0x1F.
+class deterministic_token_source : public token_source {
+ public:
+  explicit deterministic_token_source(session_token token = default_token());
+  qcore::result<session_token> next_token() override;
+  static session_token default_token();
+
+ private:
+  session_token token_;
+};
+
+// Constant-time equality (no early exit): token bytes must never leak
+// through timing.
+bool tokens_equal(const session_token& a, const session_token& b) noexcept;
+
+// The role of the PEER process, used to authorize its incoming requests.
+enum class role : std::uint8_t { host, worker };
+
+// Maps a peer role to the request types it may call.
+class authorizer {
+ public:
+  authorizer() = default;
+  authorizer(const authorizer&) = delete;
+  authorizer& operator=(const authorizer&) = delete;
+  authorizer(authorizer&&) = delete;
+  authorizer& operator=(authorizer&&) = delete;
+  virtual ~authorizer() = default;
+  virtual bool is_allowed(role peer_role,
+                          std::string_view type) const noexcept = 0;
+};
+
+// The host role may call every type; the worker role may call only its
+// allowlist (empty by default: a worker may call nothing).
+class default_authorizer : public authorizer {
+ public:
+  explicit default_authorizer(std::vector<std::string> worker_allowlist = {});
+  bool is_allowed(role peer_role,
+                  std::string_view type) const noexcept override;
+
+ private:
+  std::vector<std::string> worker_allowlist_;
+};
+
+}  // namespace qcore::ipc

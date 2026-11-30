@@ -1,0 +1,193 @@
+// qcore::ipc router implementation (Phase 4, Step 1: pure logic).
+#include "qcore/ipc/router.hpp"
+
+#include <utility>
+
+#include "qcore/error.hpp"
+
+namespace qcore::ipc {
+namespace {
+
+qcore::error ipc_error(int code, const std::string& message) {
+  return qcore::make_error(code, message, "qcore.ipc");
+}
+
+// Builds the error-code payload: the code string as UTF-8 bytes.
+std::vector<std::uint8_t> code_payload(std::string_view code) {
+  return std::vector<std::uint8_t>(code.begin(), code.end());
+}
+
+}  // namespace
+
+router::router(qcore::logging::logger* logger) : logger_(logger) {}
+
+qcore::result<void> router::register_handler(std::string type, handler fn) {
+  return register_handler(std::move(type), std::move(fn),
+                          payload_validator{});
+}
+
+qcore::result<void> router::register_handler(std::string type, handler fn,
+                                             payload_validator validator) {
+  if (type.empty() || type.size() > kMaxTypeLength) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "type must be 1..128 bytes"));
+  }
+  if (!fn) {
+    return qcore::result<void>::err(
+        ipc_error(qcore::errors::kInvalidArgument, "handler is empty"));
+  }
+  if (handlers_.find(type) != handlers_.end()) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "handler already registered"));
+  }
+  handlers_.emplace(type, std::move(fn));
+  if (validator) {
+    validators_.emplace(type, std::move(validator));
+  }
+  return qcore::result<void>::ok();
+}
+
+qcore::result<envelope> router::dispatch(const envelope& request) {
+  if (request.kind != message_kind::request) {
+    return qcore::result<envelope>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "dispatch needs a request"));
+  }
+  const auto found = handlers_.find(request.type);
+  if (found == handlers_.end()) {
+    if (logger_ != nullptr) {
+      logger_->debug("ipc: unknown request type", "qcore.ipc",
+                     {{"type", request.type},
+                      {"id", std::to_string(request.correlation_id)},
+                      {"size", std::to_string(request.payload.size())}});
+    }
+    return qcore::result<envelope>::ok(
+        error_response(request, kCodeUnknownType));
+  }
+  const auto validator = validators_.find(request.type);
+  if (validator != validators_.end()) {
+    bool valid = false;
+    try {
+      valid = validator->second(request.payload);
+    } catch (...) {
+      // A throwing validator cannot validate the payload: treat the
+      // payload as invalid (bad_payload), never let it escape.
+      valid = false;
+    }
+    if (!valid) {
+      return qcore::result<envelope>::ok(
+          error_response(request, kCodeBadPayload));
+    }
+  }
+  // Start with a handler-failed outcome: if the handler throws, the
+  // outcome stays failed (a throwing handler is a handler failure,
+  // never an escape). result<T> has no default constructor, so the
+  // initial value must be an explicit err.
+  qcore::result<std::vector<std::uint8_t>> outcome =
+      qcore::result<std::vector<std::uint8_t>>::err(
+          ipc_error(errors::kIpcHandlerFailed, "handler threw"));
+  try {
+    outcome = found->second(request.payload);
+  } catch (...) {
+    // A throwing handler is a handler failure, never an escape:
+    // restore the handler-failed outcome (the failed assignment above
+    // left the initial value in place, but say so explicitly).
+    outcome = qcore::result<std::vector<std::uint8_t>>::err(
+        ipc_error(errors::kIpcHandlerFailed, "handler threw"));
+  }
+  if (!outcome.has_value()) {
+    if (logger_ != nullptr) {
+      logger_->debug("ipc: handler failed", "qcore.ipc",
+                     {{"type", request.type},
+                      {"id", std::to_string(request.correlation_id)},
+                      {"size", std::to_string(request.payload.size())}});
+    }
+    return qcore::result<envelope>::ok(
+        error_response(request, kCodeHandlerFailed));
+  }
+  envelope response;
+  response.kind = message_kind::response;
+  response.flags = kFlagAck;
+  response.correlation_id = request.correlation_id;
+  response.type = request.type;
+  response.payload = std::move(outcome).take_value();
+  return qcore::result<envelope>::ok(std::move(response));
+}
+
+qcore::result<envelope> router::make_event(
+    const std::string& type, std::vector<std::uint8_t> payload) {
+  if (type.empty() || type.size() > kMaxTypeLength) {
+    return qcore::result<envelope>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "type must be 1..128 bytes"));
+  }
+  envelope event;
+  event.kind = message_kind::event;
+  event.flags = 0;
+  event.correlation_id = kReservedCorrelationId;
+  event.type = type;
+  event.payload = std::move(payload);
+  return qcore::result<envelope>::ok(std::move(event));
+}
+
+qcore::result<void> router::subscribe(std::string type,
+                                      event_callback callback) {
+  if (type.empty() || type.size() > kMaxTypeLength) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "type must be 1..128 bytes"));
+  }
+  if (!callback) {
+    return qcore::result<void>::err(
+        ipc_error(qcore::errors::kInvalidArgument, "callback is empty"));
+  }
+  subscribers_[std::move(type)].push_back(std::move(callback));
+  return qcore::result<void>::ok();
+}
+
+qcore::result<void> router::deliver_event(const envelope& event) {
+  if (event.kind != message_kind::event) {
+    return qcore::result<void>::err(
+        ipc_error(qcore::errors::kInvalidArgument,
+                  "deliver_event needs an event envelope"));
+  }
+  const auto found = subscribers_.find(event.type);
+  if (found == subscribers_.end()) {
+    // No subscribers: drop silently (events are best-effort).
+    return qcore::result<void>::ok();
+  }
+  for (const auto& callback : found->second) {
+    try {
+      callback(event);
+    } catch (...) {
+      // A throwing subscriber must not break the other subscribers or
+      // escape into the channel: log best-effort and continue.
+      if (logger_ != nullptr) {
+        try {
+          logger_->warning("ipc: event subscriber threw", "qcore.ipc",
+                           {{"type", event.type}});
+        } catch (...) {
+          // The (void)0 keeps this block non-empty for
+          // bugprone-empty-catch: there is nothing left to do if
+          // best-effort logging itself throws.
+          (void)0;
+        }
+      }
+    }
+  }
+  return qcore::result<void>::ok();
+}
+
+bool router::has_handler(std::string_view type) const noexcept {
+  return handlers_.find(std::string(type)) != handlers_.end();
+}
+
+envelope router::error_response(const envelope& request,
+                               std::string_view code) const {
+  envelope response;
+  response.kind = message_kind::response;
+  response.flags = kFlagError;
+  response.correlation_id = request.correlation_id;
+  response.type = request.type;
+  response.payload = code_payload(code);
+  return response;
+}
+
+}  // namespace qcore::ipc

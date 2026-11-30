@@ -1,0 +1,756 @@
+// qcore::ipc channel implementation (Phase 4, Step 1: pure logic).
+#include "qcore/ipc/channel.hpp"
+
+#include <utility>
+
+#include "detail/ipc_log.hpp"
+#include "qcore/error.hpp"
+
+namespace qcore::ipc {
+namespace {
+
+constexpr const char* kLogSource = "qcore.ipc";
+
+qcore::error ipc_error(int code, const std::string& message) {
+  return qcore::make_error(code, message, "qcore.ipc");
+}
+
+std::string_view kind_name(message_kind kind) {
+  switch (kind) {
+    case message_kind::handshake:
+      return "handshake";
+    case message_kind::request:
+      return "request";
+    case message_kind::response:
+      return "response";
+    case message_kind::event:
+      return "event";
+    case message_kind::heartbeat:
+      return "heartbeat";
+  }
+  return "unknown";
+}
+
+// Maps an error-response code string back to its numeric code.
+int code_for_string(std::string_view code) {
+  if (code == kCodeUnknownType) {
+    return errors::kIpcUnknownType;
+  }
+  if (code == kCodeBadPayload) {
+    return errors::kIpcBadPayload;
+  }
+  if (code == kCodeHandlerFailed) {
+    return errors::kIpcHandlerFailed;
+  }
+  if (code == kCodeUnauthorized) {
+    return errors::kIpcUnauthorized;
+  }
+  if (code == kCodeTimeout) {
+    return errors::kIpcTimeout;
+  }
+  if (code == kCodeHandshakeRequired) {
+    return errors::kIpcHandshakeRequired;
+  }
+  if (code == kCodeNotConnected) {
+    return errors::kIpcNotConnected;
+  }
+  return errors::kIpcHandlerFailed;
+}
+
+envelope make_error_response(const envelope& request, std::string_view code) {
+  envelope response;
+  response.kind = message_kind::response;
+  response.flags = kFlagError;
+  response.correlation_id = request.correlation_id;
+  response.type = request.type;
+  response.payload.assign(code.begin(), code.end());
+  return response;
+}
+
+}  // namespace
+
+std::chrono::steady_clock::time_point system_clock_source::now()
+    const noexcept {
+  return std::chrono::steady_clock::now();
+}
+
+std::string_view channel_state_name(channel_state state) {
+  switch (state) {
+    case channel_state::disconnected:
+      return "disconnected";
+    case channel_state::connecting:
+      return "connecting";
+    case channel_state::handshaking:
+      return "handshaking";
+    case channel_state::connected:
+      return "connected";
+    case channel_state::reconnecting:
+      return "reconnecting";
+    case channel_state::closed:
+      return "closed";
+  }
+  return "unknown";
+}
+
+qcore::result<void> validate_channel_options(const channel_options& options) {
+  // Non-const: the error path returns it, and a const local would
+  // prevent the automatic move (performance-no-automatic-move).
+  auto limits_ok = validate_ipc_options(options.limits);
+  if (!limits_ok.has_value()) {
+    return limits_ok;
+  }
+  const timeout_policy& timeouts = options.timeouts;
+  if (timeouts.request_timeout.count() <= 0) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "request_timeout must be > 0"));
+  }
+  if (timeouts.heartbeat_interval.count() <= 0) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "heartbeat_interval must be > 0"));
+  }
+  if (timeouts.heartbeat_miss_threshold == 0) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument,
+        "heartbeat_miss_threshold must be >= 1"));
+  }
+  if (timeouts.reconnect_base_delay.count() <= 0) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument,
+        "reconnect_base_delay must be > 0"));
+  }
+  if (timeouts.reconnect_max_delay < timeouts.reconnect_base_delay) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument,
+        "reconnect_max_delay must be >= reconnect_base_delay"));
+  }
+  return qcore::result<void>::ok();
+}
+
+qcore::result<std::unique_ptr<channel>> channel::create(
+    channel_options options, std::shared_ptr<clock_source> clock,
+    std::shared_ptr<token_source> tokens,
+    std::shared_ptr<authorizer> authorizer, router* router,
+    response_callback on_response, qcore::logging::logger* logger) {
+  const auto options_ok = validate_channel_options(options);
+  if (!options_ok.has_value()) {
+    return qcore::result<std::unique_ptr<channel>>::err(options_ok.error());
+  }
+  if (clock == nullptr) {
+    return qcore::result<std::unique_ptr<channel>>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "clock must not be null"));
+  }
+  if (tokens == nullptr) {
+    return qcore::result<std::unique_ptr<channel>>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "token source must not be null"));
+  }
+  if (!on_response) {
+    return qcore::result<std::unique_ptr<channel>>::err(ipc_error(
+        qcore::errors::kInvalidArgument,
+        "response callback must not be empty"));
+  }
+  if (authorizer == nullptr) {
+    // No authorizer supplied: deny the worker everything by default
+    // (fail closed), allow the host everything.
+    authorizer = std::make_shared<default_authorizer>();
+  }
+  return qcore::result<std::unique_ptr<channel>>::ok(
+      // channel_options is trivially copyable: std::move would have no
+      // effect on it (performance-move-const-arg), so pass it plainly.
+      std::unique_ptr<channel>(new channel(
+          options, std::move(clock), std::move(tokens),
+          std::move(authorizer), router, std::move(on_response), logger)));
+}
+
+channel::channel(channel_options options, std::shared_ptr<clock_source> clock,
+                 std::shared_ptr<token_source> tokens,
+                 std::shared_ptr<authorizer> authorizer, router* router,
+                 response_callback on_response,
+                 qcore::logging::logger* logger)
+    : options_(options),
+      clock_(std::move(clock)),
+      tokens_(std::move(tokens)),
+      authorizer_(std::move(authorizer)),
+      router_(router),
+      on_response_(std::move(on_response)),
+      logger_(logger),
+      decoder_(options_.limits) {}
+
+channel::~channel() { close(); }
+
+qcore::result<void> channel::on_transport_connected() {
+  if (state_ == channel_state::closed) {
+    return qcore::result<void>::err(
+        ipc_error(qcore::errors::kInvalidArgument, "channel is closed"));
+  }
+  if (state_ != channel_state::disconnected &&
+      state_ != channel_state::reconnecting) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument,
+        "transport already connected for this channel"));
+  }
+  handshake_sent_ = false;
+  handshake_received_ = false;
+  handshake_complete_ = false;
+  reconnect_due_ = false;
+  state_ = channel_state::connecting;
+  return qcore::result<void>::ok();
+}
+
+void channel::on_transport_disconnected() noexcept {
+  try {
+    if (state_ == channel_state::closed) {
+      return;
+    }
+    fail_pending(ipc_error(errors::kIpcNotConnected,
+                           "transport disconnected"));
+    if (options_.timeouts.reconnect_max_attempts == 0) {
+      // Reconnect disabled: a disconnect is terminal.
+      state_ = channel_state::closed;
+      outbound_.clear();
+      return;
+    }
+    enter_reconnecting();
+  } catch (...) {
+    detail::log_best_effort_noexcept([this] {
+      if (logger_ != nullptr) {
+        logger_->error("ipc: disconnect handling failed", kLogSource);
+      }
+    });
+  }
+}
+
+void channel::on_reconnect_failed() noexcept {
+  try {
+    if (state_ != channel_state::reconnecting) {
+      return;
+    }
+    ++reconnect_attempts_;
+    ++consecutive_failures_;
+    reconnect_due_ = false;
+    next_retry_time_ =
+        clock_->now() + reconnect_delay_for_attempt(reconnect_attempts_);
+    if (reconnect_attempts_ >= options_.timeouts.reconnect_max_attempts) {
+      // Crash-loop stop: the budget is exhausted — report and close
+      // instead of retrying forever.
+      detail::log_best_effort_noexcept([this] {
+        if (logger_ != nullptr) {
+          logger_->error("ipc: reconnect exhausted", kLogSource,
+                         {{"attempts", std::to_string(reconnect_attempts_)},
+                          {"consecutive_failures",
+                           std::to_string(consecutive_failures_)}});
+        }
+      });
+      state_ = channel_state::closed;
+      outbound_.clear();
+    }
+  } catch (...) {
+    detail::log_best_effort_noexcept([this] {
+      if (logger_ != nullptr) {
+        logger_->error("ipc: reconnect-failure handling failed", kLogSource);
+      }
+    });
+  }
+}
+
+qcore::result<void> channel::begin_handshake() {
+  if (state_ != channel_state::connecting) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument,
+        "begin_handshake needs the connecting state"));
+  }
+  if (!session_token_.has_value()) {
+    auto token = tokens_->next_token();
+    if (!token.has_value()) {
+      return qcore::result<void>::err(token.error());
+    }
+    session_token_ = std::move(token).take_value();
+  }
+  envelope handshake;
+  handshake.kind = message_kind::handshake;
+  handshake.flags = 0;
+  handshake.correlation_id = kReservedCorrelationId;
+  handshake.type = std::string(kHandshakeType);
+  handshake.payload.assign(session_token_->begin(), session_token_->end());
+  // Non-const: the error path returns it, and a const local would
+  // prevent the automatic move (performance-no-automatic-move).
+  auto queued = queue_frame(handshake);
+  if (!queued.has_value()) {
+    return queued;
+  }
+  handshake_sent_ = true;
+  state_ = channel_state::handshaking;
+  return qcore::result<void>::ok();
+}
+
+qcore::result<void> channel::validate_peer_pid(std::uint32_t pid) const {
+  if (!options_.expected_peer_pid.has_value()) {
+    return qcore::result<void>::ok();
+  }
+  if (pid != options_.expected_peer_pid.value()) {
+    return qcore::result<void>::err(ipc_error(errors::kIpcPeerMismatch,
+                                              "peer PID does not match"));
+  }
+  return qcore::result<void>::ok();
+}
+
+qcore::result<std::uint64_t> channel::send_request(
+    std::string type, std::vector<std::uint8_t> payload) {
+  if (state_ != channel_state::connected) {
+    return qcore::result<std::uint64_t>::err(
+        ipc_error(errors::kIpcNotConnected, "channel is not connected"));
+  }
+  if (type.empty() || type.size() > kMaxTypeLength) {
+    return qcore::result<std::uint64_t>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "type must be 1..128 bytes"));
+  }
+  const std::uint64_t id = next_id_;
+  envelope request;
+  request.kind = message_kind::request;
+  request.flags = 0;
+  request.correlation_id = id;
+  request.type = std::move(type);
+  request.payload = std::move(payload);
+  const auto queued = queue_frame(request);
+  if (!queued.has_value()) {
+    return qcore::result<std::uint64_t>::err(queued.error());
+  }
+  // Registered only after the frame encoded successfully: a failed
+  // encode (oversize payload) must not leak a pending entry.
+  pending_.emplace(id, pending_request{clock_->now() +
+                                       options_.timeouts.request_timeout});
+  // Correlation ids are monotonic from 1; 0 is reserved. The u64 wrap
+  // is unreachable in practice (2^64 requests), but never emit id 0.
+  next_id_ = (id == UINT64_MAX) ? 1 : id + 1;
+  return qcore::result<std::uint64_t>::ok(id);
+}
+
+qcore::result<void> channel::send_event(
+    std::string type, std::vector<std::uint8_t> payload) {
+  if (state_ != channel_state::connected) {
+    return qcore::result<void>::err(
+        ipc_error(errors::kIpcNotConnected, "channel is not connected"));
+  }
+  if (type.empty() || type.size() > kMaxTypeLength) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "type must be 1..128 bytes"));
+  }
+  envelope event;
+  event.kind = message_kind::event;
+  event.flags = 0;
+  event.correlation_id = kReservedCorrelationId;
+  event.type = std::move(type);
+  event.payload = std::move(payload);
+  return queue_frame(event);
+}
+
+std::vector<std::uint8_t> channel::take_outbound() {
+  std::vector<std::uint8_t> out = std::move(outbound_);
+  outbound_.clear();
+  return out;
+}
+
+qcore::result<void> channel::on_bytes_received(const std::uint8_t* data,
+                                               std::size_t size) {
+  if (size > 0 && data == nullptr) {
+    return qcore::result<void>::err(
+        ipc_error(qcore::errors::kInvalidArgument, "data is null"));
+  }
+  auto decoded = decoder_.feed(data, size);
+  if (!decoded.has_value()) {
+    // Structural violation: the stream is corrupt — fail closed.
+    close();
+    return qcore::result<void>::err(decoded.error());
+  }
+  for (const envelope& message : decoded.value()) {
+    const bool was_connected = (state_ == channel_state::connected);
+    const auto processed = process_envelope(message);
+    if (!processed.has_value()) {
+      // Frame-level protocol violation: fail closed.
+      close();
+      return processed;
+    }
+    log_frame("in", message, "received");
+    if (was_connected && state_ == channel_state::connected) {
+      // Any valid frame is liveness: reset the miss counter.
+      const auto now = clock_->now();
+      last_peer_activity_ = now;
+      heartbeat_misses_ = 0;
+      next_miss_check_ = now + options_.timeouts.heartbeat_interval;
+    }
+  }
+  return qcore::result<void>::ok();
+}
+
+void channel::tick() noexcept {
+  try {
+    const auto now = clock_->now();
+    if (state_ == channel_state::connected) {
+      // 1. Request timeout sweep: expired pendings fail with kIpcTimeout.
+      std::vector<std::uint64_t> expired;
+      for (const auto& [id, pending] : pending_) {
+        if (now >= pending.deadline) {
+          expired.push_back(id);
+        }
+      }
+      for (const std::uint64_t id : expired) {
+        pending_.erase(id);
+        invoke_response(id, qcore::result<envelope>::err(ipc_error(
+                                errors::kIpcTimeout, "request timed out")));
+      }
+      // 2. Heartbeat send when due.
+      if (now >= next_heartbeat_send_) {
+        envelope heartbeat;
+        heartbeat.kind = message_kind::heartbeat;
+        heartbeat.flags = 0;
+        heartbeat.correlation_id = kReservedCorrelationId;
+        heartbeat.type = std::string(kHeartbeatType);
+        const auto queued = queue_frame(heartbeat);
+        if (!queued.has_value()) {
+          detail::log_best_effort_noexcept([this] {
+            if (logger_ != nullptr) {
+              logger_->warning("ipc: heartbeat queue failed", kLogSource);
+            }
+          });
+        }
+        next_heartbeat_send_ = now + options_.timeouts.heartbeat_interval;
+      }
+      // 3. Heartbeat miss counting: one miss per silent interval.
+      if (now >= next_miss_check_) {
+        ++heartbeat_misses_;
+        next_miss_check_ = now + options_.timeouts.heartbeat_interval;
+        if (heartbeat_misses_ >=
+            options_.timeouts.heartbeat_miss_threshold) {
+          detail::log_best_effort_noexcept([this] {
+            if (logger_ != nullptr) {
+              logger_->warning("ipc: heartbeat miss threshold reached",
+                               kLogSource,
+                               {{"misses",
+                                 std::to_string(heartbeat_misses_)}});
+            }
+          });
+          on_transport_disconnected();
+        }
+      }
+      return;
+    }
+    if (state_ == channel_state::reconnecting) {
+      if (now >= next_retry_time_) {
+        if (reconnect_attempts_ >=
+            options_.timeouts.reconnect_max_attempts) {
+          detail::log_best_effort_noexcept([this] {
+            if (logger_ != nullptr) {
+              logger_->error("ipc: reconnect exhausted", kLogSource,
+                             {{"attempts",
+                               std::to_string(reconnect_attempts_)},
+                              {"consecutive_failures",
+                               std::to_string(consecutive_failures_)}});
+            }
+          });
+          state_ = channel_state::closed;
+          outbound_.clear();
+          return;
+        }
+        // Backoff elapsed: the transport may attempt a reconnect.
+        reconnect_due_ = true;
+      }
+    }
+  } catch (...) {
+    detail::log_best_effort_noexcept([this] {
+      if (logger_ != nullptr) {
+        logger_->error("ipc: tick failed", kLogSource);
+      }
+    });
+  }
+}
+
+void channel::close() noexcept {
+  try {
+    if (state_ == channel_state::closed) {
+      return;
+    }
+    state_ = channel_state::closed;
+    fail_pending(ipc_error(errors::kIpcNotConnected, "channel closed"));
+    outbound_.clear();
+  } catch (...) {
+    detail::log_best_effort_noexcept([this] {
+      if (logger_ != nullptr) {
+        logger_->error("ipc: close failed", kLogSource);
+      }
+    });
+  }
+}
+
+std::chrono::milliseconds channel::reconnect_delay_for_attempt(
+    std::uint32_t attempt) const noexcept {
+  // base * 2^attempt, capped at max delay. Saturating: the doubling
+  // stops at max_delay instead of overflowing for large attempts.
+  std::chrono::milliseconds delay = options_.timeouts.reconnect_base_delay;
+  const std::chrono::milliseconds max_delay =
+      options_.timeouts.reconnect_max_delay;
+  for (std::uint32_t i = 0; i < attempt; ++i) {
+    if (delay >= max_delay) {
+      return max_delay;
+    }
+    // Double without overflow: if delay > max/2, the next double would
+    // exceed the cap, so return the cap directly.
+    if (delay > max_delay / 2) {
+      return max_delay;
+    }
+    delay *= 2;
+  }
+  return delay;
+}
+
+qcore::result<void> channel::queue_frame(const envelope& message) {
+  auto encoded = encode_frame(message, options_.limits);
+  if (!encoded.has_value()) {
+    return qcore::result<void>::err(encoded.error());
+  }
+  // encoded is a non-const local result: take_value() after move is
+  // the guardrails-approved pattern (never const before take_value).
+  std::vector<std::uint8_t> bytes = std::move(encoded).take_value();
+  log_frame("out", message, "queued");
+  outbound_.insert(outbound_.end(), bytes.begin(), bytes.end());
+  return qcore::result<void>::ok();
+}
+
+void channel::fail_pending(const qcore::error& error) noexcept {
+  // Copy the ids first: invoking callbacks while iterating the map
+  // would invalidate the iteration.
+  std::vector<std::uint64_t> ids;
+  ids.reserve(pending_.size());
+  for (const auto& [id, pending] : pending_) {
+    (void)pending;
+    ids.push_back(id);
+  }
+  pending_.clear();
+  for (const std::uint64_t id : ids) {
+    invoke_response(id, qcore::result<envelope>::err(error));
+  }
+}
+
+void channel::enter_reconnecting() noexcept {
+  state_ = channel_state::reconnecting;
+  handshake_sent_ = false;
+  handshake_received_ = false;
+  handshake_complete_ = false;
+  reconnect_attempts_ = 0;
+  reconnect_due_ = false;
+  // Drop queued outbound bytes: they belong to the dead session and
+  // must never leak into the next one (a stale heartbeat sent after a
+  // reconnect would arrive before the new handshake and kill the
+  // channel).
+  outbound_.clear();
+  next_retry_time_ =
+      clock_->now() + reconnect_delay_for_attempt(reconnect_attempts_);
+  detail::log_best_effort_noexcept([this] {
+    if (logger_ != nullptr) {
+      logger_->warning("ipc: entering reconnecting state", kLogSource);
+    }
+  });
+}
+
+void channel::invoke_response(std::uint64_t id,
+                              qcore::result<envelope> outcome) noexcept {
+  try {
+    on_response_(id, std::move(outcome));
+  } catch (...) {
+    detail::log_best_effort_noexcept([this, id] {
+      if (logger_ != nullptr) {
+        logger_->warning("ipc: response callback threw", kLogSource,
+                         {{"id", std::to_string(id)}});
+      }
+    });
+  }
+}
+
+void channel::log_frame(std::string_view direction, const envelope& message,
+                        std::string_view what) noexcept {
+  // Kind + id + size only — never token bytes or payload contents.
+  detail::log_best_effort_noexcept([this, direction, &message, what] {
+    if (logger_ != nullptr) {
+      std::string text = "ipc: ";
+      text += kind_name(message.kind);
+      text += " ";
+      text += what;
+      text += " (";
+      text += direction;
+      text += ")";
+      logger_->debug(text, kLogSource,
+                     {{"type", message.type},
+                      {"id", std::to_string(message.correlation_id)},
+                      {"size", std::to_string(message.payload.size())}});
+    }
+  });
+}
+
+qcore::result<void> channel::process_envelope(const envelope& message) {
+  switch (message.kind) {
+    case message_kind::handshake:
+      return process_handshake(message);
+    case message_kind::request:
+    case message_kind::response:
+    case message_kind::event:
+    case message_kind::heartbeat:
+      if (state_ != channel_state::connected) {
+        return qcore::result<void>::err(ipc_error(
+            errors::kIpcHandshakeRequired,
+            "frame received before a successful handshake"));
+      }
+      if (message.kind == message_kind::request) {
+        return process_request(message);
+      }
+      if (message.kind == message_kind::response) {
+        return process_response(message);
+      }
+      if (message.kind == message_kind::event) {
+        return process_event(message);
+      }
+      return process_heartbeat(message);
+  }
+  return qcore::result<void>::err(
+      ipc_error(errors::kIpcBadEnvelope, "unknown message kind"));
+}
+
+qcore::result<void> channel::process_handshake(const envelope& message) {
+  if (state_ == channel_state::connected) {
+    return qcore::result<void>::err(ipc_error(
+        errors::kIpcBadEnvelope, "unexpected handshake while connected"));
+  }
+  if (state_ != channel_state::connecting &&
+      state_ != channel_state::handshaking) {
+    return qcore::result<void>::err(ipc_error(
+        errors::kIpcHandshakeRequired,
+        "handshake received in an unexpected state"));
+  }
+  if (message.correlation_id != kReservedCorrelationId ||
+      message.type != kHandshakeType ||
+      message.payload.size() != kSessionTokenBytes) {
+    return qcore::result<void>::err(
+        ipc_error(errors::kIpcBadEnvelope, "malformed handshake frame"));
+  }
+  if (!session_token_.has_value()) {
+    auto token = tokens_->next_token();
+    if (!token.has_value()) {
+      return qcore::result<void>::err(token.error());
+    }
+    session_token_ = std::move(token).take_value();
+  }
+  session_token received{};
+  for (std::size_t i = 0; i < received.size(); ++i) {
+    received[i] = message.payload[i];
+  }
+  if (!tokens_equal(received, session_token_.value())) {
+    return qcore::result<void>::err(
+        ipc_error(errors::kIpcInvalidToken, "handshake token mismatch"));
+  }
+  handshake_received_ = true;
+  if (!handshake_sent_) {
+    // The peer beat us to it: send our handshake now. The peer's side
+    // is already in, so both flags hold after this — fall through to
+    // complete the connection below (returning here would strand the
+    // channel in handshaking forever: the peer sends no second
+    // handshake).
+    const auto started = begin_handshake();
+    if (!started.has_value()) {
+      return started;
+    }
+  }
+  // Both sides sent AND received: the channel is connected.
+  const auto now = clock_->now();
+  state_ = channel_state::connected;
+  handshake_complete_ = true;
+  reconnect_attempts_ = 0;
+  consecutive_failures_ = 0;
+  reconnect_due_ = false;
+  heartbeat_misses_ = 0;
+  last_peer_activity_ = now;
+  next_heartbeat_send_ = now + options_.timeouts.heartbeat_interval;
+  next_miss_check_ = now + options_.timeouts.heartbeat_interval;
+  detail::log_best_effort_noexcept([this] {
+    if (logger_ != nullptr) {
+      logger_->info("ipc: handshake complete", kLogSource);
+    }
+  });
+  return qcore::result<void>::ok();
+}
+
+qcore::result<void> channel::process_request(const envelope& message) {
+  if (message.correlation_id == kReservedCorrelationId) {
+    return qcore::result<void>::err(ipc_error(
+        errors::kIpcBadEnvelope, "request must carry a correlation id"));
+  }
+  if (!authorizer_->is_allowed(options_.peer_role, message.type)) {
+    // Non-const: the error path returns it, and a const local would
+    // prevent the automatic move (performance-no-automatic-move).
+    auto queued =
+        queue_frame(make_error_response(message, kCodeUnauthorized));
+    if (!queued.has_value()) {
+      return queued;
+    }
+    return qcore::result<void>::ok();
+  }
+  if (router_ == nullptr) {
+    return queue_frame(make_error_response(message, kCodeUnknownType));
+  }
+  auto response = router_->dispatch(message);
+  if (!response.has_value()) {
+    return qcore::result<void>::err(response.error());
+  }
+  return queue_frame(std::move(response).take_value());
+}
+
+qcore::result<void> channel::process_response(const envelope& message) {
+  if (message.correlation_id == kReservedCorrelationId) {
+    return qcore::result<void>::err(ipc_error(
+        errors::kIpcBadEnvelope, "response must carry a correlation id"));
+  }
+  const auto found = pending_.find(message.correlation_id);
+  if (found == pending_.end()) {
+    // A late response (after a timeout) or a stray id: drop it with a
+    // warning and keep the channel up.
+    detail::log_best_effort_noexcept([this, &message] {
+      if (logger_ != nullptr) {
+        logger_->warning("ipc: response for an unknown correlation id",
+                         kLogSource,
+                         {{"id",
+                           std::to_string(message.correlation_id)}});
+      }
+    });
+    return qcore::result<void>::ok();
+  }
+  pending_.erase(found);
+  if ((message.flags & kFlagError) != 0) {
+    const std::string code_text(message.payload.begin(),
+                                message.payload.end());
+    invoke_response(message.correlation_id,
+                    qcore::result<envelope>::err(ipc_error(
+                        code_for_string(code_text), code_text)));
+    return qcore::result<void>::ok();
+  }
+  invoke_response(message.correlation_id,
+                  qcore::result<envelope>::ok(message));
+  return qcore::result<void>::ok();
+}
+
+qcore::result<void> channel::process_event(const envelope& message) {
+  if (message.correlation_id != kReservedCorrelationId) {
+    return qcore::result<void>::err(ipc_error(
+        errors::kIpcBadEnvelope, "event must carry correlation id 0"));
+  }
+  if (router_ == nullptr) {
+    return qcore::result<void>::ok();
+  }
+  return router_->deliver_event(message);
+}
+
+qcore::result<void> channel::process_heartbeat(const envelope& message) {
+  if (message.correlation_id != kReservedCorrelationId ||
+      message.type != kHeartbeatType || !message.payload.empty()) {
+    return qcore::result<void>::err(
+        ipc_error(errors::kIpcBadEnvelope, "malformed heartbeat frame"));
+  }
+  return qcore::result<void>::ok();
+}
+
+}  // namespace qcore::ipc

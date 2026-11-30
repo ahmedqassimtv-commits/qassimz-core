@@ -34,6 +34,7 @@ enable_testing()
 add_subdirectory(engine/qcore-base)
 add_subdirectory(engine/qcore-logging)
 add_subdirectory(engine/qcore-diagnostics)
+add_subdirectory(engine/qcore-ipc)
 
 # Phase 3 host (Windows only): the native application host library + the
 # qassimz-host executable. Other platforms skip them (Win32 + WebView2).
