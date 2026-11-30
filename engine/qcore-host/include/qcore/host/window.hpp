@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -43,6 +44,27 @@ struct window_options {
   int width = 1280;
   int height = 800;
   bool start_fullscreen = false;
+  // Minimum CLIENT size (Step 4): the WM_GETMINMAXINFO track size is
+  // the window rect AdjustWindowRectExForDpi computes from these at the
+  // window's current DPI, so the usable area never drops below this
+  // however the frame scales. Configurable per app (the default
+  // 960x600 supersedes Step 3's hardcoded 800x600). The application
+  // sets these in its options; qcore-host never assumes a size of its
+  // own beyond the defaults here.
+  int min_width = 960;
+  int min_height = 600;
+  // Optional window-state file (Step 4): when set, window::create
+  // restores the last saved rect + maximized flag from it (validated
+  // against the connected monitors, falling back to the centered
+  // default), and save_state() writes the current rect + maximized
+  // flag back to it (atomic temp-file + replace, best-effort). The
+  // host computes this path from the app_id-derived app-data folder
+  // (%LOCALAPPDATA%\<app_id>\host\window_state.json); when unset, the
+  // window always opens centered at the default size and nothing is
+  // saved. The path is std::filesystem::path (wide on Windows) so a
+  // non-ASCII user folder (e.g. C:\Users\قاسم) survives the round
+  // trip — never a narrow std::string here.
+  std::optional<std::filesystem::path> state_file;
   // Optional Win32 icon resource id (from the application's .rc file).
   // When set, the window class loads its large and small icons from
   // this resource id (LoadIconW with MAKEINTRESOURCEW); when the
@@ -75,6 +97,23 @@ class window {
 
   void show();
   void hide();
+  // Saves the current window rect + maximized flag to
+  // options_.state_file (Step 4), atomically (temp file + replace) and
+  // best-effort: any failure is logged and ignored — a failed save must
+  // never fail shutdown. The host calls this from request_shutdown()
+  // while the HWND is still valid, before any teardown; both close
+  // paths (WM_CLOSE -> close-requested callback, and the bridge's
+  // host.shutdown) funnel through request_shutdown(), so one call
+  // covers both. No-op when state_file is unset or the window has no
+  // native handle. Never throws.
+  void save_state() noexcept;
+  // Minimum client size (Step 4): the Win32 window procedure is a free
+  // function and cannot read the private options_, so the
+  // WM_GETMINMAXINFO handler reads the configured minimum through
+  // these. Plain ints — no Windows types in this header (isolation
+  // rule, plan §2.1).
+  int min_client_width() const;
+  int min_client_height() const;
   qcore::result<void> set_fullscreen(bool fullscreen);  // borderless fullscreen
   bool is_fullscreen() const;
   std::uint32_t dpi() const;               // GetDpiForWindow
@@ -121,6 +160,10 @@ class window {
   window_options options_;
   void* handle_ = nullptr;  // HWND (opaque here; real type in window.cpp)
   bool fullscreen_ = false;
+  // True when the restored state said maximized (Step 4): show() then
+  // uses SW_SHOWMAXIMIZED instead of SW_SHOW. Set once in create()
+  // from the loaded state file; false on first launch.
+  bool start_maximized_ = false;
   std::function<void()> close_requested_callback_;
   std::function<void(int x, int y, int width, int height)>
       webview_resize_callback_;

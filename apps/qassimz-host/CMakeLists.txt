@@ -4,6 +4,7 @@
 add_executable(qassimz-host WIN32
   src/main.cpp
   qassimz-host.manifest
+  qassimz-host.rc
 )
 
 target_link_libraries(qassimz-host PRIVATE
@@ -17,7 +18,7 @@ qassimz_configure_target(qassimz-host)
 # NOTE (run #22): embedding it ALSO through qassimz-host.rc produced a
 # duplicate MANIFEST resource (CVT1100 / LNK1123) — the linker already embeds
 # its own manifest (/MANIFEST:EMBED) by default, so the .rc must NOT carry
-# one. The .rc file is kept for the Step 4 version info (not referenced yet).
+# one. The .rc is listed above for the Step 4 version info only.
 # NOTE (run #21): the WebView2 imported target is directory-scoped — the
 # port's config file creates it with plain add_library(... IMPORTED), so the
 # find_package() call in engine/qcore-host does NOT make it visible here
@@ -28,4 +29,16 @@ add_custom_command(TARGET qassimz-host POST_BUILD
     $<TARGET_FILE:unofficial::webview2::webview2>
     $<TARGET_FILE_DIR:qassimz-host>
   COMMENT "Copying WebView2Loader.dll next to qassimz-host.exe"
+)
+
+# Step 4: the proof UI (ui/index.html + ui/fallback.html + their scripts
+# and styles) lives next to the executable — the host resolves it from
+# the exe path (resolve_ui_folder), never from the working directory.
+# Copy the whole directory at build time, like the WebView2Loader.dll
+# above, so the built exe runs standalone from its output folder.
+add_custom_command(TARGET qassimz-host POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${CMAKE_CURRENT_SOURCE_DIR}/ui
+    $<TARGET_FILE_DIR:qassimz-host>/ui
+  COMMENT "Copying proof UI next to qassimz-host.exe"
 )

@@ -24,10 +24,11 @@
 //   * CREATION DPI (Wave 3, item 6): options.width/height are the desired
 //     CLIENT size; the window rect passed to CreateWindowExW comes from
 //     AdjustWindowRectExForDpi at the system DPI (GetDpiForSystem), and
-//     the WM_GETMINMAXINFO minimum is the 800x600 CLIENT minimum
-//     adjusted the same way at the window's current DPI
-//     (GetDpiForWindow). A window that lands on a different-DPI monitor
-//     is corrected after creation by WM_DPICHANGED, as before.
+//     the WM_GETMINMAXINFO minimum is the configured CLIENT minimum
+//     (960x600 by default, Step 4) adjusted the same way at the
+//     window's current DPI (GetDpiForWindow). A window that lands on a
+//     different-DPI monitor is corrected after creation by
+//     WM_DPICHANGED, as before.
 //     AdjustWindowRectExForDpi needs Windows 10 1607+: it is resolved
 //     with GetProcAddress and the fallback is plain AdjustWindowRectEx
 //     (96-DPI frame metrics) — never a hard failure, never a link-time
@@ -49,6 +50,12 @@
 //     never fail window creation.
 //   * Borderless fullscreen (WS_OVERLAPPEDWINDOW -> WS_POPUP) saves the
 //     WINDOWPLACEMENT and restores it on exit; idempotent.
+//   * Window state (Step 4): when options.state_file is set, create()
+//     restores the last saved rect + maximized flag from it (validated
+//     against the connected monitors, falling back to the centered
+//     default); save_state() writes the current rect + maximized flag
+//     back atomically (temp file + replace, best-effort), called by
+//     the host during shutdown while the HWND is still valid.
 //   * One UI thread, STA (plan §2.2): every call here runs on the UI
 //     thread; no thread-safety is added — the host guarantees it.
 //   * No exceptions cross the boundary: every fallible operation returns
@@ -58,6 +65,8 @@
 #include "detail/log_best_effort.hpp"
 #include "detail/utf8.hpp"
 #include "detail/webview2_include.hpp"
+#include "detail/window_geometry.hpp"
+#include "detail/window_state.hpp"
 
 #include "qcore/host/host.hpp"  // Only for the kExit* process exit codes:
                                 // run_message_loop()'s GetMessageW-failure
@@ -69,10 +78,13 @@
 #include "qcore/logging.hpp"
 
 #include <cstdint>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace qcore::host {
 
@@ -94,12 +106,14 @@ namespace {
 inline constexpr wchar_t kClassName[] = L"QCORE_HOST_WINDOW";
 
 // Minimum window size, enforced in WM_GETMINMAXINFO (plan §5.1).
-// These are CLIENT-area minimums (Wave 3, item 6): the track size handed
+// This is a CLIENT-area minimum (Wave 3, item 6): the track size handed
 // to Windows is the window rect AdjustWindowRectExForDpi computes from
-// them at the window's current DPI, so the usable area is never smaller
-// than 800x600 however the frame scales.
-inline constexpr int kMinWidth = 800;
-inline constexpr int kMinHeight = 600;
+// it at the window's current DPI, so the usable area is never smaller
+// than the configured minimum however the frame scales. The minimum
+// itself lives in window_options (min_width/min_height, 960x600 by
+// default, Step 4) — there is no file-scope constant anymore, and the
+// WndProc reads it through the public min_client_*() getters (a free
+// function cannot read the private options_).
 
 // Zero White Flash: the window-class background is dark gray #1D1D1D,
 // matching the UI background.
@@ -273,6 +287,97 @@ T* userdata_to_ptr(LONG_PTR value) noexcept {
   return lparam_to_ptr<T>(static_cast<LPARAM>(value));
 }
 
+// ---------------------------------------------------------------------------
+// Window state (Step 4): monitor enumeration + state-file I/O.
+//
+// The geometry itself is pure (detail/window_geometry.hpp,
+// detail/window_state.hpp); the helpers here are the Win32 boundary:
+// enumerate monitors, read the state file, and convert between RECT and
+// detail::window_rect. All of them are best-effort: a failure yields
+// "no monitors" / "no state", and the caller falls back to the centered
+// default.
+// ---------------------------------------------------------------------------
+
+detail::window_rect rect_to_window_rect(const RECT& rect) {
+  return detail::window_rect{rect.left, rect.top, rect.right - rect.left,
+                             rect.bottom - rect.top};
+}
+
+// EnumDisplayMonitors callback: appends one work area per monitor,
+// primary monitor first (the resolve step centers the first-launch
+// default on areas[0]).
+BOOL CALLBACK enum_monitors_callback(HMONITOR monitor, HDC /*dc*/,
+                                    LPRECT /*rect*/, LPARAM data) {
+  auto* areas = lparam_to_ptr<std::vector<detail::work_area>>(data);
+  if (areas == nullptr || monitor == nullptr) {
+    return TRUE;
+  }
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (GetMonitorInfoW(monitor, &info) == 0) {
+    return TRUE;  // Skip this monitor; the others still count.
+  }
+  const detail::work_area area{info.rcWork.left, info.rcWork.top,
+                               info.rcWork.right - info.rcWork.left,
+                               info.rcWork.bottom - info.rcWork.top};
+  if ((info.dwFlags & MONITORINFOF_PRIMARY) != 0) {
+    areas->insert(areas->begin(), area);
+  } else {
+    areas->push_back(area);
+  }
+  return TRUE;
+}
+
+std::vector<detail::work_area> enumerate_work_areas() {
+  std::vector<detail::work_area> areas;
+  // The vector's address is passed as LPARAM; EnumDisplayMonitors runs
+  // synchronously, so it cannot outlive this call.
+  static_cast<void>(EnumDisplayMonitors(
+      nullptr, nullptr, enum_monitors_callback,
+      reinterpret_cast<LPARAM>(&areas)));
+  return areas;
+}
+
+// Reads + parses the state file. Missing file, unreadable file, or
+// invalid contents all mean "no saved state" (first-launch behaviour).
+std::optional<detail::window_state> load_window_state(
+    const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    return std::nullopt;
+  }
+  const std::string text{std::istreambuf_iterator<char>(in),
+                         std::istreambuf_iterator<char>()};
+  if (in.bad()) {
+    return std::nullopt;
+  }
+  return detail::parse_window_state(text);
+}
+
+// The monitor a window is on: its full rect + work area (both in screen
+// coordinates). Nullopt when the monitor cannot be resolved.
+struct monitor_rects {
+  detail::window_rect monitor;
+  detail::work_area work;
+};
+
+std::optional<monitor_rects> monitor_rects_for_window(HWND hwnd) {
+  const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  if (monitor == nullptr) {
+    return std::nullopt;
+  }
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (GetMonitorInfoW(monitor, &info) == 0) {
+    return std::nullopt;
+  }
+  return monitor_rects{
+      rect_to_window_rect(info.rcMonitor),
+      detail::work_area{info.rcWork.left, info.rcWork.top,
+                        info.rcWork.right - info.rcWork.left,
+                        info.rcWork.bottom - info.rcWork.top}};
+}
+
 // The window procedure. Plumbing only: WM_NCCREATE stores the window
 // pointer (from CreateWindowExW's lpCreateParams) in GWLP_USERDATA;
 // WM_NCDESTROY clears it again. The pointer never escapes into a context
@@ -302,13 +407,14 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
 
   switch (message) {
     case WM_GETMINMAXINFO: {
-      // Wave 3, item 6: the 800x600 minimum is a CLIENT minimum — the
-      // track size is the window rect AdjustWindowRectExForDpi computes
-      // from it at the window's CURRENT DPI (GetDpiForWindow), with the
-      // window's actual style/ex-style, so the usable area stays 800x600
-      // at any scaling. Before this fix the raw 800x600 was handed over
-      // as the window rect, so the client area shrank under the frame at
-      // every DPI.
+      // Wave 3, item 6: the minimum is a CLIENT minimum — the track
+      // size is the window rect AdjustWindowRectExForDpi computes from
+      // it at the window's CURRENT DPI (GetDpiForWindow), with the
+      // window's actual style/ex-style, so the usable area stays at the
+      // configured minimum at any scaling. The minimum comes from the
+      // window options (960x600 by default, Step 4), read through the
+      // public getters — a free function cannot read the private
+      // options_.
       auto* info = lparam_to_ptr<MINMAXINFO>(l_param);
       const unsigned int dpi = GetDpiForWindow(hwnd);
       const DWORD style =
@@ -316,7 +422,8 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
       const DWORD ex_style =
           static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
       const RECT min_rect = client_rect_to_window_rect(
-          {kMinWidth, kMinHeight, style, ex_style, dpi == 0 ? 96 : dpi});
+          {self->min_client_width(), self->min_client_height(), style,
+           ex_style, dpi == 0 ? 96 : dpi});
       info->ptMinTrackSize.x = min_rect.right - min_rect.left;
       info->ptMinTrackSize.y = min_rect.bottom - min_rect.top;
       return 0;
@@ -495,20 +602,42 @@ qcore::result<std::unique_ptr<window>> window::create(const window_options& opti
   // DPI, so the usable area is options.width x options.height at any
   // scaling. (A window that lands on a different-DPI monitor is
   // corrected after creation by WM_DPICHANGED, as before.)
+  //
+  // Step 4: restore-or-default. The default window rect is centered on
+  // the primary monitor; a saved state (when options.state_file is set
+  // and parses) is kept only if it is still visible on a connected
+  // monitor — otherwise the centered default wins. The resolved rect is
+  // passed to CreateWindowExW explicitly (no CW_USEDEFAULT): the
+  // position is part of the restored state.
   const unsigned int creation_dpi = system_dpi();
-  const RECT window_rect = client_rect_to_window_rect(
+  const RECT default_window_rect = client_rect_to_window_rect(
       {options.width, options.height, WS_OVERLAPPEDWINDOW, 0, creation_dpi});
-  const int window_width = window_rect.right - window_rect.left;
-  const int window_height = window_rect.bottom - window_rect.top;
+  const detail::window_rect default_rect =
+      rect_to_window_rect(default_window_rect);
+  std::optional<detail::window_rect> saved_rect;
+  bool saved_maximized = false;
+  if (options.state_file.has_value()) {
+    const std::optional<detail::window_state> saved =
+        load_window_state(*options.state_file);
+    if (saved.has_value()) {
+      saved_rect = detail::window_rect{saved->x, saved->y, saved->width,
+                                       saved->height};
+      saved_maximized = saved->maximized;
+    }
+  }
+  const detail::initial_rect initial = detail::resolve_initial_rect(
+      saved_rect, saved_maximized, enumerate_work_areas(), default_rect);
   HWND hwnd = CreateWindowExW(0, kClassName, title.c_str(),
-                              WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
-                              CW_USEDEFAULT, window_width, window_height,
-                              nullptr, nullptr, module, instance.get());
+                              WS_OVERLAPPEDWINDOW, initial.rect.x,
+                              initial.rect.y, initial.rect.width,
+                              initial.rect.height, nullptr, nullptr, module,
+                              instance.get());
   if (hwnd == nullptr) {
     return qcore::result<std::unique_ptr<window>>::err(
         win32_error("CreateWindowExW failed", GetLastError()));
   }
   instance->handle_ = hwnd;
+  instance->start_maximized_ = initial.maximized;
 
   // Dark title bar (Windows 11, amendment 5). Best-effort: failure is
   // ignored — older Windows has no DWMWA_USE_IMMERSIVE_DARK_MODE.
@@ -535,8 +664,12 @@ qcore::result<std::unique_ptr<window>> window::create(const window_options& opti
   log_window(qcore::logging::level::info,
              "window created (client " + std::to_string(options.width) +
                  "x" + std::to_string(options.height) + ", window " +
-                 std::to_string(window_width) + "x" +
-                 std::to_string(window_height) + " at " +
+                 std::to_string(initial.rect.width) + "x" +
+                 std::to_string(initial.rect.height) + " at (" +
+                 std::to_string(initial.rect.x) + "," +
+                 std::to_string(initial.rect.y) + "), " +
+                 (saved_rect.has_value() ? "restored" : "centered") +
+                 (initial.maximized ? " maximized" : "") + ", " +
                  std::to_string(creation_dpi) + " DPI)");
   return qcore::result<std::unique_ptr<window>>::ok(std::move(instance));
 }
@@ -549,6 +682,7 @@ window::window(window&& other) noexcept
     : options_(std::move(other.options_)),
       handle_(other.handle_),
       fullscreen_(other.fullscreen_),
+      start_maximized_(other.start_maximized_),
       close_requested_callback_(
           std::move(other.close_requested_callback_)),
       webview_resize_callback_(std::move(other.webview_resize_callback_)),
@@ -560,6 +694,7 @@ window::window(window&& other) noexcept
       fullscreen_placement_(other.fullscreen_placement_) {
   other.handle_ = nullptr;
   other.fullscreen_ = false;
+  other.start_maximized_ = false;
   other.fullscreen_placement_ = nullptr;
   if (handle_ != nullptr) {
     // The HWND's GWLP_USERDATA pointed at `other`; re-point it at this
@@ -590,6 +725,7 @@ window& window::operator=(window&& other) noexcept {
   options_ = std::move(other.options_);
   handle_ = other.handle_;
   fullscreen_ = other.fullscreen_;
+  start_maximized_ = other.start_maximized_;
   close_requested_callback_ = std::move(other.close_requested_callback_);
   webview_resize_callback_ = std::move(other.webview_resize_callback_);
   webview_visibility_callback_ =
@@ -601,6 +737,7 @@ window& window::operator=(window&& other) noexcept {
 
   other.handle_ = nullptr;
   other.fullscreen_ = false;
+  other.start_maximized_ = false;
   other.fullscreen_placement_ = nullptr;
   if (handle_ != nullptr) {
     repoint_userdata(to_hwnd(handle_), this);
@@ -639,7 +776,10 @@ void window::show() {
   }
   // ShowWindow's return value reports the previous visibility, not
   // success or failure — there is nothing to check here.
-  static_cast<void>(ShowWindow(to_hwnd(handle_), SW_SHOW));
+  // Step 4: a restored maximized state shows maximized (the window was
+  // created at its normal rect); first launch shows normally.
+  static_cast<void>(ShowWindow(
+      to_hwnd(handle_), start_maximized_ ? SW_SHOWMAXIMIZED : SW_SHOW));
 }
 
 void window::hide() {
@@ -647,6 +787,180 @@ void window::hide() {
     return;
   }
   static_cast<void>(ShowWindow(to_hwnd(handle_), SW_HIDE));
+}
+
+int window::min_client_width() const { return options_.min_width; }
+
+int window::min_client_height() const { return options_.min_height; }
+
+// Step 4: saves the current window rect + maximized flag to
+// options_.state_file, atomically (temp file + replace) and
+// best-effort: any failure is logged and ignored — a failed save must
+// never fail shutdown. The host calls this from request_shutdown()
+// while the HWND is still valid, before any teardown; both close paths
+// (WM_CLOSE -> close-requested callback, and the bridge's host.shutdown)
+// funnel through request_shutdown(), so one call covers both. No-op
+// when state_file is unset or the window has no native handle.
+//
+// Coordinate rule (Step 4, note 1): the saved rect is always in SCREEN
+// coordinates. In the normal state GetWindowRect already returns screen
+// coordinates; when maximized/minimized (or closing from fullscreen)
+// the restored rect comes from WINDOWPLACEMENT::rcNormalPosition,
+// which is in workspace coordinates and is converted with the
+// (rcWork - rcMonitor) offset of the window's monitor — so a top or
+// left taskbar never makes the window drift on restore.
+void window::save_state() noexcept {
+  try {
+    if (handle_ == nullptr || !options_.state_file.has_value()) {
+      return;
+    }
+    const HWND hwnd = to_hwnd(handle_);
+    detail::window_state state{0, 0, 0, 0, false};
+    if (fullscreen_) {
+      // Closing from fullscreen: the saved placement is the
+      // pre-fullscreen rect (its rcNormalPosition is workspace
+      // coordinates — convert with the monitor's offset).
+      const WINDOWPLACEMENT* saved = to_placement(fullscreen_placement_);
+      if (saved == nullptr) {
+        detail::log_best_effort_noexcept([] {
+          log_window(qcore::logging::level::warning,
+                     "no saved placement while saving state from fullscreen; "
+                     "window state not saved");
+        });
+        return;
+      }
+      const std::optional<monitor_rects> monitor =
+          monitor_rects_for_window(hwnd);
+      if (!monitor.has_value()) {
+        detail::log_best_effort_noexcept([] {
+          log_window(
+              qcore::logging::level::warning,
+              "monitor not resolved while saving state from fullscreen; "
+              "window state not saved");
+        });
+        return;
+      }
+      const detail::window_rect screen =
+          detail::placement_to_screen_rect(
+              rect_to_window_rect(saved->rcNormalPosition), monitor->monitor,
+              monitor->work);
+      state = detail::window_state{screen.x, screen.y, screen.width,
+                                   screen.height,
+                                   saved->showCmd == SW_SHOWMAXIMIZED};
+    } else {
+      WINDOWPLACEMENT placement{};
+      placement.length = sizeof(placement);
+      if (GetWindowPlacement(hwnd, &placement) == 0) {
+        const DWORD code = GetLastError();
+        detail::log_best_effort_noexcept([code] {
+          log_window(qcore::logging::level::warning,
+                     "GetWindowPlacement failed while saving state (Win32 "
+                     "error " +
+                         std::to_string(code) + "); window state not saved");
+        });
+        return;
+      }
+      if (placement.showCmd == SW_SHOWMAXIMIZED ||
+          placement.showCmd == SW_SHOWMINIMIZED ||
+          placement.showCmd == SW_SHOWMINNOACTIVE) {
+        // Maximized or minimized: rcNormalPosition is workspace
+        // coordinates — convert with the monitor's offset. A minimized
+        // window restores to its normal rect (maximized=false).
+        const std::optional<monitor_rects> monitor =
+            monitor_rects_for_window(hwnd);
+        if (!monitor.has_value()) {
+          detail::log_best_effort_noexcept([] {
+            log_window(qcore::logging::level::warning,
+                       "monitor not resolved while saving state; window "
+                       "state not saved");
+          });
+          return;
+        }
+        const detail::window_rect screen =
+            detail::placement_to_screen_rect(
+                rect_to_window_rect(placement.rcNormalPosition),
+                monitor->monitor, monitor->work);
+        state = detail::window_state{screen.x, screen.y, screen.width,
+                                     screen.height,
+                                     placement.showCmd == SW_SHOWMAXIMIZED};
+      } else {
+        // Normal state: GetWindowRect is already in screen coordinates
+        // — use it directly.
+        RECT rect{};
+        if (GetWindowRect(hwnd, &rect) == 0) {
+          const DWORD code = GetLastError();
+          detail::log_best_effort_noexcept([code] {
+            log_window(qcore::logging::level::warning,
+                       "GetWindowRect failed while saving state (Win32 "
+                       "error " +
+                           std::to_string(code) +
+                           "); window state not saved");
+          });
+          return;
+        }
+        const detail::window_rect screen = rect_to_window_rect(rect);
+        state = detail::window_state{screen.x, screen.y, screen.width,
+                                     screen.height, false};
+      }
+    }
+
+    // Atomic best-effort write (Step 4, note 3): temp file + replace,
+    // so a crash mid-write can never corrupt the last good state. The
+    // parent directory is created best-effort first (the host creates
+    // it when it creates the WebView2 folder, but an explicit
+    // webview.user_data_folder override skips that creation).
+    const std::filesystem::path& state_file = *options_.state_file;
+    std::error_code dir_error;
+    std::filesystem::create_directories(state_file.parent_path(), dir_error);
+    std::filesystem::path tmp_file = state_file;
+    tmp_file += ".tmp";
+    {
+      std::ofstream out(tmp_file, std::ios::binary | std::ios::trunc);
+      if (!out) {
+        detail::log_best_effort_noexcept([] {
+          log_window(qcore::logging::level::warning,
+                     "window state temp file could not be opened; window "
+                     "state not saved");
+        });
+        return;
+      }
+      out << detail::serialize_window_state(state);
+      out.flush();
+      if (!out) {
+        std::error_code remove_error;
+        std::filesystem::remove(tmp_file, remove_error);
+        detail::log_best_effort_noexcept([] {
+          log_window(qcore::logging::level::warning,
+                     "window state temp file could not be written; window "
+                     "state not saved");
+        });
+        return;
+      }
+    }
+    if (MoveFileExW(tmp_file.c_str(), state_file.c_str(),
+                    MOVEFILE_REPLACE_EXISTING) == 0) {
+      const DWORD code = GetLastError();
+      std::error_code remove_error;
+      std::filesystem::remove(tmp_file, remove_error);
+      detail::log_best_effort_noexcept([code] {
+        log_window(qcore::logging::level::warning,
+                   "window state replace failed (Win32 error " +
+                       std::to_string(code) + "); window state not saved");
+      });
+      return;
+    }
+    log_window(qcore::logging::level::debug,
+               "window state saved (" + std::to_string(state.width) + "x" +
+                   std::to_string(state.height) + " at (" +
+                   std::to_string(state.x) + "," + std::to_string(state.y) +
+                   ")" + (state.maximized ? ", maximized" : "") + ")");
+  } catch (...) {
+    // noexcept boundary: the save must never throw into shutdown.
+    detail::log_best_effort_noexcept([] {
+      log_window(qcore::logging::level::warning,
+                 "window state save threw; window state not saved");
+    });
+  }
 }
 
 int window::run_message_loop() {

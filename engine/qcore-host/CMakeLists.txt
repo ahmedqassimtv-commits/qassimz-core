@@ -73,10 +73,12 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_host_diagnostics.cpp
     tests/test_host_identity.cpp
     tests/test_host_utf8.cpp
+    tests/test_host_window_geometry.cpp
   )
-  # The utf8 suite includes the portable detail/utf8.hpp header directly
-  # (Wave 3, item 5); src/ is visible to the TEST target only — the
-  # library itself includes its detail headers by relative path.
+  # The utf8 and window-geometry suites include portable detail headers
+  # directly (detail/utf8.hpp, detail/window_geometry.hpp,
+  # detail/window_state.hpp); src/ is visible to the TEST target only —
+  # the library itself includes its detail headers by relative path.
   target_include_directories(qcore-host-tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
   )

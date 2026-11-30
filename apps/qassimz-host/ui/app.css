@@ -1,0 +1,30 @@
+/* Proof UI styles (Step 4): dark, the same #1D1D1D as the window-class
+   background (Zero White Flash, amendment 5). No external resources —
+   everything is local. Shared by index.html and fallback.html. */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; height: 100%; }
+body {
+  background: #1d1d1d;
+  color: #f2f2f2;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+main { text-align: center; padding: 32px; }
+h1 { font-size: 28px; margin: 0 0 16px; letter-spacing: 1px; }
+#status { font-size: 16px; color: #bdbdbd; }
+#status.ok { color: #7fd08a; }
+#status.bad { color: #e57373; }
+#version { font-size: 14px; color: #8a8a8a; direction: ltr; }
+button {
+  background: #2e2e2e;
+  color: #f2f2f2;
+  border: 1px solid #555;
+  border-radius: 6px;
+  padding: 10px 24px;
+  font-size: 16px;
+  font-family: inherit;
+  cursor: pointer;
+}
+button:disabled { opacity: 0.5; cursor: default; }

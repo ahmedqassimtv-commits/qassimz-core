@@ -65,9 +65,10 @@ struct host_options {
   //     there is deliberately NO silent default — a wrong identity is
   //     worse than a loud startup failure. The value must also be
   //     usable as a single folder name (no path separators). The
-  //     QASSIMZ application sets app_id "QASSIMZ" in apps/qassimz-host
-  //     (Step 4), which restores the plan-approved user-data folder
-  //     %LOCALAPPDATA%\QASSIMZ\host\WebView2 (§7 rule 13, §10 Q2).
+  //     QASSIMZ application sets app_id "QASSIMZ.Host" in
+  //     apps/qassimz-host (Step 4), which derives the user-data folder
+  //     %LOCALAPPDATA%\QASSIMZ.Host\host\WebView2 and the window-state
+  //     file %LOCALAPPDATA%\QASSIMZ.Host\host\window_state.json.
   //   * window.title / window.icon_resource_id: the window title and
   //     icon (window.hpp). An empty title falls back to "Host".
   //   * webview.user_data_folder: when non-empty, this EXPLICIT path

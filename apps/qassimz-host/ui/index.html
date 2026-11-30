@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Self-contained UI + CSP meta (plan §7): same-origin only, no inline
+     script or style — app.css / app.js are separate local files. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'">
+<title>QASSIMZ Host</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main>
+  <h1>QASSIMZ Host</h1>
+  <p id="status">جارٍ الاتصال بالمضيف…</p>
+  <p id="version"></p>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

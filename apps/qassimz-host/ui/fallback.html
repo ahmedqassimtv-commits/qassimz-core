@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Same strict CSP as index.html: same-origin only, no inline script
+     or style. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'">
+<title>QASSIMZ Host — fallback</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main>
+  <h1>تعذّر تحميل الواجهة</h1>
+  <p id="status">حدث خطأ أثناء تحميل واجهة التطبيق. جرّب إعادة التحميل.</p>
+  <button id="reload" type="button">إعادة تحميل الواجهة</button>
+</main>
+<script src="fallback.js"></script>
+</body>
+</html>

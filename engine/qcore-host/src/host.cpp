@@ -238,6 +238,48 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
         qcore::errors::kInternal, "out of memory creating the host"));
   }
   instance->options_ = options;
+  // Step 4: window-state file. The window is created below, so the path
+  // must be resolved BEFORE window::create — and it must be resolved
+  // here, not in the user-data-folder derivation further down (that runs
+  // after the window exists). The path is
+  // %LOCALAPPDATA%\<app_id>\host\window_state.json, derived with the
+  // same SHGetKnownFolderPath + utf8_to_path steps as the WebView2
+  // folder (Wave 3, item 5: the known-folder path stays wide end to
+  // end; the app_id segment goes through detail::utf8_to_path). An
+  // explicitly set window.state_file is respected (same precedence
+  // pattern as webview.user_data_folder). This resolution is
+  // BEST-EFFORT, unlike the WebView2 folder below: if the folder cannot
+  // be resolved, the state file is simply left unset and the window
+  // opens centered at the default size — the failure must not fail
+  // startup (and an explicit webview.user_data_folder override must
+  // not newly fail either).
+  if (!instance->options_.window.state_file.has_value()) {
+    wil::unique_cotaskmem_string local_app_data;
+    const HRESULT folder_hr = SHGetKnownFolderPath(
+        FOLDERID_LocalAppData, 0, nullptr, local_app_data.put());
+    if (SUCCEEDED(folder_hr) && local_app_data.get() != nullptr) {
+      const qcore::result<std::filesystem::path> app_id_path =
+          detail::utf8_to_path(instance->options_.app_id);
+      if (app_id_path.has_value()) {
+        instance->options_.window.state_file =
+            std::filesystem::path(local_app_data.get()) /
+            app_id_path.value() / "host" / "window_state.json";
+      } else {
+        log_host(qcore::logging::level::warning,
+                 "app_id is not valid UTF-8; window state will not be saved",
+                 {{"app_id", instance->options_.app_id}});
+      }
+    } else {
+      char buffer[96];
+      std::snprintf(buffer, sizeof(buffer),
+                    "SHGetKnownFolderPath failed (HRESULT 0x%08X)",
+                    static_cast<unsigned int>(folder_hr));
+      log_host(qcore::logging::level::warning,
+               "local app-data folder could not be resolved; window state "
+               "will not be saved",
+               {{"error", buffer}});
+    }
+  }
   // Bridge logging: attach the process-wide logger BEFORE registering any
   // handler, so bridge rejections are logged (type+id+size only, never
   // payload contents). Assignment, not a member initializer: host.hpp may
@@ -402,8 +444,10 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   //      as-is (the app layer's override; app_id is not consulted).
   //   2. Otherwise it is derived from app_id:
   //      %LOCALAPPDATA%\<app_id>\host\WebView2 (§7 rule 13). With
-  //      app_id "QASSIMZ" this is exactly the plan-approved path
-  //      (§10 Q2); any other app_id gets its own isolated folder with
+  //      app_id "QASSIMZ.Host" this is
+  //      %LOCALAPPDATA%\QASSIMZ.Host\host\WebView2 (Step 4 — this
+  //      supersedes the §10 Q2 "QASSIMZ" path per the user's
+  //      clarification); any other app_id gets its own isolated folder with
   //      no hardcoded name. Created by the host, never auto-wiped.
   std::filesystem::path user_data_folder;
   if (!instance->options_.webview.user_data_folder.empty()) {
@@ -1026,6 +1070,16 @@ qcore::result<void> host::request_shutdown() {
              {{"error", shutting_down.error().message}});
     exit_code_ = kExitTeardownFailure;
     return qcore::result<void>::err(shutting_down.error());
+  }
+
+  // Step 4: save the window state FIRST, while the HWND is still valid
+  // (the window is destroyed further down in this function). Both close
+  // paths — WM_CLOSE -> close-requested callback, and the bridge's
+  // host.shutdown — funnel through request_shutdown(), so this one call
+  // covers both (Step 4, note 2). Best-effort: save_state() never fails
+  // shutdown.
+  if (window_ != nullptr) {
+    window_->save_state();
   }
 
   // Kill the memory timer first: no sampling callback may fire during
