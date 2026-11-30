@@ -515,28 +515,70 @@ qcore::result<void> channel::queue_frame(const envelope& message) {
 }
 
 void channel::fail_pending(const qcore::error& error) noexcept {
-  // Drain one node at a time with extract(): node extraction transfers
-  // the node out of the table without allocating, so nothing in this
-  // noexcept function can throw. Run #38 lesson: the previous move-out
-  // fix — std::map pending = std::move(pending_) — allocates a
-  // sentinel node in the MSVC STL map move constructor (and a local
-  // empty map would allocate the same way), which clang-tidy 22.1.8
-  // flagged as bugprone-exception-escape. Neither move nor swap can be
-  // used to drain a node-based container inside noexcept on MSVC STL;
-  // extract() is the allocation-free transfer.
+  // Full audit (run #39): this is the ONLY uncontained throwing path
+  // in all of qcore-ipc — every other noexcept function either calls
+  // only provably non-throwing operations (transparent find, byte
+  // loop, arithmetic, clear/size/empty, noexcept virtuals) or wraps
+  // its whole body in try/catch (tick, close,
+  // on_transport_disconnected, on_reconnect_failed) or in
+  // log_best_effort_noexcept (log_frame, invoke_response's callback).
+  // The one throwing call here is the error COPY:
+  // result<envelope>::err(error) takes the error by value, and
+  // qcore::error owns two std::string members, so the copy can
+  // allocate and throw (run #39: bad_array_new_length, channel.cpp
+  // line 539). The two earlier paths in this function are gone for
+  // good: vector::reserve (run #37) and the map move-out (run #38,
+  // replaced by extract() below, which is noexcept by the standard).
+  //
+  // Decision — contain, don't remove noexcept and don't prevent the
+  // copy: (a) removing noexcept would push the containment burden
+  // onto the teardown path (~channel -> close -> fail_pending, which
+  // must not throw) and every future caller; (b) preventing the copy
+  // would mean a code-only error for EVERY drained response (losing
+  // the message in the normal path) or changing the response_callback
+  // contract (ripples through router/host/Step 2) — the copy is
+  // inherent, N distinct results need N error objects; (c) containing
+  // it keeps the normal path byte-identical and degrades only under
+  // allocation failure. The per-iteration try is structural: ANY
+  // throwing call added inside this loop later is contained too, so
+  // the run #37/#38/#39 whack-a-mole ends here.
+  //
   // The loop is bounded to the entries present on entry and holds no
-  // iterator across the callback: a response callback may re-enter and
-  // queue a new request (such entries stay pending, as with the old
-  // move-out drain) or trigger a re-entrant close() that empties the
-  // table (the empty() guard keeps extract() away from end(), whose
-  // node would have no key to read).
+  // iterator across the callback: a response callback may re-enter
+  // and queue a new request (such entries stay pending, as with the
+  // old move-out drain) or trigger a re-entrant close() that empties
+  // the table (the empty() guard keeps extract() away from end(),
+  // whose node would have no key to read). extract() stays OUTSIDE
+  // the try: it is noexcept by the standard, and a failed extract
+  // would leave an empty node whose key() is UB to read.
   const std::size_t count = pending_.size();
   for (std::size_t i = 0; i < count; ++i) {
     if (pending_.empty()) {
       break;
     }
     auto node = pending_.extract(pending_.begin());
-    invoke_response(node.key(), qcore::result<envelope>::err(error));
+    const std::uint64_t id = node.key();
+    try {
+      invoke_response(id, qcore::result<envelope>::err(error));
+    } catch (...) {
+      // Allocation failed while copying the error (OOM only): the
+      // callback must still fire exactly once, so deliver a code-only
+      // error — same code, empty message/category, built without
+      // allocating (default-constructed error + int assignment +
+      // moves only) — and log best-effort. The fallback construction
+      // cannot throw: error's implicit default/move ctors only move
+      // strings (noexcept), and result::err takes the moved error.
+      qcore::error fallback;
+      fallback.code = error.code;
+      invoke_response(id,
+                      qcore::result<envelope>::err(std::move(fallback)));
+      detail::log_best_effort_noexcept([this, id] {
+        if (logger_ != nullptr) {
+          logger_->warning("ipc: fail_pending response failed", kLogSource,
+                           {{"id", std::to_string(id)}});
+        }
+      });
+    }
   }
 }
 
