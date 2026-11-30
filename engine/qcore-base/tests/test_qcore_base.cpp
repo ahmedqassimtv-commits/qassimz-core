@@ -11,12 +11,12 @@
 namespace {
 
 TEST(Version, StringIsZeroOneZero) {
-  EXPECT_EQ(qcore::version_string(), "0.1.0");
+  EXPECT_EQ(qcore::version_string(), "0.2.0");
 }
 
 TEST(Version, ComponentsMatchString) {
   EXPECT_EQ(qcore::version_major(), 0);
-  EXPECT_EQ(qcore::version_minor(), 1);
+  EXPECT_EQ(qcore::version_minor(), 2);
   EXPECT_EQ(qcore::version_patch(), 0);
   const auto expected = std::to_string(qcore::version_major()) + "." +
                         std::to_string(qcore::version_minor()) + "." +

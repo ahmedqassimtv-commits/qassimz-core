@@ -1,6 +1,6 @@
 # Phase 03 — Native Windows Application Host — Architecture Plan
 
-**Status: DRAFT — for review and explicit approval. No implementation code has been written.**
+**Status: APPROVED 2026-11-29 ~20:04 EET; IMPLEMENTED — Phase 03 closed 2026-11-30 (CI run #34 green, 6/6). This plan is now the as-built record: the stale sections were corrected at close (see §0.2).**
 **Author: Muse (قاسم) — 2026-11-29.**
 **Basis: Phase 02 formally closed on tag `phase-02-complete` (`ce6da34`, run #20 green, 6/6 jobs).**
 
@@ -20,6 +20,14 @@
   3. The app is a real GUI app: **Windows GUI Subsystem (`WIN32`)** — no console window — and the `ui/` folder path resolves from the **executable path** (`GetModuleFileNameW`), never from the current working directory.
   4. Security: **`AreHostObjectsAllowed = false`** added explicitly (§7, rule 16); the host is wrapped in a **`host` class** instead of the global `request_shutdown()` function (§5.8) — no global state, easier testing, clang-tidy-friendly.
   5. Windows 11 touches without flashing: **Zero White Flash** (dark window background + WebView2 `DefaultBackgroundColor` dark + show the window after the first paint) and a **dark title bar** via `DWMWA_USE_IMMERSIVE_DARK_MODE` (best-effort, `dwmapi`, Windows only).
+
+## 0.2 Corrections at close (2026-11-30, Phase 03 close — run #34 green)
+
+Three sections of this plan were stale against the as-built code and are corrected in place below:
+
+1. **§3 — the `.rc` never embedded the manifest.** The plan said `qassimz-host.rc` embeds the manifest (`CREATEPROCESS_MANIFEST_RESOURCE_ID`, `RT_MANIFEST`). Reality (run #22): embedding it there produced a duplicate `MANIFEST` resource (`CVT1100` / `LNK1123`) — the manifest is a CMake source, passed via `/MANIFESTINPUT`, and the `.rc` is version-info only. The §3 tree now says so, and also lists the real `ui/` files (`app.css`, `fallback.js`), the real `detail/` headers, and the three test files added after this plan was written (`test_host_identity.cpp`, `test_host_utf8.cpp`, `test_host_window_geometry.cpp`). The runbook `PHASE_03_OPERATIONAL_TESTS.md` was never written as a separate file — the operational checks stayed in the CI runs and the user's PC tests (see the Phase 03 report).
+2. **§5.1 — `window` factory + options.** The sketch showed `static qcore::result<window> create(...)`. Reality (hardening, Wave 1): factories return `result<std::unique_ptr<T>>`. The sketch now shows the real factory, the real `window_options` defaults (neutral title `"Host"`, min client 960×600, `state_file`, `icon_resource_id`), and the Step 4 members (`save_state()`, `min_client_width()`/`min_client_height()`).
+3. **§5.8 — `host` factory + options.** The sketch showed `static qcore::result<host> create(...)` and defaulted move operations. Reality (hardening, Wave 1): the factory returns `result<std::unique_ptr<host>>` and the move operations are **deleted** (a wired host must never move — its callbacks capture `this`). The sketch now shows the real factory, the deleted moves, the **required** `app_id` in `host_options`, and the app-layer extension points (`register_handler`, `emit_event`).
 
 ## 1. Goal and non-goals
 
@@ -106,7 +114,10 @@ engine/qcore-host/
     detail/
       webview2_include.hpp   the ONLY place that includes <windows.h>/<WebView2.h>/<wil/...>
       com_helpers.hpp        hresult_to_error(), wil::com_ptr helpers
-      window_impl.hpp        WndProc plumbing (private)
+      log_best_effort.hpp    log_best_effort_noexcept() (run #30: no exception escape)
+      utf8.hpp               one strict UTF-8 <-> UTF-16 codec (Wave 3, item 5)
+      window_geometry.hpp    pure window-rect math (Step 4, header-only)
+      window_state.hpp       strict window-state JSON parse/serialize (Step 4)
   tests/
     test_host_bridge.cpp       protocol validation (see §7.1)
     test_host_security.cpp     navigation/origin/permission policy
@@ -114,22 +125,31 @@ engine/qcore-host/
     test_host_recovery.cpp     recovery state machine
     test_host_webview_fake.cpp fake IWebView + dispatcher correlation/timeout
     test_host_diagnostics.cpp  current_process_memory() sanity (real call, cheap)
+    test_host_identity.cpp     app identity: app_id, title, user-data folder
+    test_host_utf8.cpp         UTF-8 codec incl. Arabic paths (Wave 3, item 5)
+    test_host_window_geometry.cpp  window rects + state save/restore (Step 4)
 
 apps/qassimz-host/
   CMakeLists.txt      # add_executable(qassimz-host WIN32 ...) — GUI subsystem, no console
   src/main.cpp          thin: parse no args → install diagnostics → build host_options
                         → host::run() → return process exit code
   qassimz-host.manifest application manifest: Per-Monitor V2 DPI awareness
-  qassimz-host.rc       embeds the manifest (CREATEPROCESS_MANIFEST_RESOURCE_ID, RT_MANIFEST)
+                        (a CMake source — CMake passes it via /MANIFESTINPUT)
+  qassimz-host.rc       version info ONLY (FILEVERSION/PRODUCTVERSION 0,2,0,0);
+                        must NOT embed the manifest (run #22: duplicate MANIFEST
+                        resource CVT1100 / LNK1123 when embedded here too)
   ui/
     index.html          proof UI (from scratch, no framework, no CDN)
-    styles.css
+    app.css             shared styles
     app.js              bridge client: postMessage, correlation, recovery banner
     fallback.html       safe fallback page (recovery exhaustion, §6.4)
+    fallback.js         fallback page client (posts host.reload_ui)
 
 docs/
   PHASE_03_PLAN.md            this plan
-  PHASE_03_OPERATIONAL_TESTS.md   (written during implementation: the Windows runbook)
+  PHASE_03_OPERATIONAL_TESTS.md   (never written as a separate file — the
+                        operational checks stayed in the CI runs + the user's
+                        PC tests; see the Phase 03 report §9)
   PHASE_03_FOUNDATION_AND_HOST.md (written at close: the Phase 03 report)
 ```
 
@@ -171,24 +191,36 @@ All signatures use `qcore::result<T, E>` with `E = qcore::error`. No Windows typ
 ### 5.1 `window.hpp` — Win32 window wrapper
 
 ```cpp
+// As built (corrected at close — the original sketch showed a
+// result<window> factory and no Step 4 members; see §0.2).
 struct window_options {
-  std::string title = "QASSIMZ Host";
-  int width = 1280;
+  std::string title = "Host";   // neutral default; the app sets its own
+  int width = 1280;             // desired CLIENT size (DIPs)
   int height = 800;
   bool start_fullscreen = false;
+  int min_width = 960;          // min CLIENT size (Step 4, DPI-aware)
+  int min_height = 600;
+  std::optional<std::filesystem::path> state_file;  // Step 4 save/restore
+  std::optional<std::uint16_t> icon_resource_id;    // Step 4, unset = default
 };
 
 class window {
  public:
-  static qcore::result<window> create(const window_options& options);
+  // Hardening (Wave 1): factories return result<std::unique_ptr<T>>.
+  static qcore::result<std::unique_ptr<window>> create(
+      const window_options& options);
   void show();
   void hide();
+  void save_state() noexcept;   // Step 4: atomic write to state_file
+  int min_client_width() const;   // Step 4: WM_GETMINMAXINFO reads these
+  int min_client_height() const;
   qcore::result<void> set_fullscreen(bool fullscreen);   // borderless fullscreen
   bool is_fullscreen() const;
   std::uint32_t dpi() const;                             // GetDpiForWindow
   void* native_handle() const;                           // HWND, opaque on purpose
   qcore::result<void> resize_webview(int x, int y, int width, int height);
   void set_close_requested_callback(std::function<void()> callback);
+  // + resize/visibility/focus/timer/end-session callbacks (see window.hpp).
   // Runs the Win32 message loop until WM_QUIT. Returns the process exit code.
   int run_message_loop();
 };
@@ -325,7 +357,13 @@ qcore::result<diagnostics_snapshot> sample_diagnostics(const recovery& recovery_
 ### 5.8 `host.hpp` — the facade (a class, not globals — amendment 4)
 
 ```cpp
+// As built (corrected at close — the original sketch showed a
+// result<host> factory, defaulted move operations, and no app_id;
+// see §0.2).
 struct host_options {
+  std::string app_id;   // REQUIRED, non-empty (Wave 2, item 4): Windows app
+                        // identity; host::create fails kInvalidArgument when
+                        // empty. Derives the user-data folder + state file.
   window_options window;
   webview_options webview;
   std::uint64_t memory_warning_bytes = 512ULL * 1024 * 1024;  // 512 MiB
@@ -338,17 +376,29 @@ struct host_options {
 // bridge holds a non-owning pointer to this instance for host.shutdown.
 class host {
  public:
-  static qcore::result<host> create(const host_options& options);
+  // Hardening (Wave 1): factories return result<std::unique_ptr<T>>.
+  static qcore::result<std::unique_ptr<host>> create(
+      const host_options& options);
   host(const host&) = delete;
   host& operator=(const host&) = delete;
-  host(host&&) noexcept;
-  host& operator=(host&&) noexcept;
+  // DELETED (Wave 1): a wired host must never move — its callbacks
+  // capture `this`; ownership transfers by moving the unique_ptr<host>.
+  host(host&&) = delete;
+  host& operator=(host&&) = delete;
   ~host();
 
   // Runs the whole application (message loop). Returns the process exit code.
   int run();
   // Starts the safe-shutdown sequence (called by the bridge on host.shutdown).
   qcore::result<void> request_shutdown();
+  // App-layer extensibility (Wave 2, item 4): custom handlers + events.
+  qcore::result<void> register_handler(std::string type,
+                                       bridge::handler fn);
+  qcore::result<void> register_handler(std::string type,
+                                       bridge::handler fn,
+                                       bridge::payload_validator validator);
+  qcore::result<void> emit_event(const std::string& type,
+                                 const json_value& payload);
 };
 ```
 
