@@ -21,6 +21,8 @@
 #include <utility>
 #include <vector>
 
+#include <windows.h>
+
 #include <Aclapi.h>
 #include <bcrypt.h>
 
@@ -43,6 +45,23 @@ qcore::error transport_error(const std::string& what, DWORD code) {
   return qcore::make_error(errors::kIpcTransportError,
                            what + " (win32=" + std::to_string(code) + ")",
                            "qcore.ipc");
+}
+
+// Cancels a pending ConnectNamedPipe and reaps it: CancelIoEx targets
+// THE SPECIFIC operation (CancelIo would cancel every I/O on the
+// pipe); the event signals when the cancellation completes, and
+// GetOverlappedResult reaps the operation. The caller MUST NOT return
+// (or let the stack OVERLAPPED die) while the operation is still
+// pending — the I/O manager would write the completion into freed
+// stack. The results are intentionally ignored: the outcome is an
+// error either way (timeout / wait failure). The wait is INFINITE by
+// design: returning early would reintroduce the exact bug this
+// helper exists to prevent.
+void cancel_and_reap_connect(HANDLE pipe, HANDLE event, OVERLAPPED& ov) {
+  static_cast<void>(::CancelIoEx(pipe, &ov));
+  static_cast<void>(::WaitForSingleObject(event, INFINITE));
+  DWORD transferred = 0;
+  static_cast<void>(::GetOverlappedResult(pipe, &ov, &transferred, FALSE));
 }
 
 // RAII HANDLE (nullptr / INVALID_HANDLE_VALUE both mean "none").
@@ -241,10 +260,36 @@ qcore::result<void> named_pipe_transport::connect() {
     return qcore::result<void>::err(ipc_error(
         qcore::errors::kInvalidArgument, "transport already connected"));
   }
+  // Mandatory PID check (Step 2 fix batch): a missing PID means
+  // "accept any peer", which silently defeats the pipe-squatting
+  // defense — fail closed BEFORE touching the pipe. kInvalidArgument
+  // because no peer was contacted: the configuration itself is
+  // invalid. Server side requires expected_peer_pid, client side
+  // requires expected_host_pid. Bind (or re-bind, e.g. after a
+  // worker relaunch) with set_expected_peer_pid() /
+  // set_expected_host_pid().
   if (impl_->options.is_server) {
+    if (!impl_->options.expected_peer_pid.has_value()) {
+      return qcore::result<void>::err(ipc_error(
+          qcore::errors::kInvalidArgument,
+          "expected_peer_pid must be set before connect()"));
+    }
     return impl_->connect_server();
   }
+  if (!impl_->options.expected_host_pid.has_value()) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument,
+        "expected_host_pid must be set before connect()"));
+  }
   return impl_->connect_client();
+}
+
+void named_pipe_transport::set_expected_peer_pid(std::uint32_t pid) noexcept {
+  impl_->options.expected_peer_pid = pid;
+}
+
+void named_pipe_transport::set_expected_host_pid(std::uint32_t pid) noexcept {
+  impl_->options.expected_host_pid = pid;
 }
 
 qcore::result<void> named_pipe_transport::impl::connect_server() {
@@ -283,13 +328,23 @@ qcore::result<void> named_pipe_transport::impl::connect_server() {
       const DWORD waited = ::WaitForSingleObject(
           connect_event, detail::to_wait_ms(options.connect_timeout));
       if (waited == WAIT_TIMEOUT) {
-        ::CancelIo(pipe);
+        // Cancel THE SPECIFIC operation and reap it before returning:
+        // the OVERLAPPED `ov` lives on this stack frame, so it must
+        // not die while the operation is still pending. (The old code
+        // called CancelIo() and returned at once — the pending
+        // ConnectNamedPipe could then complete into freed stack.)
+        cancel_and_reap_connect(pipe, connect_event, ov);
         return qcore::result<void>::err(ipc_error(
             errors::kIpcTimeout, "timed out waiting for a client"));
       }
       if (waited != WAIT_OBJECT_0) {
-        return qcore::result<void>::err(transport_error(
-            "waiting for a client failed", ::GetLastError()));
+        // Capture the wait failure first: the reap below overwrites
+        // the thread's last-error value.
+        const DWORD wait_error = ::GetLastError();
+        // Same lifetime rule as above: reap before returning.
+        cancel_and_reap_connect(pipe, connect_event, ov);
+        return qcore::result<void>::err(
+            transport_error("waiting for a client failed", wait_error));
       }
       DWORD transferred = 0;
       if (::GetOverlappedResult(pipe, &ov, &transferred, FALSE) == FALSE) {

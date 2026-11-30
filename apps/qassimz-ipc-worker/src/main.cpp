@@ -4,11 +4,14 @@
 //
 // Usage: qassimz-ipc-worker <pipe-name>
 //   pipe name: full name, e.g. \\.\pipe\qassimz-ipc-<session> (argv,
-//   not a secret). Session token: QASSIMZ_IPC_TOKEN=<64 hex chars>
-//   in the environment (per-process, never the command line — the
-//   token is not visible in Task Manager). Optional:
+//   not a secret; wmain, so a non-Latin pipe name survives intact).
+//   Session token: QASSIMZ_IPC_TOKEN=<64 hex chars> in the
+//   environment (per-process, never the command line — the token is
+//   not visible in Task Manager). Required:
 //   QASSIMZ_IPC_HOST_PID=<pid> — the host PID the pipe server must
-//   have (defense against pipe squatting on the client side).
+//   have (defense against pipe squatting on the client side). The
+//   worker fails startup (exit 1) when it is missing: an unset PID
+//   would mean "accept any server".
 //
 // Request types (router):
 //   demo.echo     — replies with the payload unchanged.
@@ -88,12 +91,25 @@ qcore::result<std::string> read_env_utf8(const char* name) {
 
 }  // namespace
 
-int main(int argc, char* argv[]) {
+// wmain (not main): the pipe name arrives as UTF-16, so a non-Latin
+// pipe name survives intact — a narrow main() would mangle it
+// through the ANSI code page. MSVC selects wmainCRTStartup
+// automatically for a console app that defines wmain; no /SUBSYSTEM
+// or /ENTRY setting exists in cmake/QassimzCompiler.cmake, so none
+// is needed here (unlike CommandLineToArgvW, this needs no new
+// library dependency either — no shell32.lib, no LocalFree).
+int wmain(int argc, wchar_t* argv[]) {
   if (argc != 2) {
     std::fprintf(stderr, "usage: qassimz-ipc-worker <pipe-name>\n");
     return 1;
   }
-  const std::string pipe_name = argv[1];
+  const auto pipe_name = qcore::ipc::detail::wide_to_utf8(argv[1]);
+  if (!pipe_name.has_value()) {
+    std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
+                 pipe_name.error().to_string().c_str());
+    return 1;
+  }
+  const std::string pipe_name_utf8 = std::move(pipe_name).take_value();
 
   // Session token (required): 64 hex chars in the environment.
   const auto token_text = read_env_utf8(kTokenEnv);
@@ -122,22 +138,32 @@ int main(int argc, char* argv[]) {
   auto tokens =
       std::make_shared<qcore::ipc::deterministic_token_source>(token);
 
-  // Optional host PID (the server this client will accept).
+  // Host PID (REQUIRED, fail closed): the server this client will
+  // accept. The transport's connect() rejects an unset expected PID,
+  // so a worker launched without QASSIMZ_IPC_HOST_PID must fail
+  // startup (exit 1) instead of connecting to any pipe server.
   std::uint32_t expected_host_pid = 0;
   const auto host_pid_text = read_env_utf8(kHostPidEnv);
-  if (host_pid_text.has_value() && !host_pid_text.value().empty()) {
-    const std::string& text = host_pid_text.value();
-    const auto parsed = std::from_chars(text.data(),
-                                        text.data() + text.size(),
-                                        expected_host_pid);
-    if (parsed.ec != std::errc() ||
-        parsed.ptr != text.data() + text.size()) {
-      std::fprintf(stderr, "qassimz-ipc-worker: %s is not a decimal pid\n",
-                   kHostPidEnv);
-      return 1;
-    }
+  if (!host_pid_text.has_value()) {
+    std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
+                 host_pid_text.error().to_string().c_str());
+    return 1;
   }
-  // A missing QASSIMZ_IPC_HOST_PID is fine (no server-PID check).
+  if (host_pid_text.value().empty()) {
+    std::fprintf(stderr, "qassimz-ipc-worker: %s must not be empty\n",
+                 kHostPidEnv);
+    return 1;
+  }
+  const std::string& text = host_pid_text.value();
+  const auto parsed = std::from_chars(text.data(),
+                                      text.data() + text.size(),
+                                      expected_host_pid);
+  if (parsed.ec != std::errc() || parsed.ptr != text.data() + text.size() ||
+      expected_host_pid == 0) {
+    std::fprintf(stderr, "qassimz-ipc-worker: %s is not a decimal pid\n",
+                 kHostPidEnv);
+    return 1;
+  }
 
   // Router: the three demo request types. The worker never sends
   // requests, so the channel's response callback never fires.
@@ -182,9 +208,7 @@ int main(int argc, char* argv[]) {
   // BEFORE the transport so the transport is destroyed first.
   qcore::ipc::channel_options options;
   options.peer_role = qcore::ipc::role::host;
-  if (expected_host_pid != 0) {
-    options.expected_peer_pid = expected_host_pid;
-  }
+  options.expected_peer_pid = expected_host_pid;
   auto channel_made = qcore::ipc::channel::create(
       options, std::make_shared<qcore::ipc::system_clock_source>(), tokens,
       std::make_shared<qcore::ipc::default_authorizer>(), &router,
@@ -198,13 +222,11 @@ int main(int argc, char* argv[]) {
   auto channel = std::move(channel_made).take_value();
 
   qcore::ipc::pipe_transport_options transport_options;
-  transport_options.pipe_name = pipe_name;
+  transport_options.pipe_name = pipe_name_utf8;
   transport_options.is_server = false;
   transport_options.connect_timeout = std::chrono::milliseconds(5000);
   transport_options.pump_timeout = std::chrono::milliseconds(50);
-  if (expected_host_pid != 0) {
-    transport_options.expected_host_pid = expected_host_pid;
-  }
+  transport_options.expected_host_pid = expected_host_pid;
   auto transport_made = qcore::ipc::named_pipe_transport::create(
       transport_options, channel.get());
   if (!transport_made.has_value()) {

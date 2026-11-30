@@ -10,10 +10,13 @@
 
 #include <utility>
 #include <vector>
+
+#include <windows.h>
 #include <wchar.h>
 
 #include "detail/win32_util.hpp"
 #include "qcore/error.hpp"
+#include "qcore/ipc/protocol.hpp"
 
 namespace qcore::ipc {
 namespace {
@@ -167,7 +170,15 @@ qcore::result<std::unique_ptr<child_process>> child_process::launch(
   if (!env.has_value()) {
     return qcore::result<std::unique_ptr<child_process>>::err(env.error());
   }
-  // CreateProcessW may modify the command line: pass a mutable buffer.
+  // CreateProcessW may modify the command line AND the environment
+  // block: both must be mutable buffers. command_line is already a
+  // local mutable wstring. For the environment, result<T>::value()
+  // has no non-const overload, so env.value().data() would be
+  // const wchar_t* and cannot convert to CreateProcessW's LPVOID
+  // lpEnvironment (C2664) — take the block out of the result into a
+  // local that stays alive until the call returns. NEVER cast the
+  // const away.
+  std::vector<wchar_t> env_block = std::move(env).take_value();
   std::wstring command_line = L"\"" + exe.value() + L"\"";
   if (!args.value().empty()) {
     command_line += L" ";
@@ -182,7 +193,7 @@ qcore::result<std::unique_ptr<child_process>> child_process::launch(
   }
   const BOOL created = ::CreateProcessW(
       exe.value().c_str(), command_line.data(), nullptr, nullptr, FALSE,
-      flags, env.value().data(), nullptr, &startup, &info);
+      flags, env_block.data(), nullptr, &startup, &info);
   if (created == FALSE) {
     return qcore::result<std::unique_ptr<child_process>>::err(
         transport_error("CreateProcess failed", ::GetLastError()));

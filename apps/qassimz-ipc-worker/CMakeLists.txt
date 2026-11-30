@@ -1,6 +1,7 @@
 # apps/qassimz-ipc-worker — the standalone IPC demo worker
 # (Phase 4, Step 2). Windows only: it speaks Named Pipes to a host.
-# Console subsystem (plain main, no WinMain).
+# Console subsystem (wmain, no WinMain — MSVC picks wmainCRTStartup
+# automatically for a console app that defines wmain).
 add_executable(qassimz-ipc-worker
   src/main.cpp
 )

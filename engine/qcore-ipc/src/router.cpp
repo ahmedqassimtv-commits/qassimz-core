@@ -154,7 +154,14 @@ qcore::result<void> router::deliver_event(const envelope& event) {
     // No subscribers: drop silently (events are best-effort).
     return qcore::result<void>::ok();
   }
-  for (const auto& callback : found->second) {
+  // Snapshot the subscriber list before invoking: a callback may
+  // subscribe a new callback (or, once an unsubscribe API exists,
+  // remove one) — iterating the live vector would dangle on
+  // reallocation. Every snapshot subscriber is invoked exactly once
+  // for this event; subscribers added mid-delivery only see the NEXT
+  // event.
+  const std::vector<event_callback> snapshot = found->second;
+  for (const auto& callback : snapshot) {
     try {
       callback(event);
     } catch (...) {

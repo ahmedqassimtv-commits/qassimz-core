@@ -42,6 +42,7 @@
 #include "qcore/ipc/protocol.hpp"
 #include "qcore/ipc/router.hpp"
 #include "qcore/ipc/transport.hpp"
+#include "qcore/error.hpp"
 #include "qcore/result.hpp"
 
 #ifdef _WIN32
@@ -105,6 +106,12 @@ class IpcTransportTest : public ::testing::Test {
     return "\\\\.\\pipe\\qassimz-ipc-test-" +
            std::to_string(::GetCurrentProcessId()) + "-" + test_name +
            "-" + std::to_string(pipe_counter_++);
+  }
+
+  // In-process pairs run both ends in this process: each side's
+  // expected PID is the test process itself.
+  std::uint32_t self_pid() {
+    return static_cast<std::uint32_t>(::GetCurrentProcessId());
   }
 
   std::unique_ptr<channel> make_channel(
@@ -200,8 +207,8 @@ class IpcTransportTest : public ::testing::Test {
   // Connects a server transport to a (possibly slow-starting) real
   // worker: retries a timed-out connect() up to 3 times, then starts
   // the handshake once. A timeout leaves the pipe instance intact
-  // (CancelIo only cancels the pending ConnectNamedPipe), so
-  // retrying is safe; any non-timeout error fails immediately.
+  // (CancelIoEx cancels only the pending ConnectNamedPipe, and reaps
+  // it), so retrying is safe; any non-timeout error fails immediately.
   void connect_host_to_worker(named_pipe_transport* host_transport,
                               channel* host_channel) {
     for (int attempt = 0; attempt < 3; ++attempt) {
@@ -350,10 +357,11 @@ TEST_F(IpcTransportTest, EchoRoundTrip) {
                                      ignore_responses(), &worker_router_);
   ASSERT_NE(worker_channel, nullptr);
   auto host_transport =
-      make_transport(pipe, true, host_channel.get());
+      make_transport(pipe, true, host_channel.get(), self_pid());
   ASSERT_NE(host_transport, nullptr);
   auto worker_transport =
-      make_transport(pipe, false, worker_channel.get());
+      make_transport(pipe, false, worker_channel.get(), std::nullopt,
+                     self_pid());
   ASSERT_NE(worker_transport, nullptr);
 
   connect_pair(host_transport.get(), host_channel.get(),
@@ -381,10 +389,12 @@ TEST_F(IpcTransportTest, EchoRoundTrip) {
 
 // Scenario 2 — worker crash: the host detects the broken pipe,
 // enters reconnecting, and a relaunched worker (same pipe, same job)
-// serves requests again. The host transport has NO expected_peer_pid
-// here on purpose: a relaunched worker has a NEW pid, and the
-// transport's expected pid is fixed at creation (see the plan §9 open
-// point) — the PID check itself is proven in PidMismatchRejected.
+// serves requests again. The PID check STAYS ON across the relaunch:
+// the host transport binds the first worker's pid at creation, and
+// the test re-binds the relaunched worker's NEW pid with
+// set_expected_peer_pid() before reconnecting (the plan §9 open
+// point, now closed) — the check itself is proven in
+// PidMismatchRejected.
 TEST_F(IpcTransportTest, WorkerCrashAndRecover) {
   const std::string pipe = unique_pipe_name();
   const session_token token =
@@ -396,9 +406,6 @@ TEST_F(IpcTransportTest, WorkerCrashAndRecover) {
   auto host_channel = make_channel(role::worker, tokens,
                                    capture_responses(), nullptr);
   ASSERT_NE(host_channel, nullptr);
-  auto host_transport =
-      make_transport(pipe, true, host_channel.get());
-  ASSERT_NE(host_transport, nullptr);
 
   auto job_made = job_object::create();
   ASSERT_TRUE(job_made.has_value()) << job_made.error().to_string();
@@ -406,6 +413,9 @@ TEST_F(IpcTransportTest, WorkerCrashAndRecover) {
 
   auto worker = launch_worker(pipe, token_hex, job.get());
   ASSERT_NE(worker, nullptr) << launch_error_;
+  auto host_transport =
+      make_transport(pipe, true, host_channel.get(), worker->pid());
+  ASSERT_NE(host_transport, nullptr);
   connect_host_to_worker(host_transport.get(), host_channel.get());
   ASSERT_TRUE(pump_until(
       [&] { return host_channel->state() == channel_state::connected; },
@@ -434,10 +444,14 @@ TEST_F(IpcTransportTest, WorkerCrashAndRecover) {
       std::chrono::milliseconds(5000), host_transport.get()));
 
   // Relaunch on the same pipe (the server instance survived the
-  // disconnect — connect_server reuses it) and serve again.
+  // disconnect — connect_server reuses it) and serve again. The new
+  // worker has a NEW pid: re-bind it before reconnecting, so the PID
+  // check stays enforced for the new worker too.
   responses_.clear();
   auto worker2 = launch_worker(pipe, token_hex, job.get());
   ASSERT_NE(worker2, nullptr) << launch_error_;
+  ASSERT_NE(worker2->pid(), worker->pid());
+  host_transport->set_expected_peer_pid(worker2->pid());
   connect_host_to_worker(host_transport.get(), host_channel.get());
   ASSERT_TRUE(pump_until(
       [&] { return host_channel->state() == channel_state::connected; },
@@ -472,8 +486,10 @@ TEST_F(IpcTransportTest, ConnectTimeout) {
   auto channel = make_channel(role::worker, tokens, ignore_responses(),
                               nullptr);
   ASSERT_NE(channel, nullptr);
+  // The host PID is bound (the check is mandatory) — the timeout here
+  // is about no server listening, not the PID.
   auto transport = make_transport(pipe, false, channel.get(),
-                                  std::nullopt, std::nullopt,
+                                  std::nullopt, self_pid(),
                                   std::chrono::milliseconds(200));
   ASSERT_NE(transport, nullptr);
   const auto connected = transport->connect();
@@ -499,10 +515,11 @@ TEST_F(IpcTransportTest, RequestTimeoutOverPipe) {
                                      ignore_responses(), &worker_router_);
   ASSERT_NE(worker_channel, nullptr);
   auto host_transport =
-      make_transport(pipe, true, host_channel.get());
+      make_transport(pipe, true, host_channel.get(), self_pid());
   ASSERT_NE(host_transport, nullptr);
   auto worker_transport =
-      make_transport(pipe, false, worker_channel.get());
+      make_transport(pipe, false, worker_channel.get(), std::nullopt,
+                     self_pid());
   ASSERT_NE(worker_transport, nullptr);
 
   connect_pair(host_transport.get(), host_channel.get(),
@@ -557,10 +574,11 @@ TEST_F(IpcTransportTest, DisconnectAndReconnect) {
                                      ignore_responses(), &worker_router_);
   ASSERT_NE(worker_channel, nullptr);
   auto host_transport =
-      make_transport(pipe, true, host_channel.get());
+      make_transport(pipe, true, host_channel.get(), self_pid());
   ASSERT_NE(host_transport, nullptr);
   auto worker_transport =
-      make_transport(pipe, false, worker_channel.get());
+      make_transport(pipe, false, worker_channel.get(), std::nullopt,
+                     self_pid());
   ASSERT_NE(worker_transport, nullptr);
 
   connect_pair(host_transport.get(), host_channel.get(),
@@ -683,10 +701,11 @@ TEST_F(IpcTransportTest, WrongTokenRejected) {
                                      ignore_responses(), &worker_router_);
   ASSERT_NE(worker_channel, nullptr);
   auto host_transport =
-      make_transport(pipe, true, host_channel.get());
+      make_transport(pipe, true, host_channel.get(), self_pid());
   ASSERT_NE(host_transport, nullptr);
   auto worker_transport =
-      make_transport(pipe, false, worker_channel.get());
+      make_transport(pipe, false, worker_channel.get(), std::nullopt,
+                     self_pid());
   ASSERT_NE(worker_transport, nullptr);
 
   connect_pair(host_transport.get(), host_channel.get(),
@@ -727,8 +746,8 @@ TEST_F(IpcTransportTest, PidMismatchRejected) {
         make_channel(role::host, client_tokens, ignore_responses(),
                      &worker_router_);
     ASSERT_NE(client_channel_a, nullptr);
-    auto client_transport_a =
-        make_transport(pipe_a, false, client_channel_a.get());
+    auto client_transport_a = make_transport(
+        pipe_a, false, client_channel_a.get(), std::nullopt, self_pid());
     ASSERT_NE(client_transport_a, nullptr);
     bool client_connected = false;
     std::string client_error;
@@ -749,8 +768,9 @@ TEST_F(IpcTransportTest, PidMismatchRejected) {
     EXPECT_TRUE(client_connected) << client_error;
   }
 
-  // (b) Client-side: the server accepts anyone, the client expects
-  // the wrong host pid.
+  // (b) Client-side: the server expects the test process pid (the
+  // client IS this process, so the server-side check passes) and the
+  // client expects the wrong host pid.
   const std::string pipe_b = unique_pipe_name();
   auto tokens_b = std::make_shared<deterministic_token_source>(
       deterministic_token_source::default_token());
@@ -758,7 +778,7 @@ TEST_F(IpcTransportTest, PidMismatchRejected) {
                                      capture_responses(), nullptr);
   ASSERT_NE(host_channel_b, nullptr);
   auto host_transport_b =
-      make_transport(pipe_b, true, host_channel_b.get());
+      make_transport(pipe_b, true, host_channel_b.get(), self_pid());
   ASSERT_NE(host_transport_b, nullptr);
   auto client_channel_b = make_channel(role::host, tokens_b,
                                        ignore_responses(), &worker_router_);
@@ -781,6 +801,51 @@ TEST_F(IpcTransportTest, PidMismatchRejected) {
   EXPECT_EQ(client_connected.error().code,
             qcore::ipc::errors::kIpcPeerMismatch);
   EXPECT_TRUE(server_connected) << server_error;
+}
+
+// Scenario 6c — mandatory PID check: connect() rejects a missing PID
+// before touching the pipe — server side requires expected_peer_pid,
+// client side requires expected_host_pid — with kInvalidArgument
+// (a configuration error, not a transport failure: no peer was
+// contacted). Binding the PID via the setter makes the next connect()
+// proceed past the check (it then fails on the missing peer, not the
+// config — and the server-side timeout exercises the CancelIoEx reap
+// path in connect_server).
+TEST_F(IpcTransportTest, MissingPidRejected) {
+  const std::string pipe = unique_pipe_name();
+  auto tokens = std::make_shared<deterministic_token_source>(
+      deterministic_token_source::default_token());
+  auto server_channel = make_channel(role::worker, tokens,
+                                     capture_responses(), nullptr);
+  ASSERT_NE(server_channel, nullptr);
+  auto server_transport = make_transport(
+      pipe, true, server_channel.get(), std::nullopt, std::nullopt,
+      std::chrono::milliseconds(200));
+  ASSERT_NE(server_transport, nullptr);
+  const auto server_connected = server_transport->connect();
+  ASSERT_FALSE(server_connected.has_value());
+  EXPECT_EQ(server_connected.error().code, qcore::errors::kInvalidArgument);
+
+  auto client_channel = make_channel(role::host, tokens,
+                                     ignore_responses(), &worker_router_);
+  ASSERT_NE(client_channel, nullptr);
+  auto client_transport = make_transport(
+      pipe, false, client_channel.get(), std::nullopt, std::nullopt,
+      std::chrono::milliseconds(200));
+  ASSERT_NE(client_transport, nullptr);
+  const auto client_connected = client_transport->connect();
+  ASSERT_FALSE(client_connected.has_value());
+  EXPECT_EQ(client_connected.error().code, qcore::errors::kInvalidArgument);
+
+  const std::uint32_t self = self_pid();
+  server_transport->set_expected_peer_pid(self);
+  const auto server_waited = server_transport->connect();
+  ASSERT_FALSE(server_waited.has_value());
+  EXPECT_EQ(server_waited.error().code, qcore::ipc::errors::kIpcTimeout);
+  client_transport->set_expected_host_pid(self);
+  const auto client_waited = client_transport->connect();
+  ASSERT_FALSE(client_waited.has_value());
+  EXPECT_EQ(client_waited.error().code, qcore::ipc::errors::kIpcTimeout);
 }
 
 // Scenario 7a — host closes, workers terminated cleanly, no orphans

@@ -11,11 +11,15 @@
 // (the test harness and the demo worker both declare the channel
 // first, so reverse destruction order does that).
 //
-// Single-threaded pump model: the application calls pump() in a loop
-// on ONE thread; all channel interaction happens on that thread, so
-// no locks are needed (the channel itself is not thread-safe).
-// pump() drives channel.tick() every round, so timeouts, heartbeats
-// and reconnect backoff all run off the same loop.
+// Threading contract (Step 2 fix batch): the transport is NOT
+// thread-safe. ONE thread — the pump thread — owns every call into
+// the transport and its channel: create/connect/pump/disconnect/
+// close, the PID setters below, and destruction. NO transport or
+// channel call is safe from any other thread. pump() drives
+// channel.tick() every round, so timeouts, heartbeats and reconnect
+// backoff all run off the same loop. Destruction order: destroy the
+// transport BEFORE the channel (the transport drives a non-owning
+// channel*).
 #pragma once
 
 #include <chrono>
@@ -59,11 +63,19 @@ struct pipe_transport_options {
   // Server-side: the PID the connecting client must have (the worker
   // the host actually launched). Checked via
   // GetNamedPipeClientProcessId; a mismatch rejects the connection
-  // with kIpcPeerMismatch and the pipe keeps listening. Unset = any.
+  // with kIpcPeerMismatch and the pipe keeps listening. MANDATORY at
+  // connect() time: connect() rejects an unset expected_peer_pid
+  // with kInvalidArgument (an unset PID means "accept anyone", which
+  // defeats the squatting defense). Update it after create() with
+  // set_expected_peer_pid() — e.g. when a worker relaunches with a
+  // new PID.
   std::optional<std::uint32_t> expected_peer_pid;
   // Client-side: the PID the pipe server must have (the host that
   // launched this worker). Checked via GetNamedPipeServerProcessId;
-  // a mismatch closes the handle with kIpcPeerMismatch. Unset = any.
+  // a mismatch closes the handle with kIpcPeerMismatch. MANDATORY at
+  // connect() time: connect() rejects an unset expected_host_pid
+  // with kInvalidArgument. Update it after create() with
+  // set_expected_host_pid().
   std::optional<std::uint32_t> expected_host_pid;
 };
 
@@ -93,7 +105,29 @@ class named_pipe_transport {
   // while already connected returns err() (kInvalidArgument).
   // A server connect() may be called again after disconnect() to
   // listen for the next client (same instance is reused).
+  //
+  // MANDATORY PID CHECK (Step 2 fix batch): connect() REJECTS a
+  // missing PID before touching the pipe — server side requires
+  // expected_peer_pid, client side requires expected_host_pid —
+  // with err() (kInvalidArgument). kInvalidArgument (not a transport
+  // error) because no peer was contacted: the configuration itself is
+  // invalid, the same code create() returns for other invalid
+  // options. An unset PID would mean "accept any peer", which
+  // silently defeats the pipe-squatting defense; fail closed instead.
+  // Use set_expected_peer_pid() / set_expected_host_pid() to bind a
+  // new PID (e.g. a relaunched worker) before the next connect().
   qcore::result<void> connect();
+
+  // Updates the expected peer PID (server side) / expected host PID
+  // (client side); takes effect on the NEXT connect() only — it never
+  // re-validates an already-connected peer. There is no unset
+  // operation: the PID check is mandatory, so a bound PID can only
+  // be replaced, never removed. Both setters are noexcept and, like
+  // every other transport call, pump-thread only (see the threading
+  // contract above); in practice they are called between pump rounds,
+  // while disconnected, before the next connect().
+  void set_expected_peer_pid(std::uint32_t pid) noexcept;
+  void set_expected_host_pid(std::uint32_t pid) noexcept;
 
   // One I/O round: drives channel.tick(), completes pending reads
   // (bytes go to channel.on_bytes_received) and writes the channel's

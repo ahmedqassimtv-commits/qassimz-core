@@ -8,9 +8,9 @@
 // with static_assert).
 //
 // unique_handle is Windows-only (#ifdef _WIN32): a unique_resource<HANDLE,
-// handle_deleter> whose empty value is INVALID_HANDLE_VALUE. On other
-// platforms the alias and the deleter do not exist and this header still
-// compiles.
+// handle_deleter> whose empty values are NULL and INVALID_HANDLE_VALUE
+// (see resource_is_empty<HANDLE> below). On other platforms the alias
+// and the deleter do not exist and this header still compiles.
 #pragma once
 
 #include <type_traits>
@@ -101,6 +101,18 @@ struct resource_empty {
   static R value() noexcept { return R{}; }
 };
 
+// Empty-value predicate for unique_resource: specialize
+// resource_is_empty<R> when more than one value counts as empty
+// (HANDLE: both NULL and INVALID_HANDLE_VALUE — many Win32 APIs
+// return NULL on failure, e.g. CreateEventW / CreateJobObjectW).
+// The default is "equal to resource_empty<R>::value()".
+template <typename R>
+struct resource_is_empty {
+  static bool check(const R& value) noexcept {
+    return value == resource_empty<R>::value();
+  }
+};
+
 // Move-only owner of a handle-like value R, released with Deleter.
 // The deleter runs exactly once: on destruction, on reset() and when
 // ownership moves away; release() hands the value back without releasing.
@@ -116,7 +128,7 @@ class unique_resource {
       : resource_(std::move(resource)),
         deleter_(std::move(deleter)),
         owns_(false) {
-    owns_ = (resource_ != resource_empty<R>::value());
+    owns_ = !resource_is_empty<R>::check(resource_);
   }
 
   ~unique_resource() noexcept { reset(); }
@@ -160,7 +172,7 @@ class unique_resource {
     if (owns_) {
       deleter_(resource_);
     }
-    const bool new_owns = (value != resource_empty<R>::value());
+    const bool new_owns = !resource_is_empty<R>::check(value);
     resource_ = std::move(value);
     owns_ = new_owns;
   }
@@ -189,7 +201,18 @@ struct resource_empty<HANDLE> {
   static HANDLE value() noexcept { return INVALID_HANDLE_VALUE; }
 };
 
-// RAII owner of a Windows HANDLE (empty value: INVALID_HANDLE_VALUE).
+// HANDLE is empty for BOTH NULL and INVALID_HANDLE_VALUE: many Win32
+// APIs return NULL on failure (CreateEventW, CreateJobObjectW) while
+// others return INVALID_HANDLE_VALUE (CreateFileW).
+template <>
+struct resource_is_empty<HANDLE> {
+  static bool check(HANDLE value) noexcept {
+    return value == nullptr || value == INVALID_HANDLE_VALUE;
+  }
+};
+
+// RAII owner of a Windows HANDLE (empty values: NULL and
+// INVALID_HANDLE_VALUE — see resource_is_empty<HANDLE> above).
 using unique_handle = unique_resource<HANDLE, handle_deleter>;
 
 #endif  // _WIN32

@@ -830,6 +830,17 @@ TEST(UniqueHandle, InvalidHandleOwnsNothing) {
   EXPECT_FALSE(static_cast<bool>(handle));
   EXPECT_EQ(handle.get(), INVALID_HANDLE_VALUE);
 }
+
+TEST(UniqueHandle, NullHandleOwnsNothing) {
+  // (f): NULL is an empty value too — many Win32 APIs return NULL on
+  // failure (CreateEventW, CreateJobObjectW). A NULL handle reads as
+  // empty, and destroying it must not call CloseHandle on NULL (the
+  // deleter itself no-ops on NULL; the observable seam here is the
+  // bool/get() state, as in InvalidHandleOwnsNothing).
+  const qcore::unique_handle handle(nullptr);
+  EXPECT_FALSE(static_cast<bool>(handle));
+  EXPECT_EQ(handle.get(), nullptr);
+}
 #endif
 
 }  // namespace

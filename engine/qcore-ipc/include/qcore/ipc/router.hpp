@@ -80,6 +80,10 @@ class router {
   // types (no subscribers) are dropped silently (ok). Non-event
   // envelopes return err() (kInvalidArgument). A throwing subscriber
   // cannot escape: its exception is caught and logged best-effort.
+  // The subscriber list is snapshotted before invoking: a callback
+  // that subscribes during delivery does not affect the in-flight
+  // event (the new subscriber only sees the next one), and every
+  // snapshot subscriber is invoked exactly once.
   qcore::result<void> deliver_event(const envelope& event);
 
   bool has_handler(std::string_view type) const noexcept;

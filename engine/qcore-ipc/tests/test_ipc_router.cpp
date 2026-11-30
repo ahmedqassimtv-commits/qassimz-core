@@ -327,6 +327,42 @@ TEST(RouterEvent, ThrowingSubscriberCannotEscape) {
   EXPECT_TRUE(second_called);
 }
 
+TEST(RouterEvent, SubscribeDuringDeliverySeesOnlyNextEvent) {
+  // (g): deliver_event snapshots the subscriber list before invoking,
+  // so a callback that subscribes a new callback does not affect the
+  // in-flight event — the new subscriber only sees the NEXT event —
+  // and every snapshot subscriber is invoked exactly once. (There is
+  // no unsubscribe API, so the unsubscribe half has no test; the
+  // throwing-subscriber path is covered by
+  // ThrowingSubscriberCannotEscape.)
+  router router;
+  int first_calls = 0;
+  int late_calls = 0;
+  ASSERT_TRUE(router.subscribe(
+      "test.event",
+      [&router, &first_calls, &late_calls](const envelope& event) {
+        (void)event;
+        ++first_calls;
+        // Subscribe a second callback mid-delivery: it must NOT be
+        // called for this event (the snapshot was already taken).
+        const auto subscribed = router.subscribe(
+            "test.event",
+            [&late_calls](const envelope& event) {
+              (void)event;
+              ++late_calls;
+            });
+        EXPECT_TRUE(subscribed.has_value());
+      }).has_value());
+  ASSERT_TRUE(router.deliver_event(MakeEvent("test.event")).has_value());
+  EXPECT_EQ(first_calls, 1);
+  EXPECT_EQ(late_calls, 0);
+  // The next event reaches both subscribers (the first one subscribes
+  // a third callback mid-delivery again; it only sees later events).
+  ASSERT_TRUE(router.deliver_event(MakeEvent("test.event")).has_value());
+  EXPECT_EQ(first_calls, 2);
+  EXPECT_EQ(late_calls, 1);
+}
+
 TEST(RouterEvent, SubscribeBadTypeRejected) {
   router router;
   const auto subscribed = router.subscribe(

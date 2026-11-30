@@ -198,18 +198,85 @@ real pipes on the runner — see the per-scenario notes):
   {bad_magic, unsupported_version, frame_too_large, bad_envelope};
   plus a split-feed determinism check (1,000 inputs, whole vs
   byte-by-byte, outcomes must match exactly).
+- **Fix batch (Step 2, before the PR #4 merge)** — the items below
+  close the gaps found in the Step 2 review; each has a test:
+  - **Decoder reset on connect/disconnect** (`channel.cpp`):
+    `decoder_.reset()` in `on_transport_connected()` and
+    `on_transport_disconnected()` — stale partial bytes from the old
+    stream can never pollute the new one. Proven by
+    `ChannelReconnect.PartialFrameDoesNotCorruptReconnect` (3 stale
+    bytes fed, disconnect, reconnect, echo works).
+  - **Flapping protection** (`timeout_policy.reconnect_stability_period`,
+    default 5000 ms): the reconnect counters are reset ONLY after a
+    connection survived the stability period (measured from the
+    completed handshake, using the injected clock). A fast disconnect
+    (or a disconnect before the handshake) increments
+    `consecutive_failures_`; the budget is exhausted when EITHER
+    `reconnect_attempts_` or `consecutive_failures_` reaches
+    `reconnect_max_attempts` (`reconnect_budget_exhausted()`). 5000 ms
+    = five heartbeat intervals, beyond the 3 s heartbeat-miss window,
+    so a connection that survived it proved liveness beyond a full
+    miss-detection cycle. Proven by
+    `ChannelReconnect.RapidFlapExhaustsBudget` (5 fast flaps close the
+    channel) and `ChannelReconnect.StableConnectionResetsBudget`
+    (6000 ms survival resets both counters, fresh budget after).
+    Consequence: `ChannelReconnect.CrashLoopStop` now expects
+    `consecutive_failures() == 6` (the triggering fast disconnect is
+    failure 1, plus 5 failed attempts).
+  - **Router snapshot** (`router::deliver_event`): the subscriber list
+    is copied before invoking — a callback that subscribes mid-delivery
+    cannot break the loop (reallocation) and the new subscriber only
+    sees the NEXT event. Proven by
+    `RouterEvent.SubscribeDuringDeliverySeesOnlyNextEvent`. There is no
+    unsubscribe API, so the unsubscribe half has no test.
+  - **`next_free_id` test seam** (`detail::next_free_id_from` in
+    `channel.hpp`): the probe extracted into a pure helper, tested in
+    isolation by `ChannelIds.NextFreeIdSkipsBusyId` (busy id skipped,
+    wraparound UINT64_MAX → 1, start 0 → 1, exhaustion → 0).
+    `send_request()` also fails closed on id 0 now. The §8.1 wording
+    above ("resolved by allocating the next free id, NOT by failing
+    the request") matches the implementation.
+  - **Destructor contract, docs strengthened** (`channel.hpp`):
+    `close()` MUST be called before destruction when the failure
+    notifications are needed (was "if needed"). Audit of every
+    channel destruction site (worker main, all tests): no site needed
+    a `close()` added — the two `ChannelClose` tests already prove the
+    contract, and no test destroys a channel with a notification that
+    matters outstanding.
+  - **`unique_handle` treats NULL as empty** (`resource.hpp`,
+    FROZEN Phase 02 file — explicitly authorized): new
+    `resource_is_empty<R>` customization point (default: equal to
+    `resource_empty<R>::value()`), specialized for HANDLE (NULL or
+    INVALID_HANDLE_VALUE); `unique_resource` ctor and `reset()` use it.
+    Proven by `UniqueHandle.NullHandleOwnsNothing` (Windows-only).
+  - **Threading contract, documented** (`channel.hpp`, `transport.hpp`):
+    single pump thread owns ALL channel/transport calls; NO call is
+    safe from any other thread (no thread-safety was added — the
+    contract is documented, not implemented); destruction order is
+    transport before channel.
+  - **Ceiling audit** (end to end): every `outbound_` append goes
+    through `queue_frame`'s cap check; every `pending_` insert goes
+    through `send_request`'s cap check; the decoder buffer is bounded
+    by the length prefix (oversize rejected on the prefix alone).
+    The one unproven path — handshake + request bytes counted
+    TOGETHER against the outbound cap — is now proven by
+    `ChannelLimits.HandshakeAndRequestCountTogetherAgainstOutboundCap`
+    (71 + 38 = 109: cap 100 rejects, cap 110 accepts). No ceiling
+    path remains unproven.
 
 ### 8.2 Transport (`engine/qcore-ipc/include/qcore/ipc/transport.hpp`, `process.hpp`)
 
 - **Public headers stay pure C++20** (no `<windows.h>`); Win32 lives
   in `src/transport_win32.cpp`, `src/process_win32.cpp` and
   `src/detail/win32_util.hpp` only.
-- **Single-threaded pump model**: the app calls `pump()` in a loop on
-  ONE thread; `pump()` drives `channel.tick()` every round (timeouts,
-  heartbeats, reconnect backoff all run off the same loop) and does one
-  overlapped I/O round. No locks (the channel is not thread-safe).
-  The transport does NOT own the channel — destroy the transport
-  BEFORE the channel (declare the channel first).
+- **Threading contract (fix batch)**: the transport and the channel
+  are NOT thread-safe. ONE thread — the pump thread — owns every call
+  into the transport and its channel (create/connect/pump/disconnect/
+  close, the PID setters, destruction). NO transport or channel call
+  is safe from any other thread. `pump()` drives `channel.tick()`
+  every round (timeouts, heartbeats, reconnect backoff all run off
+  the same loop). The transport does NOT own the channel — destroy the
+  transport BEFORE the channel (declare the channel first).
 - **Hardening, all implemented**: `FILE_FLAG_FIRST_PIPE_INSTANCE` +
   `PIPE_REJECT_REMOTE_CLIENTS`; pipe DACL = current-user SID only
   (`EXPLICIT_ACCESS` + `SetEntriesInAclW`); client identity via
@@ -221,6 +288,38 @@ real pipes on the runner — see the per-scenario notes):
   secret). On a PID mismatch the server rejects with
   `kIpcPeerMismatch` and the pipe keeps listening (same instance,
   `DisconnectNamedPipe`, re-usable for the next client).
+- **PID check is mandatory at connect() (fix batch)**: `connect()`
+  rejects a missing PID with `kInvalidArgument` before touching the
+  pipe — server side requires `expected_peer_pid`, client side
+  requires `expected_host_pid`. `kInvalidArgument` (not a transport
+  error) because no peer was contacted: the configuration itself is
+  invalid. `set_expected_peer_pid()` / `set_expected_host_pid()` bind
+  (or re-bind, e.g. a relaunched worker's new pid) the expected PID,
+  effective on the NEXT `connect()`; there is no unset operation.
+  Proven by `MissingPidRejected` (unset → `kInvalidArgument`; after
+  the setter the connect proceeds to a timeout) and by
+  `WorkerCrashAndRecover` (PID check stays on across the relaunch).
+- **ConnectNamedPipe timeout reap (fix batch)**: on `WAIT_TIMEOUT`,
+  `connect_server()` cancels THE SPECIFIC operation with
+  `CancelIoEx(pipe, &ov)` and waits for the I/O to complete fully
+  (event signaled + `GetOverlappedResult` to reap) BEFORE returning —
+  the stack `OVERLAPPED` must never die while the operation is still
+  pending (the old `CancelIo(); return err(kIpcTimeout);` could let
+  the completion write into freed stack). Same reap on the
+  `WAIT_FAILED` path (last-error captured first). Proven by
+  `MissingPidRejected`'s server-side timeout half.
+- **Win32 compile fixes (fix batch)**: `process_win32.cpp` now
+  includes `qcore/ipc/protocol.hpp` (it used `kIpcTransportError` /
+  `kIpcTimeout` without it — an MSVC-only compile error) and an
+  explicit `<windows.h>`; the `CreateProcessW` environment block is a
+  local mutable copy (`std::vector<wchar_t> env_block =
+  std::move(env).take_value()`) — `result<T>::value()` has no
+  non-const overload, so `env.value().data()` is `const wchar_t*`
+  (C2664); never cast away. `transport_win32.cpp` has an explicit
+  `<windows.h>` FIRST, before `Aclapi.h` / `bcrypt.h` (same ordering
+  principle in every Win32 TU; audited: all other `errors::` names
+  resolve, all other `.value().data()` uses feed const params or
+  mutable locals).
 - **Job Objects** (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`): the child is
   created `CREATE_SUSPENDED`, assigned to the job, then resumed — so
   it can never run outside the job. If the assign fails, the child is
@@ -230,28 +329,35 @@ real pipes on the runner — see the per-scenario notes):
   `BCryptGenRandom` (`BCRYPT_USE_SYSTEM_PREFERRED_RNG`), a fresh
   token per call; the channel caches the first one for the session.
 - **Demo worker** (`apps/qassimz-ipc-worker`, console exe, Windows
-  only): connects as a pipe client, handles `demo.echo` (payload
-  unchanged), `demo.delay` (sleeps 300 ms, then replies — lets the
-  host prove a request timeout) and `demo.shutdown` (replies "bye",
-  flushes, exits 0). On a pipe break it does NOT exit — it retries
-  through the channel's reconnect machine (bounded attempts + backoff
-  + crash-loop stop). Exit codes: 0 clean shutdown, 1 startup
-  failure, 2 channel closed unexpectedly. The worker exe is built
-  next to the test binary (shared `RUNTIME_OUTPUT_DIRECTORY`) and the
-  tests locate it via `GetModuleFileNameW` — no `-D` path (backslash
-  escape corruption). A global output dir was NOT used: `ci.yml`
-  references the crash-test exe by its default path.
+  only): `wmain` (not `main`) — the pipe name arrives as UTF-16, so a
+  non-Latin pipe name survives intact (converted with
+  `detail::wide_to_utf8`); MSVC selects `wmainCRTStartup`
+  automatically for a console app, no `/SUBSYSTEM` / `/ENTRY` change
+  (none exists in `QassimzCompiler.cmake`). Connects as a pipe
+  client, handles `demo.echo` (payload unchanged), `demo.delay`
+  (sleeps 300 ms, then replies — lets the host prove a request
+  timeout) and `demo.shutdown` (replies "bye", flushes, exits 0).
+  `QASSIMZ_IPC_HOST_PID` is REQUIRED: the worker fails startup
+  (exit 1) when it is missing, empty, or not a decimal pid — an unset
+  PID would mean "accept any server". On a pipe break it does NOT
+  exit — it retries through the channel's reconnect machine (bounded
+  attempts + backoff + crash-loop stop). Exit codes: 0 clean shutdown,
+  1 startup failure, 2 channel closed unexpectedly. The worker exe is
+  built next to the test binary (shared `RUNTIME_OUTPUT_DIRECTORY`)
+  and the tests locate it via `GetModuleFileNameW` — no `-D` path
+  (backslash escape corruption). A global output dir was NOT used:
+  `ci.yml` references the crash-test exe by its default path.
 
 ### 8.3 The 7 fault scenarios — evidence
 
 | # | Scenario | Proof |
 |---|----------|-------|
 | 1 | Standalone worker handles a request | `EchoRoundTrip` (in-process pair over a real pipe) + `GracefulShutdownNoOrphans` / `WorkerCrashAndRecover` (real worker exe, echo works before the fault). |
-| 2 | Worker crash → detect + recover | `WorkerCrashAndRecover`: real worker terminated (`TerminateProcess`); host enters `reconnecting`; relaunched worker (same pipe, same job) serves echo again; clean shutdown after. |
+| 2 | Worker crash → detect + recover | `WorkerCrashAndRecover`: real worker terminated (`TerminateProcess`); host enters `reconnecting`; relaunched worker (same pipe, same job) serves echo again — with the PID check STILL ON: the test re-binds the new worker's pid via `set_expected_peer_pid()` before reconnecting; clean shutdown after. |
 | 3 | Connection / request timeout | `ConnectTimeout`: no server → `kIpcTimeout`. `RequestTimeoutOverPipe`: `demo.delay` (300 ms) vs 100 ms request timeout → callback `kIpcTimeout` exactly once, late response dropped, channel stays connected, later echo works. Pure part: `ChannelRequest.Timeout`. |
 | 4 | Disconnect + reconnection | `DisconnectAndReconnect`: worker drops its handle → both channels `reconnecting` → re-rendezvous → echo works. Pure part: `ChannelReconnect.HappyPath` / `CrashLoopStop`. |
 | 5 | Malformed / oversized message | `MalformedMessageClosesChannel` (bare client writes garbage → channel closed) and `OversizedMessageRejected` (length prefix 0xFFFFFFFF → closed on the prefix alone). Pure part: `FramingStrict.BadMagic`, `FramingLimits.OversizeFeedFailsOnPrefixAlone`. |
-| 6 | Unauthorized request (invalid token / PID mismatch) | `WrongTokenRejected`: mismatched tokens → BOTH channels close. `PidMismatchRejected`: server-side (wrong `expected_peer_pid` → `kIpcPeerMismatch`, pipe keeps listening — second client gets the same rejection) and client-side (wrong `expected_host_pid` → `kIpcPeerMismatch`). Pure part: `ChannelHandshake.InvalidTokenClosesChannel`, `ChannelPid.ValidatePeerPid`. |
+| 6 | Unauthorized request (invalid token / PID mismatch / missing PID) | `WrongTokenRejected`: mismatched tokens → BOTH channels close. `PidMismatchRejected`: server-side (wrong `expected_peer_pid` → `kIpcPeerMismatch`, pipe keeps listening — second client gets the same rejection) and client-side (wrong `expected_host_pid` → `kIpcPeerMismatch`). `MissingPidRejected`: connect() with an unset PID → `kInvalidArgument` (both sides, before touching the pipe); after the setter the connect proceeds to a timeout. Pure part: `ChannelHandshake.InvalidTokenClosesChannel`, `ChannelPid.ValidatePeerPid`. |
 | 7 | Host closes → workers terminated cleanly, no orphans | `GracefulShutdownNoOrphans`: `demo.shutdown` → "bye" → worker exits 0, `is_running() == false`. `JobKillOnClose`: closing the Job Object kills the worker (`KILL_ON_JOB_CLOSE`) — `wait_for_exit` succeeds, no orphan. The job test SKIPs (not fails) when the runner forbids assigning a process to a job (nested-job restriction); the graceful test uses the same launch path and would fail on a real launch bug, so the skip cannot hide one. |
 
 ## 9. Open points
@@ -259,13 +365,19 @@ real pipes on the runner — see the per-scenario notes):
 - RESOLVED (Step 2): the production `token_source` is
   `cng_token_source` (BCryptGenRandom) — see §8.2. The pure layer
   keeps only the interface + the deterministic test source.
-- **Transport `expected_peer_pid` is fixed at creation**: a relaunched
-  worker has a NEW pid, so a host that validates pids must create a
-  fresh transport (with the new pid) for the relaunched worker — the
-  crash-recovery test therefore runs WITHOUT the pid check, and the
-  pid check itself is proven separately (`PidMismatchRejected`). A
-  future step may add a setter or a rebind if the host needs to keep
-  one transport across relaunches.
+- RESOLVED (Step 2 fix batch): the transport `expected_peer_pid` /
+  `expected_host_pid` are NO LONGER fixed at creation —
+  `set_expected_peer_pid()` / `set_expected_host_pid()` re-bind the
+  expected PID, effective on the next `connect()`; there is no unset
+  operation (the check is mandatory). The crash-recovery test now
+  runs WITH the pid check across the relaunch
+  (`WorkerCrashAndRecover`); the mandatory rule is proven by
+  `MissingPidRejected`.
+- Win32-only code cannot be proven locally: the Linux build never
+  compiles `transport_win32.cpp`, `process_win32.cpp`, the worker, or
+  the transport tests. CI (MSVC + clang-tidy 22.1.8) is the final
+  judge for all Win32 code — the local dry review (include/type audit
+  of every Win32 TU) is not a substitute.
 - **Host integration is a later step**: `engine/qcore-host` and
   `apps/qassimz-host` are UNTOUCHED in Step 2. The transport +
   worker are proven standalone; wiring them into the host (session

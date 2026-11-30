@@ -598,13 +598,66 @@ TEST(ChannelReconnect, CrashLoopStop) {
     worker->chan->on_reconnect_failed();
   }
   EXPECT_EQ(worker->chan->state(), channel_state::closed);
-  EXPECT_EQ(worker->chan->reconnect_attempts(), 5U);
+  // 4 attempts, not 5: the budget is exhausted via
+  // consecutive_failures_ — the triggering fast disconnect is failure
+  // 1, so the 4th failed attempt reaches 5 — and the 5th
+  // on_reconnect_failed() is a no-op on the already-closed channel.
+  // The budget counts 5 consecutive failures of ANY kind (a fast
+  // disconnect plus failed attempts), not 5 attempts alone.
+  EXPECT_EQ(worker->chan->reconnect_attempts(), 4U);
   EXPECT_EQ(worker->chan->consecutive_failures(), 5U);
   // A closed channel stays closed: no further reconnects.
   worker->clock->advance(std::chrono::milliseconds{60000});
   worker->chan->tick();
   EXPECT_EQ(worker->chan->state(), channel_state::closed);
   EXPECT_FALSE(worker->chan->reconnect_due());
+}
+
+TEST(ChannelReconnect, PartialFrameDoesNotCorruptReconnect) {
+  // (e): a partial frame fed before a disconnect must not corrupt the
+  // next connection — the decoder is reset on disconnect (and on
+  // connect). Without the reset, the stale bytes would corrupt the
+  // new handshake's length prefix and kill the channel.
+  auto host = make_host();
+  auto worker = make_worker();
+  ASSERT_NE(host, nullptr);
+  ASSERT_NE(worker, nullptr);
+  register_worker_echo(*worker);
+  connect_pair(*host, *worker);
+  // Feed the first 3 bytes of a request frame into the host's decoder
+  // (a partial length prefix — no complete frame yet).
+  envelope request;
+  request.kind = message_kind::request;
+  request.flags = 0;
+  request.correlation_id = 42;
+  request.type = "worker.echo";
+  request.payload = BytesOf("stale");
+  const auto framed = encode_frame(request);
+  ASSERT_TRUE(framed.has_value());
+  const std::vector<std::uint8_t>& wire = framed.value();
+  ASSERT_GE(wire.size(), 3U);
+  const auto fed = host->chan->on_bytes_received(wire.data(), 3);
+  ASSERT_TRUE(fed.has_value()) << fed.error().to_string();
+  // Disconnect both sides, then reconnect and re-handshake.
+  host->chan->on_transport_disconnected();
+  worker->chan->on_transport_disconnected();
+  ASSERT_EQ(host->chan->state(), channel_state::reconnecting);
+  ASSERT_EQ(worker->chan->state(), channel_state::reconnecting);
+  ASSERT_TRUE(host->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(host->chan->begin_handshake().has_value());
+  ASSERT_TRUE(worker->chan->begin_handshake().has_value());
+  pump(*host, *worker);
+  ASSERT_EQ(host->chan->state(), channel_state::connected);
+  ASSERT_EQ(worker->chan->state(), channel_state::connected);
+  // The new connection is healthy: an echo round-trips.
+  const auto sent = host->chan->send_request("worker.echo", BytesOf("hi"));
+  ASSERT_TRUE(sent.has_value());
+  pump(*host, *worker);
+  const auto found = host->responses.find(sent.value());
+  ASSERT_TRUE(found != host->responses.end());
+  ASSERT_TRUE(found->second.has_value());
+  EXPECT_EQ(StringOf(found->second.value().payload), "hi");
 }
 
 TEST(ChannelClose, FailsPendingRequests) {
@@ -825,6 +878,143 @@ void drive_to_connected(channel& chan, const ipc_options& limits) {
       chan.on_bytes_received(framed.value().data(), framed.value().size());
   ASSERT_TRUE(fed.has_value()) << fed.error().to_string();
   ASSERT_EQ(chan.state(), channel_state::connected);
+}
+
+// Creates a bare channel (no endpoint) on the given manual clock and
+// drives it to connected. The shared clock lets flapping tests
+// advance time deterministically.
+std::unique_ptr<channel> make_connected_channel(
+    const std::shared_ptr<manual_clock>& clock, channel_options options) {
+  auto created = channel::create(
+      options, clock, std::make_shared<deterministic_token_source>(),
+      std::make_shared<default_authorizer>(), nullptr,
+      [](std::uint64_t /*id*/,
+         const qcore::result<envelope>& /*outcome*/) {});
+  EXPECT_TRUE(created.has_value()) << created.error().to_string();
+  if (!created.has_value()) {
+    return nullptr;
+  }
+  auto chan = std::move(created).take_value();
+  drive_to_connected(*chan, options.limits);
+  return chan;
+}
+
+TEST(ChannelReconnect, RapidFlapExhaustsBudget) {
+  // Flapping protection (Step 2 fix batch): a peer that connects,
+  // handshakes and immediately disconnects in a loop must exhaust
+  // the reconnect budget and close the channel — the counters are no
+  // longer zeroed on handshake completion. Each fast disconnect
+  // consumes one failure; the 5th exhausts the budget (max 5).
+  auto clock = std::make_shared<manual_clock>();
+  channel_options options;
+  auto chan = make_connected_channel(clock, options);
+  ASSERT_NE(chan, nullptr);
+  ASSERT_EQ(chan->state(), channel_state::connected);
+  for (int cycle = 0; cycle < 5; ++cycle) {
+    chan->on_transport_disconnected();
+    if (chan->state() == channel_state::closed) {
+      break;
+    }
+    ASSERT_EQ(chan->state(), channel_state::reconnecting);
+    drive_to_connected(*chan, options.limits);
+  }
+  EXPECT_EQ(chan->state(), channel_state::closed);
+  EXPECT_EQ(chan->reconnect_attempts(), 0U);
+  EXPECT_EQ(chan->consecutive_failures(), 5U);
+}
+
+TEST(ChannelReconnect, StableConnectionResetsBudget) {
+  // The other half of the flapping protection: a connection that
+  // survives past the stability period (5000 ms default) resets the
+  // counters and gets a fresh budget.
+  auto clock = std::make_shared<manual_clock>();
+  channel_options options;
+  auto chan = make_connected_channel(clock, options);
+  ASSERT_NE(chan, nullptr);
+  // Burn some budget with two fast flaps (failures 2).
+  for (int cycle = 0; cycle < 2; ++cycle) {
+    chan->on_transport_disconnected();
+    ASSERT_EQ(chan->state(), channel_state::reconnecting);
+    drive_to_connected(*chan, options.limits);
+  }
+  EXPECT_EQ(chan->consecutive_failures(), 2U);
+  // Let the connection survive past the stability period, then
+  // disconnect: the disconnect is stable, so both counters reset.
+  clock->advance(std::chrono::milliseconds{6000});
+  chan->on_transport_disconnected();
+  ASSERT_EQ(chan->state(), channel_state::reconnecting);
+  EXPECT_EQ(chan->reconnect_attempts(), 0U);
+  EXPECT_EQ(chan->consecutive_failures(), 0U);
+  // The fresh budget really is fresh: 4 more fast flaps leave the
+  // channel reconnecting (failures 4 < 5); only the 5th closes it.
+  for (int cycle = 0; cycle < 4; ++cycle) {
+    drive_to_connected(*chan, options.limits);
+    chan->on_transport_disconnected();
+    ASSERT_EQ(chan->state(), channel_state::reconnecting);
+  }
+  EXPECT_EQ(chan->consecutive_failures(), 4U);
+  drive_to_connected(*chan, options.limits);
+  chan->on_transport_disconnected();
+  EXPECT_EQ(chan->state(), channel_state::closed);
+  EXPECT_EQ(chan->consecutive_failures(), 5U);
+}
+
+TEST(ChannelIds, NextFreeIdSkipsBusyId) {
+  // The probe behind channel::next_free_id()
+  // (detail::next_free_id_from): a busy id is skipped and the next
+  // free id is returned. The public API cannot reach this branch (ids
+  // are channel-generated, monotonic from 1 — a busy id is only
+  // reachable on u64 wraparound), so the probe is tested in isolation
+  // through its seam.
+  const auto occupied_567 = [](std::uint64_t id) {
+    return id == 5 || id == 6 || id == 7;
+  };
+  EXPECT_EQ(detail::next_free_id_from(5, occupied_567, 10), 8U);
+  EXPECT_EQ(detail::next_free_id_from(
+                5, [](std::uint64_t id) { return id == 5; }, 10),
+            6U);
+  // Wraparound: UINT64_MAX is busy, so the probe wraps to 1.
+  EXPECT_EQ(detail::next_free_id_from(
+                UINT64_MAX, [](std::uint64_t id) { return id == UINT64_MAX; },
+                10),
+            1U);
+  // Start 0 is reserved: the probe starts at 1.
+  EXPECT_EQ(detail::next_free_id_from(
+                0, [](std::uint64_t /*id*/) { return false; }, 10),
+            1U);
+  // No free id within the probe budget: 0 (the caller fails closed).
+  EXPECT_EQ(detail::next_free_id_from(
+                5, [](std::uint64_t /*id*/) { return true; }, 3),
+            0U);
+}
+
+TEST(ChannelLimits, HandshakeAndRequestCountTogetherAgainstOutboundCap) {
+  // Ceiling audit (Step 2 fix batch): the handshake frame and the
+  // request frame are BOTH counted against the outbound cap — the
+  // handshake bytes are not free. Handshake = 71 bytes, a 1-byte
+  // "worker.echo" request = 38 bytes, 109 together.
+  auto clock = std::make_shared<manual_clock>();
+  channel_options options;
+  options.limits.max_outbound_bytes = 100;
+  auto chan = make_connected_channel(clock, options);
+  ASSERT_NE(chan, nullptr);
+  // The handshake frame (71 bytes) is still queued — drive_to_connected
+  // feeds the peer handshake in but never pumps ours out.
+  EXPECT_EQ(chan->outbound_bytes(), 71U);
+  const auto over = chan->send_request("worker.echo", BytesOf("x"));
+  ASSERT_FALSE(over.has_value());
+  EXPECT_EQ(over.error().code, errors::kIpcOutboundFull);
+  EXPECT_EQ(chan->pending_count(), 0U);
+  // With a cap of 110 the same two frames fit together (71 + 38 = 109).
+  channel_options wide_options;
+  wide_options.limits.max_outbound_bytes = 110;
+  auto wide = make_connected_channel(clock, wide_options);
+  ASSERT_NE(wide, nullptr);
+  EXPECT_EQ(wide->outbound_bytes(), 71U);
+  const auto ok = wide->send_request("worker.echo", BytesOf("x"));
+  ASSERT_TRUE(ok.has_value()) << ok.error().to_string();
+  EXPECT_EQ(wide->pending_count(), 1U);
+  EXPECT_EQ(wide->outbound_bytes(), 109U);
 }
 
 TEST(ChannelClose, DestroyingChannelDropsPendingSilently) {
