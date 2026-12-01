@@ -141,8 +141,21 @@ qcore::result<std::vector<envelope>> frame_decoder::feed(
   return feed(bytes.data(), bytes.size());
 }
 
+qcore::result<std::vector<envelope>> frame_decoder::fail(
+    qcore::error error) {
+  buffer_.clear();
+  latched_error_ = std::move(error);
+  return qcore::result<std::vector<envelope>>::err(*latched_error_);
+}
+
 qcore::result<std::vector<envelope>> frame_decoder::feed(
     const std::uint8_t* data, std::size_t size) {
+  // Latched failure dominates: every feed() after the first structural
+  // violation returns the stored first error verbatim (code + message)
+  // and buffers nothing. reset() is the only way out.
+  if (latched_error_.has_value()) {
+    return qcore::result<std::vector<envelope>>::err(*latched_error_);
+  }
   if (size > 0 && data == nullptr) {
     return qcore::result<std::vector<envelope>>::err(ipc_error(
         qcore::errors::kInvalidArgument, "feed data is null"));
@@ -163,8 +176,7 @@ qcore::result<std::vector<envelope>> frame_decoder::feed(
     // Reject an oversize frame from the prefix alone, before buffering
     // its body: a malicious peer cannot force unbounded buffering.
     if (frame_len > options_.max_frame_bytes) {
-      buffer_.clear();
-      return qcore::result<std::vector<envelope>>::err(ipc_error(
+      return fail(ipc_error(
           errors::kIpcFrameTooLarge, "frame exceeds max_frame_bytes"));
     }
     // A frame shorter than the fixed envelope can never become valid,
@@ -179,14 +191,11 @@ qcore::result<std::vector<envelope>> frame_decoder::feed(
           buffer_.size() >= kLengthPrefixBytes + kIpcMagic.size() &&
           std::memcmp(buffer_.data() + kLengthPrefixBytes,
                       kIpcMagic.data(), kIpcMagic.size()) != 0;
-      buffer_.clear();
       if (bad_magic) {
-        return qcore::result<std::vector<envelope>>::err(
-            ipc_error(errors::kIpcBadMagic, "bad frame magic"));
+        return fail(ipc_error(errors::kIpcBadMagic, "bad frame magic"));
       }
-      return qcore::result<std::vector<envelope>>::err(
-          ipc_error(errors::kIpcBadEnvelope,
-                    "frame shorter than the fixed envelope"));
+      return fail(ipc_error(errors::kIpcBadEnvelope,
+                            "frame shorter than the fixed envelope"));
     }
     if (buffer_.size() < kLengthPrefixBytes + frame_len) {
       // Incomplete frame: wait for the remaining bytes.
@@ -196,39 +205,33 @@ qcore::result<std::vector<envelope>> frame_decoder::feed(
     // A complete frame is buffered: validate it strictly, in wire order.
     const std::uint8_t* frame = buffer_.data() + kLengthPrefixBytes;
     if (std::memcmp(frame, kIpcMagic.data(), kIpcMagic.size()) != 0) {
-      buffer_.clear();
-      return qcore::result<std::vector<envelope>>::err(
+      return fail(
           ipc_error(errors::kIpcBadMagic, "bad frame magic"));
     }
     const std::uint8_t version = frame[4];
     if (version != kIpcProtocolVersion) {
-      buffer_.clear();
-      return qcore::result<std::vector<envelope>>::err(ipc_error(
+      return fail(ipc_error(
           errors::kIpcUnsupportedVersion, "unsupported protocol version"));
     }
     const std::uint8_t kind_raw = frame[5];
     if (!is_known_kind(kind_raw)) {
-      buffer_.clear();
-      return qcore::result<std::vector<envelope>>::err(
+      return fail(
           ipc_error(errors::kIpcBadEnvelope, "unknown message kind"));
     }
     const std::uint8_t flags = frame[6];
     if ((flags & kFlagReservedMask) != 0) {
-      buffer_.clear();
-      return qcore::result<std::vector<envelope>>::err(ipc_error(
+      return fail(ipc_error(
           errors::kIpcBadEnvelope, "reserved flag bits must be 0"));
     }
     // frame[7] is the reserved byte: required to be 0.
     if (frame[7] != 0) {
-      buffer_.clear();
-      return qcore::result<std::vector<envelope>>::err(ipc_error(
+      return fail(ipc_error(
           errors::kIpcBadEnvelope, "reserved byte must be 0"));
     }
     const std::uint64_t correlation_id = read_u64_le(frame + 8);
     const std::uint16_t type_len = read_u16_le(frame + 16);
     if (type_len == 0 || type_len > kMaxTypeLength) {
-      buffer_.clear();
-      return qcore::result<std::vector<envelope>>::err(ipc_error(
+      return fail(ipc_error(
           errors::kIpcBadEnvelope, "type length must be 1..128 bytes"));
     }
     // Layout after the length prefix: type starts at offset 18, the
@@ -239,16 +242,14 @@ qcore::result<std::vector<envelope>> frame_decoder::feed(
     const std::size_t payload_len_offset = type_offset + type_len;
     // The payload length field must fit inside the frame.
     if (payload_len_offset + 4 > frame_len) {
-      buffer_.clear();
-      return qcore::result<std::vector<envelope>>::err(ipc_error(
+      return fail(ipc_error(
           errors::kIpcBadEnvelope, "type length overruns the frame"));
     }
     const std::uint32_t payload_len =
         read_u32_le(frame + payload_len_offset);
     const std::size_t payload_offset = payload_len_offset + 4;
     if (payload_offset + payload_len != frame_len) {
-      buffer_.clear();
-      return qcore::result<std::vector<envelope>>::err(ipc_error(
+      return fail(ipc_error(
           errors::kIpcBadEnvelope,
           "payload length does not match the frame length"));
     }

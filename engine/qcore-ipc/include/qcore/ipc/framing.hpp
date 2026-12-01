@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "qcore/error.hpp"
@@ -32,8 +33,18 @@ qcore::result<std::vector<std::uint8_t>> encode_frame(
 
 // Strict incremental decoder. feed() returns the complete envelopes
 // decoded from the stream so far (possibly empty when only a partial
-// frame arrived). A structural violation returns err() and discards the
-// buffered bytes: the stream is corrupt and must not be trusted.
+// frame arrived).
+//
+// Failure latch: the first structural violation (bad magic,
+// unsupported version, oversize, bad envelope) LATCHES the failure.
+// The decoder stores that first error verbatim (code + message),
+// discards the buffered bytes, and every later feed() returns the
+// stored error unchanged and buffers nothing — error kinds stay
+// distinguishable (oversize vs bad magic vs ...) instead of
+// flattening into one generic failure. reset() is the ONLY way out
+// of the latched state. Caller errors that judge no stream bytes
+// (null data, invalid options) do not latch; while latched, the
+// stored error takes precedence over them.
 class frame_decoder {
  public:
   explicit frame_decoder(ipc_options options = {});
@@ -43,14 +54,25 @@ class frame_decoder {
   qcore::result<std::vector<envelope>> feed(
       const std::vector<std::uint8_t>& bytes);
 
-  // Bytes buffered for an incomplete frame (0 when idle).
+  // Bytes buffered for an incomplete frame (0 when idle, and always 0
+  // while the failure latch is set).
   std::size_t buffered_bytes() const noexcept { return buffer_.size(); }
 
-  void reset() noexcept { buffer_.clear(); }
+  // Drops any buffered partial frame and clears the failure latch.
+  // options_ is preserved. This is the only way out of the latched
+  // failed state.
+  void reset() noexcept {
+    buffer_.clear();
+    latched_error_.reset();
+  }
 
  private:
+  // Latches `error` as the decoder's failed state and returns it.
+  qcore::result<std::vector<envelope>> fail(qcore::error error);
+
   ipc_options options_;
   std::vector<std::uint8_t> buffer_;
+  std::optional<qcore::error> latched_error_;
 };
 
 }  // namespace qcore::ipc

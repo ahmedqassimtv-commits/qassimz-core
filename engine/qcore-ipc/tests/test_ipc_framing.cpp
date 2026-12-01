@@ -237,6 +237,173 @@ TEST(FramingStrict, DecoderRecoversAfterReset) {
   EXPECT_EQ(decoded[0].type, "good");
 }
 
+// ---------------------------------------------------------------------------
+// Failure latch: the first structural violation latches; every later
+// feed() returns that first error verbatim (code + message), nothing
+// is buffered, and reset() is the only way out.
+// ---------------------------------------------------------------------------
+
+// Proves the latch contract on an already-failed decoder: a valid
+// frame still returns the stored first error, then reset() unlatches
+// and the same frame decodes.
+void ExpectLatched(frame_decoder& decoder, const qcore::error& first) {
+  const std::vector<std::uint8_t> good =
+      MustEncode(MakeEnvelope(message_kind::request, 99, "good", {7}));
+  const auto again = decoder.feed(good);
+  ASSERT_FALSE(again.has_value());
+  EXPECT_EQ(again.error().code, first.code);
+  EXPECT_EQ(again.error().message, first.message);
+  EXPECT_EQ(decoder.buffered_bytes(), 0U);
+  decoder.reset();
+  const std::vector<envelope> decoded = MustFeed(decoder, good);
+  ASSERT_EQ(decoded.size(), 1U);
+  EXPECT_EQ(decoded[0].correlation_id, 99U);
+}
+
+TEST(FramingLatch, OversizeLatches) {
+  frame_decoder decoder;
+  const std::vector<std::uint8_t> bytes = {0xFF, 0xFF, 0xFF, 0xFF};
+  const auto failed = decoder.feed(bytes);
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, errors::kIpcFrameTooLarge);
+  EXPECT_EQ(decoder.buffered_bytes(), 0U);
+  ExpectLatched(decoder, failed.error());
+}
+
+TEST(FramingLatch, BadMagicLatches) {
+  std::vector<std::uint8_t> bytes =
+      MustEncode(MakeEnvelope(message_kind::request, 1, "m", {}));
+  bytes[kWireMagicOffset] = static_cast<std::uint8_t>('X');
+  frame_decoder decoder;
+  const auto failed = decoder.feed(bytes);
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, errors::kIpcBadMagic);
+  EXPECT_EQ(decoder.buffered_bytes(), 0U);
+  ExpectLatched(decoder, failed.error());
+}
+
+TEST(FramingLatch, BadVersionLatches) {
+  std::vector<std::uint8_t> bytes =
+      MustEncode(MakeEnvelope(message_kind::request, 1, "v", {}));
+  bytes[kWireVersionOffset] = 2;
+  frame_decoder decoder;
+  const auto failed = decoder.feed(bytes);
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, errors::kIpcUnsupportedVersion);
+  EXPECT_EQ(decoder.buffered_bytes(), 0U);
+  ExpectLatched(decoder, failed.error());
+}
+
+TEST(FramingLatch, UnknownKindLatches) {
+  std::vector<std::uint8_t> bytes =
+      MustEncode(MakeEnvelope(message_kind::request, 1, "k", {}));
+  bytes[kWireKindOffset] = 6;
+  frame_decoder decoder;
+  const auto failed = decoder.feed(bytes);
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, errors::kIpcBadEnvelope);
+  // The latched error keeps its own message, so it stays
+  // distinguishable from the other kIpcBadEnvelope violations.
+  EXPECT_EQ(failed.error().message, "unknown message kind");
+  EXPECT_EQ(decoder.buffered_bytes(), 0U);
+  ExpectLatched(decoder, failed.error());
+}
+
+TEST(FramingLatch, ReservedFlagsLatch) {
+  std::vector<std::uint8_t> bytes =
+      MustEncode(MakeEnvelope(message_kind::request, 1, "f", {}));
+  bytes[kWireFlagsOffset] = 0x04;
+  frame_decoder decoder;
+  const auto failed = decoder.feed(bytes);
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, errors::kIpcBadEnvelope);
+  EXPECT_EQ(failed.error().message, "reserved flag bits must be 0");
+  EXPECT_EQ(decoder.buffered_bytes(), 0U);
+  ExpectLatched(decoder, failed.error());
+}
+
+TEST(FramingLatch, BadTypeLengthLatches) {
+  constexpr std::size_t kWireTypeLenOffset = 4 + 16;
+  std::vector<std::uint8_t> bytes =
+      MustEncode(MakeEnvelope(message_kind::request, 1, "t", {}));
+  bytes[kWireTypeLenOffset] = 200;
+  bytes[kWireTypeLenOffset + 1] = 0;
+  frame_decoder decoder;
+  const auto failed = decoder.feed(bytes);
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, errors::kIpcBadEnvelope);
+  EXPECT_EQ(failed.error().message, "type length must be 1..128 bytes");
+  EXPECT_EQ(decoder.buffered_bytes(), 0U);
+  ExpectLatched(decoder, failed.error());
+}
+
+TEST(FramingLatch, EmptyFeedWhileLatchedReturnsStoredError) {
+  frame_decoder decoder;
+  const std::vector<std::uint8_t> bytes = {0xFF, 0xFF, 0xFF, 0xFF};
+  const auto failed = decoder.feed(bytes);
+  ASSERT_FALSE(failed.has_value());
+  const auto empty = decoder.feed(std::vector<std::uint8_t>{});
+  ASSERT_FALSE(empty.has_value());
+  EXPECT_EQ(empty.error().code, failed.error().code);
+  EXPECT_EQ(empty.error().message, failed.error().message);
+  EXPECT_EQ(decoder.buffered_bytes(), 0U);
+}
+
+TEST(FramingLatch, PartialFrameResetDoesNotSplice) {
+  const std::vector<std::uint8_t> frame_a =
+      MustEncode(MakeEnvelope(message_kind::request, 7, "alpha", {1, 2, 3}));
+  frame_decoder decoder;
+  const std::vector<std::uint8_t> head(frame_a.begin(), frame_a.begin() + 10);
+  const std::vector<envelope> partial = MustFeed(decoder, head);
+  EXPECT_TRUE(partial.empty());
+  EXPECT_EQ(decoder.buffered_bytes(), 10U);
+  decoder.reset();
+  EXPECT_EQ(decoder.buffered_bytes(), 0U);
+  // The remainder of A alone must never decode as A: the pre-reset
+  // bytes are gone, so the remainder is judged as a fresh stream.
+  // (Its first 4 bytes read as a large length prefix, so the decoder
+  // simply waits for a body that never completes A — the observable
+  // proof is: no envelope comes out, and only the post-reset bytes
+  // are buffered.)
+  const std::vector<std::uint8_t> rest(frame_a.begin() + 10, frame_a.end());
+  const auto spliced = decoder.feed(rest);
+  ASSERT_TRUE(spliced.has_value());
+  EXPECT_TRUE(spliced.value().empty());
+  EXPECT_EQ(decoder.buffered_bytes(), rest.size());
+  decoder.reset();
+  // A fresh valid frame after reset decodes cleanly.
+  const std::vector<std::uint8_t> frame_b =
+      MustEncode(MakeEnvelope(message_kind::request, 8, "beta", {4}));
+  const std::vector<envelope> decoded = MustFeed(decoder, frame_b);
+  ASSERT_EQ(decoded.size(), 1U);
+  EXPECT_EQ(decoded[0].correlation_id, 8U);
+  EXPECT_EQ(decoded[0].type, "beta");
+  EXPECT_EQ(decoder.buffered_bytes(), 0U);
+}
+
+TEST(FramingLatch, ResetPreservesOptions) {
+  ipc_options options;
+  options.max_frame_bytes = 32;
+  frame_decoder decoder(options);
+  // 22 fixed + 1 type + 20 payload = 43 > 32: oversize for these
+  // options, so the decoder latches.
+  const std::vector<std::uint8_t> big = MustEncode(
+      MakeEnvelope(message_kind::request, 1, "m",
+                   std::vector<std::uint8_t>(20, 0xAB)));
+  const auto failed = decoder.feed(big);
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, errors::kIpcFrameTooLarge);
+  decoder.reset();
+  // After reset the SAME 32-byte limit still applies (options_
+  // preserved): a small frame decodes, the big one still fails.
+  const std::vector<envelope> small = MustFeed(
+      decoder, MustEncode(MakeEnvelope(message_kind::request, 2, "m", {})));
+  ASSERT_EQ(small.size(), 1U);
+  const auto still_big = decoder.feed(big);
+  ASSERT_FALSE(still_big.has_value());
+  EXPECT_EQ(still_big.error().code, errors::kIpcFrameTooLarge);
+}
+
 TEST(FramingLimits, OversizeEncode) {
   const std::vector<std::uint8_t> big(kDefaultMaxFrameBytes, 0xAB);
   const envelope sent =
