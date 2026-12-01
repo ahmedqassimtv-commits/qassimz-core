@@ -4,17 +4,25 @@ Native C++20 desktop platform for the QASSIMZ software system: a shared
 engine (Guardian, isolated workers, secure updates) plus a Win32 + WebView2
 host that reuses the existing React/TypeScript interfaces.
 
-> Phase 1 (build infrastructure) is in progress. The full audit this work
-> is based on is `docs/QASSIMZ_MASTER_AUDIT.md`.
+> Phases 01–03 are closed; Phase 04 (IPC & process isolation) is in
+> closeout. The full audit this work is based on is
+> `docs/QASSIMZ_MASTER_AUDIT.md`.
 
-## Phase 1 scope
+## Current state
 
-- CMake + Ninja + vcpkg Manifest Mode (pinned baseline), CMake presets.
-- GitHub Actions on `windows-latest`: build + test (Debug/Release/ASan),
-  C++23 compatibility check, MSVC `/analyze` + clang-tidy.
-- The first real engine library: `engine/qcore-base` — version + build info
-  only, with a real GoogleTest suite. The full error/result model, platform,
-  memory and concurrency layers arrive in Phase 3.
+- Build infrastructure: CMake + Ninja + vcpkg Manifest Mode (pinned
+  baseline), CMake presets; GitHub Actions on `windows-latest` (7 jobs —
+  see CI below).
+- Engine libraries: `qcore-base` (version/build info, error/result
+  model), `qcore-logging`, `qcore-diagnostics` (crash dumps),
+  `qcore-host` (Win32 + WebView2 host, bridge protocol v1), `qcore-ipc`
+  (versioned IPC protocol, Named Pipes transport, Job Object process
+  isolation). Apps: `qassimz-host`, `qassimz-ipc-worker`.
+- Phase status: Phases 01–03 are closed. Phase 04 (IPC & process
+  isolation) — protocol, transport, worker and CI hardening are merged;
+  closeout is in progress. Next, in order: the v0.2.1 amendment waves
+  (`docs/V0_2_1.md`), then Phase 05 — host integration (wiring the IPC
+  transport and worker into `qcore-host`).
 
 ## Prerequisites (Windows)
 
