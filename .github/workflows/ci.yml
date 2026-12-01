@@ -238,9 +238,14 @@ jobs:
       # directly per changed file (no build, so CMAKE_CXX_CLANG_TIDY is
       # set by the configure but never used here). The run step fails
       # explicitly if zero changed files match compile_commands.json.
+      # CMAKE_CXX_SCAN_FOR_MODULES=OFF: the project uses no C++20 modules,
+      # and changed mode never builds, so the .obj.modmap response files
+      # that module scanning references in compile_commands.json would not
+      # exist and clang-tidy would fail on every file. Full mode (which
+      # builds first) is unaffected.
       - name: Configure for changed-files tidy
         if: steps.detect.outputs.mode == 'changed'
-        run: cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+        run: cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
       - name: Run clang-tidy on changed files
         if: steps.detect.outputs.mode == 'changed'
         uses: ./.github/actions/clang-tidy-changed
