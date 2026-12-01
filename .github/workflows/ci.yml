@@ -5,7 +5,15 @@
 # commit as builtin-baseline in vcpkg.json; nothing here depends on the
 # runner's preinstalled C:\vcpkg. clang-tidy uses a pinned LLVM 22.1.8
 # archive (SHA-256-verified, cached by actions/cache); see the
-# static-analysis job — never a floating "latest" install.
+# static-analysis-tidy job — never a floating "latest" install.
+# Static analysis runs as two parallel jobs (static-analysis-tidy and
+# static-analysis-analyze); the old single static-analysis job was split
+# by the CI-speedup PR because clang-tidy (~17 min) is the long pole and
+# /analyze (~4 min) no longer needs to wait for it.
+# MSVC setup is the local composite action .github/actions/setup-msvc
+# (native PowerShell via vswhere + vcvars64.bat, no Node.js at all, so
+# no Node.js deprecation warnings from it). actions/checkout v7.0.1,
+# actions/cache v6.1.0 and upload-artifact v7.0.2 all run on node24.
 name: CI
 
 on:
@@ -59,7 +67,7 @@ jobs:
         with:
           submodules: true
       - name: Set up MSVC environment
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        uses: ./.github/actions/setup-msvc
       - name: Restore vcpkg executable
         # The bootstrapped vcpkg.exe built from the submodule source,
         # cached between runs. Keyed on the submodule commit: bump together
@@ -97,8 +105,16 @@ jobs:
         if: matrix.run-tests
         run: ctest --preset ${{ matrix.preset }} --output-on-failure
 
-  static-analysis:
-    name: static-analysis (MSVC /analyze + clang-tidy)
+  # Static analysis is two parallel jobs (CI-speedup PR): clang-tidy is
+  # the long pole (~17 min) and /analyze is ~4 min, so running them
+  # serially in one job made every run wait ~23 min on analysis. The
+  # jobs share nothing — the analyze job needs no LLVM at all.
+  # Branch protection must require BOTH new check names below; the old
+  # single "static-analysis (MSVC /analyze + clang-tidy)" check is gone:
+  #   "static-analysis (clang-tidy)"
+  #   "static-analysis (MSVC /analyze)"
+  static-analysis-tidy:
+    name: static-analysis (clang-tidy)
     runs-on: windows-latest
     steps:
       - name: Check out
@@ -106,7 +122,7 @@ jobs:
         with:
           submodules: true
       - name: Set up MSVC environment
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        uses: ./.github/actions/setup-msvc
       - name: Restore vcpkg executable
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -158,18 +174,73 @@ jobs:
           key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
           restore-keys: |
             vcpkg-${{ runner.os }}-ba33ef1a-
-      - name: Configure with /analyze
-        run: cmake --preset windows-msvc-analyze
-      - name: Build with /analyze
-        run: cmake --build --preset windows-msvc-analyze
       - name: Configure with clang-tidy
         run: cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe"
       - name: Build with clang-tidy
         # -k 0: keep checking every translation unit and report ALL
         # clang-tidy errors in one run instead of stopping at the first
         # failing object (ninja stops by default).
-        run: cmake --build --preset windows-msvc-clang-tidy -- -k 0
+        # --parallel: clang-tidy runs once per translation unit through
+        # CMAKE_CXX_CLANG_TIDY (cmake/QassimzCompiler.cmake); Ninja
+        # already defaults to CPUs+2 parallel jobs, and this pins the
+        # build to all runner cores explicitly so the parallelism does
+        # not depend on the generator default. Same warning rules and
+        # WarningsAsErrors as before (.clang-tidy, HeaderFilterRegex
+        # 'qcore' — third-party headers are excluded by the filter and
+        # by vcpkg's SYSTEM includes, never by skipping project code);
+        # exit codes are never ignored.
+        # NOTE (CI-speedup PR): the clang-tidy build directory is
+        # deliberately NOT cached. A fresh checkout resets every source
+        # file's mtime, so ninja would rebuild every translation unit
+        # from a restored build dir anyway (no saving) — and any mtime
+        # shortcut that skipped rebuilds would risk a stale analysis.
+        # Incremental tidy belongs with the changed-files-only follow-up
+        # (with mtime normalisation), not here.
+        run: cmake --build --preset windows-msvc-clang-tidy --parallel $env:NUMBER_OF_PROCESSORS -- -k 0
+
+  static-analysis-analyze:
+    name: static-analysis (MSVC /analyze)
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Set up MSVC environment
+        uses: ./.github/actions/setup-msvc
+      - name: Restore vcpkg executable
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Tool versions
+        run: |
+          cmake --version
+          ninja --version
+          & "third_party/vcpkg/vcpkg.exe" --version
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Configure with /analyze
+        run: cmake --preset windows-msvc-analyze
+      - name: Build with /analyze
+        run: cmake --build --preset windows-msvc-analyze
       - name: Test (analyzed build)
+        # KEPT by design (CI-speedup PR): this is the only job that runs
+        # the test suite against the /analyze-built binaries. The debug
+        # build-test job runs the same suite, so the test coverage is
+        # duplicated — but these tests also prove the analyzed build
+        # links and runs end to end, and they cost ~20 s. Removing them
+        # is a coverage decision for a separate PR, not a speedup.
         run: ctest --preset windows-msvc-analyze --output-on-failure
 
   crash-test:
@@ -187,7 +258,7 @@ jobs:
         with:
           submodules: true
       - name: Set up MSVC environment
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        uses: ./.github/actions/setup-msvc
       - name: Restore vcpkg executable
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -262,7 +333,7 @@ jobs:
           Write-Output "ExpectedVersion = $version (from CMakeLists.txt)"
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File engine\qcore-diagnostics\tools\crash-test\verify_crash.ps1 -DumpDir .\crash-dumps -ExePath .\out\build\windows-msvc-release\engine\qcore-diagnostics\qcore-crash-test.exe -ExpectedVersion $version -ExpectedCommit $commit -SymbolizerPath "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-symbolizer.exe" -ReadobjPath "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-readobj.exe"
       - name: Upload crash-test evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: crash-test-evidence
           path: |
