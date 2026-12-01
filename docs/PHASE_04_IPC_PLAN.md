@@ -399,10 +399,13 @@ real pipes on the runner — see the per-scenario notes):
   the transport tests. CI (MSVC + clang-tidy 22.1.8) is the final
   judge for all Win32 code — the local dry review (include/type audit
   of every Win32 TU) is not a substitute.
-- **Host integration is a later step**: `engine/qcore-host` and
-  `apps/qassimz-host` are UNTOUCHED in Step 2. The transport +
-  worker are proven standalone; wiring them into the host (session
-  management, worker supervision, restart policy) is the next step.
+- RESOLVED (owner decision 2026-12-01): **host integration is
+  the start of Phase 05**, not a Phase 04 step.
+  `engine/qcore-host` and `apps/qassimz-host` remain UNTOUCHED
+  in Phase 04; wiring the transport + worker into the host
+  (session management, worker supervision, restart policy)
+  begins only after Phase 04 closes and the amendment waves in
+  `docs/V0_2_1.md` complete.
 - Error responses carry the code string as payload bytes; the channel
   maps the string back to a numeric code for the response callback.
   If a future version needs structured error payloads, the mapping
@@ -416,3 +419,12 @@ real pipes on the runner — see the per-scenario notes):
   configs) + `qc-gate.sh` (all ipc TUs) + a full-tree Linux cmake
   build; CI (MSVC) is the final judge for Windows-only code in
   Step 2.
+
+- Phase 04 status (2026-12-01): Step 1 (protocol + pure
+  channel/router) merged via PR #3; Step 2 (Win32 transport,
+  process/job layer, demo worker, 7 fault scenarios) merged
+  via PR #4; CI speedup merged via PR #5; changed-files
+  clang-tidy merged via PR #6 (`e5cc24a`, run #57 green — see
+  `docs/CI_GUARDRAILS.md` §7). The docs closeout PR records
+  the tidy lock and the v0.2.1 scope; the phase tag and formal
+  close follow on the owner's word after that PR merges.
