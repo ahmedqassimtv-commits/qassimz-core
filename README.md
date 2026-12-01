@@ -42,6 +42,21 @@ Presets: `windows-msvc-debug`, `windows-msvc-release`,
 `windows-msvc-release-cxx23` (configure + build only),
 `windows-msvc-analyze` (`/analyze`), `windows-msvc-clang-tidy`.
 
+## CI
+
+GitHub Actions on `windows-latest`, 7 jobs: build + test
+(Debug / Release / ASan, plus a C++23 build-only check),
+`static-analysis (clang-tidy)`, `static-analysis (MSVC
+/analyze)`, and `crash-test` (verifies a real, analysable
+crash dump tied to the build).
+
+The clang-tidy job runs in one of three modes (full / changed
+/ skip): full on pushes to `main` and whenever a fallback
+trigger is present (headers, build files, `.github/**`, …);
+changed analyses only the C++ files a PR touches; skip
+succeeds quickly when no C++ changed. The locked design and
+evidence record live in `docs/CI_GUARDRAILS.md` §7.
+
 ## Rules
 
 - No push, release, tag, or merge without the owner's explicit approval.
