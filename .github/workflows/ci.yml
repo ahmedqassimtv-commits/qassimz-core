@@ -120,20 +120,49 @@ jobs:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
+          # Full history: detect.ps1 needs merge-base against the PR base
+          # commit, which a depth-1 checkout cannot compute. The vcpkg
+          # submodule is NOT checked out here (submodules: false) — with
+          # fetch-depth: 0 it would be fully cloned (tens of thousands of
+          # commits); the explicit shallow init step below fetches it at
+          # depth 1, and only when the tidy mode is not skip.
+          fetch-depth: 0
+          submodules: false
+      # Detect tidy mode — FIRST, before every heavy step (submodule
+      # init, setup-msvc, LLVM, vcpkg). detect.ps1 needs git only, so
+      # skip mode ends the job in under a minute instead of extracting
+      # 822 MB for nothing.
+      - name: Detect tidy mode
+        id: detect
+        uses: ./.github/actions/clang-tidy-changed
+        with:
+          step: detect
+          base-sha: ${{ github.event.pull_request.base.sha }}
+      # Shallow vcpkg init (depth 1). Must run before "Restore vcpkg
+      # executable": the cache restore writes into third_party/vcpkg,
+      # and submodule init in a directory that already has files fails.
+      - name: Init vcpkg submodule
+        if: steps.detect.outputs.mode != 'skip'
+        run: |
+          git submodule sync --recursive
+          git -c protocol.version=2 submodule update --init --force --depth 1 --recursive
       - name: Set up MSVC environment
+        if: steps.detect.outputs.mode != 'skip'
         uses: ./.github/actions/setup-msvc
       - name: Restore vcpkg executable
+        if: steps.detect.outputs.mode != 'skip'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party/vcpkg/vcpkg.exe
           key: vcpkg-exe-${{ runner.os }}-ba33ef1a
       - name: Bootstrap vcpkg
+        if: steps.detect.outputs.mode != 'skip'
         run: |
           if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
             & third_party/vcpkg/bootstrap-vcpkg.bat
           }
       - name: Restore LLVM archive cache
+        if: steps.detect.outputs.mode != 'skip'
         # The pinned LLVM 22.1.8 archive (822 MB) is cached by its file;
         # the key is bound to the pinned version, so a version bump (new
         # URL + new SHA-256 + new key) is a deliberate, reviewable change.
@@ -143,7 +172,7 @@ jobs:
           path: ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz
           key: llvm-22.1.8-${{ runner.os }}
       - name: Download LLVM 22.1.8 (pinned)
-        if: steps.cache-llvm.outputs.cache-hit != 'true'
+        if: steps.detect.outputs.mode != 'skip' && steps.cache-llvm.outputs.cache-hit != 'true'
         # Pinned release: llvmorg-22.1.8 (2026-06-16), Windows x64 archive
         # from the official llvm/llvm-project GitHub release. The MSVC STL
         # (toolset 14.52) requires Clang 22+ for clang-tidy (STL1000, a
@@ -158,16 +187,19 @@ jobs:
           $actual = (Get-FileHash ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $expected) { throw "LLVM archive SHA-256 mismatch: expected $expected, got $actual" }
       - name: Extract LLVM 22.1.8
+        if: steps.detect.outputs.mode != 'skip'
         run: |
           New-Item -ItemType Directory -Force -Path ${{ github.workspace }}/.llvm-22.1.8 | Out-Null
           tar -xf ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz -C ${{ github.workspace }}/.llvm-22.1.8 --strip-components=1
       - name: Tool versions
+        if: steps.detect.outputs.mode != 'skip'
         run: |
           cmake --version
           ninja --version
           & "${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe" --version
           & "third_party/vcpkg/vcpkg.exe" --version
       - name: Restore vcpkg binary cache
+        if: steps.detect.outputs.mode != 'skip'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.vcpkg-binary-cache
@@ -175,8 +207,10 @@ jobs:
           restore-keys: |
             vcpkg-${{ runner.os }}-ba33ef1a-
       - name: Configure with clang-tidy
+        if: steps.detect.outputs.mode != 'skip' && steps.detect.outputs.mode != 'changed'
         run: cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe"
       - name: Build with clang-tidy
+        if: steps.detect.outputs.mode != 'skip' && steps.detect.outputs.mode != 'changed'
         # -k 0: keep checking every translation unit and report ALL
         # clang-tidy errors in one run instead of stopping at the first
         # failing object (ninja stops by default).
@@ -194,9 +228,27 @@ jobs:
         # file's mtime, so ninja would rebuild every translation unit
         # from a restored build dir anyway (no saving) — and any mtime
         # shortcut that skipped rebuilds would risk a stale analysis.
-        # Incremental tidy belongs with the changed-files-only follow-up
-        # (with mtime normalisation), not here.
+        # Changed-files-only tidy (the two steps below) does not build
+        # at all: it configures with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+        # and runs clang-tidy directly per changed file against
+        # compile_commands.json.
         run: cmake --build --preset windows-msvc-clang-tidy --parallel $env:NUMBER_OF_PROCESSORS -- -k 0
+      # Changed mode: same configure as full, plus
+      # -DCMAKE_EXPORT_COMPILE_COMMANDS=ON, then clang-tidy invoked
+      # directly per changed file (no build, so CMAKE_CXX_CLANG_TIDY is
+      # set by the configure but never used here). The run step fails
+      # explicitly if zero changed files match compile_commands.json.
+      - name: Configure for changed-files tidy
+        if: steps.detect.outputs.mode == 'changed'
+        run: cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+      - name: Run clang-tidy on changed files
+        if: steps.detect.outputs.mode == 'changed'
+        uses: ./.github/actions/clang-tidy-changed
+        with:
+          step: run
+          clang-tidy-exe: ${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe
+          build-dir: out/build/windows-msvc-clang-tidy
+          files-path: ${{ steps.detect.outputs.files-path }}
 
   static-analysis-analyze:
     name: static-analysis (MSVC /analyze)
