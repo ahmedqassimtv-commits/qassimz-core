@@ -88,10 +88,9 @@ result<config> config::from_string(std::string_view text) {
   while (std::getline(stream, line)) {
     ++line_number;
     const std::string_view trimmed = trim(line);
-    // PROOF (temporary): deliberate readability-braces-around-statements
-    // violation — this file must exit 1 in the proof run.
-    if (trimmed.empty())
+    if (trimmed.empty()) {
       continue;
+    }
     if (trimmed.front() == '#') {
       continue;
     }
