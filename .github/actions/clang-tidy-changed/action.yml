@@ -1,0 +1,97 @@
+# Clang-tidy on changed files only — local composite action.
+#
+# Decides, per run, whether the tidy job runs in full mode (the whole build
+# with CMAKE_CXX_CLANG_TIDY, exactly as before), changed mode (clang-tidy
+# invoked directly per changed file against the compilation database), or
+# skip mode (no C++ files changed and no fallback trigger: the job still
+# succeeds quickly with a ::notice::, it is never skipped silently).
+#
+# Native PowerShell only, zero Node.js — same convention as
+# .github/actions/setup-msvc. The single dispatch step sets `shell: pwsh`
+# explicitly (composite actions do not inherit the workflow default
+# shell), and both scripts assert PowerShell 7+ at the top
+# (ForEach-Object -Parallel needs pwsh 7; a silent Windows PowerShell
+# 5.1 fallback must fail loudly instead of misbehaving).
+#
+# Every input reaches the step through env: — nothing is interpolated
+# into the run: text — and the scripts are located via
+# $env:GITHUB_ACTION_PATH. An unknown `step` value throws instead of
+# silently skipping both scripts.
+#
+# Usage (two calls in the same job, any order that suits the workflow):
+#   1. detect — right after checkout, before any heavy step:
+#        uses: ./.github/actions/clang-tidy-changed
+#        with:
+#          step: detect
+#          base-sha: ${{ github.event.pull_request.base.sha }}
+#   2. run — after the changed-mode configure, only when mode == 'changed':
+#        uses: ./.github/actions/clang-tidy-changed
+#        with:
+#          step: run
+#          clang-tidy-exe: ${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe
+#          build-dir: out/build/windows-msvc-clang-tidy
+#          files-path: ${{ steps.detect.outputs.files-path }}
+#
+# The file list travels between the two calls as a file in $env:RUNNER_TEMP
+# (written by detect.ps1, read by run.ps1). No multiline step outputs.
+name: Clang-tidy (changed files)
+description: Detects whether the clang-tidy job runs full, changed-files-only, or skip, and runs clang-tidy per changed file in parallel.
+
+inputs:
+  step:
+    description: "'detect' runs detect.ps1 only; 'run' runs run.ps1 only."
+    required: true
+  base-sha:
+    description: Base commit SHA of the pull request (github.event.pull_request.base.sha). Empty on non-PR events.
+    required: false
+    default: ''
+  clang-tidy-exe:
+    description: Path to the pinned LLVM clang-tidy.exe (22.1.8). Only used when step is 'run'.
+    required: false
+    default: ''
+  build-dir:
+    description: CMake build directory holding compile_commands.json. Only used when step is 'run'.
+    required: false
+    default: 'out/build/windows-msvc-clang-tidy'
+  files-path:
+    description: Absolute path of the changed-files list file in RUNNER_TEMP (from the detect call's outputs). Only used when step is 'run'.
+    required: false
+    default: ''
+
+outputs:
+  mode:
+    description: full | changed | skip — decided by detect.ps1.
+    value: ${{ steps.dispatch.outputs.mode }}
+  count:
+    description: Number of changed C++ source files (0 in full/skip mode).
+    value: ${{ steps.dispatch.outputs.count }}
+  reason:
+    description: One-line reason for the decided mode.
+    value: ${{ steps.dispatch.outputs.reason }}
+  files-path:
+    description: Absolute path of the changed-files list file in RUNNER_TEMP (empty unless mode is changed).
+    value: ${{ steps.dispatch.outputs.files-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Run clang-tidy-changed
+      id: dispatch
+      shell: pwsh
+      env:
+        INPUT_STEP: ${{ inputs.step }}
+        INPUT_BASE_SHA: ${{ inputs.base-sha }}
+        INPUT_CLANG_TIDY_EXE: ${{ inputs.clang-tidy-exe }}
+        INPUT_BUILD_DIR: ${{ inputs.build-dir }}
+        INPUT_FILES_PATH: ${{ inputs.files-path }}
+      run: |
+        if ($env:INPUT_STEP -eq 'detect') {
+          & (Join-Path $env:GITHUB_ACTION_PATH 'detect.ps1') -BaseSha $env:INPUT_BASE_SHA
+        } elseif ($env:INPUT_STEP -eq 'run') {
+          & (Join-Path $env:GITHUB_ACTION_PATH 'run.ps1') `
+            -ClangTidyExe $env:INPUT_CLANG_TIDY_EXE `
+            -BuildDir $env:INPUT_BUILD_DIR `
+            -FilesPath $env:INPUT_FILES_PATH
+        } else {
+          throw "clang-tidy-changed: invalid step '$env:INPUT_STEP' (expected 'detect' or 'run')."
+        }
