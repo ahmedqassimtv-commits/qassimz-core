@@ -327,14 +327,17 @@ TEST(RouterEvent, ThrowingSubscriberCannotEscape) {
   EXPECT_TRUE(second_called);
 }
 
-TEST(RouterEvent, SubscribeDuringDeliverySeesOnlyNextEvent) {
-  // (g): deliver_event snapshots the subscriber list before invoking,
-  // so a callback that subscribes a new callback does not affect the
+TEST(RouterEvent, SubscribeDuringDeliverySeesNextEventOnly) {
+  // Threading-contract snapshot rule (docs/IPC_THREADING_CONTRACT.md):
+  // deliver_event snapshots the subscriber list before invoking, so a
+  // callback that subscribes a new callback does not affect the
   // in-flight event — the new subscriber only sees the NEXT event —
   // and every snapshot subscriber is invoked exactly once. (There is
   // no unsubscribe API, so the unsubscribe half has no test; the
   // throwing-subscriber path is covered by
-  // ThrowingSubscriberCannotEscape.)
+  // ThrowingSubscriberCannotEscape.) Renamed from
+  // SubscribeDuringDeliverySeesOnlyNextEvent in the v0.2.1 urgent
+  // wave so the test name matches the contract's wording.
   router router;
   int first_calls = 0;
   int late_calls = 0;

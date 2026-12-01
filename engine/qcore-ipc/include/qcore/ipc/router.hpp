@@ -29,6 +29,30 @@
 
 namespace qcore::ipc {
 
+// Threading contract (precondition): the router is PUMP-THREAD
+// CONFINED, like the channel and the transport. register_handler,
+// subscribe, dispatch, make_event, deliver_event and has_handler run
+// on the pump thread only; none of them is safe to call concurrently
+// from another thread.
+//
+// - Registration is a setup-time act: before the channel starts, or
+//   on the pump thread between pump rounds — never concurrently with
+//   dispatch or delivery.
+// - Handlers and validators run inline on the pump thread inside
+//   dispatch. A handler returns bytes; it must not call channel or
+//   transport APIs (reentrancy beyond the return value is not
+//   supported).
+// - Event delivery uses snapshot semantics: the subscriber list is
+//   copied before invoking, so a callback that subscribes during
+//   delivery does not affect the in-flight event (it sees the NEXT
+//   event), and every snapshot subscriber is invoked exactly once.
+//
+// The pure layer carries no runtime thread-affinity checks by
+// design; the contract is enforced by this documentation plus the
+// snapshot test (SubscribeDuringDeliverySeesNextEventOnly).
+// Cross-thread registration, if a future phase needs it, is a new
+// design — not a silent extension of this contract. Full text:
+// docs/IPC_THREADING_CONTRACT.md.
 class router {
  public:
   // A request handler: payload bytes in, result bytes (or an error) out.

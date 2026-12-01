@@ -38,7 +38,10 @@
 // channel or transport call is safe from any other thread. The
 // injected clock and token source are only ever touched from the
 // pump thread. Destruction order: destroy the transport BEFORE the
-// channel (the transport drives a non-owning channel*).
+// channel (the transport drives a non-owning channel*). The router
+// follows the same pump-thread confinement; the full contract for
+// channel, transport and router lives in
+// docs/IPC_THREADING_CONTRACT.md.
 #pragma once
 
 #include <chrono>
