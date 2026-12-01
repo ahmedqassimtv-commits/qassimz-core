@@ -8,9 +8,12 @@
 // with static_assert).
 //
 // unique_handle is Windows-only (#ifdef _WIN32): a unique_resource<HANDLE,
-// handle_deleter> whose empty values are NULL and INVALID_HANDLE_VALUE
-// (see resource_is_empty<HANDLE> below). On other platforms the alias
-// and the deleter do not exist and this header still compiles.
+// handle_deleter>. Both NULL and INVALID_HANDLE_VALUE are accepted as
+// empty input; the stored empty value is always the canonical
+// INVALID_HANDLE_VALUE (see resource_empty<HANDLE> below), so an empty
+// handle reads as !handle and get() == INVALID_HANDLE_VALUE. On other
+// platforms the alias and the deleter do not exist and this header
+// still compiles.
 #pragma once
 
 #include <type_traits>
@@ -94,8 +97,10 @@ using scope_guard = scope_exit<F>;
 
 // Empty-value customization point for unique_resource: specialize
 // resource_empty<R> when R's empty value is not R{} (see HANDLE below).
-// R must be equality-comparable with its empty value, and the empty value
-// must never be a valid owned resource.
+// The value() it returns is the CANONICAL empty: the one value an empty
+// owner stores and get() returns. R must be equality-comparable with
+// its empty value, and the empty value must never be a valid owned
+// resource.
 template <typename R>
 struct resource_empty {
   static R value() noexcept { return R{}; }
@@ -117,6 +122,17 @@ struct resource_is_empty {
 // The deleter runs exactly once: on destruction, on reset() and when
 // ownership moves away; release() hands the value back without releasing.
 // Deleter must be default-constructible and noexcept-invocable with R.
+//
+// Empty semantics: the owner is empty when it holds no resource —
+// operator bool is false exactly then, so `!owner` is the emptiness
+// test. Empty INPUT may be any value resource_is_empty<R> accepts;
+// empty STORAGE is always the canonical resource_empty<R>::value(),
+// so get() on an empty owner returns that canonical value. For HANDLE
+// (unique_handle): nullptr and INVALID_HANDLE_VALUE are both accepted
+// as empty input and both read as !handle; get() returns
+// INVALID_HANDLE_VALUE whenever the handle is empty. Never test
+// emptiness by comparing get() against one specific empty spelling
+// (e.g. get() == nullptr) — use operator bool.
 template <typename R, typename Deleter>
 class unique_resource {
  public:
@@ -128,7 +144,15 @@ class unique_resource {
       : resource_(std::move(resource)),
         deleter_(std::move(deleter)),
         owns_(false) {
-    owns_ = !resource_is_empty<R>::check(resource_);
+    if (resource_is_empty<R>::check(resource_)) {
+      // Normalize every empty input to the canonical empty value, so
+      // get() on an empty owner always returns
+      // resource_empty<R>::value() (for HANDLE: INVALID_HANDLE_VALUE,
+      // even when constructed from nullptr).
+      resource_ = resource_empty<R>::value();
+    } else {
+      owns_ = true;
+    }
   }
 
   ~unique_resource() noexcept { reset(); }
@@ -168,13 +192,27 @@ class unique_resource {
 
   // Releases the current value (if any) and takes `value` instead.
   // reset() with no argument releases and becomes empty.
+  //
+  // Self-reset (reset(get()) while owning) is a NO-OP: the owner
+  // already holds exactly this value, so releasing first would close
+  // the resource and then re-own the closed value (double release).
+  // An empty `value` (any value resource_is_empty accepts, e.g.
+  // nullptr for HANDLE) is stored as the canonical empty
+  // resource_empty<R>::value().
   void reset(R value = resource_empty<R>::value()) noexcept {
+    if (owns_ && value == resource_) {
+      return;
+    }
     if (owns_) {
       deleter_(resource_);
     }
-    const bool new_owns = !resource_is_empty<R>::check(value);
-    resource_ = std::move(value);
-    owns_ = new_owns;
+    if (resource_is_empty<R>::check(value)) {
+      resource_ = resource_empty<R>::value();
+      owns_ = false;
+    } else {
+      resource_ = std::move(value);
+      owns_ = true;
+    }
   }
 
   explicit operator bool() const noexcept { return owns_; }
@@ -203,7 +241,11 @@ struct resource_empty<HANDLE> {
 
 // HANDLE is empty for BOTH NULL and INVALID_HANDLE_VALUE: many Win32
 // APIs return NULL on failure (CreateEventW, CreateJobObjectW) while
-// others return INVALID_HANDLE_VALUE (CreateFileW).
+// others return INVALID_HANDLE_VALUE (CreateFileW). Both spellings are
+// accepted as empty input and both read as !handle; the stored empty
+// value is always INVALID_HANDLE_VALUE (resource_empty<HANDLE> above),
+// so get() on an empty handle returns INVALID_HANDLE_VALUE — test
+// emptiness with operator bool, never get() == nullptr.
 template <>
 struct resource_is_empty<HANDLE> {
   static bool check(HANDLE value) noexcept {
@@ -211,8 +253,9 @@ struct resource_is_empty<HANDLE> {
   }
 };
 
-// RAII owner of a Windows HANDLE (empty values: NULL and
-// INVALID_HANDLE_VALUE — see resource_is_empty<HANDLE> above).
+// RAII owner of a Windows HANDLE. Empty input: NULL or
+// INVALID_HANDLE_VALUE (both read as !handle); stored empty value:
+// INVALID_HANDLE_VALUE (see resource_is_empty<HANDLE> above).
 using unique_handle = unique_resource<HANDLE, handle_deleter>;
 
 #endif  // _WIN32
