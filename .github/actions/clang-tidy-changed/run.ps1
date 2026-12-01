@@ -112,6 +112,20 @@ function ConvertTo-SafeDisplay {
     return $Path
 }
 
+function ConvertTo-RelativeDisplay {
+    <#
+    .SYNOPSIS
+        Returns a database file path relative to the workspace when it
+        lives under it (absolute otherwise), safe to print.
+    #>
+    param([string]$FullPath)
+    $rel = $FullPath
+    if ($FullPath.StartsWith($workspace, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $rel = $FullPath.Substring($workspace.Length).TrimStart('\', '/')
+    }
+    return ConvertTo-SafeDisplay $rel
+}
+
 function Resolve-WorkspacePath {
     param([string]$Path)
     if ([System.IO.Path]::IsPathRooted($Path)) { return $Path }
@@ -171,17 +185,32 @@ foreach ($entry in $dbEntries) {
 if ($dbFiles.Count -eq 0) {
     throw "compile_commands.json at $dbPath yielded zero usable file entries; refusing a green run with zero files analysed."
 }
-Write-Output "compile_commands.json: $($dbEntries.Count) entries, $($dbFiles.Count) distinct file(s)."
+# --- Diagnostics -------------------------------------------------------------
+# Permanent log diagnostics: which clang-tidy/pwsh/compiler this run uses
+# and what the compilation database holds, so a changed-mode log explains
+# itself without opening the configure step.
 
-# --- TEMPORARY PROOF DIAGNOSTICS (revert after Instinct reviews the proof log) ---
 try {
-    $tidyVersionLine = & $clangTidyExe --version | Select-Object -First 1
-    Write-Output "PROOF: clang-tidy --version: $tidyVersionLine"
+    # clang-tidy --version prints "LLVM (http://llvm.org/):" first and
+    # the version number on the next line, so print every line and
+    # headline the one carrying the version.
+    $tidyVersionLines = @(& $clangTidyExe --version 2>&1 | ForEach-Object { "$_" })
+    $tidyVersionLine = $tidyVersionLines |
+        Where-Object { $_ -match 'version' } | Select-Object -First 1
+    if (-not $tidyVersionLine) {
+        $tidyVersionLine = $tidyVersionLines |
+            Where-Object { $_.Trim() } | Select-Object -First 1
+    }
+    Write-Output "clang-tidy version: $tidyVersionLine"
+    foreach ($l in $tidyVersionLines) {
+        Write-Output "  version| $l"
+    }
 } catch {
-    Write-Output "PROOF: clang-tidy --version: <unavailable: $($_.Exception.Message)>"
+    Write-Output "clang-tidy version: <unavailable: $($_.Exception.Message)>"
 }
-Write-Output "PROOF: pwsh version: $($PSVersionTable.PSVersion)"
-$proofToken = '<unavailable>'
+Write-Output "pwsh version: $($PSVersionTable.PSVersion)"
+
+$compilerToken = '<unavailable>'
 try {
     $firstEntry = $dbEntries[0]
     $rawToken = $null
@@ -199,25 +228,53 @@ try {
         # Split on both separators explicitly: Path.GetFileName only
         # treats '\' as a separator on Windows, so a Windows-style DB
         # path would survive whole on other hosts.
-        $proofToken = ($rawToken -split '[\\/]')[-1]
+        $compilerToken = ($rawToken -split '[\\/]')[-1]
     }
 } catch {
-    $proofToken = "<unavailable: $($_.Exception.Message)>"
+    $compilerToken = "<unavailable: $($_.Exception.Message)>"
 }
-Write-Output "PROOF: compiler token (first compile_commands.json entry): $proofToken"
+Write-Output "compiler token (first compile_commands.json entry): $compilerToken"
 
-# Diagnostic only: compare the database against the repo's tracked C++
-# sources. The numbers are computed at run time, never hard-coded; a
-# mismatch only warns (per-file matching below is the enforced rule).
-# ls-files -z + NUL parsing, so file names with spaces or newlines
-# cannot skew the count.
+# Database inventory. compile_commands.json can hold non-C++ compile
+# commands (e.g. an .rc resource compile), which are not translation
+# units clang-tidy would analyse; the tracked-source comparison below
+# therefore filters the database side to C++ extensions first. Excluded
+# entries are printed for the record. Diagnostic only: per-file matching
+# further down is the enforced rule.
+$cppExtensions = @('.c', '.cc', '.cpp', '.cxx')
+$dbCppFiles = @($dbFiles | Where-Object {
+    $cppExtensions -contains [System.IO.Path]::GetExtension($_).ToLowerInvariant()
+})
+$dbExcluded = @($dbFiles | Where-Object {
+    $cppExtensions -notcontains [System.IO.Path]::GetExtension($_).ToLowerInvariant()
+})
+Write-Output "compile_commands.json: $($dbEntries.Count) entries, $($dbFiles.Count) distinct file(s), $($dbCppFiles.Count) C++ file(s) after filtering, $($dbExcluded.Count) excluded non-C++ database entries."
+Write-Output "compile_commands.json C++ files ($($dbCppFiles.Count)):"
+foreach ($f in ($dbCppFiles | Sort-Object)) {
+    Write-Output "  db| $(ConvertTo-RelativeDisplay $f)"
+}
+if ($dbExcluded.Count -gt 0) {
+    Write-Output "Excluded non-C++ database entries ($($dbExcluded.Count)):"
+    foreach ($f in ($dbExcluded | Sort-Object)) {
+        Write-Output "  excluded| $(ConvertTo-RelativeDisplay $f)"
+    }
+}
+
+# Compare the filtered database against the repo's tracked C++ sources.
+# The numbers are computed at run time, never hard-coded; a mismatch only
+# warns, in the direction it actually goes. ls-files -z + NUL parsing, so
+# file names with spaces or newlines cannot skew the count.
 try {
     $inv = Invoke-GitRaw @('ls-files', '-z', '--', '*.c', '*.cc', '*.cpp', '*.cxx')
     if ($inv.ExitCode -eq 0) {
         $invCount = @(Split-NulBytes $inv.StdoutBytes).Count
         Write-Output "Tracked C++ sources in repo: $invCount."
-        if ($invCount -ne $dbFiles.Count) {
-            Write-Output "::warning::clang-tidy: compile_commands.json holds $($dbFiles.Count) distinct file(s) but the repo tracks $invCount C++ source(s); some translation units may be missing from the database."
+        if ($dbCppFiles.Count -gt $invCount) {
+            Write-Output "::warning::clang-tidy: compile_commands.json holds $($dbCppFiles.Count) C++ file(s) but the repo tracks $invCount; $($dbCppFiles.Count - $invCount) database file(s) are extra (not tracked C++ sources)."
+        } elseif ($dbCppFiles.Count -lt $invCount) {
+            Write-Output "::warning::clang-tidy: compile_commands.json holds $($dbCppFiles.Count) C++ file(s) but the repo tracks $invCount; $($invCount - $dbCppFiles.Count) tracked C++ source(s) may be missing from the database."
+        } else {
+            Write-Output "Database C++ file count matches the tracked C++ source count ($invCount)."
         }
     }
 } catch {
