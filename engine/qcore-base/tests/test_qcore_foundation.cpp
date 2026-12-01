@@ -814,6 +814,132 @@ TEST(UniqueResource, EmptyResourceOwnsNothing) {
   EXPECT_EQ(releases, 0);
 }
 
+TEST(UniqueResource, SelfResetDoesNotRelease) {
+  // reset(get()) while owning must be a no-op: releasing first would
+  // close the resource and then re-own the closed value (double
+  // release at destruction).
+  int releases = 0;
+  int last_value = 0;
+  {
+    qcore::unique_resource<int, CountingDeleter> res(
+        42, CountingDeleter{&releases, &last_value});
+    res.reset(res.get());
+    EXPECT_EQ(releases, 0);
+    EXPECT_EQ(res.get(), 42);
+    EXPECT_TRUE(static_cast<bool>(res));
+  }
+  EXPECT_EQ(releases, 1);
+  EXPECT_EQ(last_value, 42);
+}
+
+TEST(UniqueResource, ResetEmptyOnEmptyOwnerDoesNotRelease) {
+  int releases = 0;
+  int last_value = 0;
+  {
+    qcore::unique_resource<int, CountingDeleter> res(
+        0, CountingDeleter{&releases, &last_value});
+    res.reset(0);
+    EXPECT_EQ(releases, 0);
+    res.reset();
+    EXPECT_EQ(releases, 0);
+    EXPECT_FALSE(static_cast<bool>(res));
+    EXPECT_EQ(res.get(), 0);
+  }
+  EXPECT_EQ(releases, 0);
+}
+
+TEST(UniqueResource, ResetOtherReleasesExactlyOnce) {
+  int releases = 0;
+  int last_value = 0;
+  {
+    qcore::unique_resource<int, CountingDeleter> res(
+        42, CountingDeleter{&releases, &last_value});
+    res.reset(7);
+    EXPECT_EQ(releases, 1);
+    EXPECT_EQ(last_value, 42);
+    EXPECT_EQ(res.get(), 7);
+    res.reset(9);
+    EXPECT_EQ(releases, 2);
+    EXPECT_EQ(last_value, 7);
+    EXPECT_EQ(res.get(), 9);
+  }
+  EXPECT_EQ(releases, 3);
+  EXPECT_EQ(last_value, 9);
+}
+
+}  // namespace
+
+// A resource type with TWO empty spellings (0 and -1) and canonical
+// empty -1, mirroring HANDLE's NULL / INVALID_HANDLE_VALUE pair, so
+// the canonical-empty normalization is provable on every platform.
+namespace resource_test {
+
+struct FakeHandle {
+  int id = -1;
+  bool operator==(const FakeHandle&) const = default;
+};
+
+struct FakeHandleDeleter {
+  int* releases = nullptr;
+  void operator()(FakeHandle handle) const noexcept {
+    if (releases != nullptr) {
+      ++(*releases);
+    }
+    (void)handle;
+  }
+};
+
+}  // namespace resource_test
+
+namespace qcore {
+
+template <>
+struct resource_empty<resource_test::FakeHandle> {
+  static resource_test::FakeHandle value() noexcept { return {-1}; }
+};
+
+template <>
+struct resource_is_empty<resource_test::FakeHandle> {
+  static bool check(const resource_test::FakeHandle& value) noexcept {
+    return value.id == 0 || value.id == -1;
+  }
+};
+
+}  // namespace qcore
+
+namespace {
+
+TEST(UniqueResource, CanonicalEmptyStoredForAnyEmptyInput) {
+  using resource_test::FakeHandle;
+  using resource_test::FakeHandleDeleter;
+  int releases = 0;
+  {
+    // Constructed from the non-canonical empty spelling (0): reads
+    // empty and get() returns the canonical empty (-1).
+    const qcore::unique_resource<FakeHandle, FakeHandleDeleter> res(
+        FakeHandle{0}, FakeHandleDeleter{&releases});
+    EXPECT_FALSE(static_cast<bool>(res));
+    EXPECT_EQ(res.get().id, -1);
+  }
+  EXPECT_EQ(releases, 0);
+  {
+    qcore::unique_resource<FakeHandle, FakeHandleDeleter> res(
+        FakeHandle{5}, FakeHandleDeleter{&releases});
+    EXPECT_TRUE(static_cast<bool>(res));
+    // reset() with the non-canonical empty spelling releases the owned
+    // value once and stores the canonical empty.
+    res.reset(FakeHandle{0});
+    EXPECT_EQ(releases, 1);
+    EXPECT_FALSE(static_cast<bool>(res));
+    EXPECT_EQ(res.get().id, -1);
+    // Self-reset on the empty owner stays a no-op.
+    res.reset(res.get());
+    EXPECT_EQ(releases, 1);
+    EXPECT_EQ(res.get().id, -1);
+  }
+  EXPECT_EQ(releases, 1);
+}
+
 #ifdef _WIN32
 TEST(UniqueHandle, WrapsRealEventHandle) {
   qcore::unique_handle handle(
@@ -837,9 +963,12 @@ TEST(UniqueHandle, NullHandleOwnsNothing) {
   // empty, and destroying it must not call CloseHandle on NULL (the
   // deleter itself no-ops on NULL; the observable seam here is the
   // bool/get() state, as in InvalidHandleOwnsNothing).
+  // Expectation updated (v0.2.1 urgent wave): nullptr input is
+  // normalized to the canonical empty INVALID_HANDLE_VALUE, so get()
+  // returns INVALID_HANDLE_VALUE, not nullptr.
   const qcore::unique_handle handle(nullptr);
   EXPECT_FALSE(static_cast<bool>(handle));
-  EXPECT_EQ(handle.get(), nullptr);
+  EXPECT_EQ(handle.get(), INVALID_HANDLE_VALUE);
 }
 
 TEST(UniqueHandle, ResetToNullReleasesAndEmpties) {
@@ -848,6 +977,9 @@ TEST(UniqueHandle, ResetToNullReleasesAndEmpties) {
   // no-op. The release path IS exercised here (a real event handle is
   // closed by the reset); observed through the bool/get() seam, as in
   // NullHandleOwnsNothing.
+  // Expectation updated (v0.2.1 urgent wave): after reset(nullptr),
+  // get() returns the canonical empty INVALID_HANDLE_VALUE (nullptr
+  // is accepted as empty input and normalized on store).
   qcore::unique_handle handle(
       ::CreateEventW(nullptr, TRUE, FALSE, nullptr));
   ASSERT_NE(handle.get(), INVALID_HANDLE_VALUE);
@@ -855,11 +987,48 @@ TEST(UniqueHandle, ResetToNullReleasesAndEmpties) {
   EXPECT_TRUE(static_cast<bool>(handle));
   handle.reset(nullptr);
   EXPECT_FALSE(static_cast<bool>(handle));
-  EXPECT_EQ(handle.get(), nullptr);
+  EXPECT_EQ(handle.get(), INVALID_HANDLE_VALUE);
   // Resetting an already-empty handle to NULL is a no-op.
   handle.reset(nullptr);
   EXPECT_FALSE(static_cast<bool>(handle));
-  EXPECT_EQ(handle.get(), nullptr);
+  EXPECT_EQ(handle.get(), INVALID_HANDLE_VALUE);
+}
+
+TEST(UniqueHandle, SelfResetKeepsHandleValid) {
+  // reset(get()) while owning must not close the handle: the owner
+  // already holds exactly this value (self-reset double-close guard).
+  qcore::unique_handle handle(
+      ::CreateEventW(nullptr, TRUE, FALSE, nullptr));
+  ASSERT_NE(handle.get(), INVALID_HANDLE_VALUE);
+  ASSERT_NE(handle.get(), nullptr);
+  const HANDLE raw = handle.get();
+  handle.reset(handle.get());
+  EXPECT_TRUE(static_cast<bool>(handle));
+  EXPECT_EQ(handle.get(), raw);
+  DWORD flags = 0;
+  EXPECT_TRUE(::GetHandleInformation(handle.get(), &flags) != FALSE);
+  handle.reset();
+  EXPECT_FALSE(static_cast<bool>(handle));
+  EXPECT_EQ(handle.get(), INVALID_HANDLE_VALUE);
+  // The reset() above closed the handle exactly once.
+  EXPECT_TRUE(::GetHandleInformation(raw, &flags) == FALSE);
+}
+
+TEST(UniqueHandle, ResetToInvalidHandleValueEmpties) {
+  qcore::unique_handle handle(
+      ::CreateEventW(nullptr, TRUE, FALSE, nullptr));
+  ASSERT_NE(handle.get(), INVALID_HANDLE_VALUE);
+  ASSERT_NE(handle.get(), nullptr);
+  const HANDLE raw = handle.get();
+  handle.reset(INVALID_HANDLE_VALUE);
+  EXPECT_FALSE(static_cast<bool>(handle));
+  EXPECT_EQ(handle.get(), INVALID_HANDLE_VALUE);
+  DWORD flags = 0;
+  EXPECT_TRUE(::GetHandleInformation(raw, &flags) == FALSE);
+  // Resetting an already-empty handle stays a no-op.
+  handle.reset(INVALID_HANDLE_VALUE);
+  EXPECT_FALSE(static_cast<bool>(handle));
+  EXPECT_EQ(handle.get(), INVALID_HANDLE_VALUE);
 }
 #endif
 
