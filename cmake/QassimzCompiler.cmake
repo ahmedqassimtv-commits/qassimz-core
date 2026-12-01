@@ -19,6 +19,11 @@ if(QASSIMZ_ENABLE_CLANG_TIDY)
   # clang-cl form /EHsc here — the GNU form -fexceptions is unknown to
   # clang-cl and fails the tidy build with "unknown argument ignored in
   # clang-cl: '-fexceptions'" (run #12).
+  # CROSS-REFERENCE (changed-files tidy): --extra-arg=/EHsc is duplicated
+  # on purpose in .github/actions/clang-tidy-changed/run.ps1, which
+  # invokes clang-tidy directly per changed file (no build, so this
+  # CMAKE_CXX_CLANG_TIDY value is never used there). Both places must
+  # keep the flag, or the two modes analyse with different settings.
   set(CMAKE_CXX_CLANG_TIDY
       "${QASSIMZ_CLANG_TIDY_EXE};--extra-arg=/EHsc" CACHE STRING
       "clang-tidy command used for every C++ target" FORCE)
