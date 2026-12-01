@@ -173,6 +173,39 @@ if ($dbFiles.Count -eq 0) {
 }
 Write-Output "compile_commands.json: $($dbEntries.Count) entries, $($dbFiles.Count) distinct file(s)."
 
+# --- TEMPORARY PROOF DIAGNOSTICS (revert after Instinct reviews the proof log) ---
+try {
+    $tidyVersionLine = & $clangTidyExe --version | Select-Object -First 1
+    Write-Output "PROOF: clang-tidy --version: $tidyVersionLine"
+} catch {
+    Write-Output "PROOF: clang-tidy --version: <unavailable: $($_.Exception.Message)>"
+}
+Write-Output "PROOF: pwsh version: $($PSVersionTable.PSVersion)"
+$proofToken = '<unavailable>'
+try {
+    $firstEntry = $dbEntries[0]
+    $rawToken = $null
+    if ($firstEntry.arguments -and @($firstEntry.arguments).Count -gt 0) {
+        $rawToken = [string]@($firstEntry.arguments)[0]
+    } elseif ($firstEntry.command) {
+        $commandText = [string]$firstEntry.command
+        if ($commandText -match '^\s*"([^"]+)"') {
+            $rawToken = $Matches[1]
+        } elseif ($commandText -match '^\s*(\S+)') {
+            $rawToken = $Matches[1]
+        }
+    }
+    if ($rawToken) {
+        # Split on both separators explicitly: Path.GetFileName only
+        # treats '\' as a separator on Windows, so a Windows-style DB
+        # path would survive whole on other hosts.
+        $proofToken = ($rawToken -split '[\\/]')[-1]
+    }
+} catch {
+    $proofToken = "<unavailable: $($_.Exception.Message)>"
+}
+Write-Output "PROOF: compiler token (first compile_commands.json entry): $proofToken"
+
 # Diagnostic only: compare the database against the repo's tracked C++
 # sources. The numbers are computed at run time, never hard-coded; a
 # mismatch only warns (per-file matching below is the enforced rule).

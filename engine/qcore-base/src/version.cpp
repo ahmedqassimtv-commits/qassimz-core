@@ -1,5 +1,7 @@
 #include "qcore/version.hpp"
 
+// PROOF (temporary): clean touch — this file must exit 0 in the proof run.
+
 namespace qcore {
 
 namespace {

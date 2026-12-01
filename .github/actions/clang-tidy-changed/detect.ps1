@@ -73,6 +73,15 @@ $script:InertExtensions = @(
     '.html', '.htm', '.css', '.js', '.mjs'
 )
 
+# --- TEMPORARY PROOF OVERRIDE (revert after Instinct reviews the proof log) ---
+# Forces changed mode on exactly these two files AFTER the natural diff
+# path has run and printed its diagnostics, so the proof run shows the
+# natural full-mode decision first and the override second.
+$script:ProofOverrideFiles = @(
+    'engine/qcore-base/src/config.cpp',
+    'engine/qcore-base/src/version.cpp'
+)
+
 # --- Helpers -----------------------------------------------------------------
 
 function Invoke-GitRaw {
@@ -341,6 +350,31 @@ if ($eventName -ne 'pull_request') {
         }
     }
 }
+
+# --- TEMPORARY PROOF OVERRIDE (revert after Instinct reviews the proof log) ---
+# The natural decision above is printed first, exactly as computed; only
+# then does the override force changed mode on the two proof files.
+$shallowResult = Invoke-GitRaw @('rev-parse', '--is-shallow-repository')
+$isShallow = if ($shallowResult.ExitCode -eq 0) {
+    [System.Text.Encoding]::UTF8.GetString($shallowResult.StdoutBytes).Trim()
+} else { '<unavailable>' }
+Write-Output "PROOF: is-shallow=$isShallow"
+$proofMergeBase = if ($mergeBase) { $mergeBase } else { '<unavailable>' }
+Write-Output "PROOF: merge-base=$proofMergeBase"
+Write-Output 'PROOF: changed files (natural diff):'
+if ($changed) {
+    foreach ($p in $changed) { Write-Output "PROOF:   $(ConvertTo-SafeDisplay $p)" }
+} else {
+    Write-Output 'PROOF:   <none computed>'
+}
+Write-Output "PROOF: natural mode=$mode reason=$reason"
+$changedCpp = @($script:ProofOverrideFiles)
+$count = $changedCpp.Count
+$mode = 'changed'
+$filesPath = Join-Path $tempDir 'qassimz-tidy-changed-files.bin'
+[System.IO.File]::WriteAllBytes($filesPath, (Join-NulBytes $changedCpp))
+$reason = 'PROOF override: forced changed mode on config.cpp + version.cpp (temporary; reverted after review).'
+Write-Output "PROOF: override applied: mode=changed count=$count files=$($changedCpp -join ', ')"
 
 # --- Outputs and summary (every run) -----------------------------------------
 
