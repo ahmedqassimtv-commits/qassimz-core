@@ -99,13 +99,23 @@ runs:
             if ($null -ne $oldValue) {
               foreach ($entry in ($oldValue -split ';')) { [void]$oldSet.Add($entry) }
             }
+            # Collect the entries vcvars64.bat added, in vcvars order.
+            # The runner prepends GITHUB_PATH lines in reverse order, so
+            # write them reversed: after the runner's prepend, the final
+            # PATH matches vcvars64.bat (Hostx64\x64 first, Llvm later).
+            # Writing them in vcvars order would flip the priority and
+            # let CMake pick clang-cl over cl.exe.
+            $addedEntries = [System.Collections.Generic.List[string]]::new()
             foreach ($entry in ($newValue -split ';')) {
               if ($entry -eq '') { continue }
               if (-not $oldSet.Contains($entry)) {
-                Add-Content -Path $env:GITHUB_PATH -Value $entry
+                $addedEntries.Add($entry)
                 [void]$oldSet.Add($entry)
-                $addedPathEntries++
               }
+            }
+            for ($i = $addedEntries.Count - 1; $i -ge 0; $i--) {
+              Add-Content -Path $env:GITHUB_PATH -Value $addedEntries[$i]
+              $addedPathEntries++
             }
           } else {
             Add-Content -Path $env:GITHUB_ENV -Value "$name=$newValue"
