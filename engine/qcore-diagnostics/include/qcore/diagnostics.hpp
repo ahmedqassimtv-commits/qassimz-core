@@ -16,6 +16,19 @@
 // class — that keeps Windows types out of this public header. The class
 // remains the install/uninstall facade; installing while any backend
 // instance is active returns an error.
+//
+// Crash-path contract (v0.2.1): everything the exception filter needs
+// is prepared at install time — the final wide dump/report paths are
+// baked into fixed 1024-wchar_t buffers (install fails with
+// kInvalidArgument when a composed path does not fit; non-ANSI paths
+// such as Arabic %LOCALAPPDATA% locations are fully supported), symbol
+// initialization runs at install, and the filter itself performs zero
+// allocation in this codebase's code (MiniDumpWriteDump's DbgHelp
+// internals are the one accepted exception). The previous exception
+// filter is stored only so uninstall() can restore it: the handler
+// deliberately does NOT chain to it — chaining would hand a dying
+// process to a filter that may show UI, allocate, or re-enter, which
+// is exactly what this handler exists to avoid.
 #pragma once
 
 #include <cstddef>
@@ -54,6 +67,18 @@ struct crash_report {
   std::vector<qcore::logging::record> breadcrumbs;
   qcore::memory_snapshot memory;
   std::string timestamp;  // ISO 8601 UTC
+  // True only when MiniDumpWriteDump actually produced the dump file.
+  // Recorded AFTER the dump attempt's real outcome is known, never
+  // before; the report is written even when this is false.
+  bool dump_written = false;
+  // True when the fixed-buffer crash writer had to drop tail content
+  // (breadcrumbs first, then frames) to fit its buffer. The public
+  // writer never truncates and leaves this false.
+  bool report_truncated = false;
+  // False when the breadcrumb snapshot could not be taken (ring lock
+  // contended in the dying process); breadcrumbs is empty then.
+  bool breadcrumbs_available = true;
+  std::uint32_t pid = 0;  // crashing process id
 };
 
 struct crash_handler_options {

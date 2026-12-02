@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <optional>
 #include <string>
@@ -117,26 +118,52 @@ LPTOP_LEVEL_EXCEPTION_FILTER g_previous_filter = nullptr;
 bool g_installed = false;
 std::once_flag g_symbol_init_flag;
 
+// Final crash file paths, baked at install time (v0.2.1): the filter
+// performs zero path work and zero allocation. 1024 wide chars covers
+// any realistic %LOCALAPPDATA% path; install() rejects longer composed
+// paths with kInvalidArgument (documented in diagnostics.hpp).
+constexpr std::size_t kMaxCrashPathChars = 1024;
+std::array<wchar_t, kMaxCrashPathChars> g_dump_path{};
+std::array<wchar_t, kMaxCrashPathChars> g_report_path{};
+
+// Composes <dump_directory>\<prefix>-<pid><extension> as a wide path
+// into `out`. Returns false when the composed path does not fit.
+bool compose_crash_path(const crash_handler_options& options,
+                        const char* extension,
+                        std::array<wchar_t, kMaxCrashPathChars>& out) {
+  std::string file_name = options.dump_prefix;
+  file_name += "-";
+  file_name += std::to_string(GetCurrentProcessId());
+  file_name += extension;
+  const std::wstring wide = (options.dump_directory / file_name).wstring();
+  if (wide.size() >= out.size()) {
+    return false;
+  }
+  std::memcpy(out.data(), wide.c_str(), (wide.size() + 1) * sizeof(wchar_t));
+  return true;
+}
+
 // Points SymInitialize at the executable's directory so the matching PDB
-// is used for symbol resolution. Runs once per process.
+// is used for symbol resolution. Runs once per process (at install time
+// when the handler is installed; lazily for standalone stack captures).
 void init_symbols() {
-  std::array<char, MAX_PATH> exe_path{};
-  const DWORD length = GetModuleFileNameA(
+  std::array<wchar_t, MAX_PATH> exe_path{};
+  const DWORD length = GetModuleFileNameW(
       nullptr, exe_path.data(), static_cast<DWORD>(exe_path.size()));
   const HANDLE process = GetCurrentProcess();
   if (length == 0) {
-    (void)SymInitialize(process, nullptr, TRUE);
+    (void)SymInitializeW(process, nullptr, TRUE);
     return;
   }
-  const std::string path(exe_path.data(), length);
-  const std::size_t slash = path.find_last_of("\\/");
-  const std::string dir =
-      (slash == std::string::npos) ? std::string{} : path.substr(0, slash);
+  const std::wstring path(exe_path.data(), length);
+  const std::size_t slash = path.find_last_of(L"\\/");
+  const std::wstring dir =
+      (slash == std::wstring::npos) ? std::wstring{} : path.substr(0, slash);
   // Keep the existing options, only add undecoration so resolved names are
   // readable ("qcore::diagnostics::test::deliberate_null_crash", not the
   // mangled symbol).
   (void)SymSetOptions(SymGetOptions() | SYMOPT_UNDNAME);
-  (void)SymInitialize(process, dir.empty() ? nullptr : dir.c_str(), TRUE);
+  (void)SymInitializeW(process, dir.empty() ? nullptr : dir.c_str(), TRUE);
 }
 
 void resolve_frame(HANDLE process, void* address, stack_frame& frame) {
@@ -208,9 +235,11 @@ std::filesystem::path crash_file_path(const crash_handler_options& options,
   return options.dump_directory / file_name;
 }
 
-bool write_minidump(EXCEPTION_POINTERS* exception_pointers,
-                    const std::filesystem::path& path) {
-  const HANDLE file = CreateFileA(path.string().c_str(), GENERIC_WRITE, 0,
+bool write_minidump(EXCEPTION_POINTERS* exception_pointers) {
+  // Wide API on the install-time-prepared path: non-ANSI dump
+  // directories (e.g. Arabic %LOCALAPPDATA%) work, and the crash path
+  // allocates nothing to build the name.
+  const HANDLE file = CreateFileW(g_dump_path.data(), GENERIC_WRITE, 0,
                                   nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                                   nullptr);
   if (file == INVALID_HANDLE_VALUE) {
@@ -286,8 +315,7 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
       return EXCEPTION_CONTINUE_SEARCH;
     }
     // Best effort: a failed dump or report must not change the outcome.
-    const std::filesystem::path dump_path = crash_file_path(*g_options, ".dmp");
-    const bool dump_written = write_minidump(exception_pointers, dump_path);
+    const bool dump_written = write_minidump(exception_pointers);
     (void)dump_written;
     const crash_report report = build_crash_report(exception_pointers);
     const std::filesystem::path report_path =
@@ -502,7 +530,22 @@ qcore::result<void> wer_crash_backend::install(
             options.dump_directory.string(),
         "diagnostics"));
   }
+  // Bake the final wide crash paths now (install time may allocate;
+  // the filter must not). A composed path that exceeds the fixed
+  // 1024-wchar_t buffers is an install error, never a silent
+  // truncation.
+  if (!compose_crash_path(options, ".dmp", g_dump_path) ||
+      !compose_crash_path(options, ".json", g_report_path)) {
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument,
+        "crash file path exceeds 1024 wide characters: " +
+            options.dump_directory.string(),
+        "diagnostics"));
+  }
   g_options.emplace(options);
+  // Symbol initialization at install time: the crash path must not run
+  // call_once or SymInitialize (both lock and allocate).
+  std::call_once(g_symbol_init_flag, [] { init_symbols(); });
   // Reserve 32 KiB of stack for the crash handler itself: if the crash is
   // a stack overflow, the handler runs on the guaranteed stack instead of
   // the exhausted one. Best-effort only — a failed guarantee must never
