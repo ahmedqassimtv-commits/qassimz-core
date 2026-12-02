@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -470,11 +471,13 @@ TEST(CrashSchemaParity, FixedAndPublicWritersEmitIdenticalKeysInOrder) {
   qcore::diagnostics::detail::fixed_crash_data fixed = make_fixed_data();
   fixed.frames = frames;
   fixed.breadcrumbs = crumbs;
-  std::array<char, 65536> buffer{};
+  // Heap, not stack: a 64 KiB stack array trips MSVC /analyze C6262
+  // (PR D — the analyze log goes to zero warnings project-wide).
+  const auto buffer = std::make_unique<std::array<char, 65536>>();
   const std::size_t length =
       qcore::diagnostics::detail::format_crash_report_fixed(
-          std::span<char>(buffer), fixed);
-  const std::string fixed_json(buffer.data(), length);
+          std::span<char>(*buffer), fixed);
+  const std::string fixed_json(buffer->data(), length);
 
   // Public writer with the equivalent report.
   const std::filesystem::path dir = make_temp_dir("schema-parity");
@@ -522,15 +525,19 @@ TEST(CrashSchemaParity, FixedAndPublicWritersEmitIdenticalKeysInOrder) {
 }
 
 TEST(FixedCrashWriter, TruncationKeepsCoreFieldsAndValidClose) {
-  std::array<qcore::diagnostics::detail::fixed_frame, 64> frames{};
-  for (auto& frame : frames) {
+  // Heap, not stack: 64 fixed_frames are ~34 KiB on the stack and
+  // trip MSVC /analyze C6262 (PR D).
+  const auto frames = std::make_unique<
+      std::array<qcore::diagnostics::detail::fixed_frame, 64>>();
+  for (auto& frame : *frames) {
     frame.address = 0x00007FF612345678ULL;
     std::memset(frame.function, 'f', sizeof(frame.function) - 1);
     std::memset(frame.file, 'p', sizeof(frame.file) - 1);
     frame.line = 7;
   }
   qcore::diagnostics::detail::fixed_crash_data fixed = make_fixed_data();
-  fixed.frames = frames;
+  fixed.frames = std::span<const qcore::diagnostics::detail::fixed_frame>(
+      frames->data(), frames->size());
   // A buffer far too small for 64 fat frames: core fields must
   // survive, report_truncated must flip, JSON must still close.
   std::array<char, 4096> small{};
