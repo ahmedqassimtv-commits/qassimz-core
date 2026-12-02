@@ -124,4 +124,16 @@ bool is_permission_allowed(const security_policy& policy,
   return false;
 }
 
+webview_settings_policy webview_settings_for(
+    const security_policy& policy) {
+  // Every value comes from the struct's defaults except the two
+  // devtools-gated fields (§7 rule 8). Field-by-field assignment (not
+  // aggregate initialization) so adding a field to the struct cannot
+  // silently shift values here.
+  webview_settings_policy settings;
+  settings.are_dev_tools_enabled = policy.devtools_enabled;
+  settings.are_browser_accelerator_keys_enabled = policy.devtools_enabled;
+  return settings;
+}
+
 }  // namespace qcore::host

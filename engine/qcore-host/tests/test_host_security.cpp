@@ -158,4 +158,75 @@ TEST(SecurityPermission, EveryPermissionKindIsDenied) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Pinned WebView2 settings (PR C, V0_2_1 item 3): every field of
+// webview_settings_policy is asserted for both devtools values, so a
+// value change anywhere in the policy fails here. The put_* calls that
+// apply these values live in webview.cpp (unobservable headlessly);
+// the values themselves are what this suite pins.
+// ---------------------------------------------------------------------------
+
+TEST(WebViewSettingsPolicy, ReleaseDefaultsPinEverySetting) {
+  const security_policy policy;  // devtools_enabled = false
+  const qcore::host::webview_settings_policy settings =
+      qcore::host::webview_settings_for(policy);
+  EXPECT_FALSE(settings.are_default_context_menus_enabled);
+  EXPECT_FALSE(settings.are_default_script_dialogs_enabled);
+  EXPECT_FALSE(settings.are_dev_tools_enabled);
+  EXPECT_FALSE(settings.is_zoom_control_enabled);
+  EXPECT_FALSE(settings.is_status_bar_enabled);
+  EXPECT_TRUE(settings.is_script_enabled);
+  EXPECT_FALSE(settings.are_host_objects_allowed);
+  EXPECT_FALSE(settings.is_built_in_error_page_enabled);
+  EXPECT_TRUE(settings.is_web_message_enabled);
+  EXPECT_FALSE(settings.are_browser_accelerator_keys_enabled);
+  EXPECT_FALSE(settings.is_general_autofill_enabled);
+  EXPECT_FALSE(settings.is_password_autosave_enabled);
+  EXPECT_FALSE(settings.is_pinch_zoom_enabled);
+  EXPECT_FALSE(settings.is_swipe_navigation_enabled);
+}
+
+TEST(WebViewSettingsPolicy, DevtoolsFlagFlowsIntoDevToolsAndAcceleratorKeys) {
+  security_policy policy;
+  policy.devtools_enabled = true;
+  const qcore::host::webview_settings_policy settings =
+      qcore::host::webview_settings_for(policy);
+  EXPECT_TRUE(settings.are_dev_tools_enabled);
+  EXPECT_TRUE(settings.are_browser_accelerator_keys_enabled);
+  // The devtools flag touches ONLY those two fields (§7 rule 8).
+  EXPECT_FALSE(settings.are_default_context_menus_enabled);
+  EXPECT_FALSE(settings.are_default_script_dialogs_enabled);
+  EXPECT_FALSE(settings.is_zoom_control_enabled);
+  EXPECT_FALSE(settings.is_status_bar_enabled);
+  EXPECT_TRUE(settings.is_script_enabled);
+  EXPECT_FALSE(settings.are_host_objects_allowed);
+  EXPECT_FALSE(settings.is_built_in_error_page_enabled);
+  EXPECT_TRUE(settings.is_web_message_enabled);
+  EXPECT_FALSE(settings.is_general_autofill_enabled);
+  EXPECT_FALSE(settings.is_password_autosave_enabled);
+  EXPECT_FALSE(settings.is_pinch_zoom_enabled);
+  EXPECT_FALSE(settings.is_swipe_navigation_enabled);
+}
+
+TEST(WebViewSettingsPolicy, StructDefaultsMatchTheReleasePolicy) {
+  // The struct's own defaults ARE the release policy: webview_settings_for
+  // only overrides the devtools-gated pair. Pinning the defaults here
+  // catches a default flip even if webview_settings_for grows logic.
+  const qcore::host::webview_settings_policy settings;
+  EXPECT_FALSE(settings.are_default_context_menus_enabled);
+  EXPECT_FALSE(settings.are_default_script_dialogs_enabled);
+  EXPECT_FALSE(settings.are_dev_tools_enabled);
+  EXPECT_FALSE(settings.is_zoom_control_enabled);
+  EXPECT_FALSE(settings.is_status_bar_enabled);
+  EXPECT_TRUE(settings.is_script_enabled);
+  EXPECT_FALSE(settings.are_host_objects_allowed);
+  EXPECT_FALSE(settings.is_built_in_error_page_enabled);
+  EXPECT_TRUE(settings.is_web_message_enabled);
+  EXPECT_FALSE(settings.are_browser_accelerator_keys_enabled);
+  EXPECT_FALSE(settings.is_general_autofill_enabled);
+  EXPECT_FALSE(settings.is_password_autosave_enabled);
+  EXPECT_FALSE(settings.is_pinch_zoom_enabled);
+  EXPECT_FALSE(settings.is_swipe_navigation_enabled);
+}
+
 }  // namespace
