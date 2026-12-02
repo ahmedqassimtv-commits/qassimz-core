@@ -27,9 +27,16 @@ if(NOT dumps)
 endif()
 list(GET dumps 0 dump_file)
 file(SIZE "${dump_file}" dump_size)
-file(READ "${dump_file}" magic LIMIT 4)
-message(STATUS "dump: ${dump_file} size=${dump_size} magic='${magic}'")
-if(NOT magic STREQUAL "MDMP")
+# HEX read: plain file(READ ... LIMIT 4) returns "MDMP\n" (CMake
+# appends a newline), which made this check fail on valid dumps in
+# CI runs #66/#67 even though dump_error was 0 and the dump was
+# well-formed. Compare the raw bytes instead.
+file(READ "${dump_file}" magic_hex LIMIT 4 HEX)
+message(STATUS "dump: ${dump_file} size=${dump_size} magic_hex='${magic_hex}'")
+if(dump_size LESS_EQUAL 1024)
+  message(FATAL_ERROR "dump is suspiciously small (${dump_size} bytes): ${dump_file}")
+endif()
+if(NOT magic_hex STREQUAL "4d444d50")
   # Print the report's dump_error (if a report exists) so the failure
   # says WHY MiniDumpWriteDump failed, not just that it did.
   file(GLOB_RECURSE diag_reports "${WORKDIR}/*.json")
