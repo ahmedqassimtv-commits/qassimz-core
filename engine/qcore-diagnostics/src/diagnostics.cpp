@@ -374,11 +374,13 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
     SYSTEMTIME time{};
     GetSystemTime(&time);
     detail::format_timestamp_utc(
-        data.timestamp, static_cast<unsigned>(time.wYear),
-        static_cast<unsigned>(time.wMonth), static_cast<unsigned>(time.wDay),
-        static_cast<unsigned>(time.wHour),
-        static_cast<unsigned>(time.wMinute),
-        static_cast<unsigned>(time.wSecond));
+        data.timestamp,
+        detail::utc_timestamp_parts{static_cast<unsigned>(time.wYear),
+                                    static_cast<unsigned>(time.wMonth),
+                                    static_cast<unsigned>(time.wDay),
+                                    static_cast<unsigned>(time.wHour),
+                                    static_cast<unsigned>(time.wMinute),
+                                    static_cast<unsigned>(time.wSecond)});
 
     PROCESS_MEMORY_COUNTERS_EX counters{};
     counters.cb = sizeof(counters);

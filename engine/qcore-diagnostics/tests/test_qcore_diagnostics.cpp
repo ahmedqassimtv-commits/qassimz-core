@@ -432,8 +432,9 @@ qcore::diagnostics::detail::fixed_crash_data make_fixed_data() {
   data.dump_written = true;
   data.breadcrumbs_available = true;
   data.pid = 4242;
-  qcore::diagnostics::detail::format_timestamp_utc(data.timestamp, 2026, 12,
-                                                   2, 3, 4, 5);
+  qcore::diagnostics::detail::format_timestamp_utc(
+      data.timestamp,
+      qcore::diagnostics::detail::utc_timestamp_parts{2026, 12, 2, 3, 4, 5});
   data.working_set_bytes = 1000;
   data.private_bytes = 2000;
   data.peak_working_set_bytes = 3000;
@@ -460,7 +461,7 @@ TEST(CrashSchemaParity, FixedAndPublicWritersEmitIdenticalKeysInOrder) {
   qcore::diagnostics::detail::fixed_crash_data fixed = make_fixed_data();
   fixed.frames = frames;
   fixed.breadcrumbs = crumbs;
-  std::array<char, 64 * 1024> buffer{};
+  std::array<char, 65536> buffer{};
   const std::size_t length =
       qcore::diagnostics::detail::format_crash_report_fixed(
           std::span<char>(buffer), fixed);
@@ -538,7 +539,9 @@ TEST(FixedCrashWriter, TruncationKeepsCoreFieldsAndValidClose) {
 
 TEST(FixedCrashWriter, TimestampFormatsManually) {
   char out[32] = {};
-  qcore::diagnostics::detail::format_timestamp_utc(out, 2026, 12, 2, 3, 4, 5);
+  qcore::diagnostics::detail::format_timestamp_utc(
+      out, qcore::diagnostics::detail::utc_timestamp_parts{2026, 12, 2, 3, 4,
+                                                           5});
   EXPECT_EQ(std::string_view(out), "2026-12-02T03:04:05Z");
 }
 

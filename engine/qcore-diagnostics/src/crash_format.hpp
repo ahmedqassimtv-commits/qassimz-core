@@ -79,29 +79,39 @@ struct fixed_crash_data {
   std::span<const qcore::logging::breadcrumb_snapshot> breadcrumbs;
 };
 
+// UTC timestamp components as a named struct (Zero-Surprise rule:
+// six adjacent unsigned parameters would be trivially swappable).
+struct utc_timestamp_parts {
+  unsigned year = 0;
+  unsigned month = 0;
+  unsigned day = 0;
+  unsigned hour = 0;
+  unsigned minute = 0;
+  unsigned second = 0;
+};
+
 // Formats "YYYY-MM-DDTHH:MM:SSZ" into out[32] with manual digit
 // writes — no snprintf, no CRT stdio in the crash path.
-inline void format_timestamp_utc(char (&out)[32], unsigned year,
-                                 unsigned month, unsigned day, unsigned hour,
-                                 unsigned minute, unsigned second) noexcept {
+inline void format_timestamp_utc(char (&out)[32],
+                                 const utc_timestamp_parts& parts) noexcept {
   const auto put2 = [&out](std::size_t pos, unsigned value) {
     out[pos] = static_cast<char>('0' + (value / 10U) % 10U);
     out[pos + 1] = static_cast<char>('0' + value % 10U);
   };
-  out[0] = static_cast<char>('0' + (year / 1000U) % 10U);
-  out[1] = static_cast<char>('0' + (year / 100U) % 10U);
-  out[2] = static_cast<char>('0' + (year / 10U) % 10U);
-  out[3] = static_cast<char>('0' + year % 10U);
+  out[0] = static_cast<char>('0' + (parts.year / 1000U) % 10U);
+  out[1] = static_cast<char>('0' + (parts.year / 100U) % 10U);
+  out[2] = static_cast<char>('0' + (parts.year / 10U) % 10U);
+  out[3] = static_cast<char>('0' + parts.year % 10U);
   out[4] = '-';
-  put2(5, month);
+  put2(5, parts.month);
   out[7] = '-';
-  put2(8, day);
+  put2(8, parts.day);
   out[10] = 'T';
-  put2(11, hour);
+  put2(11, parts.hour);
   out[13] = ':';
-  put2(14, minute);
+  put2(14, parts.minute);
   out[16] = ':';
-  put2(17, second);
+  put2(17, parts.second);
   out[19] = 'Z';
   out[20] = '\0';
 }
