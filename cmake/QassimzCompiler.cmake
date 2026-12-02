@@ -78,6 +78,10 @@ endfunction()
 # only; library code keeps the warning.
 function(qassimz_configure_test_target target)
   qassimz_configure_target(${target})
+  # Test-only seams in public headers (e.g. channel::set_next_id_for_test)
+  # are visible only under QASSIMZ_TESTING, defined for test targets
+  # alone so the shipped library surface never carries them (PR D).
+  target_compile_definitions(${target} PRIVATE QASSIMZ_TESTING)
   if(MSVC)
     target_compile_options(${target} PRIVATE /wd6326)
   endif()
