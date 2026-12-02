@@ -3,12 +3,15 @@
 // NOTE: no test crashes the process. Install/uninstall is exercised, the
 // deliberate crash is exercised only by the separate qcore-crash-test
 // executable (run by the dedicated CI job with verify_crash.ps1).
+#include <array>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "crash_format.hpp"
 #include "gtest/gtest.h"
 #include "qcore/diagnostics.hpp"
 
@@ -211,8 +214,10 @@ TEST(WriteCrashReport, EmptyStackAndBreadcrumbsStillWriteValidJson) {
   const std::string json = read_file(path);
   EXPECT_FALSE(json.empty());
   EXPECT_NE(json.find("\"version\": \"0.0.1\""), std::string::npos);
-  EXPECT_NE(json.find("\"stack_trace\": [  ]"), std::string::npos);
-  EXPECT_NE(json.find("\"breadcrumbs\": [  ]"), std::string::npos);
+  // Expectation updated (v0.2.1): empty arrays now render as "[]"
+  // (the previous writer emitted "[  ]" via its closing-indent path).
+  EXPECT_NE(json.find("\"stack_trace\": []"), std::string::npos);
+  EXPECT_NE(json.find("\"breadcrumbs\": []"), std::string::npos);
   EXPECT_NE(json.find("\"working_set_bytes\": 0"), std::string::npos);
 
   remove_temp_dir(dir);
@@ -329,6 +334,224 @@ TEST(CrashHandler, InstallWithEmptyDumpDirectoryReturnsError) {
 #endif
   }
   qcore::diagnostics::uninstall_crash_handler();
+}
+
+// ---------------------------------------------------------------------------
+// v0.2.1 crash-handler hardening: re-entrancy guard, fixed-buffer
+// writer, schema parity between the two writers, dump_written.
+// ---------------------------------------------------------------------------
+
+TEST(ReentrancyGuard, FirstEntrySucceedsSecondFailsResetRestores) {
+  qcore::diagnostics::detail::reentrancy_guard guard;
+  EXPECT_TRUE(guard.try_enter());
+  EXPECT_FALSE(guard.try_enter());
+  EXPECT_FALSE(guard.try_enter());
+  guard.reset();
+  EXPECT_TRUE(guard.try_enter());
+  EXPECT_FALSE(guard.try_enter());
+}
+
+TEST(WriteCrashReport, DumpWrittenTrueAndFalseRender) {
+  const std::filesystem::path dir = make_temp_dir("dump-written");
+  qcore::diagnostics::crash_report report;
+  report.version = "0.2.1";
+  report.timestamp = "2026-12-02T00:00:00Z";
+
+  report.dump_written = true;
+  const std::filesystem::path true_path = dir / "true.json";
+  ASSERT_TRUE(
+      qcore::diagnostics::write_crash_report(true_path, report).has_value());
+  EXPECT_NE(read_file(true_path).find("\"dump_written\": true"),
+            std::string::npos);
+
+  report.dump_written = false;
+  const std::filesystem::path false_path = dir / "false.json";
+  ASSERT_TRUE(
+      qcore::diagnostics::write_crash_report(false_path, report).has_value());
+  EXPECT_NE(read_file(false_path).find("\"dump_written\": false"),
+            std::string::npos);
+  remove_temp_dir(dir);
+}
+
+namespace {
+
+// Bounded copy into a fixed char array (strncpy is deprecated on
+// MSVC and fails the tidy gate).
+template <std::size_t N>
+void copy_text(char (&dest)[N], std::string_view value) {
+  const std::size_t count = std::min(value.size(), N - 1);
+  const char* source = value.data();
+  if (source != nullptr && count > 0) {
+    std::memcpy(dest, source, count);
+  }
+  dest[count] = '\0';
+}
+
+// Extracts the top-level JSON keys in order (depth-1 "key": tokens,
+// string contents skipped). Used by the schema-parity test.
+std::vector<std::string> top_level_keys(const std::string& json) {
+  std::vector<std::string> keys;
+  int depth = 0;
+  bool in_string = false;
+  bool escaped = false;
+  std::string current;
+  for (std::size_t i = 0; i < json.size(); ++i) {
+    const char c = json[i];
+    if (in_string) {
+      if (escaped) {
+        escaped = false;
+        current += c;
+      } else if (c == '\\') {
+        escaped = true;
+      } else if (c == '"') {
+        in_string = false;
+        if (depth == 1) {
+          std::size_t j = i + 1;
+          while (j < json.size() && (json[j] == ' ' || json[j] == '\t')) {
+            ++j;
+          }
+          if (j < json.size() && json[j] == ':') {
+            keys.push_back(current);
+          }
+        }
+        current.clear();
+      } else {
+        current += c;
+      }
+      continue;
+    }
+    if (c == '"') {
+      in_string = true;
+      current.clear();
+    } else if (c == '{' || c == '[') {
+      ++depth;
+    } else if (c == '}' || c == ']') {
+      --depth;
+    }
+  }
+  return keys;
+}
+
+qcore::diagnostics::detail::fixed_crash_data make_fixed_data() {
+  qcore::diagnostics::detail::fixed_crash_data data;
+  data.version = "0.2.1";
+  data.git_commit = "abc123";
+  data.build_type = "Release";
+  data.compiler = "MSVC 19.52";
+  data.exception_code_value = 0xC0000005U;
+  data.exception_address = 0x00007FF612345678ULL;
+  data.module_base = 0x00007FF600000000ULL;
+  data.dump_written = true;
+  data.breadcrumbs_available = true;
+  data.pid = 4242;
+  qcore::diagnostics::detail::format_timestamp_utc(
+      data.timestamp,
+      qcore::diagnostics::detail::utc_timestamp_parts{2026, 12, 2, 3, 4, 5});
+  data.working_set_bytes = 1000;
+  data.private_bytes = 2000;
+  data.peak_working_set_bytes = 3000;
+  return data;
+}
+
+}  // namespace
+
+TEST(CrashSchemaParity, FixedAndPublicWritersEmitIdenticalKeysInOrder) {
+  // Fixed-buffer writer (the filter's writer).
+  std::array<qcore::diagnostics::detail::fixed_frame, 1> frames{};
+  frames[0].address = 0x00007FF612345678ULL;
+  copy_text(frames[0].function, "deliberate_null_crash");
+  copy_text(frames[0].file, "diagnostics.cpp");
+  frames[0].line = 42;
+  std::array<qcore::logging::breadcrumb_snapshot, 1> crumbs{};
+  copy_text(crumbs[0].timestamp, "2026-12-02T03:04:05Z");
+  copy_text(crumbs[0].level, "info");
+  copy_text(crumbs[0].source, "crash-test");
+  copy_text(crumbs[0].message, "crash-test-crashing");
+  qcore::diagnostics::detail::fixed_crash_data fixed = make_fixed_data();
+  fixed.frames = frames;
+  fixed.breadcrumbs = crumbs;
+  std::array<char, 65536> buffer{};
+  const std::size_t length =
+      qcore::diagnostics::detail::format_crash_report_fixed(
+          std::span<char>(buffer), fixed);
+  const std::string fixed_json(buffer.data(), length);
+
+  // Public writer with the equivalent report.
+  const std::filesystem::path dir = make_temp_dir("schema-parity");
+  qcore::diagnostics::crash_report report;
+  report.version = "0.2.1";
+  report.git_commit = "abc123";
+  report.build_type = "Release";
+  report.compiler = "MSVC 19.52";
+  report.exception_code_hex = "0xC0000005";
+  report.exception_address = "0x00007FF612345678";
+  report.module_base = "0x00007FF600000000";
+  report.dump_written = true;
+  report.breadcrumbs_available = true;
+  report.pid = 4242;
+  report.timestamp = "2026-12-02T03:04:05Z";
+  report.memory.working_set_bytes = 1000;
+  report.memory.private_bytes = 2000;
+  report.memory.peak_working_set_bytes = 3000;
+  qcore::diagnostics::stack_frame frame;
+  frame.address = "0x00007FF612345678";
+  frame.function = "deliberate_null_crash";
+  frame.file = "diagnostics.cpp";
+  frame.line = 42;
+  report.stack_trace.push_back(frame);
+  qcore::logging::record crumb;
+  crumb.timestamp_text = "2026-12-02T03:04:05Z";
+  crumb.severity = qcore::logging::level::info;
+  crumb.source = "crash-test";
+  crumb.message = "crash-test-crashing";
+  report.breadcrumbs.push_back(crumb);
+  const std::filesystem::path path = dir / "report.json";
+  ASSERT_TRUE(
+      qcore::diagnostics::write_crash_report(path, report).has_value());
+  const std::string public_json = read_file(path);
+
+  EXPECT_EQ(top_level_keys(fixed_json), top_level_keys(public_json));
+  // The new v0.2.1 fields are present in both.
+  for (const std::string& json : {fixed_json, public_json}) {
+    EXPECT_NE(json.find("\"dump_written\": true"), std::string::npos);
+    EXPECT_NE(json.find("\"report_truncated\": false"), std::string::npos);
+    EXPECT_NE(json.find("\"breadcrumbs_available\": true"), std::string::npos);
+    EXPECT_NE(json.find("\"pid\": 4242"), std::string::npos);
+  }
+  remove_temp_dir(dir);
+}
+
+TEST(FixedCrashWriter, TruncationKeepsCoreFieldsAndValidClose) {
+  std::array<qcore::diagnostics::detail::fixed_frame, 64> frames{};
+  for (auto& frame : frames) {
+    frame.address = 0x00007FF612345678ULL;
+    std::memset(frame.function, 'f', sizeof(frame.function) - 1);
+    std::memset(frame.file, 'p', sizeof(frame.file) - 1);
+    frame.line = 7;
+  }
+  qcore::diagnostics::detail::fixed_crash_data fixed = make_fixed_data();
+  fixed.frames = frames;
+  // A buffer far too small for 64 fat frames: core fields must
+  // survive, report_truncated must flip, JSON must still close.
+  std::array<char, 4096> small{};
+  const std::size_t length =
+      qcore::diagnostics::detail::format_crash_report_fixed(
+          std::span<char>(small), fixed);
+  const std::string json(small.data(), length);
+  EXPECT_NE(json.find("\"dump_written\": true"), std::string::npos);
+  EXPECT_NE(json.find("\"report_truncated\": true"), std::string::npos);
+  EXPECT_NE(json.find("\"pid\": 4242"), std::string::npos);
+  EXPECT_NE(json.find("\"working_set_bytes\": 1000"), std::string::npos);
+  ASSERT_GE(json.size(), 4u);
+  EXPECT_EQ(json.substr(json.size() - 4), "]\n}\n");
+}
+
+TEST(FixedCrashWriter, TimestampFormatsManually) {
+  char out[32] = {};
+  qcore::diagnostics::detail::format_timestamp_utc(
+      out, qcore::diagnostics::detail::utc_timestamp_parts{2026, 12, 2, 3, 4,
+                                                           5});
+  EXPECT_EQ(std::string_view(out), "2026-12-02T03:04:05Z");
 }
 
 }  // namespace

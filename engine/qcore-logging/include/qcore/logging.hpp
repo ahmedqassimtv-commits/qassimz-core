@@ -27,6 +27,7 @@
 #include <fstream>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -51,6 +52,17 @@ struct record {
   std::string timestamp_text;  // ISO 8601 UTC, e.g. "2026-11-29T13:00:00Z"
   std::string source;          // caller component tag
   std::vector<field> fields;   // already redacted
+};
+
+// Fixed-size breadcrumb snapshot (v0.2.1): the no-allocation form of
+// `record` for the crash handler. Every field is a bounded char array,
+// always NUL-terminated; over-long values are truncated, never
+// overflowed. `level` holds the level_name() text ("info", ...).
+struct breadcrumb_snapshot {
+  char timestamp[32] = {};
+  char level[8] = {};
+  char source[64] = {};
+  char message[256] = {};
 };
 
 struct logger_options {
@@ -101,6 +113,17 @@ class logger {
 
   // Oldest -> newest, at most max_count entries.
   std::vector<record> recent_breadcrumbs(std::size_t max_count) const;
+
+  // No-allocation breadcrumb snapshot for the crash handler (v0.2.1):
+  // copies the most recent breadcrumbs (oldest -> newest) into the
+  // caller's fixed-size snapshots with bounded, truncating copies.
+  // Never allocates, never blocks: the ring lock is taken with
+  // try_to_lock, and on contention (another thread is mid-log, or the
+  // crash happened inside log() itself) returns 0 so the caller can
+  // mark breadcrumbs unavailable instead of deadlocking in a dying
+  // process. Returns the number of snapshots written.
+  std::size_t copy_recent_breadcrumbs(
+      std::span<breadcrumb_snapshot> out) const noexcept;
 
   // Records dropped because the async file queue was full.
   std::size_t dropped_count() const;

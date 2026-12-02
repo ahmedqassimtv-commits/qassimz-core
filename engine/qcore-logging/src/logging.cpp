@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstring>
 #include <chrono>
 #include <ctime>
 #include <iostream>
@@ -197,6 +198,54 @@ logger& logger::instance() {
 
 void logger::set_instance_options(logger_options options) {
   global_options_storage() = std::move(options);
+}
+
+namespace {
+
+// Bounded copy into a fixed char array: always NUL-terminates, truncates
+// over-long values, never allocates.
+template <std::size_t N>
+void copy_bounded(char (&dest)[N], std::string_view value) noexcept {
+  const std::size_t count = std::min(value.size(), N - 1);
+  // A default-constructed string_view's data() may be null; memcpy
+  // with a null source is UB even for count 0 (tidy 22 flags it).
+  const char* source = value.data();
+  if (source != nullptr && count > 0) {
+    std::memcpy(dest, source, count);
+  }
+  dest[count] = '\0';
+}
+
+}  // namespace
+
+std::size_t logger::copy_recent_breadcrumbs(
+    std::span<breadcrumb_snapshot> out) const noexcept {
+  if (out.empty()) {
+    return 0;
+  }
+  // try_to_lock: the crash handler must never block on a lock another
+  // thread may hold forever (the process is dying). Contention means
+  // "breadcrumbs unavailable", reported as 0.
+  const std::unique_lock<std::mutex> lock(ring_mutex_, std::try_to_lock);
+  if (!lock.owns_lock() || ring_.empty()) {
+    return 0;
+  }
+  const std::size_t count = std::min(out.size(), ring_.size());
+  const std::size_t skip = ring_.size() - count;
+  std::size_t index = 0;
+  std::size_t written = 0;
+  for (const record& rec : ring_) {
+    if (index >= skip) {
+      breadcrumb_snapshot& snapshot = out[written];
+      copy_bounded(snapshot.timestamp, rec.timestamp_text);
+      copy_bounded(snapshot.level, level_name(rec.severity));
+      copy_bounded(snapshot.source, rec.source);
+      copy_bounded(snapshot.message, rec.message);
+      ++written;
+    }
+    ++index;
+  }
+  return written;
 }
 
 std::vector<record> logger::recent_breadcrumbs(std::size_t max_count) const {

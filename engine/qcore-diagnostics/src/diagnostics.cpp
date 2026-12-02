@@ -11,11 +11,13 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <optional>
 #include <string>
 #include <utility>
 
+#include "crash_format.hpp"
 #include "qcore/build_info.hpp"
 #include "qcore/version.hpp"
 
@@ -50,16 +52,6 @@ std::string format_hex_address(std::uintptr_t address) {
                 static_cast<unsigned long long>(address));
   return std::string(buffer);
 }
-
-#if defined(_WIN32)
-// Only used by build_crash_report (Windows-only); guarded so the Linux
-// build has no unused-function warning.
-std::string format_hex32(std::uint32_t value) {
-  char buffer[16];
-  std::snprintf(buffer, sizeof(buffer), "0x%08X", value);
-  return std::string(buffer);
-}
-#endif
 
 // Appends a JSON string literal (with quotes) with correct escaping:
 // '"' and '\' are backslash-escaped, control characters use the short
@@ -112,31 +104,88 @@ void append_json_string(std::string& out, std::string_view value) {
 // and reads g_options directly (no backend-instance pointer to dangle);
 // install()/uninstall() are the only writers, and installing while any
 // backend instance is active is an error.
-std::optional<crash_handler_options> g_options;
 LPTOP_LEVEL_EXCEPTION_FILTER g_previous_filter = nullptr;
 bool g_installed = false;
 std::once_flag g_symbol_init_flag;
 
+// Re-entrancy guard: the first filter entry proceeds; any second
+// entry (concurrent crash, or a crash inside the handler itself)
+// returns immediately. Reset on install/uninstall.
+detail::reentrancy_guard g_guard;
+
+// Fixed crash-path storage (static, zero-initialized): the filter
+// formats the whole report into g_report_json and writes it with
+// WriteFile — no allocation anywhere in our code.
+std::array<char, 65536> g_report_json{};
+
+// Static identity text, rendered at install time: version_string()
+// and friends return std::string by value, so the filter must never
+// hold string_views into their temporaries (CI run #65 caught exactly
+// that dangling-handle bug). The filter views these buffers instead.
+std::array<char, 64> g_version_text{};
+std::array<char, 64> g_commit_text{};
+std::array<char, 32> g_build_type_text{};
+std::array<char, 128> g_compiler_text{};
+
+template <std::size_t N>
+void render_static_text(std::array<char, N>& dest, std::string_view value) {
+  const std::size_t count = std::min(value.size(), N - 1);
+  const char* source = value.data();
+  if (source != nullptr && count > 0) {
+    std::memcpy(dest.data(), source, count);
+  }
+  dest[count] = '\0';
+}
+std::array<detail::fixed_frame, 64> g_frames{};
+std::array<void*, 64> g_addresses{};
+std::array<qcore::logging::breadcrumb_snapshot, 32> g_breadcrumbs{};
+
+// Final crash file paths, baked at install time (v0.2.1): the filter
+// performs zero path work and zero allocation. 1024 wide chars covers
+// any realistic %LOCALAPPDATA% path; install() rejects longer composed
+// paths with kInvalidArgument (documented in diagnostics.hpp).
+constexpr std::size_t kMaxCrashPathChars = 1024;
+std::array<wchar_t, kMaxCrashPathChars> g_dump_path{};
+std::array<wchar_t, kMaxCrashPathChars> g_report_path{};
+
+// Composes <dump_directory>\<prefix>-<pid><extension> as a wide path
+// into `out`. Returns false when the composed path does not fit.
+bool compose_crash_path(const crash_handler_options& options,
+                        const char* extension,
+                        std::array<wchar_t, kMaxCrashPathChars>& out) {
+  std::string file_name = options.dump_prefix;
+  file_name += "-";
+  file_name += std::to_string(GetCurrentProcessId());
+  file_name += extension;
+  const std::wstring wide = (options.dump_directory / file_name).wstring();
+  if (wide.size() >= out.size()) {
+    return false;
+  }
+  std::memcpy(out.data(), wide.c_str(), (wide.size() + 1) * sizeof(wchar_t));
+  return true;
+}
+
 // Points SymInitialize at the executable's directory so the matching PDB
-// is used for symbol resolution. Runs once per process.
+// is used for symbol resolution. Runs once per process (at install time
+// when the handler is installed; lazily for standalone stack captures).
 void init_symbols() {
-  std::array<char, MAX_PATH> exe_path{};
-  const DWORD length = GetModuleFileNameA(
+  std::array<wchar_t, MAX_PATH> exe_path{};
+  const DWORD length = GetModuleFileNameW(
       nullptr, exe_path.data(), static_cast<DWORD>(exe_path.size()));
   const HANDLE process = GetCurrentProcess();
   if (length == 0) {
-    (void)SymInitialize(process, nullptr, TRUE);
+    (void)SymInitializeW(process, nullptr, TRUE);
     return;
   }
-  const std::string path(exe_path.data(), length);
-  const std::size_t slash = path.find_last_of("\\/");
-  const std::string dir =
-      (slash == std::string::npos) ? std::string{} : path.substr(0, slash);
+  const std::wstring path(exe_path.data(), length);
+  const std::size_t slash = path.find_last_of(L"\\/");
+  const std::wstring dir =
+      (slash == std::wstring::npos) ? std::wstring{} : path.substr(0, slash);
   // Keep the existing options, only add undecoration so resolved names are
   // readable ("qcore::diagnostics::test::deliberate_null_crash", not the
   // mangled symbol).
   (void)SymSetOptions(SymGetOptions() | SYMOPT_UNDNAME);
-  (void)SymInitialize(process, dir.empty() ? nullptr : dir.c_str(), TRUE);
+  (void)SymInitializeW(process, dir.empty() ? nullptr : dir.c_str(), TRUE);
 }
 
 void resolve_frame(HANDLE process, void* address, stack_frame& frame) {
@@ -185,35 +234,16 @@ std::vector<stack_frame> capture_stack_trace_impl(std::size_t max_frames) {
   return frames;
 }
 
-std::string utc_timestamp_now() {
-  SYSTEMTIME time{};
-  GetSystemTime(&time);
-  char buffer[32];
-  std::snprintf(buffer, sizeof(buffer), "%04u-%02u-%02uT%02u:%02u:%02uZ",
-                static_cast<unsigned>(time.wYear),
-                static_cast<unsigned>(time.wMonth),
-                static_cast<unsigned>(time.wDay),
-                static_cast<unsigned>(time.wHour),
-                static_cast<unsigned>(time.wMinute),
-                static_cast<unsigned>(time.wSecond));
-  return std::string(buffer);
-}
-
-std::filesystem::path crash_file_path(const crash_handler_options& options,
-                                      const char* extension) {
-  std::string file_name = options.dump_prefix;
-  file_name += "-";
-  file_name += std::to_string(GetCurrentProcessId());
-  file_name += extension;
-  return options.dump_directory / file_name;
-}
-
 bool write_minidump(EXCEPTION_POINTERS* exception_pointers,
-                    const std::filesystem::path& path) {
-  const HANDLE file = CreateFileA(path.string().c_str(), GENERIC_WRITE, 0,
+                    std::uint32_t& dump_error) {
+  // Wide API on the install-time-prepared path: non-ANSI dump
+  // directories (e.g. Arabic %LOCALAPPDATA%) work, and the crash path
+  // allocates nothing to build the name.
+  const HANDLE file = CreateFileW(g_dump_path.data(), GENERIC_WRITE, 0,
                                   nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                                   nullptr);
   if (file == INVALID_HANDLE_VALUE) {
+    dump_error = static_cast<std::uint32_t>(GetLastError());
     return false;
   }
   MINIDUMP_EXCEPTION_INFORMATION info{};
@@ -223,61 +253,92 @@ bool write_minidump(EXCEPTION_POINTERS* exception_pointers,
   const BOOL ok = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(),
                                     file, MiniDumpNormal, &info, nullptr,
                                     nullptr);
+  dump_error = ok != 0 ? 0U : static_cast<std::uint32_t>(GetLastError());
   CloseHandle(file);
   return ok != 0;
 }
 
 // Base address of the module containing `address` (needed to compute RVAs
 // for offline symbolization). Falls back to the executable's own base.
-std::string module_base_for_address(void* address) {
+// Fixed-buffer form: returns the raw address, allocates nothing.
+std::uint64_t module_base_for_address(void* address) {
   HMODULE module = nullptr;
-  if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+  if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                         reinterpret_cast<LPCSTR>(address), &module) != 0) {
+                         reinterpret_cast<LPCWSTR>(address), &module) != 0) {
     MODULEINFO info{};
     if (GetModuleInformation(GetCurrentProcess(), module, &info,
                              sizeof(info)) != 0) {
-      return format_hex_address(
-          reinterpret_cast<std::uintptr_t>(info.lpBaseOfDll));
+      return reinterpret_cast<std::uint64_t>(info.lpBaseOfDll);
     }
   }
-  const HMODULE exe_module = GetModuleHandleA(nullptr);
+  const HMODULE exe_module = GetModuleHandleW(nullptr);
   if (exe_module != nullptr) {
     MODULEINFO info{};
     if (GetModuleInformation(GetCurrentProcess(), exe_module, &info,
                              sizeof(info)) != 0) {
-      return format_hex_address(
-          reinterpret_cast<std::uintptr_t>(info.lpBaseOfDll));
+      return reinterpret_cast<std::uint64_t>(info.lpBaseOfDll);
     }
   }
-  return std::string("0x0000000000000000");
+  return 0;
 }
 
-crash_report build_crash_report(EXCEPTION_POINTERS* exception_pointers) {
-  crash_report report;
-  report.version = qcore::version_string();
-  report.git_commit = qcore::git_commit();
-  report.build_type = qcore::build_type();
-  report.compiler = qcore::compiler_name();
-  report.compiler += " ";
-  report.compiler += qcore::compiler_version();
-  const EXCEPTION_RECORD* exception_record =
-      exception_pointers->ExceptionRecord;
-  report.exception_code_hex = format_hex32(exception_record->ExceptionCode);
-  report.exception_address = format_hex_address(
-      reinterpret_cast<std::uintptr_t>(exception_record->ExceptionAddress));
-  report.module_base =
-      module_base_for_address(exception_record->ExceptionAddress);
-  report.stack_trace = capture_stack_trace_impl(64);
-  report.breadcrumbs =
-      qcore::logging::logger::instance().recent_breadcrumbs(32);
-  const qcore::result<qcore::memory_snapshot> memory =
-      qcore::current_process_memory();
-  if (memory.has_value()) {
-    report.memory = memory.value();
+// Resolves one frame into fixed storage. DbgHelp may allocate
+// internally (accepted, same class as MiniDumpWriteDump); our code
+// only bounded-copies out of stack buffers.
+void resolve_frame_fixed(HANDLE process, void* address,
+                         detail::fixed_frame& frame) {
+  frame.address = reinterpret_cast<std::uint64_t>(address);
+  alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 256] = {};
+  auto* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer);
+  symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+  symbol->MaxNameLen = 255;
+  DWORD64 displacement = 0;
+  if (SymFromAddr(process, reinterpret_cast<DWORD64>(address), &displacement,
+                  symbol) != 0) {
+    const std::size_t count =
+        std::min<std::size_t>(symbol->NameLen, sizeof(frame.function) - 1);
+    std::memcpy(frame.function, symbol->Name, count);
+    frame.function[count] = '\0';
   }
-  report.timestamp = utc_timestamp_now();
-  return report;
+  IMAGEHLP_LINE64 line{};
+  line.SizeOfStruct = sizeof(line);
+  DWORD line_displacement = 0;
+  if (SymGetLineFromAddr64(process, reinterpret_cast<DWORD64>(address),
+                           &line_displacement, &line) != 0 &&
+      line.FileName != nullptr) {
+    std::size_t count = 0;
+    while (count + 1 < sizeof(frame.file) && line.FileName[count] != '\0') {
+      frame.file[count] = line.FileName[count];
+      ++count;
+    }
+    frame.file[count] = '\0';
+    frame.line = line.LineNumber;
+  }
+}
+
+// Writes the formatted report with CreateFileW + WriteFile. Best
+// effort: any failure is swallowed (the process is terminating).
+void write_report_file(const char* data, std::size_t length) {
+  const HANDLE file = CreateFileW(g_report_path.data(), GENERIC_WRITE, 0,
+                                  nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                                  nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  std::size_t written_total = 0;
+  while (written_total < length) {
+    DWORD written = 0;
+    const DWORD chunk = static_cast<DWORD>(
+        std::min<std::size_t>(length - written_total, 0x7FFFFFFFU));
+    if (WriteFile(file, data + written_total, chunk, &written, nullptr) ==
+            0 ||
+        written == 0) {
+      break;
+    }
+    written_total += written;
+  }
+  CloseHandle(file);
 }
 
 LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
@@ -285,20 +346,85 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
     if (exception_pointers == nullptr) {
       return EXCEPTION_CONTINUE_SEARCH;
     }
-    // Best effort: a failed dump or report must not change the outcome.
-    const std::filesystem::path dump_path = crash_file_path(*g_options, ".dmp");
-    const bool dump_written = write_minidump(exception_pointers, dump_path);
-    (void)dump_written;
-    const crash_report report = build_crash_report(exception_pointers);
-    const std::filesystem::path report_path =
-        crash_file_path(*g_options, ".json");
-    const qcore::result<void> report_written =
-        write_crash_report(report_path, report);
-    (void)report_written;
+    // Re-entrancy guard FIRST: a second entry (concurrent crash, or a
+    // crash inside this handler) returns immediately — no dump
+    // attempt, no log, no allocation.
+    if (!g_guard.try_enter()) {
+      return EXCEPTION_EXECUTE_HANDLER;
+    }
+    // Dump first; dump_written records the real outcome and is only
+    // written into the report afterwards. The report is attempted
+    // even when the dump failed.
+    std::uint32_t dump_error = 0;
+    const bool dump_written = write_minidump(exception_pointers, dump_error);
+
+    const EXCEPTION_RECORD* exception_record =
+        exception_pointers->ExceptionRecord;
+    detail::fixed_crash_data data;
+    // Views over the install-time-rendered static text (never into
+    // version_string() temporaries).
+    data.version = std::string_view(g_version_text.data());
+    data.git_commit = std::string_view(g_commit_text.data());
+    data.build_type = std::string_view(g_build_type_text.data());
+    data.compiler = std::string_view(g_compiler_text.data());
+    data.exception_code_value = exception_record->ExceptionCode;
+    data.exception_address =
+        reinterpret_cast<std::uint64_t>(exception_record->ExceptionAddress);
+    data.module_base =
+        module_base_for_address(exception_record->ExceptionAddress);
+    data.dump_written = dump_written;
+    data.dump_error = dump_error;
+    data.pid = static_cast<std::uint32_t>(GetCurrentProcessId());
+
+    SYSTEMTIME time{};
+    GetSystemTime(&time);
+    detail::format_timestamp_utc(
+        data.timestamp,
+        detail::utc_timestamp_parts{static_cast<unsigned>(time.wYear),
+                                    static_cast<unsigned>(time.wMonth),
+                                    static_cast<unsigned>(time.wDay),
+                                    static_cast<unsigned>(time.wHour),
+                                    static_cast<unsigned>(time.wMinute),
+                                    static_cast<unsigned>(time.wSecond)});
+
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = sizeof(counters);
+    if (GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
+            sizeof(counters)) != 0) {
+      data.working_set_bytes =
+          static_cast<std::uint64_t>(counters.WorkingSetSize);
+      data.private_bytes = static_cast<std::uint64_t>(counters.PrivateUsage);
+      data.peak_working_set_bytes =
+          static_cast<std::uint64_t>(counters.PeakWorkingSetSize);
+    }
+
+    const HANDLE process = GetCurrentProcess();
+    const USHORT captured = CaptureStackBackTrace(
+        0, static_cast<DWORD>(g_addresses.size()), g_addresses.data(),
+        nullptr);
+    for (USHORT i = 0; i < captured; ++i) {
+      resolve_frame_fixed(process, g_addresses[i], g_frames[i]);
+    }
+    data.frames = std::span<const detail::fixed_frame>(g_frames.data(),
+                                                       captured);
+
+    const std::size_t crumb_count =
+        qcore::logging::logger::instance().copy_recent_breadcrumbs(
+            std::span<qcore::logging::breadcrumb_snapshot>(g_breadcrumbs));
+    data.breadcrumbs_available = crumb_count > 0;
+    data.breadcrumbs =
+        std::span<const qcore::logging::breadcrumb_snapshot>(
+            g_breadcrumbs.data(), crumb_count);
+
+    const std::size_t report_length = detail::format_crash_report_fixed(
+        std::span<char>(g_report_json), data);
+    write_report_file(g_report_json.data(), report_length);
   } catch (...) {
-    // The process is already crashing: never let an exception escape the
-    // unhandled-exception filter. The explicit return also keeps the
-    // catch non-empty (bugprone-empty-catch).
+    // The process is already crashing: never let an exception escape
+    // the unhandled-exception filter. This catch path allocates
+    // nothing and only returns the termination verdict.
     return EXCEPTION_EXECUTE_HANDLER;
   }
   return EXCEPTION_EXECUTE_HANDLER;
@@ -365,6 +491,9 @@ std::vector<stack_frame> capture_stack_trace(std::size_t max_frames) {
 
 qcore::result<void> write_crash_report(const std::filesystem::path& path,
                                        const crash_report& report) {
+  // Same key order as the fixed-buffer crash writer
+  // (detail::format_crash_report_fixed): core fields first, then
+  // stack_trace, then breadcrumbs. The schema-parity test pins this.
   std::string json;
   json.reserve(4096);
   json += "{\n";
@@ -389,6 +518,35 @@ qcore::result<void> write_crash_report(const std::filesystem::path& path,
   json += "  \"module_base\": ";
   append_json_string(json, report.module_base);
   json += ",\n";
+  json += "  \"dump_written\": ";
+  json += report.dump_written ? "true" : "false";
+  json += ",\n";
+  json += "  \"dump_error\": ";
+  json += std::to_string(report.dump_error);
+  json += ",\n";
+  json += "  \"report_truncated\": ";
+  json += report.report_truncated ? "true" : "false";
+  json += ",\n";
+  json += "  \"breadcrumbs_available\": ";
+  json += report.breadcrumbs_available ? "true" : "false";
+  json += ",\n";
+  json += "  \"pid\": ";
+  json += std::to_string(report.pid);
+  json += ",\n";
+  json += "  \"timestamp\": ";
+  append_json_string(json, report.timestamp);
+  json += ",\n";
+  json += "  \"memory\": {\n";
+  json += "    \"working_set_bytes\": ";
+  json += std::to_string(report.memory.working_set_bytes);
+  json += ",\n";
+  json += "    \"private_bytes\": ";
+  json += std::to_string(report.memory.private_bytes);
+  json += ",\n";
+  json += "    \"peak_working_set_bytes\": ";
+  json += std::to_string(report.memory.peak_working_set_bytes);
+  json += "\n";
+  json += "  },\n";
   json += "  \"stack_trace\": [";
   if (!report.stack_trace.empty()) {
     json += "\n";
@@ -414,7 +572,10 @@ qcore::result<void> write_crash_report(const std::filesystem::path& path,
     }
     json += "\n";
   }
-  json += "  ],\n";
+  if (!report.stack_trace.empty()) {
+    json += "  ";
+  }
+  json += "],\n";
   json += "  \"breadcrumbs\": [";
   if (!report.breadcrumbs.empty()) {
     json += "\n";
@@ -440,36 +601,27 @@ qcore::result<void> write_crash_report(const std::filesystem::path& path,
     }
     json += "\n";
   }
-  json += "  ],\n";
-  json += "  \"memory\": {\n";
-  json += "    \"working_set_bytes\": ";
-  json += std::to_string(report.memory.working_set_bytes);
-  json += ",\n";
-  json += "    \"private_bytes\": ";
-  json += std::to_string(report.memory.private_bytes);
-  json += ",\n";
-  json += "    \"peak_working_set_bytes\": ";
-  json += std::to_string(report.memory.peak_working_set_bytes);
-  json += "\n";
-  json += "  },\n";
-  json += "  \"timestamp\": ";
-  append_json_string(json, report.timestamp);
-  json += "\n";
+  if (!report.breadcrumbs.empty()) {
+    json += "  ";
+  }
+  json += "]\n";
   json += "}\n";
 
+  // ofstream(path) directly: the path overload keeps non-ANSI paths
+  // intact on Windows (path.string() would round-trip through the
+  // ANSI code page).
   std::ofstream out(path, std::ios::out | std::ios::trunc);
   if (!out.is_open()) {
     return qcore::result<void>::err(qcore::make_error(
-        qcore::errors::kIoError,
-        "cannot open crash report for writing: " + path.string(),
+        qcore::errors::kIoError, "cannot open crash report for writing",
         "diagnostics"));
   }
   out << json;
   out.flush();
   if (!out.good()) {
     return qcore::result<void>::err(qcore::make_error(
-        qcore::errors::kIoError,
-        "failed writing crash report: " + path.string(), "diagnostics"));
+        qcore::errors::kIoError, "failed writing crash report",
+        "diagnostics"));
   }
   return qcore::result<void>::ok();
 }
@@ -502,7 +654,31 @@ qcore::result<void> wer_crash_backend::install(
             options.dump_directory.string(),
         "diagnostics"));
   }
-  g_options.emplace(options);
+  // Bake the final wide crash paths now (install time may allocate;
+  // the filter must not). A composed path that exceeds the fixed
+  // 1024-wchar_t buffers is an install error, never a silent
+  // truncation.
+  if (!compose_crash_path(options, ".dmp", g_dump_path) ||
+      !compose_crash_path(options, ".json", g_report_path)) {
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument,
+        "crash file path exceeds 1024 wide characters: " +
+            options.dump_directory.string(),
+        "diagnostics"));
+  }
+  // Fresh guard for this installation (a previous install/uninstall
+  // cycle must not leave the guard latched).
+  g_guard.reset();
+  // Render the static identity text the filter will view.
+  render_static_text(g_version_text, qcore::version_string());
+  render_static_text(g_commit_text, qcore::git_commit());
+  render_static_text(g_build_type_text, qcore::build_type());
+  render_static_text(g_compiler_text,
+                     std::string(qcore::compiler_name()) + " " +
+                         std::string(qcore::compiler_version()));
+  // Symbol initialization at install time: the crash path must not run
+  // call_once or SymInitialize (both lock and allocate).
+  std::call_once(g_symbol_init_flag, [] { init_symbols(); });
   // Reserve 32 KiB of stack for the crash handler itself: if the crash is
   // a stack overflow, the handler runs on the guaranteed stack instead of
   // the exhausted one. Best-effort only — a failed guarantee must never
@@ -529,7 +705,9 @@ void wer_crash_backend::uninstall_impl() {
   SetUnhandledExceptionFilter(g_previous_filter);
   g_previous_filter = nullptr;
   g_installed = false;
-  g_options.reset();
+  g_guard.reset();
+  g_dump_path.fill(L'\0');
+  g_report_path.fill(L'\0');
 #endif
 }
 

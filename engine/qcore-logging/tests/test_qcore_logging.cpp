@@ -1,5 +1,6 @@
 // Real GoogleTest suite for qcore-logging.
 // No placeholders, no skipped tests: every test asserts real behaviour.
+#include <array>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -15,6 +16,7 @@
 namespace {
 
 namespace fs = std::filesystem;
+using qcore::logging::breadcrumb_snapshot;
 using qcore::logging::field;
 using qcore::logging::level;
 using qcore::logging::level_name;
@@ -378,6 +380,32 @@ TEST(MemoryMonitor, CurrentProcessMemoryOk) {
 TEST(Logging, LevelNameDefaultsToInfoForUnknownValue) {
   // level_name's default arm returns "info" for out-of-range values.
   EXPECT_EQ(level_name(static_cast<level>(99)), std::string_view{"info"});
+}
+
+TEST(Logging, CopyRecentBreadcrumbsEmptyRingReturnsZero) {
+  logger log(base_options());
+  std::array<breadcrumb_snapshot, 4> snapshots{};
+  EXPECT_EQ(log.copy_recent_breadcrumbs(snapshots), 0u);
+  // An empty output span is also a clean 0, never a crash.
+  EXPECT_EQ(log.copy_recent_breadcrumbs(std::span<breadcrumb_snapshot>{}), 0u);
+}
+
+TEST(Logging, CopyRecentBreadcrumbsTruncatesLongMessage) {
+  logger log(base_options());
+  const std::string long_message(400, 'x');
+  log.info(long_message, "test");
+  log.info("short", "test");
+  std::array<breadcrumb_snapshot, 4> snapshots{};
+  ASSERT_EQ(log.copy_recent_breadcrumbs(snapshots), 2u);
+  // Oldest first; the 400-char message is truncated to the 255-char
+  // capacity (256-byte array minus the NUL terminator).
+  EXPECT_EQ(std::string_view(snapshots[0].message).size(), 255u);
+  EXPECT_EQ(std::string_view(snapshots[0].message),
+            std::string_view(long_message).substr(0, 255));
+  EXPECT_EQ(std::string_view(snapshots[0].level), "info");
+  EXPECT_EQ(std::string_view(snapshots[0].source), "test");
+  EXPECT_FALSE(std::string_view(snapshots[0].timestamp).empty());
+  EXPECT_EQ(std::string_view(snapshots[1].message), "short");
 }
 
 TEST(Logging, RingCapacityZeroStoresNothing) {
