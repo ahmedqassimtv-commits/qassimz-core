@@ -1,22 +1,57 @@
 // qcore::host::recovery — recovery state machine (Phase 3, Step 2).
-// Pure logic, headless-testable. See recovery.hpp for the state semantics.
+// Pure logic, headless-testable. See recovery.hpp for the state semantics
+// and the stability-gate / lazy-clear rules (v0.2.1).
 #include "qcore/host/recovery.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
+#include "qcore/error.hpp"
+#include "qcore/logging.hpp"
+
 namespace qcore::host {
+namespace {
+
+constexpr const char* kLogSource = "qcore.host.recovery";
+
+std::string count_text(std::uint32_t value) {
+  return std::to_string(value);
+}
+
+}  // namespace
+
+qcore::result<void> validate_recovery_options(
+    const recovery_options& options) {
+  if (options.stability_seconds < 0) {
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument,
+        "stability_seconds must be >= 0 (0 = legacy immediate clear)",
+        "qcore.host.recovery"));
+  }
+  return qcore::result<void>::ok();
+}
 
 recovery::recovery() : recovery(recovery_options{}) {}
 
 recovery::recovery(recovery_options options)
-    : options_(std::move(options)) {}
+    : options_(std::move(options)) {
+  const qcore::result<void> valid = validate_recovery_options(options_);
+  if (!valid.has_value()) {
+    throw std::invalid_argument(valid.error().message);
+  }
+}
 
 recovery_action recovery::on_process_failed(process_failure_kind kind) {
   const std::chrono::steady_clock::time_point now = options_.clock();
+  // Lazy stability clear first: a renderer that stayed healthy past
+  // the stability deadline starts this failure from an empty window;
+  // one that flapped inside the stability period keeps counting.
+  apply_stability_clear(now);
   prune_old_failures(now);
 
   switch (kind) {
@@ -27,9 +62,18 @@ recovery_action recovery::on_process_failed(process_failure_kind kind) {
       if (failures_.size() >=
           static_cast<std::size_t>(options_.max_failures)) {
         state_ = recovery_state::failed;
+        log_transition(qcore::logging::level::warning,
+                       "recovery budget exhausted",
+                       {{"action",
+                         std::string(recovery_action_name(
+                             recovery_action::show_fallback))}});
         return recovery_action::show_fallback;
       }
       state_ = recovery_state::recovering;
+      log_transition(qcore::logging::level::info,
+                     "renderer failure recorded",
+                     {{"action", std::string(recovery_action_name(
+                                     recovery_action::reload))}});
       return recovery_action::reload;
     }
     case process_failure_kind::browser:
@@ -37,6 +81,10 @@ recovery_action recovery::on_process_failed(process_failure_kind kind) {
       // different failure class: it does not join the renderer failure
       // window and does not increment total_failures_.
       state_ = recovery_state::failed;
+      log_transition(qcore::logging::level::error,
+                     "browser process failure",
+                     {{"action", std::string(recovery_action_name(
+                                     recovery_action::shutdown))}});
       return recovery_action::shutdown;
     case process_failure_kind::utility:
     case process_failure_kind::gpu:
@@ -48,6 +96,10 @@ recovery_action recovery::on_process_failed(process_failure_kind kind) {
       if (state_ == recovery_state::healthy) {
         state_ = recovery_state::degraded;
       }
+      log_transition(qcore::logging::level::info,
+                     "non-renderer process failure counted",
+                     {{"action", std::string(recovery_action_name(
+                                     recovery_action::none))}});
       return recovery_action::none;
   }
   return recovery_action::none;
@@ -58,13 +110,74 @@ void recovery::on_recovered() {
     return;
   }
   state_ = recovery_state::healthy;
-  failures_.clear();
   ++recovery_count_;
+  if (options_.stability_seconds == 0) {
+    // Legacy behaviour: the window clears immediately.
+    failures_.clear();
+    recovered_at_.reset();
+    log_transition(qcore::logging::level::info, "renderer recovered", {});
+    return;
+  }
+  // Stability gate: record the recovery instant only. The window
+  // clears lazily once the renderer has stayed healthy for
+  // stability_seconds (apply_stability_clear).
+  recovered_at_ = options_.clock();
+  log_transition(qcore::logging::level::info,
+                 "renderer recovered (stability pending)",
+                 {{"stability_seconds",
+                   std::to_string(options_.stability_seconds)}});
 }
 
 std::uint32_t recovery::failure_count() const {
-  prune_old_failures(options_.clock());
+  const std::chrono::steady_clock::time_point now = options_.clock();
+  apply_stability_clear(now);
+  prune_old_failures(now);
   return static_cast<std::uint32_t>(failures_.size());
+}
+
+void recovery::apply_stability_clear(
+    std::chrono::steady_clock::time_point now) const {
+  if (!recovered_at_.has_value()) {
+    return;
+  }
+  const std::chrono::seconds stability{options_.stability_seconds};
+  // A backwards-moving clock yields a negative elapsed time, which
+  // is < stability: nothing clears early.
+  if ((now - *recovered_at_) < stability) {
+    return;
+  }
+  const std::size_t cleared = failures_.size();
+  failures_.clear();
+  recovered_at_.reset();
+  if (options_.logger != nullptr) {
+    options_.logger->log(
+        qcore::logging::level::info, "stability window cleared",
+        kLogSource,
+        {{"cleared_failures", std::to_string(cleared)},
+         {"total_failures", count_text(total_failures_)},
+         {"recovery_count", count_text(recovery_count_)},
+         {"stability_seconds",
+          std::to_string(options_.stability_seconds)}});
+  }
+}
+
+void recovery::log_transition(
+    qcore::logging::level severity, const std::string& message,
+    std::vector<qcore::logging::field> extra_fields) const {
+  if (options_.logger == nullptr) {
+    return;
+  }
+  std::vector<qcore::logging::field> fields = {
+      {"state", std::string(recovery_state_name(state_))},
+      {"failures_in_window",
+       std::to_string(static_cast<std::uint32_t>(failures_.size()))},
+      {"total_failures", count_text(total_failures_)},
+      {"recovery_count", count_text(recovery_count_)},
+      {"other_failures", count_text(other_failures_)},
+  };
+  fields.insert(fields.end(), std::make_move_iterator(extra_fields.begin()),
+                std::make_move_iterator(extra_fields.end()));
+  options_.logger->log(severity, message, kLogSource, std::move(fields));
 }
 
 void recovery::prune_old_failures(

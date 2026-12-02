@@ -285,6 +285,15 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // payload contents). Assignment, not a member initializer: host.hpp may
   // only gain exit_code_/com_initialized_ in this step.
   instance->bridge_ = bridge(&qcore::logging::logger::instance());
+  // Recovery budget logging (v0.2.1): attach the process-wide logger
+  // so every recovery state transition logs its budget counts. Same
+  // assignment pattern as the bridge above; default options otherwise
+  // (30 s stability gate, steady_clock).
+  {
+    recovery_options recovery_opts;
+    recovery_opts.logger = &qcore::logging::logger::instance();
+    instance->recovery_ = recovery(std::move(recovery_opts));
+  }
   // `self` is the heap address of the host: stable for the host's whole
   // life (the caller owns it through unique_ptr<host> and never moves
   // the object itself), so every callback below may capture it.

@@ -7,8 +7,12 @@
 
 #include <chrono>
 #include <cstdint>
+#include <stdexcept>
+#include <string>
 
+#include "qcore/error.hpp"
 #include "qcore/host/recovery.hpp"
+#include "qcore/logging.hpp"
 
 namespace {
 
@@ -30,8 +34,19 @@ struct ClockFixture {
     return recovery(options);
   }
 
+  recovery MakeRecoveryWithStability(std::int32_t stability_seconds) {
+    recovery_options options;
+    options.stability_seconds = stability_seconds;
+    options.clock = [this] { return now; };
+    return recovery(options);
+  }
+
   void AdvanceSeconds(std::int64_t seconds) {
     now += std::chrono::seconds(seconds);
+  }
+
+  void AdvanceMilliseconds(std::int64_t milliseconds) {
+    now += std::chrono::milliseconds(milliseconds);
   }
 };
 
@@ -97,7 +112,11 @@ TEST(RecoveryRenderer, FourthFailureWhileFailedShowsFallbackAgain) {
   EXPECT_EQ(rec.total_failures(), 4u);
 }
 
-TEST(RecoveryRenderer, OnRecoveredFromFailedReturnsToHealthyAndClears) {
+TEST(RecoveryRenderer, OnRecoveredFromFailedReturnsToHealthyAndClearsAfterStability) {
+  // Expectation updated (v0.2.1 stability gate): on_recovered() no
+  // longer clears the window immediately — the 3 failures stay
+  // pending until the renderer has been healthy for
+  // stability_seconds (30), then the lazy clear applies.
   ClockFixture fixture;
   recovery rec = fixture.MakeRecovery();
   EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
@@ -109,9 +128,13 @@ TEST(RecoveryRenderer, OnRecoveredFromFailedReturnsToHealthyAndClears) {
   EXPECT_EQ(rec.state(), recovery_state::failed);
   rec.on_recovered();
   EXPECT_EQ(rec.state(), recovery_state::healthy);
-  EXPECT_EQ(rec.failure_count(), 0u);
   EXPECT_EQ(rec.recovery_count(), 1u);
-  // A fresh failure after recovery reloads again, not the fallback.
+  // Still inside the stability period: the window has not cleared.
+  EXPECT_EQ(rec.failure_count(), 3u);
+  fixture.AdvanceSeconds(30);
+  EXPECT_EQ(rec.failure_count(), 0u);
+  // A fresh failure after the stability clear reloads again, not the
+  // fallback.
   EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
             recovery_action::reload);
   EXPECT_EQ(rec.state(), recovery_state::recovering);
@@ -266,6 +289,11 @@ TEST(RecoveryReset, OnRecoveredAfterReloadCountsOneRecovery) {
   rec.on_recovered();
   EXPECT_EQ(rec.state(), recovery_state::healthy);
   EXPECT_EQ(rec.recovery_count(), 1u);
+  // Expectation updated (v0.2.1 stability gate): the failure stays in
+  // the window until the 30 s stability period elapses, then the
+  // lazy clear empties it.
+  EXPECT_EQ(rec.failure_count(), 1u);
+  fixture.AdvanceSeconds(30);
   EXPECT_EQ(rec.failure_count(), 0u);
   EXPECT_EQ(rec.total_failures(), 1u);
 }
@@ -362,6 +390,168 @@ TEST(RecoveryOtherFailures, RendererAndBrowserFailuresDoNotCount) {
             recovery_action::shutdown);
   EXPECT_EQ(rec.other_failures(), 0u);
   EXPECT_EQ(rec.total_failures(), 2u);
+}
+
+// ---------------------------------------------------------------------------
+// Stability gate (v0.2.1): the failure window clears only after the
+// renderer stays healthy for stability_seconds (default 30). Clearing
+// is lazy — applied at the first on_process_failed()/failure_count()
+// at or after the deadline; no timers run.
+// ---------------------------------------------------------------------------
+
+TEST(RecoveryStability, FlappingExhaustsBudget) {
+  // The pre-v0.2.1 defeat: fail -> recover -> fail cleared the window
+  // on every recovery, so this sequence never reached the fallback.
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  rec.on_recovered();
+  fixture.AdvanceSeconds(5);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  rec.on_recovered();
+  fixture.AdvanceSeconds(5);
+  // Third failure inside the stability period: budget exhausted.
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::show_fallback);
+  EXPECT_EQ(rec.state(), recovery_state::failed);
+  EXPECT_EQ(rec.failure_count(), 3u);
+  EXPECT_EQ(rec.total_failures(), 3u);
+}
+
+TEST(RecoveryStability, StabilityExpiryClearsWindow) {
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  rec.on_recovered();
+  fixture.AdvanceSeconds(31);
+  // Past the stability deadline: the lazy clear has emptied the
+  // window, so the next failure starts a fresh budget.
+  EXPECT_EQ(rec.failure_count(), 0u);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  EXPECT_EQ(rec.failure_count(), 1u);
+}
+
+TEST(RecoveryStability, ExactThirtySecondsClears) {
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  rec.on_recovered();
+  fixture.AdvanceSeconds(30);
+  // At the deadline exactly (>=): cleared.
+  EXPECT_EQ(rec.failure_count(), 0u);
+}
+
+TEST(RecoveryStability, JustBeforeThirtySecondsKeepsWindow) {
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  rec.on_recovered();
+  fixture.AdvanceMilliseconds(29999);
+  // 29.999 s healthy: not yet stable, the failure still counts.
+  EXPECT_EQ(rec.failure_count(), 1u);
+  // And a failure here joins the same window (2nd failure).
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  EXPECT_EQ(rec.failure_count(), 2u);
+}
+
+TEST(RecoveryStability, BackwardClockDoesNotClearEarly) {
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  rec.on_recovered();
+  // Clock moves backwards (defensive case; production clocks are
+  // monotonic): elapsed time is negative, nothing clears.
+  fixture.AdvanceSeconds(-10);
+  EXPECT_EQ(rec.failure_count(), 1u);
+  // Returning to the recovery instant still does not clear; only
+  // reaching the deadline does.
+  fixture.AdvanceSeconds(10);
+  EXPECT_EQ(rec.failure_count(), 1u);
+  fixture.AdvanceSeconds(30);
+  EXPECT_EQ(rec.failure_count(), 0u);
+}
+
+TEST(RecoveryStability, ZeroStabilityClearsImmediately) {
+  // stability_seconds == 0 is the documented legacy behaviour:
+  // on_recovered() clears the window at once.
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecoveryWithStability(0);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  rec.on_recovered();
+  EXPECT_EQ(rec.failure_count(), 0u);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  EXPECT_EQ(rec.failure_count(), 1u);
+}
+
+TEST(RecoveryStability, NegativeStabilityIsRejected) {
+  recovery_options options;
+  options.stability_seconds = -1;
+  const auto valid = qcore::host::validate_recovery_options(options);
+  ASSERT_FALSE(valid.has_value());
+  EXPECT_EQ(valid.error().code, qcore::errors::kInvalidArgument);
+  EXPECT_THROW(recovery{options}, std::invalid_argument);
+  // The boundary values are accepted.
+  options.stability_seconds = 0;
+  EXPECT_TRUE(qcore::host::validate_recovery_options(options).has_value());
+  options.stability_seconds = 30;
+  EXPECT_TRUE(qcore::host::validate_recovery_options(options).has_value());
+}
+
+TEST(RecoveryStability, TransitionsLogBudgetCounts) {
+  qcore::logging::logger_options logger_opts;
+  logger_opts.console_sink = false;
+  logger_opts.debugger_sink = false;
+  qcore::logging::logger logger(logger_opts);
+  ClockFixture fixture;
+  recovery_options options;
+  options.clock = [&fixture] { return fixture.now; };
+  options.logger = &logger;
+  recovery rec(options);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  rec.on_recovered();
+  fixture.AdvanceSeconds(30);
+  EXPECT_EQ(rec.failure_count(), 0u);
+  const std::vector<qcore::logging::record> records =
+      logger.recent_breadcrumbs(16);
+  bool saw_failure = false;
+  bool saw_recovered = false;
+  bool saw_clear = false;
+  for (const qcore::logging::record& entry : records) {
+    if (entry.message == "renderer failure recorded") {
+      saw_failure = true;
+      bool has_window_count = false;
+      for (const qcore::logging::field& field : entry.fields) {
+        if (field.key == "failures_in_window" && field.value == "1") {
+          has_window_count = true;
+        }
+      }
+      EXPECT_TRUE(has_window_count);
+    }
+    if (entry.message == "renderer recovered (stability pending)") {
+      saw_recovered = true;
+    }
+    if (entry.message == "stability window cleared") {
+      saw_clear = true;
+    }
+  }
+  EXPECT_TRUE(saw_failure);
+  EXPECT_TRUE(saw_recovered);
+  EXPECT_TRUE(saw_clear);
 }
 
 }  // namespace
