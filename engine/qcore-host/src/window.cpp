@@ -142,9 +142,42 @@ qcore::error win32_error(const std::string& context, DWORD code) {
 // (The public header must not name Windows types — isolation rule, §2.1.)
 HWND to_hwnd(void* handle) { return static_cast<HWND>(handle); }
 
-// Converts a heap-owned WINDOWPLACEMENT stored as an opaque void* back.
-WINDOWPLACEMENT* to_placement(void* placement) {
-  return static_cast<WINDOWPLACEMENT*>(placement);
+// Converts between the pure saved_placement mirror (window.hpp) and
+// the Win32 WINDOWPLACEMENT at the API boundary (PR D: value + flag
+// replaces the heap-owned placement, so MSVC /analyze C28182 on the
+// old new(std::nothrow) shape is gone structurally). rcDevice is
+// output-only and deliberately not mirrored.
+saved_placement to_saved_placement(const WINDOWPLACEMENT& placement) {
+  saved_placement saved;
+  saved.flags = placement.flags;
+  saved.show_cmd = static_cast<std::int32_t>(placement.showCmd);
+  saved.min_x = static_cast<std::int32_t>(placement.ptMinPosition.x);
+  saved.min_y = static_cast<std::int32_t>(placement.ptMinPosition.y);
+  saved.max_x = static_cast<std::int32_t>(placement.ptMaxPosition.x);
+  saved.max_y = static_cast<std::int32_t>(placement.ptMaxPosition.y);
+  saved.normal_left = static_cast<std::int32_t>(placement.rcNormalPosition.left);
+  saved.normal_top = static_cast<std::int32_t>(placement.rcNormalPosition.top);
+  saved.normal_right =
+      static_cast<std::int32_t>(placement.rcNormalPosition.right);
+  saved.normal_bottom =
+      static_cast<std::int32_t>(placement.rcNormalPosition.bottom);
+  return saved;
+}
+
+WINDOWPLACEMENT to_window_placement(const saved_placement& saved) {
+  WINDOWPLACEMENT placement{};
+  placement.length = sizeof(placement);
+  placement.flags = saved.flags;
+  placement.showCmd = static_cast<UINT>(saved.show_cmd);
+  placement.ptMinPosition.x = static_cast<LONG>(saved.min_x);
+  placement.ptMinPosition.y = static_cast<LONG>(saved.min_y);
+  placement.ptMaxPosition.x = static_cast<LONG>(saved.max_x);
+  placement.ptMaxPosition.y = static_cast<LONG>(saved.max_y);
+  placement.rcNormalPosition.left = static_cast<LONG>(saved.normal_left);
+  placement.rcNormalPosition.top = static_cast<LONG>(saved.normal_top);
+  placement.rcNormalPosition.right = static_cast<LONG>(saved.normal_right);
+  placement.rcNormalPosition.bottom = static_cast<LONG>(saved.normal_bottom);
+  return placement;
 }
 
 // ---------------------------------------------------------------------------
@@ -691,11 +724,12 @@ window::window(window&& other) noexcept
       webview_focus_callback_(std::move(other.webview_focus_callback_)),
       timer_callback_(std::move(other.timer_callback_)),
       end_session_callback_(std::move(other.end_session_callback_)),
-      fullscreen_placement_(other.fullscreen_placement_) {
+      fullscreen_placement_(other.fullscreen_placement_),
+      has_saved_placement_(other.has_saved_placement_) {
   other.handle_ = nullptr;
   other.fullscreen_ = false;
   other.start_maximized_ = false;
-  other.fullscreen_placement_ = nullptr;
+  other.has_saved_placement_ = false;
   if (handle_ != nullptr) {
     // The HWND's GWLP_USERDATA pointed at `other`; re-point it at this
     // object, which now owns the HWND.
@@ -719,8 +753,7 @@ window& window::operator=(window&& other) noexcept {
     }
     handle_ = nullptr;
   }
-  delete to_placement(fullscreen_placement_);
-  fullscreen_placement_ = nullptr;
+  has_saved_placement_ = false;
 
   options_ = std::move(other.options_);
   handle_ = other.handle_;
@@ -734,11 +767,12 @@ window& window::operator=(window&& other) noexcept {
   timer_callback_ = std::move(other.timer_callback_);
   end_session_callback_ = std::move(other.end_session_callback_);
   fullscreen_placement_ = other.fullscreen_placement_;
+  has_saved_placement_ = other.has_saved_placement_;
 
   other.handle_ = nullptr;
   other.fullscreen_ = false;
   other.start_maximized_ = false;
-  other.fullscreen_placement_ = nullptr;
+  other.has_saved_placement_ = false;
   if (handle_ != nullptr) {
     repoint_userdata(to_hwnd(handle_), this);
   }
@@ -762,8 +796,7 @@ window::~window() {
     }
     handle_ = nullptr;
   }
-  delete to_placement(fullscreen_placement_);
-  fullscreen_placement_ = nullptr;
+  has_saved_placement_ = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -820,8 +853,7 @@ void window::save_state() noexcept {
       // Closing from fullscreen: the saved placement is the
       // pre-fullscreen rect (its rcNormalPosition is workspace
       // coordinates — convert with the monitor's offset).
-      const WINDOWPLACEMENT* saved = to_placement(fullscreen_placement_);
-      if (saved == nullptr) {
+      if (!has_saved_placement_) {
         detail::log_best_effort_noexcept([] {
           log_window(qcore::logging::level::warning,
                      "no saved placement while saving state from fullscreen; "
@@ -840,13 +872,18 @@ void window::save_state() noexcept {
         });
         return;
       }
+      const RECT normal_rect{static_cast<LONG>(fullscreen_placement_.normal_left),
+                             static_cast<LONG>(fullscreen_placement_.normal_top),
+                             static_cast<LONG>(fullscreen_placement_.normal_right),
+                             static_cast<LONG>(fullscreen_placement_.normal_bottom)};
       const detail::window_rect screen =
           detail::placement_to_screen_rect(
-              rect_to_window_rect(saved->rcNormalPosition), monitor->monitor,
+              rect_to_window_rect(normal_rect), monitor->monitor,
               monitor->work);
-      state = detail::window_state{screen.x, screen.y, screen.width,
-                                   screen.height,
-                                   saved->showCmd == SW_SHOWMAXIMIZED};
+      state = detail::window_state{
+          screen.x, screen.y, screen.width, screen.height,
+          fullscreen_placement_.show_cmd ==
+              static_cast<std::int32_t>(SW_SHOWMAXIMIZED)};
     } else {
       WINDOWPLACEMENT placement{};
       placement.length = sizeof(placement);
@@ -1001,22 +1038,18 @@ qcore::result<void> window::set_fullscreen(bool fullscreen) {
 
   if (fullscreen) {
     // Save the current placement first — it is restored on exit.
-    WINDOWPLACEMENT* saved = new (std::nothrow) WINDOWPLACEMENT{};
-    if (saved == nullptr) {
-      return qcore::result<void>::err(make_window_error(
-          qcore::errors::kInternal,
-          "out of memory saving the window placement"));
-    }
-    saved->length = sizeof(WINDOWPLACEMENT);
-    if (GetWindowPlacement(hwnd, saved) == 0) {
+    // Stack value + mirror (PR D): no heap allocation, so the old
+    // out-of-memory path is gone with the allocation.
+    WINDOWPLACEMENT current{};
+    current.length = sizeof(current);
+    if (GetWindowPlacement(hwnd, &current) == 0) {
       const DWORD code = GetLastError();
-      delete saved;
       return qcore::result<void>::err(
           win32_error("GetWindowPlacement failed", code));
     }
+    const saved_placement saved = to_saved_placement(current);
     const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
     if (monitor == nullptr) {
-      delete saved;
       return qcore::result<void>::err(make_window_error(
           qcore::errors::kInternal, "MonitorFromWindow returned null"));
     }
@@ -1024,7 +1057,6 @@ qcore::result<void> window::set_fullscreen(bool fullscreen) {
     info.cbSize = sizeof(info);
     if (GetMonitorInfoW(monitor, &info) == 0) {
       const DWORD code = GetLastError();
-      delete saved;
       return qcore::result<void>::err(
           win32_error("GetMonitorInfoW failed", code));
     }
@@ -1037,7 +1069,6 @@ qcore::result<void> window::set_fullscreen(bool fullscreen) {
                           static_cast<LONG_PTR>(WS_POPUP)) == 0) {
       const DWORD code = GetLastError();
       if (code != 0) {
-        delete saved;
         return qcore::result<void>::err(
             win32_error("SetWindowLongPtrW failed entering fullscreen",
                         code));
@@ -1050,19 +1081,19 @@ qcore::result<void> window::set_fullscreen(bool fullscreen) {
                      SWP_FRAMECHANGED | SWP_NOACTIVATE) == 0) {
       const DWORD code = GetLastError();
       // Best-effort rollback: restore the overlapped style and placement.
+      const WINDOWPLACEMENT rollback = to_window_placement(saved);
       static_cast<void>(SetWindowLongPtrW(
           hwnd, GWL_STYLE, static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW)));
-      static_cast<void>(SetWindowPlacement(hwnd, saved));
+      static_cast<void>(SetWindowPlacement(hwnd, &rollback));
       static_cast<void>(SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                                          SWP_FRAMECHANGED | SWP_NOACTIVATE));
-      delete saved;
       return qcore::result<void>::err(
           win32_error("SetWindowPos failed entering fullscreen", code));
     }
 
-    delete to_placement(fullscreen_placement_);  // Defensive: must be null.
     fullscreen_placement_ = saved;
+    has_saved_placement_ = true;
     fullscreen_ = true;
     log_window(qcore::logging::level::info, "entered fullscreen");
     return qcore::result<void>::ok();
@@ -1079,8 +1110,7 @@ qcore::result<void> window::set_fullscreen(bool fullscreen) {
           "SetWindowLongPtrW failed leaving fullscreen", code));
     }
   }
-  WINDOWPLACEMENT* saved = to_placement(fullscreen_placement_);
-  if (saved == nullptr) {
+  if (!has_saved_placement_) {
     // Should not happen — entering fullscreen always saves a placement.
     // Fall back to a frame refresh; the window keeps its current rect.
     log_window(qcore::logging::level::warning,
@@ -1095,7 +1125,8 @@ qcore::result<void> window::set_fullscreen(bool fullscreen) {
     fullscreen_ = false;
     return qcore::result<void>::ok();
   }
-  if (SetWindowPlacement(hwnd, saved) == 0) {
+  const WINDOWPLACEMENT restore = to_window_placement(fullscreen_placement_);
+  if (SetWindowPlacement(hwnd, &restore) == 0) {
     const DWORD code = GetLastError();
     // The style is already restored; the saved placement is kept so a
     // retry of set_fullscreen(false) can still restore the rect.
@@ -1109,8 +1140,7 @@ qcore::result<void> window::set_fullscreen(bool fullscreen) {
                "SetWindowPos failed leaving fullscreen (Win32 error " +
                    std::to_string(GetLastError()) + ")");
   }
-  delete saved;
-  fullscreen_placement_ = nullptr;
+  has_saved_placement_ = false;
   fullscreen_ = false;
   log_window(qcore::logging::level::info, "left fullscreen");
   return qcore::result<void>::ok();
