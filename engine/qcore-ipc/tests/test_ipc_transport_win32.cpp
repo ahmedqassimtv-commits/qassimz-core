@@ -1117,7 +1117,7 @@ TEST_F(IpcTransportTest, ArabicPipeNameEchoRoundTrip) {
       std::to_wstring(pipe_counter_++);
   const auto pipe_utf8 = qcore::ipc::detail::wide_to_utf8(wide_name);
   ASSERT_TRUE(pipe_utf8.has_value()) << pipe_utf8.error().to_string();
-  const std::string pipe = pipe_utf8.value();
+  const std::string& pipe = pipe_utf8.value();
 
   const session_token token =
       deterministic_token_source::default_token();
