@@ -7,11 +7,26 @@
 //   gpu/utility/unknown failure -> log only, no reload (action none),
 //     but COUNTED in other_failures() (Step 3, user decision) so the
 //     plan's §6.4 "counted in diagnostics" holds for these kinds too.
-//   on_recovered()          -> healthy, failure history cleared
+//   on_recovered()          -> healthy; the failure window clears only
+//     after the renderer stays healthy for stability_seconds (default
+//     30) — the stability gate (v0.2.1). Clearing is LAZY: on_recovered()
+//     only records the recovery instant; the window is actually cleared
+//     at the first on_process_failed() / failure_count() call at or
+//     after the stability deadline. No timers run in this pure layer.
+//     stability_seconds == 0 restores the legacy behaviour (window
+//     cleared immediately inside on_recovered()). A new
+//     renderer/frame/browser failure inside the stability period
+//     cancels the pending clear outright — the renderer was not
+//     healthy for the full period, so the old recovery instant must
+//     never clear the window later; the next on_recovered() starts
+//     a fresh stability period.
 // Failures outside the window do not accumulate (the window is pruned on
 // every failure). `failed` is sticky for renderer failures (further renderer
 // failures still answer show_fallback) until on_recovered() resets it —
-// that is the fallback page's Restart path (Step 3).
+// that is the fallback page's Restart path (Step 3). The stability gate
+// is what makes the budget flap-proof: fail -> recover -> fail inside
+// the stability period keeps counting toward the same budget instead of
+// starting a fresh window on every recovery.
 //
 // State semantics (the plan's §6.4 narrative "healthy -> degraded ->
 // recovering" describes one failure handling; the OBSERVABLE post-call state
@@ -25,14 +40,23 @@
 //                failure (shutdown).
 //
 // Time is injected through recovery_options::clock so tests can control it
-// deterministically; the default is std::chrono::steady_clock::now().
+// deterministically. The clock MUST be monotonic (steady_clock semantics,
+// never a wall clock): window pruning and the stability gate compare
+// elapsed durations, and a clock that jumps backwards would corrupt both.
+// The default is std::chrono::steady_clock::now(). A test clock that
+// moves backwards is tolerated defensively (elapsed time reads as
+// negative, so nothing clears early), but production clocks must not.
 #pragma once
 
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string_view>
 #include <vector>
+
+#include "qcore/logging.hpp"
+#include "qcore/result.hpp"
 
 namespace qcore::host {
 
@@ -77,23 +101,48 @@ inline constexpr std::string_view recovery_action_name(
 struct recovery_options {
   std::uint32_t max_failures = 3;       // N in "N failures in T seconds"
   std::uint32_t window_seconds = 60;    // T in "N failures in T seconds"
+  // Healthy time required after on_recovered() before the failure
+  // window clears (the stability gate). 0 = legacy behaviour: the
+  // window clears immediately inside on_recovered(). Negative values
+  // are rejected (validate_recovery_options / the constructor).
+  std::int32_t stability_seconds = 30;
+  // Monotonic clock (steady_clock semantics — see the header note).
   std::function<std::chrono::steady_clock::time_point()> clock = [] {
     return std::chrono::steady_clock::now();
   };
+  // Non-owning; may be null (no logging then). When set, every state
+  // transition logs the budget counts (failures in window, totals).
+  qcore::logging::logger* logger = nullptr;
 };
+
+// Validates recovery_options without constructing: stability_seconds
+// must be >= 0. Returns err() (kInvalidArgument) otherwise. The
+// recovery constructor enforces the same rule by throwing
+// std::invalid_argument, so an invalid options value can never
+// silently drive the state machine.
+qcore::result<void> validate_recovery_options(
+    const recovery_options& options);
 
 class recovery {
  public:
   recovery();
+  // Throws std::invalid_argument when validate_recovery_options()
+  // rejects `options` (negative stability_seconds).
   explicit recovery(recovery_options options);
 
   recovery_state state() const { return state_; }
 
   // Records a process failure and returns the action the host must take.
+  // Applies the lazy stability clear first (see on_recovered()).
   recovery_action on_process_failed(process_failure_kind kind);
 
   // Called when a reload (or a fallback restart) succeeded: back to
-  // healthy, failure history cleared. No-op when already healthy.
+  // healthy. The failure window is NOT cleared here unless
+  // stability_seconds == 0 (legacy): with a positive stability period
+  // this only records the recovery instant, and the window clears
+  // lazily at the first on_process_failed() / failure_count() call at
+  // or after recovered_at + stability_seconds. No-op when already
+  // healthy.
   void on_recovered();
 
   // Failures currently inside the window (pruned as of now).
@@ -110,10 +159,20 @@ class recovery {
 
  private:
   void prune_old_failures(std::chrono::steady_clock::time_point now) const;
+  // Lazy stability clear: when a recovery is pending and `now` is at
+  // or past recovered_at + stability_seconds, clears the failure
+  // window and the pending marker. A backwards-moving clock yields a
+  // negative elapsed time and clears nothing.
+  void apply_stability_clear(std::chrono::steady_clock::time_point now) const;
+  void log_transition(qcore::logging::level severity,
+                      const std::string& message,
+                      std::vector<qcore::logging::field> extra_fields) const;
 
   recovery_options options_;
   recovery_state state_ = recovery_state::healthy;
   mutable std::vector<std::chrono::steady_clock::time_point> failures_;
+  // Set by on_recovered() while a stability clear is pending.
+  mutable std::optional<std::chrono::steady_clock::time_point> recovered_at_;
   std::uint32_t total_failures_ = 0;
   std::uint32_t recovery_count_ = 0;
   std::uint32_t other_failures_ = 0;
