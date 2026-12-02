@@ -511,6 +511,67 @@ TEST(RecoveryStability, NegativeStabilityIsRejected) {
   EXPECT_TRUE(qcore::host::validate_recovery_options(options).has_value());
 }
 
+TEST(RecoveryStability, StaleRecoveryDoesNotClearAfterNewFailure) {
+  // Review finding: a pending stability clear must not survive a new
+  // failure. fail -> recover -> fail at +10 s (the reload itself
+  // failed, no second on_recovered): at +30 s from the FIRST
+  // recovery the window must NOT clear — the renderer was never
+  // healthy for 30 s.
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  rec.on_recovered();
+  fixture.AdvanceSeconds(10);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  fixture.AdvanceSeconds(25);
+  // 35 s since the first recovery, but the pending clear was
+  // cancelled by the second failure.
+  EXPECT_EQ(rec.failure_count(), 2u);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::show_fallback);
+  EXPECT_EQ(rec.state(), recovery_state::failed);
+}
+
+TEST(RecoveryStability, StaleRecoveryDoesNotClearAfterNewFrameFailure) {
+  // Same stale-recovery scenario through the frame kind.
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::frame),
+            recovery_action::reload);
+  rec.on_recovered();
+  fixture.AdvanceSeconds(10);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::frame),
+            recovery_action::reload);
+  fixture.AdvanceSeconds(25);
+  EXPECT_EQ(rec.failure_count(), 2u);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::frame),
+            recovery_action::show_fallback);
+}
+
+TEST(RecoveryStability, StabilityCountsFromSecondRecovery) {
+  // After a new failure cancels the pending clear, the next
+  // on_recovered() starts the stability period from itself, not
+  // from the first recovery.
+  ClockFixture fixture;
+  recovery rec = fixture.MakeRecovery();
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  rec.on_recovered();
+  fixture.AdvanceSeconds(10);
+  EXPECT_EQ(rec.on_process_failed(process_failure_kind::renderer),
+            recovery_action::reload);
+  rec.on_recovered();
+  // 30 s after the FIRST recovery, 20 s after the second: the
+  // window must still hold both failures.
+  fixture.AdvanceSeconds(20);
+  EXPECT_EQ(rec.failure_count(), 2u);
+  // 30 s after the SECOND recovery: cleared.
+  fixture.AdvanceSeconds(10);
+  EXPECT_EQ(rec.failure_count(), 0u);
+}
+
 TEST(RecoveryStability, TransitionsLogBudgetCounts) {
   qcore::logging::logger_options logger_opts;
   logger_opts.console_sink = false;

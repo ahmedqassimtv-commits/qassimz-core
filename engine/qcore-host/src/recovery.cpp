@@ -57,6 +57,11 @@ recovery_action recovery::on_process_failed(process_failure_kind kind) {
   switch (kind) {
     case process_failure_kind::renderer:
     case process_failure_kind::frame: {
+      // A new failure cancels any pending stability clear: the
+      // renderer did not stay healthy, so the old recovery instant
+      // must never clear the window later. The next on_recovered()
+      // starts a fresh stability period.
+      recovered_at_.reset();
       failures_.push_back(now);
       ++total_failures_;
       if (failures_.size() >=
@@ -79,7 +84,10 @@ recovery_action recovery::on_process_failed(process_failure_kind kind) {
     case process_failure_kind::browser:
       // A browser-process failure is not recoverable in place. It is a
       // different failure class: it does not join the renderer failure
-      // window and does not increment total_failures_.
+      // window and does not increment total_failures_. It still
+      // cancels a pending stability clear (the app is shutting down;
+      // nothing is healthy).
+      recovered_at_.reset();
       state_ = recovery_state::failed;
       log_transition(qcore::logging::level::error,
                      "browser process failure",

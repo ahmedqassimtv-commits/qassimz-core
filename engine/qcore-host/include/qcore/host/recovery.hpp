@@ -14,7 +14,12 @@
 //     at the first on_process_failed() / failure_count() call at or
 //     after the stability deadline. No timers run in this pure layer.
 //     stability_seconds == 0 restores the legacy behaviour (window
-//     cleared immediately inside on_recovered()).
+//     cleared immediately inside on_recovered()). A new
+//     renderer/frame/browser failure inside the stability period
+//     cancels the pending clear outright — the renderer was not
+//     healthy for the full period, so the old recovery instant must
+//     never clear the window later; the next on_recovered() starts
+//     a fresh stability period.
 // Failures outside the window do not accumulate (the window is pruned on
 // every failure). `failed` is sticky for renderer failures (further renderer
 // failures still answer show_fallback) until on_recovered() resets it —
