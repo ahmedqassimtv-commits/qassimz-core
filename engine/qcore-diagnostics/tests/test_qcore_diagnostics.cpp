@@ -211,8 +211,10 @@ TEST(WriteCrashReport, EmptyStackAndBreadcrumbsStillWriteValidJson) {
   const std::string json = read_file(path);
   EXPECT_FALSE(json.empty());
   EXPECT_NE(json.find("\"version\": \"0.0.1\""), std::string::npos);
-  EXPECT_NE(json.find("\"stack_trace\": [  ]"), std::string::npos);
-  EXPECT_NE(json.find("\"breadcrumbs\": [  ]"), std::string::npos);
+  // Expectation updated (v0.2.1): empty arrays now render as "[]"
+  // (the previous writer emitted "[  ]" via its closing-indent path).
+  EXPECT_NE(json.find("\"stack_trace\": []"), std::string::npos);
+  EXPECT_NE(json.find("\"breadcrumbs\": []"), std::string::npos);
   EXPECT_NE(json.find("\"working_set_bytes\": 0"), std::string::npos);
 
   remove_temp_dir(dir);
