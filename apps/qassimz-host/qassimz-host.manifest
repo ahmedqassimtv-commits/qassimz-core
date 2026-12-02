@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity
-    version="0.1.0.0"
+    version="0.2.0.0"
     processorArchitecture="amd64"
     name="QASSIMZ.qassimz-host"
     type="win32"
   />
   <description>QASSIMZ Host — native Windows application host</description>
   <!-- NOTE: the assemblyIdentity version tracks the project version
-       (0.1.0 now; bumped to 0.2.0 when Phase 03 closes, Q5). -->
+       (0.2.0 since Phase 03 closed; synced in PR C — it had stayed
+       at 0.1.0.0 past the Phase 03 close bump). -->
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>
       <!-- Windows 10 and Windows 11 -->
