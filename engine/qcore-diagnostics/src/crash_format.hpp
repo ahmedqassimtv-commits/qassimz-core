@@ -65,7 +65,11 @@ struct fixed_crash_data {
   std::string_view git_commit;
   std::string_view build_type;
   std::string_view compiler;
-  std::uint32_t exception_code = 0;
+  // Named _value for the same reason crash_report uses
+  // exception_code_hex: MSVC's excpt.h defines `exception_code` as a
+  // macro for `_exception_code`, so the plain name can never be a
+  // member in a TU that includes windows.h (CI run #65, C2039).
+  std::uint32_t exception_code_value = 0;
   std::uint64_t exception_address = 0;
   std::uint64_t module_base = 0;
   bool dump_written = false;
@@ -289,7 +293,7 @@ inline std::size_t format_crash_report_fixed(
   char code[11] = "0x";
   constexpr char kHex[] = "0123456789ABCDEF";
   for (int i = 0; i < 8; ++i) {
-    code[2 + i] = kHex[(data.exception_code >> (28 - 4 * i)) & 0xFU];
+    code[2 + i] = kHex[(data.exception_code_value >> (28 - 4 * i)) & 0xFU];
   }
   code[10] = '\0';
   w.append_string(std::string_view(code, 10));

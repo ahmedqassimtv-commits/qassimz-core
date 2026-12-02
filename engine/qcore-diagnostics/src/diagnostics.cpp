@@ -116,7 +116,23 @@ detail::reentrancy_guard g_guard;
 // Fixed crash-path storage (static, zero-initialized): the filter
 // formats the whole report into g_report_json and writes it with
 // WriteFile — no allocation anywhere in our code.
-std::array<char, 64 * 1024> g_report_json{};
+std::array<char, 65536> g_report_json{};
+
+// Static identity text, rendered at install time: version_string()
+// and friends return std::string by value, so the filter must never
+// hold string_views into their temporaries (CI run #65 caught exactly
+// that dangling-handle bug). The filter views these buffers instead.
+std::array<char, 64> g_version_text{};
+std::array<char, 64> g_commit_text{};
+std::array<char, 32> g_build_type_text{};
+std::array<char, 128> g_compiler_text{};
+
+template <std::size_t N>
+void render_static_text(std::array<char, N>& dest, std::string_view value) {
+  const std::size_t count = std::min(value.size(), N - 1);
+  std::memcpy(dest.data(), value.data(), count);
+  dest[count] = '\0';
+}
 std::array<detail::fixed_frame, 64> g_frames{};
 std::array<void*, 64> g_addresses{};
 std::array<qcore::logging::breadcrumb_snapshot, 32> g_breadcrumbs{};
@@ -338,32 +354,13 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
     const EXCEPTION_RECORD* exception_record =
         exception_pointers->ExceptionRecord;
     detail::fixed_crash_data data;
-    data.version = qcore::version_string();
-    data.git_commit = qcore::git_commit();
-    data.build_type = qcore::build_type();
-    // compiler_name/version are string_views over static text; the
-    // fixed writer needs one view, so compose into a static buffer
-    // prepared here without allocation (bounded manual copy).
-    static char compiler_text[128];
-    {
-      const std::string_view name = qcore::compiler_name();
-      const std::string_view version = qcore::compiler_version();
-      std::size_t pos = 0;
-      const std::size_t name_count =
-          std::min(name.size(), sizeof(compiler_text) - 1);
-      std::memcpy(compiler_text, name.data(), name_count);
-      pos = name_count;
-      if (pos + 1 < sizeof(compiler_text)) {
-        compiler_text[pos++] = ' ';
-      }
-      const std::size_t version_count =
-          std::min(version.size(), sizeof(compiler_text) - 1 - pos);
-      std::memcpy(compiler_text + pos, version.data(), version_count);
-      pos += version_count;
-      compiler_text[pos] = '\0';
-      data.compiler = std::string_view(compiler_text, pos);
-    }
-    data.exception_code = exception_record->ExceptionCode;
+    // Views over the install-time-rendered static text (never into
+    // version_string() temporaries).
+    data.version = std::string_view(g_version_text.data());
+    data.git_commit = std::string_view(g_commit_text.data());
+    data.build_type = std::string_view(g_build_type_text.data());
+    data.compiler = std::string_view(g_compiler_text.data());
+    data.exception_code_value = exception_record->ExceptionCode;
     data.exception_address =
         reinterpret_cast<std::uint64_t>(exception_record->ExceptionAddress);
     data.module_base =
@@ -661,6 +658,13 @@ qcore::result<void> wer_crash_backend::install(
   // Fresh guard for this installation (a previous install/uninstall
   // cycle must not leave the guard latched).
   g_guard.reset();
+  // Render the static identity text the filter will view.
+  render_static_text(g_version_text, qcore::version_string());
+  render_static_text(g_commit_text, qcore::git_commit());
+  render_static_text(g_build_type_text, qcore::build_type());
+  render_static_text(g_compiler_text,
+                     std::string(qcore::compiler_name()) + " " +
+                         std::string(qcore::compiler_version()));
   // Symbol initialization at install time: the crash path must not run
   // call_once or SymInitialize (both lock and allocate).
   std::call_once(g_symbol_init_flag, [] { init_symbols(); });

@@ -375,6 +375,15 @@ TEST(WriteCrashReport, DumpWrittenTrueAndFalseRender) {
 
 namespace {
 
+// Bounded copy into a fixed char array (strncpy is deprecated on
+// MSVC and fails the tidy gate).
+template <std::size_t N>
+void copy_text(char (&dest)[N], std::string_view value) {
+  const std::size_t count = std::min(value.size(), N - 1);
+  std::memcpy(dest, value.data(), count);
+  dest[count] = '\0';
+}
+
 // Extracts the top-level JSON keys in order (depth-1 "key": tokens,
 // string contents skipped). Used by the schema-parity test.
 std::vector<std::string> top_level_keys(const std::string& json) {
@@ -426,7 +435,7 @@ qcore::diagnostics::detail::fixed_crash_data make_fixed_data() {
   data.git_commit = "abc123";
   data.build_type = "Release";
   data.compiler = "MSVC 19.52";
-  data.exception_code = 0xC0000005U;
+  data.exception_code_value = 0xC0000005U;
   data.exception_address = 0x00007FF612345678ULL;
   data.module_base = 0x00007FF600000000ULL;
   data.dump_written = true;
@@ -447,17 +456,14 @@ TEST(CrashSchemaParity, FixedAndPublicWritersEmitIdenticalKeysInOrder) {
   // Fixed-buffer writer (the filter's writer).
   std::array<qcore::diagnostics::detail::fixed_frame, 1> frames{};
   frames[0].address = 0x00007FF612345678ULL;
-  std::strncpy(frames[0].function, "deliberate_null_crash",
-               sizeof(frames[0].function) - 1);
-  std::strncpy(frames[0].file, "diagnostics.cpp", sizeof(frames[0].file) - 1);
+  copy_text(frames[0].function, "deliberate_null_crash");
+  copy_text(frames[0].file, "diagnostics.cpp");
   frames[0].line = 42;
   std::array<qcore::logging::breadcrumb_snapshot, 1> crumbs{};
-  std::strncpy(crumbs[0].timestamp, "2026-12-02T03:04:05Z",
-               sizeof(crumbs[0].timestamp) - 1);
-  std::strncpy(crumbs[0].level, "info", sizeof(crumbs[0].level) - 1);
-  std::strncpy(crumbs[0].source, "crash-test", sizeof(crumbs[0].source) - 1);
-  std::strncpy(crumbs[0].message, "crash-test-crashing",
-               sizeof(crumbs[0].message) - 1);
+  copy_text(crumbs[0].timestamp, "2026-12-02T03:04:05Z");
+  copy_text(crumbs[0].level, "info");
+  copy_text(crumbs[0].source, "crash-test");
+  copy_text(crumbs[0].message, "crash-test-crashing");
   qcore::diagnostics::detail::fixed_crash_data fixed = make_fixed_data();
   fixed.frames = frames;
   fixed.breadcrumbs = crumbs;

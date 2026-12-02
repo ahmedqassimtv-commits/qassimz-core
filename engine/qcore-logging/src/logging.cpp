@@ -207,7 +207,12 @@ namespace {
 template <std::size_t N>
 void copy_bounded(char (&dest)[N], std::string_view value) noexcept {
   const std::size_t count = std::min(value.size(), N - 1);
-  std::memcpy(dest, value.data(), count);
+  // A default-constructed string_view's data() may be null; memcpy
+  // with a null source is UB even for count 0 (tidy 22 flags it).
+  const char* source = value.data();
+  if (source != nullptr && count > 0) {
+    std::memcpy(dest, source, count);
+  }
   dest[count] = '\0';
 }
 
