@@ -51,6 +51,24 @@ inline constexpr int kExitBrowserFailure = 4;
 // different name would give one value two names for no benefit.) The host
 // maps it to kExitRuntimeMissing (see on_startup_failed in host.cpp).
 
+// Maps a startup error to the process exit code (§5.8): a missing
+// Runtime (kErrorWebView2RuntimeMissing) and a too-old Runtime
+// (kErrorWebView2RuntimeTooOld, PR C) both exit kExitRuntimeMissing
+// — the remediation is identical (install the current Runtime).
+// Every other startup error, including an unparseable Runtime
+// version string, is kExitStartupFailure. This is the ONE mapping:
+// the async path (on_startup_failed in host.cpp) and the sync path
+// (main.cpp, via host::create's preserved error) both call it, so
+// the two paths cannot drift apart. Inline in the header so the
+// mapping is unit-testable without the Win32 host TU.
+inline int exit_code_for_startup_error(const qcore::error& error) {
+  if (error.code == kErrorWebView2RuntimeMissing ||
+      error.code == kErrorWebView2RuntimeTooOld) {
+    return kExitRuntimeMissing;
+  }
+  return kExitStartupFailure;
+}
+
 struct host_options {
   // Application identity (Wave 2, item 4): qcore-host carries NO
   // hardcoded app name, id, icon, or user-data path. A future app

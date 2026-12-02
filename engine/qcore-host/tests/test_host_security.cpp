@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "qcore/host/host.hpp"
 #include "qcore/host/security.hpp"
 
 namespace {
@@ -206,6 +207,137 @@ TEST(WebViewSettingsPolicy, DevtoolsFlagFlowsIntoDevToolsAndAcceleratorKeys) {
   EXPECT_FALSE(settings.is_password_autosave_enabled);
   EXPECT_FALSE(settings.is_pinch_zoom_enabled);
   EXPECT_FALSE(settings.is_swipe_navigation_enabled);
+}
+
+// ---------------------------------------------------------------------------
+// Runtime floor (PR C, V0_2_1 item 4): parser + comparison on real
+// version strings, and the startup-error -> exit-code mapping.
+// ---------------------------------------------------------------------------
+
+TEST(RuntimeVersion, ParsesAPlainFourComponentVersion) {
+  const auto parsed = qcore::host::parse_runtime_version("158.0.4370.45");
+  ASSERT_TRUE(parsed.has_value());
+  // value_or (not .value()): clang-tidy's unchecked-optional-access
+  // does not recognize the ASSERT_TRUE guard on a function-returned
+  // optional; the zero fallback still fails every EXPECT below if
+  // the parse ever regresses.
+  const qcore::host::runtime_version version =
+      parsed.value_or(qcore::host::runtime_version{});
+  EXPECT_EQ(version.major, 158U);
+  EXPECT_EQ(version.minor, 0U);
+  EXPECT_EQ(version.build, 4370U);
+  EXPECT_EQ(version.patch, 45U);
+}
+
+TEST(RuntimeVersion, ChannelSuffixIsIgnored) {
+  // GetAvailableCoreWebView2BrowserVersionString appends the channel
+  // name for non-stable channels (" beta" / " dev" / " canary");
+  // only the version part is respected.
+  for (const std::string text :
+       {"120.0.2210.91 beta", "121.0.2277.4 dev", "122.0.2365.5 canary"}) {
+    const auto parsed = qcore::host::parse_runtime_version(text);
+    ASSERT_TRUE(parsed.has_value()) << text;
+    const qcore::host::runtime_version version =
+        parsed.value_or(qcore::host::runtime_version{});
+    EXPECT_GE(version.major, 120U) << text;
+  }
+  const auto beta = qcore::host::parse_runtime_version("120.0.2210.91 beta");
+  ASSERT_TRUE(beta.has_value());
+  const qcore::host::runtime_version beta_version =
+      beta.value_or(qcore::host::runtime_version{});
+  EXPECT_EQ(beta_version.build, 2210U);
+  EXPECT_EQ(beta_version.patch, 91U);
+}
+
+TEST(RuntimeVersion, MissingTrailingComponentsReadAsZero) {
+  const auto parsed = qcore::host::parse_runtime_version("94.0.992");
+  ASSERT_TRUE(parsed.has_value());
+  const qcore::host::runtime_version version =
+      parsed.value_or(qcore::host::runtime_version{});
+  EXPECT_EQ(version.major, 94U);
+  EXPECT_EQ(version.patch, 0U);
+}
+
+TEST(RuntimeVersion, MalformedStringsAreRejected) {
+  const std::vector<std::string> malformed = {
+      "",           // empty
+      " ",          // only a channel separator
+      "beta",       // no numeric part
+      "94..992.31", // empty component
+      "94.0.992.",  // trailing dot
+      ".94.0.992",  // leading dot
+      "94.0.992.31.1",          // five components
+      "94.0.992.31garbage",     // junk inside a component
+      "94.0.992.-1",            // sign is not a digit
+      "99999999999999999999.0", // component overflows uint32_t
+      "94,0,992,31",            // wrong separator
+  };
+  for (const std::string& text : malformed) {
+    EXPECT_FALSE(qcore::host::parse_runtime_version(text).has_value())
+        << text;
+  }
+}
+
+TEST(RuntimeVersion, FloorIsTheSettings6IntroductionVersion) {
+  // ICoreWebView2Settings6 (the highest pinned interface) shipped in
+  // SDK 1.0.992.28 with Runtime 94.0.992.31.
+  EXPECT_EQ(qcore::host::kMinimumRuntimeVersion.major, 94U);
+  EXPECT_EQ(qcore::host::kMinimumRuntimeVersion.minor, 0U);
+  EXPECT_EQ(qcore::host::kMinimumRuntimeVersion.build, 992U);
+  EXPECT_EQ(qcore::host::kMinimumRuntimeVersion.patch, 31U);
+}
+
+TEST(RuntimeVersion, AtLeastComparesLexicographically) {
+  const qcore::host::runtime_version floor = qcore::host::kMinimumRuntimeVersion;
+  EXPECT_TRUE(qcore::host::runtime_version_at_least(floor, floor));
+  EXPECT_TRUE(qcore::host::runtime_version_at_least(
+      qcore::host::runtime_version{94, 0, 992, 32}, floor));
+  EXPECT_TRUE(qcore::host::runtime_version_at_least(
+      qcore::host::runtime_version{94, 0, 993, 0}, floor));
+  EXPECT_TRUE(qcore::host::runtime_version_at_least(
+      qcore::host::runtime_version{95, 0, 0, 0}, floor));
+  EXPECT_TRUE(qcore::host::runtime_version_at_least(
+      qcore::host::runtime_version{158, 0, 4370, 45}, floor));
+  EXPECT_FALSE(qcore::host::runtime_version_at_least(
+      qcore::host::runtime_version{94, 0, 992, 30}, floor));
+  EXPECT_FALSE(qcore::host::runtime_version_at_least(
+      qcore::host::runtime_version{94, 0, 991, 99}, floor));
+  // The Settings4/5 introduction Runtime (92.0.902.78) is below the
+  // floor: Settings6 is what raises it.
+  EXPECT_FALSE(qcore::host::runtime_version_at_least(
+      qcore::host::runtime_version{92, 0, 902, 78}, floor));
+  EXPECT_FALSE(qcore::host::runtime_version_at_least(
+      qcore::host::runtime_version{93, 9, 9999, 99}, floor));
+}
+
+TEST(StartupExitCode, MissingAndTooOldRuntimeExitThree) {
+  const qcore::error missing = qcore::make_error(
+      qcore::host::kErrorWebView2RuntimeMissing, "missing", "test");
+  EXPECT_EQ(qcore::host::exit_code_for_startup_error(missing),
+            qcore::host::kExitRuntimeMissing);
+  const qcore::error too_old = qcore::make_error(
+      qcore::host::kErrorWebView2RuntimeTooOld, "too old", "test");
+  EXPECT_EQ(qcore::host::exit_code_for_startup_error(too_old),
+            qcore::host::kExitRuntimeMissing);
+}
+
+TEST(StartupExitCode, EveryOtherStartupErrorExitsOne) {
+  // Includes the unparseable-version path (kInternal): a version
+  // string we cannot read is a startup failure, never a guess at
+  // "too old".
+  const std::vector<int> codes = {qcore::errors::kOk,
+                                  qcore::errors::kNotFound,
+                                  qcore::errors::kInvalidArgument,
+                                  qcore::errors::kIoError,
+                                  qcore::errors::kUnsupported,
+                                  qcore::errors::kInternal,
+                                  1003};
+  for (const int code : codes) {
+    const qcore::error error = qcore::make_error(code, "x", "test");
+    EXPECT_EQ(qcore::host::exit_code_for_startup_error(error),
+              qcore::host::kExitStartupFailure)
+        << code;
+  }
 }
 
 TEST(WebViewSettingsPolicy, StructDefaultsMatchTheReleasePolicy) {

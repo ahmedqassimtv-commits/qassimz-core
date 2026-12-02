@@ -35,6 +35,7 @@
 #include <filesystem>
 #include <memory>
 #include <new>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -200,7 +201,11 @@ class webview_adapter : public webview {
     // Synchronous runtime pre-check (§4.2): if the Runtime is missing this
     // fails here with err(kErrorWebView2RuntimeMissing) — no crash, no
     // exception, no async chain started. The host maps the code to
-    // kExitRuntimeMissing (host.hpp).
+    // kExitRuntimeMissing (host.hpp). PR C adds the floor: a Runtime
+    // older than kMinimumRuntimeVersion fails with
+    // kErrorWebView2RuntimeTooOld (same exit code, same remediation),
+    // and an unparseable version string is a plain startup failure
+    // with the raw string logged — never a guess.
     wil::unique_cotaskmem_string version;
     const HRESULT version_hr =
         ::GetAvailableCoreWebView2BrowserVersionString(nullptr, &version);
@@ -208,8 +213,26 @@ class webview_adapter : public webview {
       return void_error("WebView2 Runtime not found on this machine",
                         kErrorWebView2RuntimeMissing);
     }
+    const std::string version_text = cotaskmem_to_utf8(version);
     log_msg(qcore::logging::level::info,
-            "WebView2 Runtime version " + cotaskmem_to_utf8(version));
+            "WebView2 Runtime version " + version_text);
+    const std::optional<runtime_version> parsed =
+        parse_runtime_version(version_text);
+    if (!parsed.has_value()) {
+      log_msg(qcore::logging::level::error,
+              "WebView2 Runtime version string is unparseable: " +
+                  version_text);
+      return void_error(
+          "WebView2 Runtime version string is unparseable: " + version_text,
+          qcore::errors::kInternal);
+    }
+    if (!runtime_version_at_least(parsed.value(), kMinimumRuntimeVersion)) {
+      return void_error(
+          "WebView2 Runtime " + version_text +
+              " is older than the minimum supported Runtime 94.0.992.31; "
+              "install the current WebView2 Runtime",
+          kErrorWebView2RuntimeTooOld);
+    }
 
     if (options_.user_data_folder.empty()) {
       // §7 rule 13 wants an isolated per-app folder; the host always sets
@@ -602,7 +625,8 @@ class webview_adapter : public webview {
     // Settings4 (autofill), Settings5 (pinch zoom) and Settings6
     // (swipe navigation) follow the same pattern. Every QI is fatal:
     // a Runtime too old to expose a pinned interface fails startup
-    // here (fail-closed).
+    // here (fail-closed), and the pre-check in create() rejects such
+    // a Runtime earlier with kErrorWebView2RuntimeTooOld.
     auto settings3 = detail::query_interface<ICoreWebView2Settings3>(
         settings.get(), "query ICoreWebView2Settings3");
     if (!settings3.has_value()) {
