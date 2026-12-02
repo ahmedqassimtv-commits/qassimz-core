@@ -124,6 +124,68 @@ bool is_permission_allowed(const security_policy& policy,
   return false;
 }
 
+std::optional<runtime_version> parse_runtime_version(
+    std::string_view text) {
+  // The channel suffix (" beta" / " dev" / " canary") is ignored:
+  // only the version part before the first space is parsed.
+  const std::string_view numeric = text.substr(0, text.find(' '));
+  if (numeric.empty()) {
+    return std::nullopt;
+  }
+  runtime_version version;
+  std::uint32_t* components[4] = {&version.major, &version.minor,
+                                  &version.build, &version.patch};
+  std::size_t count = 0;
+  std::size_t start = 0;
+  while (true) {
+    if (count >= 4) {
+      return std::nullopt;  // more than four components
+    }
+    const std::size_t dot = numeric.find('.', start);
+    const std::string_view part =
+        numeric.substr(start, dot == std::string_view::npos
+                                  ? std::string_view::npos
+                                  : dot - start);
+    if (part.empty()) {
+      return std::nullopt;
+    }
+    std::uint64_t value = 0;
+    for (const char c : part) {
+      if (c < '0' || c > '9') {
+        return std::nullopt;
+      }
+      value = value * 10 + static_cast<std::uint64_t>(c - '0');
+      if (value > 0xFFFF'FFFFULL) {
+        return std::nullopt;  // component overflows uint32_t
+      }
+    }
+    *components[count] = static_cast<std::uint32_t>(value);
+    ++count;
+    if (dot == std::string_view::npos) {
+      break;
+    }
+    start = dot + 1;
+    if (start >= numeric.size()) {
+      return std::nullopt;  // trailing dot: empty final component
+    }
+  }
+  return version;
+}
+
+bool runtime_version_at_least(const runtime_version& version,
+                              const runtime_version& minimum) {
+  if (version.major != minimum.major) {
+    return version.major > minimum.major;
+  }
+  if (version.minor != minimum.minor) {
+    return version.minor > minimum.minor;
+  }
+  if (version.build != minimum.build) {
+    return version.build > minimum.build;
+  }
+  return version.patch >= minimum.patch;
+}
+
 webview_settings_policy webview_settings_for(
     const security_policy& policy) {
   // Every value comes from the struct's defaults except the two

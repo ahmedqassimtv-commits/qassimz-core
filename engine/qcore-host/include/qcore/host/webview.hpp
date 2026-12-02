@@ -34,6 +34,15 @@ inline constexpr std::string_view kWebView2SdkVersion = "1.0.4370.26";
 // host.hpp documents it and does not redefine it.
 inline constexpr int kErrorWebView2RuntimeMissing = 1001;
 
+// create() returns make_error(kErrorWebView2RuntimeTooOld, ...,
+// "host.webview") when a WebView2 Runtime IS installed but is older
+// than kMinimumRuntimeVersion (security.hpp) — the oldest Runtime
+// that exposes every settings interface the host pins (PR C). The
+// host maps it to kExitRuntimeMissing exactly like a missing
+// Runtime: the remediation is identical (install the current
+// Runtime), and the §9.2 operational test covers both.
+inline constexpr int kErrorWebView2RuntimeTooOld = 1002;
+
 // Settings disposition (PR C, V0_2_1 item 3). The pinned values live
 // in webview_settings_policy (security.hpp) and are applied by
 // webview.cpp; this header records the settings that are
