@@ -71,6 +71,8 @@ struct crash_report {
   // Recorded AFTER the dump attempt's real outcome is known, never
   // before; the report is written even when this is false.
   bool dump_written = false;
+  // GetLastError() after a failed MiniDumpWriteDump (0 when written).
+  std::uint32_t dump_error = 0;
   // True when the fixed-buffer crash writer had to drop tail content
   // (breadcrumbs first, then frames) to fit its buffer. The public
   // writer never truncates and leaves this false.

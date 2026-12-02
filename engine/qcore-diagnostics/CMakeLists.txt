@@ -57,7 +57,11 @@ qassimz_configure_target(qcore-crash-test)
 # the produced dump + report (the subprocess dies with the crash, so
 # the wrapper asserts on files, not the exit code). Registered as a
 # CTest so it runs in every Windows preset without workflow changes.
-if(WIN32)
+# Excluded under ASan: the ASan runtime's vectored exception handler
+# intercepts the deliberate access violation and _exit(1)s before the
+# unhandled-exception filter can run (CI run #66: exit 1, no dump) —
+# the same reason the dedicated crash-test job runs without ASan.
+if(WIN32 AND NOT QASSIMZ_ENABLE_ASAN)
   add_test(NAME diagnostics-arabic-crash-path
     COMMAND ${CMAKE_COMMAND}
       "-DEXE=$<TARGET_FILE:qcore-crash-test>"

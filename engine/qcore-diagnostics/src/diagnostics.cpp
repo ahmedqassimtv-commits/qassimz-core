@@ -130,7 +130,10 @@ std::array<char, 128> g_compiler_text{};
 template <std::size_t N>
 void render_static_text(std::array<char, N>& dest, std::string_view value) {
   const std::size_t count = std::min(value.size(), N - 1);
-  std::memcpy(dest.data(), value.data(), count);
+  const char* source = value.data();
+  if (source != nullptr && count > 0) {
+    std::memcpy(dest.data(), source, count);
+  }
   dest[count] = '\0';
 }
 std::array<detail::fixed_frame, 64> g_frames{};
@@ -231,7 +234,8 @@ std::vector<stack_frame> capture_stack_trace_impl(std::size_t max_frames) {
   return frames;
 }
 
-bool write_minidump(EXCEPTION_POINTERS* exception_pointers) {
+bool write_minidump(EXCEPTION_POINTERS* exception_pointers,
+                    std::uint32_t& dump_error) {
   // Wide API on the install-time-prepared path: non-ANSI dump
   // directories (e.g. Arabic %LOCALAPPDATA%) work, and the crash path
   // allocates nothing to build the name.
@@ -239,6 +243,7 @@ bool write_minidump(EXCEPTION_POINTERS* exception_pointers) {
                                   nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                                   nullptr);
   if (file == INVALID_HANDLE_VALUE) {
+    dump_error = static_cast<std::uint32_t>(GetLastError());
     return false;
   }
   MINIDUMP_EXCEPTION_INFORMATION info{};
@@ -248,6 +253,7 @@ bool write_minidump(EXCEPTION_POINTERS* exception_pointers) {
   const BOOL ok = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(),
                                     file, MiniDumpNormal, &info, nullptr,
                                     nullptr);
+  dump_error = ok != 0 ? 0U : static_cast<std::uint32_t>(GetLastError());
   CloseHandle(file);
   return ok != 0;
 }
@@ -349,7 +355,8 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
     // Dump first; dump_written records the real outcome and is only
     // written into the report afterwards. The report is attempted
     // even when the dump failed.
-    const bool dump_written = write_minidump(exception_pointers);
+    std::uint32_t dump_error = 0;
+    const bool dump_written = write_minidump(exception_pointers, dump_error);
 
     const EXCEPTION_RECORD* exception_record =
         exception_pointers->ExceptionRecord;
@@ -366,6 +373,7 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
     data.module_base =
         module_base_for_address(exception_record->ExceptionAddress);
     data.dump_written = dump_written;
+    data.dump_error = dump_error;
     data.pid = static_cast<std::uint32_t>(GetCurrentProcessId());
 
     SYSTEMTIME time{};
@@ -512,6 +520,9 @@ qcore::result<void> write_crash_report(const std::filesystem::path& path,
   json += ",\n";
   json += "  \"dump_written\": ";
   json += report.dump_written ? "true" : "false";
+  json += ",\n";
+  json += "  \"dump_error\": ";
+  json += std::to_string(report.dump_error);
   json += ",\n";
   json += "  \"report_truncated\": ";
   json += report.report_truncated ? "true" : "false";

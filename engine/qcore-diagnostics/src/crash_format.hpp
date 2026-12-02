@@ -73,6 +73,10 @@ struct fixed_crash_data {
   std::uint64_t exception_address = 0;
   std::uint64_t module_base = 0;
   bool dump_written = false;
+  // GetLastError() captured immediately after a failed
+  // MiniDumpWriteDump (0 when the dump was written): the report must
+  // say WHY the dump failed, not just that it did.
+  std::uint32_t dump_error = 0;
   bool breadcrumbs_available = false;
   std::uint32_t pid = 0;
   char timestamp[32] = {};  // pre-formatted ISO 8601 UTC
@@ -311,6 +315,8 @@ inline std::size_t format_crash_report_fixed(
   w.append_string(std::string_view(address, 18));
   w.append(",\n  \"dump_written\": ");
   w.append_bool(data.dump_written);
+  w.append(",\n  \"dump_error\": ");
+  w.append_u64(data.dump_error);
   w.append(",\n  \"report_truncated\": ");
   const std::size_t truncated_offset = w.length;
   w.append("false");
