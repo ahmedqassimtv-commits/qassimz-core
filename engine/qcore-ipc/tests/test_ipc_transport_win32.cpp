@@ -300,6 +300,23 @@ class IpcTransportTest : public ::testing::Test {
   std::unique_ptr<child_process> launch_worker(
       const std::string& pipe_name, const session_token& token,
       job_object* job) {
+    return launch_worker_with_host_pid(
+        pipe_name, token, job,
+        std::to_string(::GetCurrentProcessId()));
+  }
+
+  // launch_worker variant for the missing/invalid-PID tests (PR D
+  // item 5): host_pid_env = std::nullopt omits QASSIMZ_IPC_HOST_PID
+  // from env_extra entirely (the child then inherits only what the
+  // test process itself carries — the missing-PID test asserts the
+  // variable is absent from its own environment first, so a polluted
+  // environment fails loudly instead of passing for the wrong
+  // reason). The token is always valid: the worker validates it
+  // before the PID, so an invalid token would mask the PID path.
+  std::unique_ptr<child_process> launch_worker_with_host_pid(
+      const std::string& pipe_name, const session_token& token,
+      job_object* job,
+      const std::optional<std::string>& host_pid_env) {
     const std::string exe = worker_exe_path();
     if (exe.empty()) {
       launch_error_ = "worker exe not found next to the test binary";
@@ -310,10 +327,11 @@ class IpcTransportTest : public ::testing::Test {
     child_process_options options;
     options.exe_path = exe;
     options.arguments = pipe_name;
-    options.env_extra = {
-        {"QASSIMZ_IPC_TOKEN", token_hex},
-        {"QASSIMZ_IPC_HOST_PID",
-         std::to_string(::GetCurrentProcessId())}};
+    options.env_extra = {{"QASSIMZ_IPC_TOKEN", token_hex}};
+    if (host_pid_env.has_value()) {
+      options.env_extra.emplace_back("QASSIMZ_IPC_HOST_PID",
+                                     host_pid_env.value());
+    }
     auto launched = child_process::launch(options, job);
     if (!launched.has_value()) {
       launch_error_ = launched.error().to_string();
@@ -1027,6 +1045,61 @@ TEST_F(IpcTransportTest, JobKillOnClose) {
   ASSERT_TRUE(exit.has_value())
       << "worker survived the job close — orphan risk";
   EXPECT_FALSE(worker->is_running());
+}
+
+// Scenario 8 (PR D item 5) — worker launched WITHOUT
+// QASSIMZ_IPC_HOST_PID: the worker must fail startup (exit 1)
+// instead of connecting to any pipe server (fail closed). The
+// behaviour shipped with Step 2; this is its dedicated test. The
+// pipe never gets a server — the worker exits before connecting.
+TEST_F(IpcTransportTest, WorkerMissingHostPidExitsOne) {
+  // The child inherits this process's environment plus env_extra;
+  // the omission below is only meaningful if the variable is absent
+  // here too.
+  ::SetLastError(0);
+  const DWORD probe =
+      ::GetEnvironmentVariableW(L"QASSIMZ_IPC_HOST_PID", nullptr, 0);
+  ASSERT_EQ(probe, 0U);
+  ASSERT_EQ(::GetLastError(),
+            static_cast<DWORD>(ERROR_ENVVAR_NOT_FOUND))
+      << "QASSIMZ_IPC_HOST_PID is set in the test environment — "
+         "the missing-PID case cannot be exercised";
+
+  const session_token token =
+      deterministic_token_source::default_token();
+  auto worker = launch_worker_with_host_pid(unique_pipe_name(), token,
+                                            nullptr, std::nullopt);
+  ASSERT_NE(worker, nullptr) << launch_error_;
+  const auto exit = worker->wait_for_exit(std::chrono::milliseconds(5000));
+  ASSERT_TRUE(exit.has_value())
+      << "worker without QASSIMZ_IPC_HOST_PID did not exit";
+  EXPECT_EQ(exit.value(), 1U);
+  EXPECT_FALSE(worker->is_running());
+}
+
+// Scenario 8b (PR D item 5) — worker launched with an INVALID
+// QASSIMZ_IPC_HOST_PID: every malformed value exits 1. The cases
+// pin the parser's strictness (std::from_chars, whole-string,
+// non-zero): empty, non-decimal, trailing junk, zero, negative,
+// uint32 overflow, leading space, and an explicit plus sign.
+TEST_F(IpcTransportTest, WorkerInvalidHostPidExitsOne) {
+  const session_token token =
+      deterministic_token_source::default_token();
+  const std::vector<std::string> invalid_values = {
+      "", "abc", "12x", "0", "-1", "4294967296", " 42", "+42"};
+  for (const std::string& value : invalid_values) {
+    auto worker = launch_worker_with_host_pid(unique_pipe_name(), token,
+                                              nullptr, value);
+    ASSERT_NE(worker, nullptr) << launch_error_;
+    const auto exit =
+        worker->wait_for_exit(std::chrono::milliseconds(5000));
+    ASSERT_TRUE(exit.has_value())
+        << "worker with QASSIMZ_IPC_HOST_PID=\"" << value
+        << "\" did not exit";
+    EXPECT_EQ(exit.value(), 1U)
+        << "QASSIMZ_IPC_HOST_PID=\"" << value << "\"";
+    EXPECT_FALSE(worker->is_running());
+  }
 }
 
 }  // namespace
