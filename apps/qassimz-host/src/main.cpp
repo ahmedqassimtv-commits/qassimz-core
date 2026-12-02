@@ -86,13 +86,10 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   qcore::result<std::unique_ptr<qcore::host::host>> created =
       qcore::host::host::create(options);
   if (!created.has_value()) {
-    // The runtime-missing error maps to its named exit code (host.hpp);
-    // every other startup failure is kExitStartupFailure.
-    if (created.error().code ==
-        qcore::host::kErrorWebView2RuntimeMissing) {
-      return qcore::host::kExitRuntimeMissing;
-    }
-    return qcore::host::kExitStartupFailure;
+    // The one startup-error -> exit-code mapping (host.hpp): a
+    // missing or too-old WebView2 Runtime exits kExitRuntimeMissing,
+    // every other startup failure kExitStartupFailure.
+    return qcore::host::exit_code_for_startup_error(created.error());
   }
   auto app_host = std::move(created).take_value();
   if (app_host == nullptr) {

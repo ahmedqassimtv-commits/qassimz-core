@@ -35,6 +35,7 @@
 #include <filesystem>
 #include <memory>
 #include <new>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -200,7 +201,11 @@ class webview_adapter : public webview {
     // Synchronous runtime pre-check (§4.2): if the Runtime is missing this
     // fails here with err(kErrorWebView2RuntimeMissing) — no crash, no
     // exception, no async chain started. The host maps the code to
-    // kExitRuntimeMissing (host.hpp).
+    // kExitRuntimeMissing (host.hpp). PR C adds the floor: a Runtime
+    // older than kMinimumRuntimeVersion fails with
+    // kErrorWebView2RuntimeTooOld (same exit code, same remediation),
+    // and an unparseable version string is a plain startup failure
+    // with the raw string logged — never a guess.
     wil::unique_cotaskmem_string version;
     const HRESULT version_hr =
         ::GetAvailableCoreWebView2BrowserVersionString(nullptr, &version);
@@ -208,8 +213,26 @@ class webview_adapter : public webview {
       return void_error("WebView2 Runtime not found on this machine",
                         kErrorWebView2RuntimeMissing);
     }
+    const std::string version_text = cotaskmem_to_utf8(version);
     log_msg(qcore::logging::level::info,
-            "WebView2 Runtime version " + cotaskmem_to_utf8(version));
+            "WebView2 Runtime version " + version_text);
+    const std::optional<runtime_version> parsed =
+        parse_runtime_version(version_text);
+    if (!parsed.has_value()) {
+      log_msg(qcore::logging::level::error,
+              "WebView2 Runtime version string is unparseable: " +
+                  version_text);
+      return void_error(
+          "WebView2 Runtime version string is unparseable: " + version_text,
+          qcore::errors::kInternal);
+    }
+    if (!runtime_version_at_least(parsed.value(), kMinimumRuntimeVersion)) {
+      return void_error(
+          "WebView2 Runtime " + version_text +
+              " is older than the minimum supported Runtime 94.0.992.31; "
+              "install the current WebView2 Runtime",
+          kErrorWebView2RuntimeTooOld);
+    }
 
     if (options_.user_data_folder.empty()) {
       // §7 rule 13 wants an isolated per-app folder; the host always sets
@@ -589,67 +612,146 @@ class webview_adapter : public webview {
       return qcore::result<void>::err(
           detail::hresult_to_error(settings_hr, "get_Settings"));
     }
-    const bool devtools = options_.security.devtools_enabled;
+    // The pinned values are decided ONCE, as pure data
+    // (webview_settings_policy, security.hpp — unit-tested there);
+    // this block only applies them, one checked() per field. Keep it
+    // flat and greppable: the PR body carries the grep evidence that
+    // every policy field has exactly one put_* below.
+    const webview_settings_policy pinned =
+        webview_settings_for(options_.security);
     // put_AreBrowserAcceleratorKeysEnabled lives on
     // ICoreWebView2Settings3, not the base settings interface (SDK
     // 1.0.4370.26) — calling it on `settings` is C2039 (run #29).
+    // Settings4 (autofill), Settings5 (pinch zoom) and Settings6
+    // (swipe navigation) follow the same pattern. Every QI is fatal:
+    // a Runtime too old to expose a pinned interface fails startup
+    // here (fail-closed), and the pre-check in create() rejects such
+    // a Runtime earlier with kErrorWebView2RuntimeTooOld.
     auto settings3 = detail::query_interface<ICoreWebView2Settings3>(
         settings.get(), "query ICoreWebView2Settings3");
     if (!settings3.has_value()) {
       return qcore::result<void>::err(settings3.error());
     }
+    auto settings4 = detail::query_interface<ICoreWebView2Settings4>(
+        settings.get(), "query ICoreWebView2Settings4");
+    if (!settings4.has_value()) {
+      return qcore::result<void>::err(settings4.error());
+    }
+    auto settings5 = detail::query_interface<ICoreWebView2Settings5>(
+        settings.get(), "query ICoreWebView2Settings5");
+    if (!settings5.has_value()) {
+      return qcore::result<void>::err(settings5.error());
+    }
+    auto settings6 = detail::query_interface<ICoreWebView2Settings6>(
+        settings.get(), "query ICoreWebView2Settings6");
+    if (!settings6.has_value()) {
+      return qcore::result<void>::err(settings6.error());
+    }
     // §7 rule 5: no context menus. §7 rule 6: no script dialogs.
     // §7 rule 8: DevTools + browser accelerator keys in Debug only.
-    // §7 rule 9: no zoom control. §7 rule 10: no status bar.
-    // §7 rule 11: script enabled (the local UI needs JS, local origin
-    // only). §7 rule 16: NO host objects — AddHostObjectToScript is never
-    // used anywhere; the bridge is messages only.
+    // §7 rule 9: no zoom control (and no pinch zoom). §7 rule 10: no
+    // status bar. §7 rule 11: script enabled (the local UI needs JS,
+    // local origin only). §7 rule 16: NO host objects —
+    // AddHostObjectToScript is never used anywhere; the bridge is
+    // messages only. PR C pins (security.hpp): no built-in error
+    // page (failures go through the host fallback + recovery FSM),
+    // web messages explicitly on (origins gated by §7 rule 12), no
+    // general autofill, no password autosave, no swipe navigation.
     if (const qcore::result<void> step = checked(
-            settings->put_AreDefaultContextMenusEnabled(FALSE),
+            settings->put_AreDefaultContextMenusEnabled(
+                pinned.are_default_context_menus_enabled ? TRUE : FALSE),
             "put_AreDefaultContextMenusEnabled");
         !step.has_value()) {
       return step;
     }
     if (const qcore::result<void> step = checked(
-            settings->put_AreDefaultScriptDialogsEnabled(FALSE),
+            settings->put_AreDefaultScriptDialogsEnabled(
+                pinned.are_default_script_dialogs_enabled ? TRUE : FALSE),
             "put_AreDefaultScriptDialogsEnabled");
         !step.has_value()) {
       return step;
     }
     if (const qcore::result<void> step = checked(
-            settings->put_AreDevToolsEnabled(devtools ? TRUE : FALSE),
+            settings->put_AreDevToolsEnabled(
+                pinned.are_dev_tools_enabled ? TRUE : FALSE),
             "put_AreDevToolsEnabled");
         !step.has_value()) {
       return step;
     }
     if (const qcore::result<void> step = checked(
             settings3.value()->put_AreBrowserAcceleratorKeysEnabled(
-                devtools ? TRUE : FALSE),
+                pinned.are_browser_accelerator_keys_enabled ? TRUE : FALSE),
             "put_AreBrowserAcceleratorKeysEnabled");
         !step.has_value()) {
       return step;
     }
     if (const qcore::result<void> step = checked(
-            settings->put_IsZoomControlEnabled(FALSE),
+            settings->put_IsZoomControlEnabled(
+                pinned.is_zoom_control_enabled ? TRUE : FALSE),
             "put_IsZoomControlEnabled");
         !step.has_value()) {
       return step;
     }
     if (const qcore::result<void> step = checked(
-            settings->put_IsStatusBarEnabled(FALSE),
+            settings->put_IsStatusBarEnabled(
+                pinned.is_status_bar_enabled ? TRUE : FALSE),
             "put_IsStatusBarEnabled");
         !step.has_value()) {
       return step;
     }
-    if (const qcore::result<void> step =
-            checked(settings->put_IsScriptEnabled(TRUE),
-                    "put_IsScriptEnabled");
+    if (const qcore::result<void> step = checked(
+            settings->put_IsScriptEnabled(pinned.is_script_enabled ? TRUE
+                                                                      : FALSE),
+            "put_IsScriptEnabled");
         !step.has_value()) {
       return step;
     }
     if (const qcore::result<void> step = checked(
-            settings->put_AreHostObjectsAllowed(FALSE),
+            settings->put_AreHostObjectsAllowed(
+                pinned.are_host_objects_allowed ? TRUE : FALSE),
             "put_AreHostObjectsAllowed");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            settings->put_IsBuiltInErrorPageEnabled(
+                pinned.is_built_in_error_page_enabled ? TRUE : FALSE),
+            "put_IsBuiltInErrorPageEnabled");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            settings->put_IsWebMessageEnabled(
+                pinned.is_web_message_enabled ? TRUE : FALSE),
+            "put_IsWebMessageEnabled");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            settings4.value()->put_IsGeneralAutofillEnabled(
+                pinned.is_general_autofill_enabled ? TRUE : FALSE),
+            "put_IsGeneralAutofillEnabled");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            settings4.value()->put_IsPasswordAutosaveEnabled(
+                pinned.is_password_autosave_enabled ? TRUE : FALSE),
+            "put_IsPasswordAutosaveEnabled");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            settings5.value()->put_IsPinchZoomEnabled(
+                pinned.is_pinch_zoom_enabled ? TRUE : FALSE),
+            "put_IsPinchZoomEnabled");
+        !step.has_value()) {
+      return step;
+    }
+    if (const qcore::result<void> step = checked(
+            settings6.value()->put_IsSwipeNavigationEnabled(
+                pinned.is_swipe_navigation_enabled ? TRUE : FALSE),
+            "put_IsSwipeNavigationEnabled");
         !step.has_value()) {
       return step;
     }

@@ -591,9 +591,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // quit alone ends the loop. A second failure while already failed /
   // shutting_down / stopped is ignored: quit was already posted.
   adapter_options.on_startup_failed = [self](const qcore::error& error) {
-    self->exit_code_ = (error.code == kErrorWebView2RuntimeMissing)
-                           ? kExitRuntimeMissing
-                           : kExitStartupFailure;
+    self->exit_code_ = exit_code_for_startup_error(error);
     log_host(qcore::logging::level::fatal, "WebView2 startup failed",
              {{"error", error.message},
               {"code", std::to_string(error.code)},
@@ -924,10 +922,11 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   const qcore::result<void> started =
       instance->webview_->create(instance->window_->native_handle());
   if (!started.has_value()) {
-    // A synchronous kErrorWebView2RuntimeMissing here means the Runtime
-    // is missing: preserve the error code — the caller maps it to
-    // kExitRuntimeMissing. Any other failure is a startup failure
-    // (kExitStartupFailure).
+    // A synchronous kErrorWebView2RuntimeMissing /
+    // kErrorWebView2RuntimeTooOld here means the Runtime is missing
+    // or below the floor: preserve the error code — the caller maps
+    // it through exit_code_for_startup_error (host.hpp). Any other
+    // failure is a startup failure (kExitStartupFailure).
     log_host(qcore::logging::level::fatal, "webview creation failed",
              {{"error", started.error().message},
               {"code", std::to_string(started.error().code)}});

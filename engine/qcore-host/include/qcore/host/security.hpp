@@ -13,6 +13,8 @@
 // Permission rule (§7 rule 4): v1 denies ALL permissions, always.
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -50,5 +52,122 @@ bool is_message_origin_allowed(const security_policy& policy,
 // §7 rule 4 — always false in v1 (no permission allowlist).
 bool is_permission_allowed(const security_policy& policy,
                            const std::string& permission_kind);
+
+// The pinned WebView2 settings as pure data (PR C, V0_2_1 item 3).
+//
+// Why a struct: the put_* calls live inside the Win32 adapter
+// (webview.cpp) and cannot be observed by the headless fake, so the
+// VALUES are decided here — one bool per pinned setting — and pinned by
+// unit tests. webview.cpp builds this policy once and applies it
+// field-by-field with one checked() per field; a refactor that changes
+// a value fails a test, and a refactor that drops a put_* is caught by
+// review (the apply block stays a flat, greppable list).
+//
+// Disposition of every settings interface in the pinned SDK
+// (1.0.4370.26), audited against Microsoft's documented defaults:
+//   pinned below — every setting whose default would otherwise leave a
+//     browser surface open in a fixed local UI;
+//   deliberately left at the WebView2 default (documented in
+//     webview.hpp): UserAgent (Settings2 — a compat/fingerprinting
+//     decision, not a security toggle), HiddenPdfToolbarItems
+//     (Settings7 — no PDF surface; downloads are cancelled by §7
+//     rule 7), IsNonClientRegionSupportEnabled (Settings8 — opt-in
+//     app-region CSS feature, unused, already false),
+//     IsReputationCheckingRequired (Settings9 — SmartScreen is
+//     protective; disabling it would weaken the host, and only
+//     mapped-host navigations occur).
+struct webview_settings_policy {
+  // ICoreWebView2Settings (base).
+  bool are_default_context_menus_enabled = false;   // §7 rule 5
+  bool are_default_script_dialogs_enabled = false;  // §7 rule 6
+  bool are_dev_tools_enabled = false;               // §7 rule 8 (Debug only)
+  bool is_zoom_control_enabled = false;             // §7 rule 9
+  bool is_status_bar_enabled = false;               // §7 rule 10
+  bool is_script_enabled = true;                    // §7 rule 11 (local UI needs JS)
+  bool are_host_objects_allowed = false;            // §7 rule 16 (messages only)
+  // Default TRUE in WebView2: with it enabled, a navigation/render
+  // failure shows Edge's built-in error page inside the host window.
+  // Disabled so failures surface through the host's own fallback page
+  // and recovery FSM instead (see webview.hpp for the residual
+  // blank-page case).
+  bool is_built_in_error_page_enabled = false;
+  // Default TRUE and relied on by the bridge; pinned explicitly so the
+  // dependency is visible. Message origins are gated separately by
+  // is_message_origin_allowed (§7 rule 12) before any handler runs.
+  bool is_web_message_enabled = true;
+  // ICoreWebView2Settings3.
+  bool are_browser_accelerator_keys_enabled = false;  // §7 rule 8 (Debug only)
+  // ICoreWebView2Settings4. General autofill defaults TRUE: the local
+  // UI has no forms for Edge to fill, and enabling it would collect
+  // profile data and show suggestion UI. Password autosave already
+  // defaults FALSE, but the value is profile-shared, so it is pinned
+  // explicitly to remove any profile-level drift.
+  bool is_general_autofill_enabled = false;
+  bool is_password_autosave_enabled = false;
+  // ICoreWebView2Settings5. Pinch zoom defaults TRUE; disabled for the
+  // same reason as the zoom control (§7 rule 9: the layout is fixed
+  // and DPI scaling is the host's job).
+  bool is_pinch_zoom_enabled = false;
+  // ICoreWebView2Settings6. Swipe navigation defaults TRUE; swipe
+  // back/forward and pull-to-refresh gestures have no place in a
+  // fixed local UI.
+  bool is_swipe_navigation_enabled = false;
+};
+
+// The single place the pinned values are decided: the security
+// policy's devtools flag flows into DevTools + accelerator keys
+// (§7 rule 8); every other value is constant.
+webview_settings_policy webview_settings_for(const security_policy& policy);
+
+// ---------------------------------------------------------------------------
+// WebView2 Runtime floor (PR C, V0_2_1 item 4).
+//
+// Pinning Settings3–Settings6 with fatal QI implies a minimum
+// Runtime; this section makes that floor explicit and enforced at
+// the synchronous pre-check in webview.cpp instead of letting an old
+// Runtime fail later with a generic QI error. The floor is the
+// introduction version of the HIGHEST pinned interface, expressed in
+// Runtime (browser) version terms — the form
+// GetAvailableCoreWebView2BrowserVersionString returns:
+//   ICoreWebView2Settings6 (swipe navigation): SDK 1.0.992.28,
+//     Runtime 94.0.992.31 (Microsoft release notes, Sep 2021) —
+//     the maximum, hence the floor.
+//   ICoreWebView2Settings4/5 (autofill / pinch zoom): SDK
+//     1.0.902.49, Runtime 92.0.902.78 — below the floor.
+// Evergreen Runtimes auto-update and Windows 11 preinstalls the
+// Runtime, so a sub-floor machine in practice is a frozen one;
+// failing loudly with kErrorWebView2RuntimeTooOld (exit 3, same
+// remediation as a missing Runtime) beats silently-open settings.
+// ---------------------------------------------------------------------------
+
+// One parsed Runtime version: the four numeric components of the
+// browser version string ("94.0.992.31"). A named struct, not four
+// adjacent integers, so components cannot be swapped at a call site.
+struct runtime_version {
+  std::uint32_t major = 0;
+  std::uint32_t minor = 0;
+  std::uint32_t build = 0;
+  std::uint32_t patch = 0;
+};
+
+// The oldest Runtime the host accepts (see the floor note above).
+inline constexpr runtime_version kMinimumRuntimeVersion{94, 0, 992, 31};
+
+// Parses a browser version string as returned by
+// GetAvailableCoreWebView2BrowserVersionString: dot-separated
+// unsigned components ("158.0.4370.45"), optionally followed by a
+// space and a channel name (" beta", " dev", " canary" — the
+// channel suffix is ignored; only the version part is respected,
+// matching Microsoft's CompareBrowserVersions semantics). Between
+// one and four components are accepted (missing trailing components
+// read as 0). Returns std::nullopt for anything else: empty input,
+// empty or non-digit components, a component that overflows
+// uint32_t, or more than four components. Pure and locale-free.
+std::optional<runtime_version> parse_runtime_version(std::string_view text);
+
+// Lexicographic component comparison: major, then minor, then
+// build, then patch. True when `version` is `minimum` or newer.
+bool runtime_version_at_least(const runtime_version& version,
+                              const runtime_version& minimum);
 
 }  // namespace qcore::host
