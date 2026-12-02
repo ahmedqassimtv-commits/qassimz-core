@@ -30,6 +30,9 @@ if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
 
   add_executable(qcore-diagnostics-tests tests/test_qcore_diagnostics.cpp)
+  # Tests exercise the internal fixed-buffer crash writer and the
+  # re-entrancy guard (src/crash_format.hpp) directly.
+  target_include_directories(qcore-diagnostics-tests PRIVATE src)
   target_link_libraries(qcore-diagnostics-tests PRIVATE
     qcore-diagnostics
     GTest::gtest
@@ -48,6 +51,19 @@ endif()
 add_executable(qcore-crash-test tools/crash-test/crash_test.cpp)
 target_link_libraries(qcore-crash-test PRIVATE qcore-diagnostics)
 qassimz_configure_target(qcore-crash-test)
+
+# --- Arabic dump-path crash test (Windows, v0.2.1) ---------------------------
+# Runs the crash harness into an Arabic-named subdirectory and verifies
+# the produced dump + report (the subprocess dies with the crash, so
+# the wrapper asserts on files, not the exit code). Registered as a
+# CTest so it runs in every Windows preset without workflow changes.
+if(WIN32)
+  add_test(NAME diagnostics-arabic-crash-path
+    COMMAND ${CMAKE_COMMAND}
+      "-DEXE=$<TARGET_FILE:qcore-crash-test>"
+      "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/arabic-crash-test"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/crash-test/verify_arabic_crash.cmake)
+endif()
 
 # --- PDB checks (MSVC only) -------------------------------------------------
 # The crash-test dump is symbolized against the crash-test PDB, so the PDB

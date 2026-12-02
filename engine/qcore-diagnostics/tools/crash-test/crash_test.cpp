@@ -34,6 +34,17 @@ int main(int argc, char** argv) {
     if (argc >= 2) {
       dump_dir = argv[1];
     }
+    // --arabic-subdir (v0.2.1): crash into a subdirectory whose name
+    // is Arabic, built from wide Unicode escapes so the source
+    // encoding can never corrupt it. Proves the wide crash paths:
+    // with the old CreateFileA + path.string() the dump silently
+    // never appeared. The CTest wrapper verifies the produced files
+    // (this process dies with the crash, so its exit code is not the
+    // assertion).
+    bool arabic_subdir = false;
+    if (argc >= 3 && std::string(argv[2]) == "--arabic-subdir") {
+      arabic_subdir = true;
+    }
 
 #if defined(_WIN32)
     // Suppress the WER fault dialog FIRST so CI can never hang on it.
@@ -42,6 +53,11 @@ int main(int argc, char** argv) {
 
     qcore::diagnostics::crash_handler_options options;
     options.dump_directory = dump_dir;
+    if (arabic_subdir) {
+      // U+0627 U+0644 U+0627 U+062E U+062A U+0628 U+0627 U+0631
+      options.dump_directory /=
+          std::filesystem::path(L"\u0627\u0644\u0627\u062E\u062A\u0628\u0627\u0631");
+    }
     const qcore::result<void> installed =
         qcore::diagnostics::install_crash_handler(options);
     if (!installed.has_value()) {

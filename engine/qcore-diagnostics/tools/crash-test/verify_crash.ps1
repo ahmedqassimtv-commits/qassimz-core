@@ -151,6 +151,13 @@ if ($reports.Count -eq 0) {
         } else {
             Write-Output "exception_code OK: $($reportJson.exception_code)"
         }
+        # dump_written is recorded only after MiniDumpWriteDump's real
+        # outcome; a passing run must report true (v0.2.1).
+        if ($reportJson.dump_written -ne $true) {
+            Fail "dump_written is not true (got '$($reportJson.dump_written)'); the dump write failed inside the handler"
+        } else {
+            Write-Output "dump_written OK: true"
+        }
         # Offline symbolization needs both addresses, and neither may be
         # the all-zero fallback the handler emits when resolution fails.
         foreach ($field in @("exception_address", "module_base")) {
