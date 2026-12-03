@@ -38,6 +38,14 @@ enable_testing()
 # real --gtest_list_tests times so a genuine hang stays visible.
 set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT 30)
 
+# Run #111 proved this global variable alone is NOT sufficient evidence:
+# the /analyze job still hit the 5s default on qcore-base-tests despite
+# the set() above. Every gtest_discover_tests call site therefore passes
+# DISCOVERY_TIMEOUT 30 explicitly, and the effective value is printed at
+# configure time so the log — not the file — is the proof.
+message(STATUS
+  "CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT=${CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT}")
+
 add_subdirectory(engine/qcore-base)
 add_subdirectory(engine/qcore-logging)
 add_subdirectory(engine/qcore-security)

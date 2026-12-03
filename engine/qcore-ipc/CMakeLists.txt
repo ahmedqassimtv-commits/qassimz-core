@@ -77,5 +77,5 @@ if(QASSIMZ_BUILD_TESTS)
   endif()
 
   include(GoogleTest)
-  gtest_discover_tests(qcore-ipc-tests)
+  gtest_discover_tests(qcore-ipc-tests DISCOVERY_TIMEOUT 30)
 endif()
