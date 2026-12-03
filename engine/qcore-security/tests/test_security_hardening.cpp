@@ -1,0 +1,500 @@
+// qcore::security process hardening tests (Phase 05 PR 1).
+// Portable path-containment and handle-wrapper tests run on both Linux and
+// Windows; Win32 DACL, reparse-point/junction, 8.3 short-name, and Arabic-path
+// integration tests run on Windows.
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "qcore/error.hpp"
+#include "qcore/security/errors.hpp"
+#include "qcore/security/process_hardening.hpp"
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <Aclapi.h>
+#endif
+
+namespace {
+
+using qcore::security::file_access;
+using qcore::security::file_share;
+using qcore::security::final_path_of_handle;
+using qcore::security::is_handle_within_root;
+using qcore::security::is_path_within;
+using qcore::security::open_file_no_reparse;
+using qcore::security::open_file_options;
+using qcore::security::path_containment_query;
+using qcore::security::secure_data_directory;
+using qcore::security::unique_file_handle;
+
+#ifdef _WIN32
+std::filesystem::path portable_abs(const char* suffix) {
+  return std::filesystem::path("C:\\qassimz_test") / suffix;
+}
+#else
+std::filesystem::path portable_abs(const char* suffix) {
+  return std::filesystem::path("/qassimz_test") / suffix;
+}
+#endif
+
+TEST(SecurityHardeningTest, PathWithinAcceptsExactAndDescendant) {
+  const std::filesystem::path root = portable_abs("root");
+  EXPECT_TRUE(is_path_within(path_containment_query{root, root}));
+  EXPECT_TRUE(
+      is_path_within(path_containment_query{root, root / "child.txt"}));
+  EXPECT_TRUE(is_path_within(
+      path_containment_query{root, root / "a" / "b" / "file.bin"}));
+}
+
+TEST(SecurityHardeningTest, PathWithinRejectsParentTraversal) {
+  const std::filesystem::path root = portable_abs("root");
+  EXPECT_FALSE(is_path_within(
+      path_containment_query{root, root / ".." / "outside.txt"}));
+  EXPECT_FALSE(is_path_within(
+      path_containment_query{root, root / "sub" / ".." / "inside.txt"}));
+  EXPECT_FALSE(is_path_within(
+      path_containment_query{root / "sub" / "..", root / "child.txt"}));
+}
+
+TEST(SecurityHardeningTest, PathWithinRejectsSiblingPrefix) {
+  const std::filesystem::path root = portable_abs("root");
+  const std::filesystem::path sibling = portable_abs("root2") / "file.txt";
+  EXPECT_FALSE(is_path_within(path_containment_query{root, sibling}));
+}
+
+TEST(SecurityHardeningTest, PathWithinRejectsRelativeAndEmptyPaths) {
+  const std::filesystem::path root = portable_abs("root");
+  EXPECT_FALSE(is_path_within(path_containment_query{{}, root / "a"}));
+  EXPECT_FALSE(is_path_within(path_containment_query{root, {}}));
+  EXPECT_FALSE(
+      is_path_within(path_containment_query{"relative/root", "relative/root/a"}));
+  EXPECT_FALSE(is_path_within(path_containment_query{root, "child.txt"}));
+}
+
+TEST(SecurityHardeningTest, PathWithinHandlesArabicSegments) {
+  const std::filesystem::path arabic_dir(
+      L"\u0627\u0644\u0627\u062E\u062A\u0628\u0627\u0631");
+  const std::filesystem::path arabic_file(
+      L"\u0645\u0644\u0641_\u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A.txt");
+  const std::filesystem::path root = portable_abs("root") / arabic_dir;
+  EXPECT_TRUE(
+      is_path_within(path_containment_query{root, root / arabic_file}));
+  EXPECT_FALSE(is_path_within(
+      path_containment_query{root, portable_abs("root") / arabic_file}));
+}
+
+TEST(SecurityHardeningTest, UniqueFileHandleEmptyAndMoveSemantics) {
+  unique_file_handle empty;
+  EXPECT_FALSE(static_cast<bool>(empty));
+  EXPECT_EQ(empty.native_handle(), nullptr);
+  EXPECT_EQ(empty.release(), nullptr);
+
+  unique_file_handle moved(std::move(empty));
+  EXPECT_FALSE(static_cast<bool>(moved));
+  moved.reset();
+  EXPECT_FALSE(static_cast<bool>(moved));
+}
+
+#ifdef _WIN32
+
+struct local_free_guard {
+  void* ptr = nullptr;
+  local_free_guard() noexcept = default;
+  ~local_free_guard() noexcept {
+    if (ptr != nullptr) {
+      static_cast<void>(::LocalFree(ptr));
+      ptr = nullptr;
+    }
+  }
+  local_free_guard(const local_free_guard&) = delete;
+  local_free_guard& operator=(const local_free_guard&) = delete;
+  local_free_guard(local_free_guard&&) = delete;
+  local_free_guard& operator=(local_free_guard&&) = delete;
+};
+
+struct temp_test_dir {
+  std::filesystem::path path;
+
+  explicit temp_test_dir(const wchar_t* tag) {
+    const std::filesystem::path base = std::filesystem::temp_directory_path();
+    path = base / (std::wstring(L"qassimz-sec-test-") +
+                   std::to_wstring(::GetCurrentProcessId()) + L"-" + tag);
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+    std::filesystem::create_directories(path, ec);
+  }
+
+  ~temp_test_dir() noexcept {
+    try {
+      std::error_code ec;
+      std::filesystem::remove_all(path, ec);
+    } catch (...) {
+      std::fprintf(stderr, "temp_test_dir: cleanup threw an exception\n");
+    }
+  }
+
+  temp_test_dir(const temp_test_dir&) = delete;
+  temp_test_dir& operator=(const temp_test_dir&) = delete;
+  temp_test_dir(temp_test_dir&&) = delete;
+  temp_test_dir& operator=(temp_test_dir&&) = delete;
+};
+
+struct sid_guard {
+  PSID sid = nullptr;
+  sid_guard() noexcept = default;
+  ~sid_guard() noexcept {
+    if (sid != nullptr) {
+      static_cast<void>(::FreeSid(sid));
+      sid = nullptr;
+    }
+  }
+  sid_guard(const sid_guard&) = delete;
+  sid_guard& operator=(const sid_guard&) = delete;
+  sid_guard(sid_guard&&) = delete;
+  sid_guard& operator=(sid_guard&&) = delete;
+};
+
+bool get_current_user_sid(std::vector<std::uint8_t>& sid_out) {
+  HANDLE raw_token = nullptr;
+  if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &raw_token) ==
+      FALSE) {
+    return false;
+  }
+  unique_file_handle token(raw_token);
+  DWORD size = 0;
+  static_cast<void>(::GetTokenInformation(token.native_handle(), TokenUser,
+                                          nullptr, 0, &size));
+  if (::GetLastError() != ERROR_INSUFFICIENT_BUFFER || size == 0) {
+    return false;
+  }
+  std::vector<std::uint8_t> buffer(static_cast<std::size_t>(size));
+  if (::GetTokenInformation(token.native_handle(), TokenUser, buffer.data(),
+                            size, &size) == FALSE) {
+    return false;
+  }
+  const auto* user = reinterpret_cast<const TOKEN_USER*>(buffer.data());
+  const DWORD sid_len = ::GetLengthSid(user->User.Sid);
+  sid_out.resize(static_cast<std::size_t>(sid_len));
+  return ::CopySid(sid_len, sid_out.data(), user->User.Sid) != FALSE;
+}
+
+void assert_dacl_is_protected_current_user_only(
+    const std::filesystem::path& dir) {
+  std::vector<std::uint8_t> expected_user_sid;
+  ASSERT_TRUE(get_current_user_sid(expected_user_sid));
+
+  SID_IDENTIFIER_AUTHORITY nt_authority = SECURITY_NT_AUTHORITY;
+  sid_guard system_sid;
+  ASSERT_NE(::AllocateAndInitializeSid(&nt_authority, 1,
+                                       SECURITY_LOCAL_SYSTEM_RID, 0, 0, 0, 0, 0,
+                                       0, 0, &system_sid.sid),
+            FALSE);
+  sid_guard admins_sid;
+  ASSERT_NE(::AllocateAndInitializeSid(&nt_authority, 2,
+                                       SECURITY_BUILTIN_DOMAIN_RID,
+                                       DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0,
+                                       0, &admins_sid.sid),
+            FALSE);
+
+  PACL dacl = nullptr;
+  PSECURITY_DESCRIPTOR raw_sd = nullptr;
+  const DWORD status = ::GetNamedSecurityInfoW(
+      dir.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+      &dacl, nullptr, &raw_sd);
+  ASSERT_EQ(status, static_cast<DWORD>(ERROR_SUCCESS));
+  local_free_guard sd_guard;
+  sd_guard.ptr = raw_sd;
+  ASSERT_NE(dacl, nullptr);
+
+  SECURITY_DESCRIPTOR_CONTROL control = 0;
+  DWORD revision = 0;
+  ASSERT_NE(::GetSecurityDescriptorControl(raw_sd, &control, &revision), FALSE);
+  EXPECT_NE(control & SE_DACL_PROTECTED, 0);
+
+  ACL_SIZE_INFORMATION acl_info{};
+  ASSERT_NE(::GetAclInformation(dacl, &acl_info, sizeof(acl_info),
+                                AclSizeInformation),
+            FALSE);
+  ASSERT_GE(acl_info.AceCount, 1U);
+
+  bool saw_user = false;
+  bool saw_system = false;
+  bool saw_admins = false;
+  for (DWORD i = 0; i < acl_info.AceCount; ++i) {
+    LPVOID ace_ptr = nullptr;
+    ASSERT_NE(::GetAce(dacl, i, &ace_ptr), FALSE);
+    const auto* ace_header = static_cast<const ACE_HEADER*>(ace_ptr);
+    EXPECT_EQ(ace_header->AceType, ACCESS_ALLOWED_ACE_TYPE);
+    EXPECT_NE(ace_header->AceFlags & OBJECT_INHERIT_ACE, 0);
+    EXPECT_NE(ace_header->AceFlags & CONTAINER_INHERIT_ACE, 0);
+
+    auto* allowed_ace = static_cast<ACCESS_ALLOWED_ACE*>(ace_ptr);
+    PSID ace_sid = &allowed_ace->SidStart;
+    const bool is_user = ::EqualSid(ace_sid, expected_user_sid.data()) != FALSE;
+    const bool is_system = ::EqualSid(ace_sid, system_sid.sid) != FALSE;
+    const bool is_admins = ::EqualSid(ace_sid, admins_sid.sid) != FALSE;
+    EXPECT_TRUE(is_user || is_system || is_admins)
+        << "unexpected SID present in protected data-directory DACL";
+    saw_user = saw_user || is_user;
+    saw_system = saw_system || is_system;
+    saw_admins = saw_admins || is_admins;
+  }
+
+  EXPECT_TRUE(saw_user);
+  EXPECT_TRUE(saw_system);
+  EXPECT_TRUE(saw_admins);
+}
+
+bool create_ntfs_junction(const std::filesystem::path& link_path,
+                          const std::filesystem::path& target_path) {
+  wchar_t sys_dir[MAX_PATH];
+  const UINT sys_len = ::GetSystemDirectoryW(sys_dir, MAX_PATH);
+  if (sys_len == 0 || sys_len >= MAX_PATH) {
+    return false;
+  }
+  const std::wstring cmd_exe = std::wstring(sys_dir, sys_len) + L"\\cmd.exe";
+  std::wstring command_line = L"\"" + cmd_exe + L"\" /c mklink /J \"" +
+                              link_path.native() + L"\" \"" +
+                              target_path.native() + L"\"";
+
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  const BOOL started = ::CreateProcessW(
+      cmd_exe.c_str(), command_line.data(), nullptr, nullptr, FALSE,
+      CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+  if (started == FALSE) {
+    return false;
+  }
+  unique_file_handle process_handle(pi.hProcess);
+  unique_file_handle thread_handle(pi.hThread);
+  if (::WaitForSingleObject(process_handle.native_handle(), 10000) !=
+      WAIT_OBJECT_0) {
+    return false;
+  }
+  DWORD exit_code = 1;
+  if (::GetExitCodeProcess(process_handle.native_handle(), &exit_code) ==
+      FALSE) {
+    return false;
+  }
+  return exit_code == 0;
+}
+
+TEST(SecurityHardeningTest, Win32PathWithinNormalizesExtendedPrefixAndCase) {
+  EXPECT_TRUE(is_path_within(path_containment_query{
+      std::filesystem::path(L"\\\\?\\C:\\QassimzRoot"),
+      std::filesystem::path(L"c:\\qassimzroot\\Sub\\File.txt"),
+  }));
+  EXPECT_TRUE(is_path_within(path_containment_query{
+      std::filesystem::path(L"C:\\QassimzRoot"),
+      std::filesystem::path(L"\\\\?\\C:\\QASSIMZROOT\\child.dat"),
+  }));
+  EXPECT_FALSE(is_path_within(path_containment_query{
+      std::filesystem::path(L"\\\\?\\C:\\QassimzRoot"),
+      std::filesystem::path(L"\\\\?\\C:\\QassimzRoot2\\child.dat"),
+  }));
+}
+
+TEST(SecurityHardeningTest,
+     SecureDataDirectoryAppliesProtectedCurrentUserOnlyDacl) {
+  temp_test_dir scratch(L"dacl");
+  const std::filesystem::path secured = scratch.path / L"data" / L"nested";
+
+  const qcore::result<void> res = secure_data_directory(secured);
+  ASSERT_TRUE(res.has_value()) << res.error().to_string();
+  ASSERT_TRUE(std::filesystem::is_directory(secured));
+
+  assert_dacl_is_protected_current_user_only(secured);
+}
+
+TEST(SecurityHardeningTest, SecureDataDirectoryReSecuresExistingWeakDacl) {
+  temp_test_dir scratch(L"resecure");
+  const std::filesystem::path dir = scratch.path / L"weak";
+  std::error_code ec;
+  ASSERT_TRUE(std::filesystem::create_directories(dir, ec));
+
+  // Grant Everyone read access to simulate a pre-existing weak DACL.
+  SID_IDENTIFIER_AUTHORITY world_auth = SECURITY_WORLD_SID_AUTHORITY;
+  sid_guard world_sid;
+  ASSERT_NE(::AllocateAndInitializeSid(&world_auth, 1, SECURITY_WORLD_RID, 0,
+                                       0, 0, 0, 0, 0, 0, &world_sid.sid),
+            FALSE);
+
+  EXPLICIT_ACCESSW weak_ace{};
+  weak_ace.grfAccessPermissions = GENERIC_READ;
+  weak_ace.grfAccessMode = GRANT_ACCESS;
+  weak_ace.grfInheritance = NO_INHERITANCE;
+  weak_ace.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+  weak_ace.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+  weak_ace.Trustee.ptstrName = static_cast<LPWSTR>(world_sid.sid);
+
+  PACL existing_dacl = nullptr;
+  PSECURITY_DESCRIPTOR raw_sd = nullptr;
+  ASSERT_EQ(::GetNamedSecurityInfoW(dir.c_str(), SE_FILE_OBJECT,
+                                    DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                    &existing_dacl, nullptr, &raw_sd),
+            static_cast<DWORD>(ERROR_SUCCESS));
+  local_free_guard sd_guard;
+  sd_guard.ptr = raw_sd;
+
+  PACL weak_dacl = nullptr;
+  const DWORD merge_status =
+      ::SetEntriesInAclW(1, &weak_ace, existing_dacl, &weak_dacl);
+  ASSERT_EQ(merge_status, static_cast<DWORD>(ERROR_SUCCESS));
+  local_free_guard weak_acl_guard;
+  weak_acl_guard.ptr = weak_dacl;
+
+  std::wstring mutable_dir = dir.native();
+  ASSERT_EQ(::SetNamedSecurityInfoW(mutable_dir.data(), SE_FILE_OBJECT,
+                                    DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                    weak_dacl, nullptr),
+            static_cast<DWORD>(ERROR_SUCCESS));
+
+  const qcore::result<void> res = secure_data_directory(dir);
+  ASSERT_TRUE(res.has_value()) << res.error().to_string();
+  assert_dacl_is_protected_current_user_only(dir);
+}
+
+TEST(SecurityHardeningTest, SecureDataDirectoryArabicPathWorksEndToEnd) {
+  temp_test_dir scratch(L"arabic");
+  const std::filesystem::path arabic_root =
+      scratch.path /
+      std::filesystem::path(L"\u0627\u0644\u0627\u062E\u062A\u0628\u0627\u0631");
+  const qcore::result<void> secured = secure_data_directory(arabic_root);
+  ASSERT_TRUE(secured.has_value()) << secured.error().to_string();
+  assert_dacl_is_protected_current_user_only(arabic_root);
+
+  const std::filesystem::path arabic_file =
+      arabic_root / std::filesystem::path(L"\u0645\u0644\u0641.txt");
+  {
+    std::ofstream out(arabic_file, std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(out.good());
+    out << "arabic-payload";
+  }
+
+  auto opened = open_file_no_reparse(
+      arabic_file, open_file_options{file_access::read, file_share::read});
+  ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+  const unique_file_handle handle = std::move(opened).take_value();
+
+  const auto within = is_handle_within_root(arabic_root, handle);
+  ASSERT_TRUE(within.has_value()) << within.error().to_string();
+  EXPECT_TRUE(within.value());
+}
+
+TEST(SecurityHardeningTest,
+     OpenFileNoReparseRejectsJunctionAndDetectsParentJunctionEscape) {
+  temp_test_dir scratch(L"junction");
+  const std::filesystem::path root = scratch.path / L"root";
+  const std::filesystem::path outside = scratch.path / L"outside";
+  std::error_code ec;
+  ASSERT_TRUE(std::filesystem::create_directories(root, ec));
+  ASSERT_TRUE(std::filesystem::create_directories(outside, ec));
+
+  const std::filesystem::path outside_file = outside / L"secret.txt";
+  {
+    std::ofstream out(outside_file, std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(out.good());
+    out << "outside-secret";
+  }
+
+  const std::filesystem::path junction = root / L"escape_link";
+  ASSERT_TRUE(create_ntfs_junction(junction, outside));
+
+  // Direct open of the junction itself fails with kSecurityReparsePointRejected.
+  const auto direct_open = open_file_no_reparse(junction);
+  ASSERT_FALSE(direct_open.has_value());
+  EXPECT_EQ(direct_open.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
+
+  // Attempting to secure a junction as a data directory is also rejected.
+  const auto secure_junction = secure_data_directory(junction);
+  ASSERT_FALSE(secure_junction.has_value());
+  EXPECT_EQ(secure_junction.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
+
+  // Opening a regular file *through* the parent junction succeeds on the leaf,
+  // then handle-based GetFinalPathNameByHandleW detects that the real file
+  // resides outside `root` (amendment 3).
+  auto leaf_open = open_file_no_reparse(junction / L"secret.txt");
+  ASSERT_TRUE(leaf_open.has_value()) << leaf_open.error().to_string();
+  const unique_file_handle leaf_handle = std::move(leaf_open).take_value();
+
+  const auto within = is_handle_within_root(root, leaf_handle);
+  ASSERT_TRUE(within.has_value()) << within.error().to_string();
+  EXPECT_FALSE(within.value());
+}
+
+TEST(SecurityHardeningTest, FinalPathOfHandleHandlesShortNameAlias) {
+  temp_test_dir scratch(L"short83");
+  const std::filesystem::path root = scratch.path / L"root";
+  std::error_code ec;
+  ASSERT_TRUE(std::filesystem::create_directories(root, ec));
+
+  const std::filesystem::path long_file =
+      root / L"very_long_filename_for_short_alias_resolution.txt";
+  {
+    std::ofstream out(long_file, std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(out.good());
+    out << "payload";
+  }
+
+  // Query 8.3 short alias if enabled on the test volume; falls back cleanly to
+  // the original path on volumes where 8.3 generation is disabled.
+  std::filesystem::path open_target = long_file;
+  const DWORD needed =
+      ::GetShortPathNameW(long_file.c_str(), nullptr, 0);
+  if (needed > 0) {
+    std::wstring short_buf(static_cast<std::size_t>(needed), L'\0');
+    const DWORD written =
+        ::GetShortPathNameW(long_file.c_str(), short_buf.data(), needed);
+    if (written > 0 && written < needed) {
+      short_buf.resize(static_cast<std::size_t>(written));
+      open_target = std::filesystem::path(std::move(short_buf));
+    }
+  }
+
+  auto opened = open_file_no_reparse(open_target);
+  ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+  const unique_file_handle handle = std::move(opened).take_value();
+
+  const auto canonical = final_path_of_handle(handle);
+  ASSERT_TRUE(canonical.has_value()) << canonical.error().to_string();
+  EXPECT_EQ(canonical.value().filename(), long_file.filename());
+
+  const auto within = is_handle_within_root(root, handle);
+  ASSERT_TRUE(within.has_value()) << within.error().to_string();
+  EXPECT_TRUE(within.value());
+}
+
+TEST(SecurityHardeningTest,
+     OpenFileNoReparseRejectsDirectoryAndMissingFile) {
+  temp_test_dir scratch(L"edge");
+  const auto dir_open = open_file_no_reparse(scratch.path);
+  ASSERT_FALSE(dir_open.has_value());
+  EXPECT_EQ(dir_open.error().code, qcore::errors::kInvalidArgument);
+
+  const auto missing_open =
+      open_file_no_reparse(scratch.path / L"does_not_exist.txt");
+  ASSERT_FALSE(missing_open.has_value());
+  EXPECT_EQ(missing_open.error().code, qcore::errors::kNotFound);
+}
+
+#endif  // _WIN32
+
+}  // namespace

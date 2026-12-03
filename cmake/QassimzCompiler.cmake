@@ -86,3 +86,26 @@ function(qassimz_configure_test_target target)
     target_compile_options(${target} PRIVATE /wd6326)
   endif()
 endfunction()
+
+# Hardens OS import-table DLL search order on Windows executables (Phase 05
+# PR 1, Instinct GO amendments 1+2).
+#   SYSTEM32_ONLY        -> /DEPENDENTLOADFLAG:0x800
+#                           (LOAD_LIBRARY_SEARCH_SYSTEM32)
+#   SYSTEM32_AND_APP_DIR -> /DEPENDENTLOADFLAG:0xA00
+#                           (LOAD_LIBRARY_SEARCH_SYSTEM32 |
+#                            LOAD_LIBRARY_SEARCH_APPLICATION_DIR)
+# Skipped under QASSIMZ_ENABLE_ASAN: MSVC ASan links the dynamic runtime DLL
+# (clang_rt.asan_dynamic-x86_64.dll) which lives on PATH in the VS toolset
+# rather than System32 or the app output directory; restricting the OS loader
+# under ASan would fail process startup with STATUS_DLL_NOT_FOUND.
+function(qassimz_harden_executable target scope)
+  if(MSVC AND NOT QASSIMZ_ENABLE_ASAN)
+    if(scope STREQUAL "SYSTEM32_ONLY")
+      target_link_options(${target} PRIVATE /DEPENDENTLOADFLAG:0x800)
+    elseif(scope STREQUAL "SYSTEM32_AND_APP_DIR")
+      target_link_options(${target} PRIVATE /DEPENDENTLOADFLAG:0xA00)
+    else()
+      message(FATAL_ERROR "Unknown qassimz_harden_executable scope: ${scope}")
+    endif()
+  endif()
+endfunction()

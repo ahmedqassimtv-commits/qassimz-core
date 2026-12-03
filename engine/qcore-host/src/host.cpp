@@ -45,6 +45,7 @@
 #include "qcore/host/diagnostics.hpp"
 #include "qcore/host/security.hpp"
 #include "qcore/logging.hpp"
+#include "qcore/security/process_hardening.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -503,17 +504,17 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   const std::string user_data_folder_text =
       detail::path_to_utf8(user_data_folder)
           .value_or("<unrepresentable path>");
-  std::error_code dir_error;
-  std::filesystem::create_directories(user_data_folder, dir_error);
-  if (dir_error) {
+  const qcore::result<void> dir_secured =
+      qcore::security::secure_data_directory(user_data_folder);
+  if (!dir_secured.has_value()) {
+    const std::string err_text = dir_secured.error().to_string();
     log_host(qcore::logging::level::fatal,
-             "failed to create the WebView2 user-data folder",
-             {{"path", user_data_folder_text},
-              {"error", dir_error.message()}});
+             "failed to create or secure the WebView2 user-data folder",
+             {{"path", user_data_folder_text}, {"error", err_text}});
     return qcore::result<std::unique_ptr<host>>::err(host_error(
         qcore::errors::kIoError,
-        "failed to create the WebView2 user-data folder '" +
-            user_data_folder_text + "': " + dir_error.message()));
+        "failed to create or secure the WebView2 user-data folder '" +
+            user_data_folder_text + "': " + err_text));
   }
 
   // --- WebView2 adapter ------------------------------------------------------

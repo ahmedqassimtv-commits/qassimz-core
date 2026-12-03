@@ -24,6 +24,12 @@ target_link_libraries(qcore-ipc PUBLIC
   qcore-logging
 )
 
+# Phase 05 PR 1: constant_time_equal (auth.cpp) + pipe client PID/SID
+# verification (transport_win32.cpp).
+target_link_libraries(qcore-ipc PRIVATE
+  qcore-security
+)
+
 if(WIN32)
   # BCryptGenRandom (CNG token source) + SetEntriesInAclW (pipe DACL).
   target_link_libraries(qcore-ipc PRIVATE

@@ -9,9 +9,15 @@ add_executable(qassimz-host WIN32
 
 target_link_libraries(qassimz-host PRIVATE
   qcore-host
+  qcore-security
 )
 
 qassimz_configure_target(qassimz-host)
+# WebView2Loader.dll is copied beside qassimz-host.exe below and imported
+# directly by qcore-host (webview.cpp), so the loader must permit APPLICATION_DIR
+# in addition to SYSTEM32 (Instinct amendment 2; installer must keep the app
+# directory non-user-writable).
+qassimz_harden_executable(qassimz-host SYSTEM32_AND_APP_DIR)
 
 # The manifest is listed as a source: CMake passes it to the MSVC linker via
 # /MANIFESTINPUT, so it is the ONLY manifest embedded in the .exe.

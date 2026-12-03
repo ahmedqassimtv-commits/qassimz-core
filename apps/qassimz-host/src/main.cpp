@@ -19,6 +19,7 @@
 
 #include "qcore/diagnostics.hpp"
 #include "qcore/host/host.hpp"
+#include "qcore/security/process_hardening.hpp"
 
 namespace {
 
@@ -57,17 +58,34 @@ std::filesystem::path executable_directory() {
 // _In_opt_ on prev_instance: it is always NULL on modern Windows.
 int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_instance*/,
                     _In_ PWSTR /*command_line*/, _In_ int /*show_command*/) {
+  // First statement of wWinMain: harden subsequent dynamic LoadLibrary calls
+  // (CRT/static initializers execute before entry; pre-entry import-table
+  // loads are restricted at link time by /DEPENDENTLOADFLAG:0xA00).
+  // WebView2Loader.dll ships beside qassimz-host.exe, so APPLICATION_DIR is
+  // permitted alongside SYSTEM32.
+  const qcore::result<void> dll_hardened =
+      qcore::security::harden_dll_loading(
+          qcore::security::dll_search_scope::system32_and_application_dir);
+  if (!dll_hardened.has_value()) {
+    return qcore::host::kExitStartupFailure;
+  }
+
   // Crash dumps go to the app's own folder, next to the window-state
-  // file: %LOCALAPPDATA%\QASSIMZ.Host\crashes. install_crash_handler
-  // creates the directory. A failure to install fails startup loudly —
-  // running without the crash net would silently lose the dump that
-  // proves a crash happened (Phase 02 crash proof).
+  // file: %LOCALAPPDATA%\QASSIMZ.Host\crashes. Secure the directory with a
+  // protected current-user-only DACL before installing the handler. A failure
+  // fails startup loudly — running without the crash net would silently lose
+  // the dump that proves a crash happened (Phase 02 crash proof).
   const std::optional<std::filesystem::path> local_app_data =
       local_app_data_folder();
   const std::filesystem::path dump_directory =
       local_app_data.has_value()
           ? *local_app_data / "QASSIMZ.Host" / "crashes"
           : executable_directory() / "crashes";
+  const qcore::result<void> dump_dir_secured =
+      qcore::security::secure_data_directory(dump_directory);
+  if (!dump_dir_secured.has_value()) {
+    return qcore::host::kExitStartupFailure;
+  }
   const qcore::result<void> crash_handler =
       qcore::diagnostics::install_crash_handler(
           qcore::diagnostics::crash_handler_options{dump_directory});

@@ -48,6 +48,7 @@
 #include "qcore/ipc/router.hpp"
 #include "qcore/ipc/transport.hpp"
 #include "qcore/result.hpp"
+#include "qcore/security/process_hardening.hpp"
 
 namespace {
 
@@ -101,6 +102,18 @@ qcore::result<std::string> read_env_utf8(const char* name) {
 // is needed here (unlike CommandLineToArgvW, this needs no new
 // library dependency either — no shell32.lib, no LocalFree).
 int wmain(int argc, wchar_t* argv[]) {
+  // First statement of wmain: harden subsequent dynamic LoadLibrary calls
+  // (pre-entry import-table loads are restricted by /DEPENDENTLOADFLAG:0x800;
+  // no side-by-side DLLs ship beside qassimz-ipc-worker.exe).
+  const qcore::result<void> dll_hardened =
+      qcore::security::harden_dll_loading(
+          qcore::security::dll_search_scope::system32_only);
+  if (!dll_hardened.has_value()) {
+    std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
+                 dll_hardened.error().to_string().c_str());
+    return 1;
+  }
+
   if (argc != 2) {
     std::fprintf(stderr, "usage: qassimz-ipc-worker <pipe-name>\n");
     return 1;

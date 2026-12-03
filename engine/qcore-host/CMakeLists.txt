@@ -41,6 +41,12 @@ target_link_libraries(qcore-host PUBLIC
   qcore-diagnostics
 )
 
+# Phase 05 security primitives (PRIVATE: host.cpp / window.cpp route data-dir
+# creation through secure_data_directory).
+target_link_libraries(qcore-host PRIVATE
+  qcore-security
+)
+
 # WebView2 SDK (vcpkg port `webview2` 1.0.4370.26 at the pinned baseline;
 # pulls WIL automatically). PRIVATE: the adapter's implementation needs it,
 # but the public headers never include WebView2/COM (isolation rule, §2.1).

@@ -33,6 +33,7 @@ enable_testing()
 
 add_subdirectory(engine/qcore-base)
 add_subdirectory(engine/qcore-logging)
+add_subdirectory(engine/qcore-security)
 add_subdirectory(engine/qcore-diagnostics)
 add_subdirectory(engine/qcore-ipc)
 

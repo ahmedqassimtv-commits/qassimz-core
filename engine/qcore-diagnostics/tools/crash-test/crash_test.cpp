@@ -17,6 +17,7 @@
 #include "qcore/diagnostics.hpp"
 #include "qcore/error.hpp"
 #include "qcore/logging.hpp"
+#include "qcore/security/process_hardening.hpp"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -30,6 +31,19 @@
 
 int main(int argc, char** argv) {
   try {
+#if defined(_WIN32)
+    // First statement of main: harden subsequent dynamic LoadLibrary calls
+    // (pre-entry import-table loads are restricted by /DEPENDENTLOADFLAG:0x800;
+    // no side-by-side DLLs ship beside qcore-crash-test.exe).
+    const qcore::result<void> dll_hardened =
+        qcore::security::harden_dll_loading(
+            qcore::security::dll_search_scope::system32_only);
+    if (!dll_hardened.has_value()) {
+      std::cout << "crash-test: failed to harden DLL loading: "
+                << dll_hardened.error().to_string() << '\n';
+      return 1;
+    }
+#endif
     std::string dump_dir = ".";
     if (argc >= 2) {
       dump_dir = argv[1];

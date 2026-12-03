@@ -49,8 +49,13 @@ endif()
 # it is always compiled; it is RUN only by the dedicated CI crash job
 # (verify_crash.ps1). It is not a GTest binary: no gtest_discover_tests.
 add_executable(qcore-crash-test tools/crash-test/crash_test.cpp)
-target_link_libraries(qcore-crash-test PRIVATE qcore-diagnostics)
+target_link_libraries(qcore-crash-test PRIVATE
+  qcore-diagnostics
+  qcore-security
+)
 qassimz_configure_target(qcore-crash-test)
+# No side-by-side DLLs ship beside qcore-crash-test.exe (Instinct amendment 2).
+qassimz_harden_executable(qcore-crash-test SYSTEM32_ONLY)
 
 # --- Arabic dump-path crash test (Windows, v0.2.1) ---------------------------
 # Runs the crash harness into an Arabic-named subdirectory and verifies
