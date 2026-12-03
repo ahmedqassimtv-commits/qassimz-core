@@ -291,6 +291,18 @@ jobs:
         run: cmake --preset windows-msvc-analyze
       - name: Build with /analyze
         run: cmake --build --preset windows-msvc-analyze
+      - name: Time gtest discovery (qcore-security-tests)
+        # Run #98's analyze job died inside gtest_discover_tests: the
+        # discovery run of qcore-security-tests.exe hit the 5s default
+        # timeout on a loaded runner. Print the real listing time on
+        # every run so a genuine hang is distinguishable from a slow
+        # runner instead of hiding behind the larger timeout.
+        run: |
+          $exe = Get-ChildItem -Recurse build -Filter qcore-security-tests.exe | Select-Object -First 1
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          & $exe.FullName --gtest_list_tests | Out-Null
+          $sw.Stop()
+          Write-Host "gtest_list_tests elapsed: $($sw.Elapsed.TotalSeconds)s (exit $LASTEXITCODE)"
       - name: Test (analyzed build)
         # KEPT by design (CI-speedup PR): this is the only job that runs
         # the test suite against the /analyze-built binaries. The debug
