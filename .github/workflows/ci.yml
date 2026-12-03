@@ -291,25 +291,6 @@ jobs:
         run: cmake --preset windows-msvc-analyze
       - name: Build with /analyze
         run: cmake --build --preset windows-msvc-analyze
-      - name: Time gtest discovery
-        # Run #98's analyze job died inside gtest_discover_tests: the
-        # discovery run of a test exe hit the 5s default timeout on a
-        # loaded runner. Print the real listing time of both test exes
-        # on every run so a genuine hang is distinguishable from a slow
-        # runner instead of hiding behind the larger timeout. The exe
-        # path is derived from the preset's binaryDir, never searched.
-        run: |
-          $presets = Get-Content CMakePresets.json -Raw | ConvertFrom-Json
-          $preset = $presets.configurePresets | Where-Object { $_.name -eq 'windows-msvc-analyze' }
-          $binaryDir = Join-Path $PWD.Path ($preset.binaryDir -replace '\$\{presetName\}', $preset.name)
-          foreach ($target in @('qcore-security-tests', 'qcore-base-tests')) {
-            $module = if ($target -eq 'qcore-security-tests') { 'qcore-security' } else { 'qcore-base' }
-            $exe = Join-Path $binaryDir "engine/$module/$target.exe"
-            $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            & $exe --gtest_list_tests | Out-Null
-            $sw.Stop()
-            Write-Host "$target gtest_list_tests elapsed: $($sw.Elapsed.TotalSeconds)s (exit $LASTEXITCODE)"
-          }
       - name: Test (analyzed build)
         # KEPT by design (CI-speedup PR): this is the only job that runs
         # the test suite against the /analyze-built binaries. The debug
