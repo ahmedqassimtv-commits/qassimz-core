@@ -41,6 +41,8 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_storage_lock_journal.cpp
     tests/test_storage_settings.cpp
     tests/test_storage_cache.cpp
+    tests/test_storage_database.cpp
+    tests/test_storage_rollback_store.cpp
   )
   # Tests drive the internal I/O seam (src/io_backend.hpp) through the fake
   # in tests/io_backend_fake.hpp — no test hooks in production headers.
