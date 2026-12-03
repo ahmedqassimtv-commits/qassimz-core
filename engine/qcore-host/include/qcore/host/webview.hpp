@@ -34,6 +34,43 @@ inline constexpr std::string_view kWebView2SdkVersion = "1.0.4370.26";
 // host.hpp documents it and does not redefine it.
 inline constexpr int kErrorWebView2RuntimeMissing = 1001;
 
+// create() returns make_error(kErrorWebView2RuntimeTooOld, ...,
+// "host.webview") when a WebView2 Runtime IS installed but is older
+// than kMinimumRuntimeVersion (security.hpp) — the oldest Runtime
+// that exposes every settings interface the host pins (PR C). The
+// host maps it to kExitRuntimeMissing exactly like a missing
+// Runtime: the remediation is identical (install the current
+// Runtime), and the §9.2 operational test covers both.
+inline constexpr int kErrorWebView2RuntimeTooOld = 1002;
+
+// Settings disposition (PR C, V0_2_1 item 3). The pinned values live
+// in webview_settings_policy (security.hpp) and are applied by
+// webview.cpp; this header records the settings that are
+// DELIBERATELY left at their WebView2 defaults, so a future audit
+// does not mistake "not set" for "not considered":
+//   * UserAgent (ICoreWebView2Settings2): the Edge default. Changing
+//     it is a compatibility/fingerprinting decision, not a security
+//     toggle, and the UI is local-only.
+//   * HiddenPdfToolbarItems (ICoreWebView2Settings7): nothing hidden.
+//     There is no PDF surface (downloads are cancelled, §7 rule 7).
+//   * IsNonClientRegionSupportEnabled (ICoreWebView2Settings8):
+//     false by default; it is an opt-in `app-region` CSS feature the
+//     UI does not use.
+//   * IsReputationCheckingRequired (ICoreWebView2Settings9): TRUE by
+//     default and kept — SmartScreen reputation checking is
+//     protective, and only mapped-host navigations occur anyway.
+//
+// Blank-page residual case (accepted, PR C decision 5): with
+// IsBuiltInErrorPageEnabled pinned FALSE, a navigation failure shows
+// a blank page instead of Edge's error page. The covered paths:
+// on_navigation_completed navigates to ui/fallback.html once on
+// initial-navigation failure, and renderer/process failures go
+// through the recovery FSM to the same fallback. The residual case
+// is a mid-session pure navigation failure with no process failure,
+// reachable only if the local UI files vanish mid-session
+// (navigation is mapped-host-only). It is accepted and documented
+// here; no extra wiring is added for it.
+
 struct webview_options {
   security_policy security;
   std::filesystem::path ui_folder;         // local UI assets (verified at startup)
