@@ -60,6 +60,32 @@ anyone:
 Pinned by the test `SubscribeDuringDeliverySeesNextEventOnly`
 (`engine/qcore-ipc/tests/test_ipc_router.cpp`).
 
+## Event authorization (IPC-01)
+
+Events are authorized **before delivery**, on the pump thread,
+exactly like requests: `channel::process_event` consults
+`authorizer::is_event_allowed(peer_role, type)` and only then hands
+the event to `router::deliver_event`.
+
+- The event allow-list is **separate** from the request allow-list.
+  `default_authorizer` takes both: `worker_allowlist` (requests a
+  worker peer may call) and `worker_event_allowlist` (events a
+  worker peer may send). Both default to empty — a worker may call
+  nothing and send no events until a type is listed. The host role
+  may call and send every type.
+- An unauthorized event is **dropped and logged** (warning with the
+  event type only — payloads are never logged). The channel stays
+  up: events carry no response frame to return an error on, and one
+  unauthorized event must not tear down a healthy session.
+- Authorizers that predate the split keep working: the base
+  `is_event_allowed` delegates to `is_allowed`, so a custom
+  authorizer with one policy governs both until it overrides.
+
+Pinned by the tests `UnauthorizedEventRejected` and
+`AuthorizedWorkerEventDelivered`
+(`engine/qcore-ipc/tests/test_ipc_channel.cpp`) and the
+`DefaultAuthorizer` event cases in `test_ipc_auth.cpp`.
+
 ## Enforcement
 
 The pure layer carries **no runtime thread-affinity checks** by

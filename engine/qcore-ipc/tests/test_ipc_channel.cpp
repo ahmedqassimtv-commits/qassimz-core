@@ -65,10 +65,11 @@ struct endpoint {
 // is this side's worker allowlist (types a worker peer may call).
 std::unique_ptr<endpoint> make_endpoint_with_options(
     role peer_role, std::vector<std::string> allowlist,
-    channel_options options) {
+    channel_options options,
+    std::vector<std::string> event_allowlist = {}) {
   auto ep = std::make_unique<endpoint>();
-  ep->authorizer =
-      std::make_shared<default_authorizer>(std::move(allowlist));
+  ep->authorizer = std::make_shared<default_authorizer>(
+      std::move(allowlist), std::move(event_allowlist));
   endpoint* raw = ep.get();
   options.peer_role = peer_role;
   auto created = channel::create(
@@ -84,13 +85,15 @@ std::unique_ptr<endpoint> make_endpoint_with_options(
   return ep;
 }
 
-std::unique_ptr<endpoint> make_endpoint(role peer_role,
-                                        std::vector<std::string> allowlist = {}) {
+std::unique_ptr<endpoint> make_endpoint(
+    role peer_role, std::vector<std::string> allowlist = {},
+    std::vector<std::string> event_allowlist = {}) {
   // Default-construct then assign: a designated initializer here
   // trips -Wmissing-field-initializers for the omitted members.
   channel_options options;
   return make_endpoint_with_options(peer_role, std::move(allowlist),
-                                    options);
+                                    options,
+                                    std::move(event_allowlist));
 }
 
 // Moves bytes between two endpoints until neither has outbound bytes.
@@ -465,6 +468,61 @@ TEST(ChannelEvent, Delivery) {
   EXPECT_EQ(worker->events[0].type, "host.event");
   EXPECT_EQ(worker->events[0].correlation_id, kReservedCorrelationId);
   EXPECT_EQ(StringOf(worker->events[0].payload), "boom");
+}
+
+// IPC-01 (defect sweep Commit 2): an event from a peer whose role is
+// not authorized for that event type must be rejected before delivery
+// — the subscriber is never invoked — and the channel stays up (the
+// rejection drops the event, it does not tear the session down).
+TEST(ChannelEvent, UnauthorizedEventRejected) {
+  auto host = make_host();
+  auto worker = make_worker();
+  ASSERT_NE(host, nullptr);
+  ASSERT_NE(worker, nullptr);
+  ASSERT_TRUE(host->router_.subscribe(
+      "worker.event",
+      [&host](const envelope& event) { host->events.push_back(event); })
+                  .has_value());
+  connect_pair(*host, *worker);
+  // The host's authorizer lists no worker events (make_host allows
+  // only the "host.echo" request), so this event is unauthorized.
+  ASSERT_TRUE(worker->chan->send_event("worker.event", BytesOf("boom"))
+                  .has_value());
+  pump(*host, *worker);
+  EXPECT_TRUE(host->events.empty());
+  EXPECT_EQ(host->chan->state(), channel_state::connected);
+  // The channel is still usable: an authorized request round-trips.
+  ASSERT_TRUE(host->router_.register_handler(
+      "host.echo",
+      [](const std::vector<std::uint8_t>& payload) {
+        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
+      }).has_value());
+  const auto sent = worker->chan->send_request("host.echo", BytesOf("hi"));
+  ASSERT_TRUE(sent.has_value());
+  pump(*host, *worker);
+  const auto found = worker->responses.find(sent.value());
+  ASSERT_TRUE(found != worker->responses.end());
+  EXPECT_TRUE(found->second.has_value());
+}
+
+// IPC-01 counterpart: a worker event whose type IS on the host's
+// worker event allowlist is delivered normally.
+TEST(ChannelEvent, AuthorizedWorkerEventDelivered) {
+  auto host = make_endpoint(role::worker, {"host.echo"}, {"worker.event"});
+  auto worker = make_worker();
+  ASSERT_NE(host, nullptr);
+  ASSERT_NE(worker, nullptr);
+  ASSERT_TRUE(host->router_.subscribe(
+      "worker.event",
+      [&host](const envelope& event) { host->events.push_back(event); })
+                  .has_value());
+  connect_pair(*host, *worker);
+  ASSERT_TRUE(worker->chan->send_event("worker.event", BytesOf("ping"))
+                  .has_value());
+  pump(*host, *worker);
+  ASSERT_EQ(host->events.size(), 1U);
+  EXPECT_EQ(host->events[0].type, "worker.event");
+  EXPECT_EQ(StringOf(host->events[0].payload), "ping");
 }
 
 TEST(ChannelHeartbeat, MissThresholdReconnects) {

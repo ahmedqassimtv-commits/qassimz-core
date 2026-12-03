@@ -927,6 +927,20 @@ qcore::result<void> channel::process_event(const envelope& message) {
     return qcore::result<void>::err(ipc_error(
         errors::kIpcBadEnvelope, "event must carry correlation id 0"));
   }
+  // IPC-01: events are authorized before delivery, exactly like
+  // requests. An unauthorized event is dropped and logged (type only,
+  // never the payload); the channel stays up — events have no
+  // response frame to carry an error back, and one bad event must not
+  // tear down an otherwise healthy session.
+  if (!authorizer_->is_event_allowed(options_.peer_role, message.type)) {
+    detail::log_best_effort_noexcept([this, &message] {
+      if (logger_ != nullptr) {
+        logger_->warning("ipc: unauthorized event rejected", kLogSource,
+                         {{"type", message.type}});
+      }
+    });
+    return qcore::result<void>::ok();
+  }
   if (router_ == nullptr) {
     return qcore::result<void>::ok();
   }
