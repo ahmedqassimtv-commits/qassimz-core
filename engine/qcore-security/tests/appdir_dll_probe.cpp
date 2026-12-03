@@ -33,7 +33,58 @@ namespace {
 
 using probe_value_fn = int (*)();
 
+bool file_exists(const wchar_t* path) {
+  return ::GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+// Negative-mode preconditions, verified before the load attempt so a
+// broken test setup fails loudly instead of passing vacuously: the
+// DLL must be absent beside this exe and present in the CWD.
+bool negative_preconditions_hold() {
+  wchar_t exe_path[MAX_PATH];
+  const DWORD exe_len = ::GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+  if (exe_len == 0 || exe_len >= MAX_PATH) {
+    std::printf("FAIL: GetModuleFileNameW failed (error %lu)\n",
+                static_cast<unsigned long>(::GetLastError()));
+    return false;
+  }
+  wchar_t beside_exe[MAX_PATH];
+  if (::wcscpy_s(beside_exe, exe_path) != 0) {
+    return false;
+  }
+  wchar_t* slash = ::wcsrchr(beside_exe, L'\\');
+  if (slash == nullptr) {
+    return false;
+  }
+  slash[1] = L'\0';
+  if (::wcscat_s(beside_exe, L"qcore_probe_dll.dll") != 0) {
+    return false;
+  }
+  if (file_exists(beside_exe)) {
+    std::printf("FAIL: precondition broken: DLL exists beside the exe\n");
+    return false;
+  }
+  wchar_t cwd_dll[MAX_PATH];
+  const DWORD cwd_len = ::GetCurrentDirectoryW(MAX_PATH, cwd_dll);
+  if (cwd_len == 0 || cwd_len >= MAX_PATH) {
+    std::printf("FAIL: GetCurrentDirectoryW failed (error %lu)\n",
+                static_cast<unsigned long>(::GetLastError()));
+    return false;
+  }
+  if (::wcscat_s(cwd_dll, L"\\qcore_probe_dll.dll") != 0) {
+    return false;
+  }
+  if (!file_exists(cwd_dll)) {
+    std::printf("FAIL: precondition broken: DLL missing from CWD\n");
+    return false;
+  }
+  return true;
+}
+
 int run(bool expect_fail) {
+  if (expect_fail && !negative_preconditions_hold()) {
+    return 1;
+  }
   const auto hardened = qcore::security::harden_dll_loading(
       qcore::security::dll_search_scope::system32_and_application_dir);
   if (!hardened.has_value()) {
@@ -42,19 +93,30 @@ int run(bool expect_fail) {
     return 1;
   }
   HMODULE module = ::LoadLibraryW(L"qcore_probe_dll.dll");
+  const DWORD load_error = ::GetLastError();
   if (expect_fail) {
     if (module != nullptr) {
       std::printf("FAIL: bare-name load succeeded from CWD-only DLL\n");
       ::FreeLibrary(module);
       return 1;
     }
+    // Only ERROR_MOD_NOT_FOUND proves the hardened search path refused
+    // the CWD copy; any other failure (bad image, missing dependency)
+    // would mean the load failed for an unrelated reason.
+    if (load_error != ERROR_MOD_NOT_FOUND) {
+      std::printf(
+          "FAIL: bare-name load failed with error %lu, expected "
+          "ERROR_MOD_NOT_FOUND (126)\n",
+          static_cast<unsigned long>(load_error));
+      return 1;
+    }
     std::printf("PASS: bare-name load correctly refused (error %lu)\n",
-                static_cast<unsigned long>(::GetLastError()));
+                static_cast<unsigned long>(load_error));
     return 0;
   }
   if (module == nullptr) {
     std::printf("FAIL: LoadLibraryW bare name failed (error %lu)\n",
-                static_cast<unsigned long>(::GetLastError()));
+                static_cast<unsigned long>(load_error));
     return 1;
   }
   const probe_value_fn fn = reinterpret_cast<probe_value_fn>(
