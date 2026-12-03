@@ -69,8 +69,9 @@ class io_backend {
   // Closes the handle (idempotent; empty handle is a no-op success).
   virtual qcore::result<void> close(
       qcore::security::unique_file_handle& handle) = 0;
-  // Atomically replaces `target` with `temp` (same directory). Sharing
-  // violations report kStorageSharingViolation so the caller can retry.
+  // Atomically replaces `target` with `temp` (same directory). Reports
+  // the raw outcome (sharing violation / access denied / other); the
+  // caller (atomic_file) owns the retry policy and budget.
   virtual qcore::result<void> replace(const std::filesystem::path& temp,
                                       const std::filesystem::path& target) = 0;
   // Removes a file; missing file is success.

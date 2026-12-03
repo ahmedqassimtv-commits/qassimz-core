@@ -151,6 +151,10 @@ TEST_F(AtomicFileTest, AccessDeniedExhaustedReturnsOriginalError) {
   // must not be masked as a generic sharing exhaustion.
   EXPECT_EQ(result.error().code,
             qcore::storage::errors::kStorageAccessDenied);
+  // Access-denied is capped at 3 attempts (it may never clear), so a
+  // genuine ACL failure costs ~175 ms of backoff, not the full budget.
+  EXPECT_EQ(fake_.replace_attempts, 3);
+  EXPECT_EQ(fake_.sleeps_ms, (std::vector<int>{25, 50}));
 }
 
 TEST_F(AtomicFileTest, SharingViolationsExhaustedKeepsOriginal) {

@@ -2,9 +2,12 @@
 //
 // CreateFileW(CREATE_NEW) temp in the target directory -> WriteFile loop ->
 // FlushFileBuffers -> CloseHandle -> MoveFileExW(REPLACE_EXISTING |
-// MOVEFILE_WRITE_THROUGH). ERROR_SHARING_VIOLATION / ERROR_ACCESS_DENIED on
-// replace map to kStorageSharingViolation so the portable protocol retries
-// with bounded backoff (Windows Defender scan locks).
+// MOVEFILE_WRITE_THROUGH). The backend only reports raw outcomes
+// (ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION ->
+// kStorageSharingViolation, ERROR_ACCESS_DENIED -> kStorageAccessDenied,
+// Win32 code preserved in the message); the retry policy — including
+// treating access-denied on replace as retryable for Defender scan
+// locks — lives in atomic_file, which owns the budget.
 #if defined(_WIN32)
 
 #ifndef WIN32_LEAN_AND_MEAN

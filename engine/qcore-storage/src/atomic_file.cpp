@@ -80,32 +80,38 @@ qcore::result<void> write_file_atomic_with_backend(
     return closed;
   }
 
+  // Retry policy lives here, with the budget: on replace, both
+  // sharing violations (32/33) and ERROR_ACCESS_DENIED (5) are
+  // retryable — Defender/AV holds surface as 5 on MoveFileExW when
+  // the target is held without FILE_SHARE_DELETE. The backend only
+  // reports the raw outcome. Budgets differ by code: a sharing
+  // violation clears when the holder lets go, so it gets the full
+  // budget; access-denied may be a genuine ACL failure that never
+  // clears, so it is capped at 3 attempts (~175 ms of backoff)
+  // instead of sleeping the full ~1.4 s before failing. On
+  // exhaustion the original error (with its Win32 code) is returned,
+  // so a genuine ACL failure stays visible.
+  constexpr int kAccessDeniedMaxAttempts = 3;
   int backoff = options.first_backoff_ms;
+  qcore::result<void> last = qcore::result<void>::err(storage_error(
+      errors::kStorageIoFailed, "atomic replace not attempted"));
   for (int attempt = 1; attempt <= options.max_replace_attempts; ++attempt) {
-    auto replaced = backend.replace(temp, path);
-    if (replaced.has_value()) {
-      return replaced;
+    last = backend.replace(temp, path);
+    if (last.has_value()) {
+      return last;
     }
-    // Retry policy lives here, with the budget: on replace, both
-    // sharing violations (32/33) and ERROR_ACCESS_DENIED (5) are
-    // retryable — Defender/AV holds surface as 5 on MoveFileExW when
-    // the target is held without FILE_SHARE_DELETE. The backend only
-    // reports the raw outcome; on exhaustion the original error (with
-    // its Win32 code) is returned, so a genuine ACL failure stays
-    // visible instead of being masked by retries.
-    const bool retryable =
-        replaced.error().code == errors::kStorageSharingViolation ||
-        replaced.error().code == errors::kStorageAccessDenied;
-    if (!retryable || attempt == options.max_replace_attempts) {
-      cleanup_temp();
-      return replaced;
+    const int code = last.error().code;
+    const bool retryable = code == errors::kStorageSharingViolation ||
+                           (code == errors::kStorageAccessDenied &&
+                            attempt < kAccessDeniedMaxAttempts);
+    if (!retryable) {
+      break;
     }
     backend.sleep_ms(backoff);
     backoff = std::min(backoff * 2, options.max_backoff_ms);
   }
   cleanup_temp();
-  return qcore::result<void>::err(storage_error(
-      errors::kStorageSharingViolation, "atomic replace retries exhausted"));
+  return last;
 }
 
 qcore::result<void> cleanup_orphan_temps_with_backend(
