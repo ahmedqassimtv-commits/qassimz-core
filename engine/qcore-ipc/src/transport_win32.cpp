@@ -379,22 +379,21 @@ qcore::result<void> named_pipe_transport::impl::connect_server() {
   const qcore::security::pipe_client_identity& identity =
       identity_result.value();
   peer_pid = identity.pid;
-  if (options.expected_peer_pid.has_value()) {
-    const auto decision = qcore::security::decide_pipe_client(
-        identity, options.expected_peer_pid.value());
-    if (!decision.has_value()) {
-      const std::string reason = decision.error().to_string();
-      disconnect_pipe();
-      peer_pid = 0;
-      detail::log_best_effort_noexcept([this, pid = identity.pid, &reason] {
-        if (logger != nullptr) {
-          logger->error("ipc: client identity rejected", kLogSource,
-                        {{"pid", std::to_string(pid)}, {"reason", reason}});
-        }
-      });
-      return qcore::result<void>::err(
-          ipc_error(errors::kIpcPeerMismatch, decision.error().message));
-    }
+  const std::uint32_t expected_pid = options.expected_peer_pid.value_or(0);
+  const auto decision =
+      qcore::security::decide_pipe_client(identity, expected_pid);
+  if (!decision.has_value()) {
+    const std::string reason = decision.error().to_string();
+    disconnect_pipe();
+    peer_pid = 0;
+    detail::log_best_effort_noexcept([this, pid = identity.pid, &reason] {
+      if (logger != nullptr) {
+        logger->error("ipc: client identity rejected", kLogSource,
+                      {{"pid", std::to_string(pid)}, {"reason", reason}});
+      }
+    });
+    return qcore::result<void>::err(
+        ipc_error(errors::kIpcPeerMismatch, decision.error().message));
   }
   connected = true;
   auto notified = channel->on_transport_connected();

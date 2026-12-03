@@ -62,11 +62,24 @@ TEST(SecurityIpcIdentityTest, DecidePipeClientAcceptsValidIdentity) {
   EXPECT_TRUE(res.has_value());
 }
 
-TEST(SecurityIpcIdentityTest, DecidePipeClientRejectsZeroExpectedPid) {
+TEST(SecurityIpcIdentityTest,
+     DecidePipeClientEnforcesTokenAndSidWhenExpectedPidIsZero) {
+  // expected_pid == 0 skips PID comparison but MUST still enforce readable
+  // token and current-user SID equality.
   const pipe_client_identity valid{4242U, true, true};
-  const qcore::result<void> res = decide_pipe_client(valid, 0U);
-  ASSERT_FALSE(res.has_value());
-  EXPECT_EQ(res.error().code, qcore::errors::kInvalidArgument);
+  EXPECT_TRUE(decide_pipe_client(valid, 0U).has_value());
+
+  const pipe_client_identity unreadable{4242U, false, true};
+  const qcore::result<void> unreadable_res = decide_pipe_client(unreadable, 0U);
+  ASSERT_FALSE(unreadable_res.has_value());
+  EXPECT_EQ(unreadable_res.error().code,
+            qcore::security::errors::kSecurityPeerTokenUnreadable);
+
+  const pipe_client_identity wrong_sid{4242U, true, false};
+  const qcore::result<void> wrong_sid_res = decide_pipe_client(wrong_sid, 0U);
+  ASSERT_FALSE(wrong_sid_res.has_value());
+  EXPECT_EQ(wrong_sid_res.error().code,
+            qcore::security::errors::kSecurityPeerSidMismatch);
 }
 
 TEST(SecurityIpcIdentityTest, DecidePipeClientRejectsPidMismatchAndZeroPid) {

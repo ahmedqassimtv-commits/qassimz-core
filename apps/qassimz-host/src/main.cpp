@@ -58,9 +58,11 @@ std::filesystem::path executable_directory() {
 // _In_opt_ on prev_instance: it is always NULL on modern Windows.
 int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_instance*/,
                     _In_ PWSTR /*command_line*/, _In_ int /*show_command*/) {
-  // Harden subsequent dynamic DLL loads FIRST (Phase 05 PR 1).
+  // First statement of wWinMain: harden subsequent dynamic LoadLibrary calls
+  // (CRT/static initializers execute before entry; pre-entry import-table
+  // loads are restricted at link time by /DEPENDENTLOADFLAG:0xA00).
   // WebView2Loader.dll ships beside qassimz-host.exe, so APPLICATION_DIR is
-  // permitted alongside SYSTEM32 (paired with /DEPENDENTLOADFLAG:0xA00).
+  // permitted alongside SYSTEM32.
   const qcore::result<void> dll_hardened =
       qcore::security::harden_dll_loading(
           qcore::security::dll_search_scope::system32_and_application_dir);

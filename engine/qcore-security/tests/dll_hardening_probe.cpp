@@ -2,8 +2,13 @@
 // (Phase 05 PR 1, Commit 3).
 //
 // Runs in a fresh Windows process (so SetDefaultDllDirectories /
-// SetDllDirectoryW do not mutate the main GTest runner process). Verifies:
-//   1. harden_dll_loading(system32_only) succeeds and is idempotent.
+// SetDllDirectoryW do not mutate the main GTest runner process).
+// Usage:
+//   qcore-security-dll-probe            -> exercises system32_only (0x800)
+//   qcore-security-dll-probe --app-dir  -> exercises system32_and_application_dir
+//                                          (0xA00, matching qassimz-host)
+// Verifies:
+//   1. harden_dll_loading(scope) succeeds and is idempotent.
 //   2. GetDllDirectoryW returns 0 (CWD removed from legacy DLL search order).
 //   3. Loading a system DLL (kernel32.dll) still succeeds; loading a missing
 //      DLL from CWD fails cleanly.
@@ -17,12 +22,20 @@
 
 #include <array>
 #include <cstdio>
+#include <string_view>
 
 #include "qcore/security/process_hardening.hpp"
 
-int wmain() {
-  const qcore::result<void> first = qcore::security::harden_dll_loading(
-      qcore::security::dll_search_scope::system32_only);
+int wmain(int argc, wchar_t* argv[]) {
+  qcore::security::dll_search_scope scope =
+      qcore::security::dll_search_scope::system32_only;
+  if (argc >= 2 && argv[1] != nullptr &&
+      std::wstring_view(argv[1]) == L"--app-dir") {
+    scope = qcore::security::dll_search_scope::system32_and_application_dir;
+  }
+
+  const qcore::result<void> first =
+      qcore::security::harden_dll_loading(scope);
   if (!first.has_value()) {
     std::fprintf(stderr, "dll-probe: first harden_dll_loading failed: %s\n",
                  first.error().to_string().c_str());
@@ -30,8 +43,8 @@ int wmain() {
   }
 
   // Must be idempotent when invoked more than once.
-  const qcore::result<void> second = qcore::security::harden_dll_loading(
-      qcore::security::dll_search_scope::system32_only);
+  const qcore::result<void> second =
+      qcore::security::harden_dll_loading(scope);
   if (!second.has_value()) {
     std::fprintf(stderr, "dll-probe: second harden_dll_loading failed: %s\n",
                  second.error().to_string().c_str());

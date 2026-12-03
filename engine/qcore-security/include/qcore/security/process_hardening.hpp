@@ -35,10 +35,16 @@ qcore::result<void> harden_dll_loading(
     dll_search_scope scope = dll_search_scope::system32_only);
 
 // Creates `directory` (including missing parents) if absent and applies a
-// protected, current-user-only DACL (OBJECT_INHERIT_ACE |
-// CONTAINER_INHERIT_ACE) via handle-based SetSecurityInfo. Rejects reparse
-// points (junctions/symlinks) with kSecurityReparsePointRejected. Re-secures
-// existing directories that carry a weaker DACL.
+// protected DACL granting FILE_ALL_ACCESS (with OBJECT_INHERIT_ACE |
+// CONTAINER_INHERIT_ACE) exclusively to {current user SID, NT AUTHORITY\SYSTEM
+// (S-1-5-18), BUILTIN\Administrators (S-1-5-32-544)} via handle-based
+// SetSecurityInfo. Rejects reparse points (junctions/symlinks) with
+// kSecurityReparsePointRejected.
+//
+// Ownership contract: `directory` MUST be an application-owned data directory
+// (never a shared system directory). Any existing DACL on `directory` is
+// intentionally replaced in full (not merged) so attacker-planted or inherited
+// permissive ACEs (e.g. Everyone/Users) are deterministically revoked.
 qcore::result<void> secure_data_directory(
     const std::filesystem::path& directory);
 
@@ -104,9 +110,12 @@ struct path_containment_query {
 
 // Component-wise canonical containment check. Both paths must be absolute and
 // contain no `..` traversal components; Win32 extended prefixes (`\\?\`,
-// `\\?\UNC\`) are normalized before comparison. On Windows, component
-// comparison is case-insensitive ordinal (NTFS semantics); on POSIX it is
-// exact. Rejects sibling-prefix tricks (e.g. `root2` vs `root`).
+// `\\?\UNC\`) are normalized before comparison. Both paths must use the same
+// volume addressing form (e.g. VOLUME_NAME_DOS drive letters from
+// final_path_of_handle; `\\?\Volume{GUID}\` is not equated with a drive
+// letter). On Windows, component comparison is case-insensitive ordinal (NTFS
+// semantics); on POSIX it is exact. Rejects sibling-prefix tricks (e.g.
+// `root2` vs `root`).
 bool is_path_within(const path_containment_query& query);
 
 // Handle-based containment check: opens `root` without following reparse

@@ -18,11 +18,11 @@ struct pipe_client_identity {
   bool sid_matches_current_user = false;
 };
 
-// Pure decision function (Instinct amendment 6 seam): rejects when
-// expected_pid is 0 (kInvalidArgument), when pid is 0 or != expected_pid
-// (kSecurityPeerPidMismatch), when the client's process token could not be
-// read (kSecurityPeerTokenUnreadable), or when the client SID does not match
-// the current user SID (kSecurityPeerSidMismatch).
+// Pure decision function: when expected_pid != 0, rejects if pid == 0 or
+// pid != expected_pid (kSecurityPeerPidMismatch). Unconditionally rejects when
+// the client process token could not be read (kSecurityPeerTokenUnreadable) or
+// when the client SID does not match the current user SID
+// (kSecurityPeerSidMismatch) — even when expected_pid == 0 (PID check omitted).
 qcore::result<void> decide_pipe_client(const pipe_client_identity& identity,
                                        std::uint32_t expected_pid);
 

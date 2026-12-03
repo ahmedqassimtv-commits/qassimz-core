@@ -32,8 +32,9 @@
 int main(int argc, char** argv) {
   try {
 #if defined(_WIN32)
-    // Harden subsequent dynamic DLL loads FIRST (Phase 05 PR 1).
-    // Paired with /DEPENDENTLOADFLAG:0x800 (no side-by-side DLLs).
+    // First statement of main: harden subsequent dynamic LoadLibrary calls
+    // (pre-entry import-table loads are restricted by /DEPENDENTLOADFLAG:0x800;
+    // no side-by-side DLLs ship beside qcore-crash-test.exe).
     const qcore::result<void> dll_hardened =
         qcore::security::harden_dll_loading(
             qcore::security::dll_search_scope::system32_only);

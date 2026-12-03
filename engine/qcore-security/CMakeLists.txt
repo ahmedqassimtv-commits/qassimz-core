@@ -68,5 +68,7 @@ if(QASSIMZ_BUILD_TESTS)
     qassimz_harden_executable(qcore-security-dll-probe SYSTEM32_ONLY)
     add_test(NAME security-dll-hardening-probe
       COMMAND qcore-security-dll-probe)
+    add_test(NAME security-dll-hardening-probe-app-dir
+      COMMAND qcore-security-dll-probe --app-dir)
   endif()
 endif()

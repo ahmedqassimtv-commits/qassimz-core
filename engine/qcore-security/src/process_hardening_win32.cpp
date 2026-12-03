@@ -256,17 +256,70 @@ qcore::result<void> secure_data_directory(
   }
   std::vector<std::uint8_t> sid_bytes = std::move(sid_result).take_value();
 
-  EXPLICIT_ACCESSW access{};
-  access.grfAccessPermissions = GENERIC_ALL;
-  access.grfAccessMode = SET_ACCESS;
-  access.grfInheritance = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
-  access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-  access.Trustee.TrusteeType = TRUSTEE_IS_USER;
-  access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid_bytes.data());
+  struct allocated_sid_guard {
+    PSID sid = nullptr;
+    allocated_sid_guard() noexcept = default;
+    ~allocated_sid_guard() noexcept {
+      if (sid != nullptr) {
+        static_cast<void>(::FreeSid(sid));
+        sid = nullptr;
+      }
+    }
+    allocated_sid_guard(const allocated_sid_guard&) = delete;
+    allocated_sid_guard& operator=(const allocated_sid_guard&) = delete;
+    allocated_sid_guard(allocated_sid_guard&&) = delete;
+    allocated_sid_guard& operator=(allocated_sid_guard&&) = delete;
+  };
+
+  // Explicit well-known SIDs required so Windows Defender, WER, backup, and
+  // local administrative tools keep access while unprivileged local users
+  // (A1) are completely excluded by PROTECTED_DACL_SECURITY_INFORMATION.
+  SID_IDENTIFIER_AUTHORITY nt_authority = SECURITY_NT_AUTHORITY;
+  allocated_sid_guard system_sid;
+  if (::AllocateAndInitializeSid(&nt_authority, 1, SECURITY_LOCAL_SYSTEM_RID, 0,
+                                 0, 0, 0, 0, 0, 0, &system_sid.sid) == FALSE) {
+    return qcore::result<void>::err(win32_error(
+        errors::kSecurityDaclFailed,
+        "AllocateAndInitializeSid(SYSTEM) failed", ::GetLastError()));
+  }
+  allocated_sid_guard admins_sid;
+  if (::AllocateAndInitializeSid(&nt_authority, 2, SECURITY_BUILTIN_DOMAIN_RID,
+                                 DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0,
+                                 &admins_sid.sid) == FALSE) {
+    return qcore::result<void>::err(win32_error(
+        errors::kSecurityDaclFailed,
+        "AllocateAndInitializeSid(Administrators) failed", ::GetLastError()));
+  }
+
+  // Use concrete FILE_ALL_ACCESS (rather than generic GENERIC_ALL) so NTFS
+  // keeps each inheritable ACE unsplit. Intentional full replacement (not
+  // merge): revokes any weak/inherited ACEs on app-owned data directories.
+  std::vector<EXPLICIT_ACCESSW> entries;
+  entries.reserve(3);
+
+  auto append_ace = [&entries](PSID trustee_sid, TRUSTEE_TYPE trustee_type) {
+    EXPLICIT_ACCESSW entry{};
+    entry.grfAccessPermissions = FILE_ALL_ACCESS;
+    entry.grfAccessMode = SET_ACCESS;
+    entry.grfInheritance = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+    entry.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    entry.Trustee.TrusteeType = trustee_type;
+    entry.Trustee.ptstrName = static_cast<LPWSTR>(trustee_sid);
+    entries.push_back(entry);
+  };
+
+  append_ace(sid_bytes.data(), TRUSTEE_IS_USER);
+  if (::EqualSid(sid_bytes.data(), system_sid.sid) == FALSE) {
+    append_ace(system_sid.sid, TRUSTEE_IS_WELL_KNOWN_GROUP);
+  }
+  if (::EqualSid(sid_bytes.data(), admins_sid.sid) == FALSE) {
+    append_ace(admins_sid.sid, TRUSTEE_IS_WELL_KNOWN_GROUP);
+  }
 
   local_acl_guard acl_guard;
-  const DWORD acl_status =
-      ::SetEntriesInAclW(1, &access, nullptr, &acl_guard.acl);
+  const DWORD acl_status = ::SetEntriesInAclW(
+      static_cast<ULONG>(entries.size()), entries.data(), nullptr,
+      &acl_guard.acl);
   if (acl_status != ERROR_SUCCESS) {
     return qcore::result<void>::err(win32_error(
         errors::kSecurityDaclFailed, "SetEntriesInAclW failed", acl_status));

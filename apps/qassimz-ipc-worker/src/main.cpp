@@ -102,8 +102,9 @@ qcore::result<std::string> read_env_utf8(const char* name) {
 // is needed here (unlike CommandLineToArgvW, this needs no new
 // library dependency either — no shell32.lib, no LocalFree).
 int wmain(int argc, wchar_t* argv[]) {
-  // Harden subsequent dynamic DLL loads FIRST (Phase 05 PR 1).
-  // Paired with /DEPENDENTLOADFLAG:0x800 (no side-by-side DLLs).
+  // First statement of wmain: harden subsequent dynamic LoadLibrary calls
+  // (pre-entry import-table loads are restricted by /DEPENDENTLOADFLAG:0x800;
+  // no side-by-side DLLs ship beside qassimz-ipc-worker.exe).
   const qcore::result<void> dll_hardened =
       qcore::security::harden_dll_loading(
           qcore::security::dll_search_scope::system32_only);

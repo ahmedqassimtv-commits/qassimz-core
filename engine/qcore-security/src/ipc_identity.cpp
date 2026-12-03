@@ -17,12 +17,7 @@ qcore::error identity_error(int code, const std::string& message) {
 
 qcore::result<void> decide_pipe_client(const pipe_client_identity& identity,
                                        std::uint32_t expected_pid) {
-  if (expected_pid == 0) {
-    return qcore::result<void>::err(identity_error(
-        qcore::errors::kInvalidArgument,
-        "expected_pid must be non-zero for pipe client verification"));
-  }
-  if (identity.pid == 0 || identity.pid != expected_pid) {
+  if (expected_pid != 0 && (identity.pid == 0 || identity.pid != expected_pid)) {
     return qcore::result<void>::err(identity_error(
         errors::kSecurityPeerPidMismatch,
         "pipe client PID does not match expected worker PID"));

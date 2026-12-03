@@ -195,8 +195,21 @@ bool get_current_user_sid(std::vector<std::uint8_t>& sid_out) {
 
 void assert_dacl_is_protected_current_user_only(
     const std::filesystem::path& dir) {
-  std::vector<std::uint8_t> expected_sid;
-  ASSERT_TRUE(get_current_user_sid(expected_sid));
+  std::vector<std::uint8_t> expected_user_sid;
+  ASSERT_TRUE(get_current_user_sid(expected_user_sid));
+
+  SID_IDENTIFIER_AUTHORITY nt_authority = SECURITY_NT_AUTHORITY;
+  sid_guard system_sid;
+  ASSERT_NE(::AllocateAndInitializeSid(&nt_authority, 1,
+                                       SECURITY_LOCAL_SYSTEM_RID, 0, 0, 0, 0, 0,
+                                       0, 0, &system_sid.sid),
+            FALSE);
+  sid_guard admins_sid;
+  ASSERT_NE(::AllocateAndInitializeSid(&nt_authority, 2,
+                                       SECURITY_BUILTIN_DOMAIN_RID,
+                                       DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0,
+                                       0, &admins_sid.sid),
+            FALSE);
 
   PACL dacl = nullptr;
   PSECURITY_DESCRIPTOR raw_sd = nullptr;
@@ -217,17 +230,34 @@ void assert_dacl_is_protected_current_user_only(
   ASSERT_NE(::GetAclInformation(dacl, &acl_info, sizeof(acl_info),
                                 AclSizeInformation),
             FALSE);
-  ASSERT_EQ(acl_info.AceCount, 1U);
+  ASSERT_GE(acl_info.AceCount, 1U);
 
-  LPVOID ace_ptr = nullptr;
-  ASSERT_NE(::GetAce(dacl, 0, &ace_ptr), FALSE);
-  const auto* ace_header = static_cast<const ACE_HEADER*>(ace_ptr);
-  EXPECT_EQ(ace_header->AceType, ACCESS_ALLOWED_ACE_TYPE);
-  EXPECT_NE(ace_header->AceFlags & OBJECT_INHERIT_ACE, 0);
-  EXPECT_NE(ace_header->AceFlags & CONTAINER_INHERIT_ACE, 0);
+  bool saw_user = false;
+  bool saw_system = false;
+  bool saw_admins = false;
+  for (DWORD i = 0; i < acl_info.AceCount; ++i) {
+    LPVOID ace_ptr = nullptr;
+    ASSERT_NE(::GetAce(dacl, i, &ace_ptr), FALSE);
+    const auto* ace_header = static_cast<const ACE_HEADER*>(ace_ptr);
+    EXPECT_EQ(ace_header->AceType, ACCESS_ALLOWED_ACE_TYPE);
+    EXPECT_NE(ace_header->AceFlags & OBJECT_INHERIT_ACE, 0);
+    EXPECT_NE(ace_header->AceFlags & CONTAINER_INHERIT_ACE, 0);
 
-  auto* allowed_ace = static_cast<ACCESS_ALLOWED_ACE*>(ace_ptr);
-  EXPECT_NE(::EqualSid(&allowed_ace->SidStart, expected_sid.data()), FALSE);
+    auto* allowed_ace = static_cast<ACCESS_ALLOWED_ACE*>(ace_ptr);
+    PSID ace_sid = &allowed_ace->SidStart;
+    const bool is_user = ::EqualSid(ace_sid, expected_user_sid.data()) != FALSE;
+    const bool is_system = ::EqualSid(ace_sid, system_sid.sid) != FALSE;
+    const bool is_admins = ::EqualSid(ace_sid, admins_sid.sid) != FALSE;
+    EXPECT_TRUE(is_user || is_system || is_admins)
+        << "unexpected SID present in protected data-directory DACL";
+    saw_user = saw_user || is_user;
+    saw_system = saw_system || is_system;
+    saw_admins = saw_admins || is_admins;
+  }
+
+  EXPECT_TRUE(saw_user);
+  EXPECT_TRUE(saw_system);
+  EXPECT_TRUE(saw_admins);
 }
 
 bool create_ntfs_junction(const std::filesystem::path& link_path,
