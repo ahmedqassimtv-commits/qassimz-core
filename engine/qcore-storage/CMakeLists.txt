@@ -6,6 +6,7 @@ add_library(qcore-storage STATIC
   src/instance_lock.cpp
   src/recovery_journal.cpp
   src/settings_store.cpp
+  src/cache.cpp
   $<$<BOOL:${WIN32}>:src/io_backend_win32.cpp>
   $<$<NOT:$<BOOL:${WIN32}>>:src/io_backend_posix.cpp>
 )
@@ -32,6 +33,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_storage_atomic_file.cpp
     tests/test_storage_lock_journal.cpp
     tests/test_storage_settings.cpp
+    tests/test_storage_cache.cpp
   )
   # Tests drive the internal I/O seam (src/io_backend.hpp) through the fake
   # in tests/io_backend_fake.hpp — no test hooks in production headers.

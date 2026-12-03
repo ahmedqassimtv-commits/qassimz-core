@@ -1,0 +1,184 @@
+// Cache tests (Phase 05 PR 3): round trips, integrity verification,
+// quota LRU eviction at day granularity, index rebuild, Arabic keys.
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "qcore/error.hpp"
+#include "qcore/storage/cache.hpp"
+#include "qcore/storage/errors.hpp"
+
+namespace {
+
+using qcore::storage::cache;
+using qcore::storage::cache_options;
+
+std::span<const std::uint8_t> bytes_of(const std::string& text) {
+  return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+}
+
+std::string as_string(const std::vector<std::uint8_t>& data) {
+  return {data.begin(), data.end()};
+}
+
+class CacheTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    dir_ = std::filesystem::temp_directory_path() /
+           ("qassimz-cache-" +
+            std::to_string(::testing::UnitTest::GetInstance()
+                               ->current_test_info()
+                               ->line()));
+    std::filesystem::create_directories(dir_);
+  }
+  void TearDown() override { std::filesystem::remove_all(dir_); }
+
+  cache open_cache(std::uint64_t quota = 1024, std::int64_t day = 100) {
+    cache_options options;
+    options.quota_bytes = quota;
+    options.current_day = day;
+    auto opened = cache::open(dir_, options);
+    EXPECT_TRUE(opened.has_value()) << opened.error().to_string();
+    return std::move(opened).take_value();
+  }
+
+  std::filesystem::path dir_;
+};
+
+TEST_F(CacheTest, PutGetRoundTrip) {
+  auto c = open_cache();
+  ASSERT_TRUE(c.put("key-1", bytes_of("payload-one")).has_value());
+  auto got = c.get("key-1");
+  ASSERT_TRUE(got.has_value());
+  EXPECT_EQ(as_string(got.value()), "payload-one");
+  EXPECT_EQ(c.entry_count(), 1U);
+  EXPECT_EQ(c.total_bytes(), 11U);
+}
+
+TEST_F(CacheTest, MissReportsNotFound) {
+  auto c = open_cache();
+  auto got = c.get("absent");
+  ASSERT_FALSE(got.has_value());
+  EXPECT_EQ(got.error().code, qcore::storage::errors::kStorageNotFound);
+}
+
+TEST_F(CacheTest, OverwriteReplacesAndReaccounts) {
+  auto c = open_cache();
+  ASSERT_TRUE(c.put("k", bytes_of("12345")).has_value());
+  ASSERT_TRUE(c.put("k", bytes_of("xy")).has_value());
+  EXPECT_EQ(c.entry_count(), 1U);
+  EXPECT_EQ(c.total_bytes(), 2U);
+  auto got = c.get("k");
+  ASSERT_TRUE(got.has_value());
+  EXPECT_EQ(as_string(got.value()), "xy");
+}
+
+TEST_F(CacheTest, EntryLargerThanQuotaRejected) {
+  auto c = open_cache(4);
+  auto result = c.put("big", bytes_of("12345"));
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code, qcore::storage::errors::kStorageDiskFull);
+}
+
+TEST_F(CacheTest, LruEvictionByDay) {
+  auto c = open_cache(10, 100);
+  ASSERT_TRUE(c.put("old", bytes_of("aaaa")).has_value());    // day 100
+  auto c2 = open_cache(10, 101);
+  ASSERT_TRUE(c2.put("mid", bytes_of("bbbb")).has_value());   // day 101
+  auto c3 = open_cache(10, 102);
+  ASSERT_TRUE(c3.put("new", bytes_of("cccc")).has_value());   // day 102, evicts "old"
+  EXPECT_EQ(c3.entry_count(), 2U);
+  EXPECT_FALSE(c3.get("old").has_value());
+  EXPECT_TRUE(c3.get("mid").has_value());
+  EXPECT_TRUE(c3.get("new").has_value());
+}
+
+TEST_F(CacheTest, GetRefreshesAccessDay) {
+  auto c = open_cache(10, 100);
+  ASSERT_TRUE(c.put("a", bytes_of("aaaa")).has_value());
+  ASSERT_TRUE(c.put("b", bytes_of("bbbb")).has_value());
+  auto c2 = open_cache(10, 105);
+  ASSERT_TRUE(c2.get("a").has_value());  // a refreshed to day 105
+  ASSERT_TRUE(c2.put("c", bytes_of("cccc")).has_value());  // evicts b (day 100)
+  EXPECT_TRUE(c2.get("a").has_value());
+  EXPECT_FALSE(c2.get("b").has_value());
+  EXPECT_TRUE(c2.get("c").has_value());
+}
+
+TEST_F(CacheTest, CorruptEntryErasedAndReported) {
+  auto c = open_cache();
+  ASSERT_TRUE(c.put("victim", bytes_of("good-data")).has_value());
+  // Flip a payload byte on disk.
+  for (const auto& file : std::filesystem::directory_iterator(dir_)) {
+    if (file.path().extension() == ".bin") {
+      std::fstream f(file.path(),
+                     std::ios::binary | std::ios::in | std::ios::out);
+      f.seekp(-1, std::ios::end);
+      f.put('X');
+    }
+  }
+  auto got = c.get("victim");
+  ASSERT_FALSE(got.has_value());
+  EXPECT_EQ(got.error().code, qcore::storage::errors::kStorageCorrupt);
+  EXPECT_EQ(c.entry_count(), 0U);
+  auto again = c.get("victim");
+  ASSERT_FALSE(again.has_value());
+  EXPECT_EQ(again.error().code, qcore::storage::errors::kStorageNotFound);
+}
+
+TEST_F(CacheTest, IndexRebuiltFromEntries) {
+  {
+    auto c = open_cache();
+    ASSERT_TRUE(c.put("persist", bytes_of("data")).has_value());
+  }
+  std::filesystem::remove(dir_ / "index.json");
+  auto reopened = open_cache();
+  auto got = reopened.get("persist");
+  ASSERT_TRUE(got.has_value());
+  EXPECT_EQ(as_string(got.value()), "data");
+}
+
+TEST_F(CacheTest, CorruptEntryRemovedAtOpen) {
+  {
+    auto c = open_cache();
+    ASSERT_TRUE(c.put("x", bytes_of("data")).has_value());
+  }
+  for (const auto& file : std::filesystem::directory_iterator(dir_)) {
+    if (file.path().extension() == ".bin") {
+      std::ofstream(file.path(), std::ios::binary) << "garbage";
+    }
+  }
+  auto reopened = open_cache();
+  EXPECT_EQ(reopened.entry_count(), 0U);
+}
+
+TEST_F(CacheTest, ArabicKeyRoundTrip) {
+  auto c = open_cache();
+  ASSERT_TRUE(c.put("مفتاح-عربي", bytes_of("قيمة")).has_value());
+  auto got = c.get("مفتاح-عربي");
+  ASSERT_TRUE(got.has_value());
+  EXPECT_EQ(as_string(got.value()), "قيمة");
+}
+
+TEST_F(CacheTest, EraseAndClear) {
+  auto c = open_cache();
+  ASSERT_TRUE(c.put("a", bytes_of("1")).has_value());
+  ASSERT_TRUE(c.put("b", bytes_of("2")).has_value());
+  ASSERT_TRUE(c.erase("a").has_value());
+  EXPECT_EQ(c.entry_count(), 1U);
+  ASSERT_TRUE(c.clear().has_value());
+  EXPECT_EQ(c.entry_count(), 0U);
+  EXPECT_EQ(c.total_bytes(), 0U);
+}
+
+TEST_F(CacheTest, InvalidKeyRejected) {
+  auto c = open_cache();
+  EXPECT_FALSE(c.put("", bytes_of("x")).has_value());
+}
+
+}  // namespace

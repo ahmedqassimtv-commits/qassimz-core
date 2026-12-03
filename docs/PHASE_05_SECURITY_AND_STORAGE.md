@@ -1,6 +1,6 @@
 # Phase 05 — SECURITY & STORAGE
 
-Status: **in progress (PR 1 active)**. Design + threat model approved in full by
+Status: **in progress (PR 3 active; PR 1 + PR 2 merged)**. Design + threat model approved in full by
 Instinct (2026-12-03) with six binding amendments (§8) and owner-locked
 decisions D1–D8 (§6). Closed baseline: `v0.2.1` on `main`
 (`bbd85f496786555668f26bcb3c4d1391941525c5`, CI run #78 7/7 green, tag
@@ -127,9 +127,9 @@ Dependency direction: `qcore-storage` → `qcore-security` → `qcore-logging` �
 
 | PR | Branch | Scope | Status |
 |---|---|---|---|
-| PR 1 | `phase05/pr1-hardening` | Threat model, `qcore-security` process hardening, `/DEPENDENTLOADFLAG`, DACLs, no-reparse + handle canonical path, `ipc_identity` + constant-time token compare | **In progress** |
-| PR 2 | `phase05/pr2-crypto` | `secret_buffer`, SHA-256, DPAPI envelope, Credential Manager, Ed25519 + rollback guard, Authenticode, `.dmp` secret-leak canary | Pending PR 1 |
-| PR 3 | `phase05/pr3-storage` | `qcore-json` shared target, `qcore-storage` atomic file + `io_ops` seam, `instance_lock`, `recovery_journal`, `settings_store`, `secure_config`, `cache` | Pending PR 2 |
+| PR 1 | `phase05/pr1-hardening` | Threat model, `qcore-security` process hardening, `/DEPENDENTLOADFLAG`, DACLs, no-reparse + handle canonical path, `ipc_identity` + constant-time token compare | **Merged (PR #15)** |
+| PR 2 | `phase05/pr2-crypto` | `secret_buffer`, SHA-256, DPAPI envelope, Credential Manager, Ed25519 + rollback guard, Authenticode, `.dmp` secret-leak canary | **Merged (PR #16, main run #84 7/7, 506/506)** |
+| PR 3 | `phase05/pr3-storage` | `qcore-json` shared target, `qcore-storage` atomic file + `io_backend` seam, `instance_lock`, `recovery_journal`, `settings_store` (incl. DPAPI secret fields), `cache` | **In progress** |
 | PR 4 | `phase05/pr4-sqlite` | SQLite wrapper, transactional migrations + pre-backup + fail-closed downgrade, persistent rollback/revocation store, Phase 05 close-out | Pending PR 3 |
 
 ---
