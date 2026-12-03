@@ -6,6 +6,8 @@
 // kMaxJsonDepth, parse errors start with "bad_json: ".
 #include "qcore/json/json.hpp"
 
+#include "qcore/verify.hpp"
+
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -433,6 +435,11 @@ value value::boolean(bool v) {
 }
 
 value value::number(double v) {
+  // JSON-01: NaN/Inf have no JSON representation. Storing one is a
+  // programmer error (the parser already rejects non-finite input
+  // with a parse error), so this aborts via QCORE_VERIFY in every
+  // build instead of silently producing unserializable values.
+  QCORE_VERIFY(std::isfinite(v));
   value result;
   result.kind_ = kind::number;
   result.number_ = v;
@@ -462,22 +469,22 @@ value value::object(object_type v) {
 }
 
 bool value::as_boolean() const {
-  assert(kind_ == kind::boolean);
+  QCORE_VERIFY(kind_ == kind::boolean);
   return boolean_;
 }
 
 double value::as_number() const {
-  assert(kind_ == kind::number);
+  QCORE_VERIFY(kind_ == kind::number);
   return number_;
 }
 
 const std::string& value::as_string() const {
-  assert(kind_ == kind::string);
+  QCORE_VERIFY(kind_ == kind::string);
   return string_;
 }
 
 const value::object_type& value::as_object() const {
-  assert(kind_ == kind::object);
+  QCORE_VERIFY(kind_ == kind::object);
   return object_;
 }
 

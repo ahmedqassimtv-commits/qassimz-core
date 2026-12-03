@@ -1,0 +1,53 @@
+# BASE-01 audit — four units and the four production NOLINTs
+
+Date: 2026-12-03 (defect sweep, Commit 3). Scope: complete the read
+of the four units the defect sweep flagged as partially reviewed
+(`diagnostics.cpp`, `config.hpp`, `bridge.hpp`, `window.cpp`) and
+verify every production `NOLINT` in the tree. Documentation only —
+no code change came out of this audit beyond the Commit 3 fixes
+themselves (DIAG-01/02/03, BASE-02/03, LOG-01, JSON-01).
+
+## Production NOLINT inventory (4, all verified justified)
+
+| # | Location | Check | Verdict |
+|---|----------|-------|---------|
+| 1 | `engine/qcore-base/include/qcore/config.hpp:31` | `bugprone-exception-escape` | Justified false positive. The implicit move constructor is implicitly `noexcept`; the analyzer's throwing path goes through `unordered_map` rehash with unequal allocators, which cannot occur with `std::allocator`. Declaring a user move constructor would change the type's special-member surface for no behavioural gain. |
+| 2 | `engine/qcore-host/include/qcore/host/bridge.hpp:146` | `bugprone-exception-escape` | Justified false positive. The implicit destructor destroys a `std::map` of `std::string`/`std::function` and a raw non-owning pointer; the chain cannot throw with `std::allocator` (libstdc++ marks it `noexcept`; MSVC STL's unmarked destructor still cannot throw here). |
+| 3 | `engine/qcore-host/src/window.cpp:315` | `performance-no-int-to-ptr`, `bugprone-int-to-pointer-cast` | Justified ABI requirement. `LPARAM`/`LONG_PTR` are integer-typed by the Win32 ABI; the cast is funnelled through one helper (`lparam_to_ptr<T>`) and the target types are fixed by the message contract (`WM_NCCREATE`, `GWLP_USERDATA`, `WM_GETMINMAXINFO`, `WM_DPICHANGED`). Correctly scoped to a single line. |
+| 4 | `engine/qcore-diagnostics/src/diagnostics.cpp` (`test::deliberate_null_crash`) | `clang-analyzer-core.NullDereference` | Justified by construction: the null-pointer write is the entire purpose of the crash-test helper, additionally bracketed by an MSVC `#pragma warning` push/pop. |
+
+No other production `NOLINT` exists in `engine/` or `apps/`
+(test files excluded). Each suppression carries its justification
+in the adjacent comment; none suppresses a whole file or check
+family beyond the one line.
+
+## Unit reads
+
+- **`diagnostics.cpp` (836 lines)** — portable report writer +
+  Win32 WER backend. The crash filter's allocation-free discipline
+  (fixed buffers, install-time rendering, re-entrancy guard,
+  catch-all returning `EXCEPTION_EXECUTE_HANDLER`) is sound. The
+  defects found here were exactly DIAG-01 (no retention), DIAG-02
+  (`.string()` in install errors), DIAG-03 (non-atomic installed
+  flag + zeroed path buffers racing an in-flight filter) — all
+  fixed in this commit. One residual, accepted: a crash inside the
+  install window (filter registered, flag not yet published) falls
+  through to default handling instead of writing a dump.
+- **`config.hpp` (84 lines)** — small surface; the deliberate
+  non-`noexcept` default constructor (defined in `config.cpp`) is
+  correct and documented. BASE-03 (`.string()` in `load_file`
+  errors) fixed in this commit via `qcore::path_to_utf8`.
+- **`bridge.hpp` (220 lines)** — message/validation contract is
+  consistent with the Phase 03 bridge protocol; the single NOLINT
+  is item 2 above. No defect found.
+- **`window.cpp` (1276 lines)** — Win32 boundary helpers are
+  best-effort with logged failures; ABI casts funnelled as in item
+  3. Geometry/state logic lives in the pure `detail/` headers.
+  No defect found beyond what earlier phases already gated.
+
+## Outcome
+
+BASE-01 is closed as *verified*: the four units are read, the four
+production NOLINTs are justified and correctly scoped, and the
+defects the read surfaced are the ones this commit fixes. The
+"zero NOLINT" wording alignment remains DOC-01 (Commit 11).

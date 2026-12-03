@@ -16,6 +16,7 @@
 #include <unistd.h>
 #endif
 
+#include "qcore/path_text.hpp"
 #include "qcore/resource.hpp"
 
 namespace qcore {
@@ -67,7 +68,7 @@ result<config> config::load_file(const std::filesystem::path& path) {
   std::ifstream file(path);
   if (!file.is_open()) {
     return result<config>::err(make_error(
-        errors::kIoError, "cannot open config file: '" + path.string() + "'",
+        errors::kIoError, "cannot open config file: '" + path_to_utf8(path) + "'",
         "io"));
   }
   std::ostringstream contents;
@@ -75,7 +76,7 @@ result<config> config::load_file(const std::filesystem::path& path) {
   if (file.bad()) {
     return result<config>::err(make_error(
         errors::kIoError,
-        "failed while reading config file: '" + path.string() + "'", "io"));
+        "failed while reading config file: '" + path_to_utf8(path) + "'", "io"));
   }
   return from_string(contents.str());
 }

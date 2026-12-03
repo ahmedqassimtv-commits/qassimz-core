@@ -54,7 +54,8 @@ class value {
   bool is_string() const { return kind_ == kind::string; }
   bool is_object() const { return kind_ == kind::object; }
 
-  // Accessors assert the kind in debug builds (like qcore::result::value()).
+  // Accessors verify the kind via QCORE_VERIFY in every build (like
+  // qcore::result::value()): a wrong-kind access aborts, never UB.
   bool as_boolean() const;
   double as_number() const;
   const std::string& as_string() const;

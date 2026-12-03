@@ -1,5 +1,6 @@
 // Real GoogleTest suite for qcore-logging.
 // No placeholders, no skipped tests: every test asserts real behaviour.
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <filesystem>
@@ -153,6 +154,27 @@ TEST(Logging, FileWritingAndFlushMakesContentPresent) {
   EXPECT_TRUE(file_contains(options.file_path, "[test]"));
   EXPECT_TRUE(file_contains(options.file_path, "k=v"));
   EXPECT_FALSE(log.file_error().has_value());
+}
+
+// LOG-01 (defect sweep Commit 3): CR/LF in a message, source, or
+// field must be escaped before writing, so one record is always one
+// physical line — a forged "\r\nFAKE" line can never appear.
+TEST(Logging, LogInjectionNewlineEscaped) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "app.log";
+  logger log(options);
+  log.info("real\r\nFAKE forged line", "test",
+           {{"k", "v\nFAKE2"}, {"bad\rkey", "x"}});
+  EXPECT_TRUE(log.flush().has_value());
+  const std::string content = read_file(options.file_path);
+  // Exactly one physical line (the trailing newline of the record).
+  EXPECT_EQ(std::count(content.begin(), content.end(), '\n'), 1);
+  EXPECT_EQ(content.find('\r'), std::string::npos);
+  EXPECT_NE(content.find("real\\r\\nFAKE forged line"),
+            std::string::npos);
+  EXPECT_NE(content.find("k=v\\nFAKE2"), std::string::npos);
+  EXPECT_NE(content.find("bad\\rkey=x"), std::string::npos);
 }
 
 TEST(Logging, FlushWithoutFileSinkReturnsOk) {

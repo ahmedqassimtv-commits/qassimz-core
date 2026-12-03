@@ -86,7 +86,25 @@ struct crash_report {
 struct crash_handler_options {
   std::filesystem::path dump_directory;  // required, must exist or be creatable
   std::string dump_prefix = "qcore-crash";
+  // DIAG-01: at install time, older dump/report pairs in
+  // dump_directory beyond this count are pruned (newest kept), so
+  // crash files cannot accumulate without bound. 0 disables pruning.
+  std::size_t max_dump_files = 10;
 };
+
+namespace detail {
+
+// DIAG-01: removes dump/report pairs in `directory` whose file name
+// starts with `prefix + "-"` and ends in ".dmp", keeping the newest
+// `max_files` (by modification time, name as tie-break) and removing
+// each pruned dump's ".json" sibling with it. Returns how many dump
+// files were removed. max_files == 0 disables pruning. Best-effort:
+// filesystem errors skip the affected entry, never throw.
+std::size_t prune_old_dumps(const std::filesystem::path& directory,
+                            std::string_view prefix,
+                            std::size_t max_files);
+
+}  // namespace detail
 
 class crash_backend {
  public:

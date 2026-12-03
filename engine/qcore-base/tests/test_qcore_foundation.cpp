@@ -19,6 +19,7 @@
 
 #include "gtest/gtest.h"
 #include "qcore/config.hpp"
+#include "qcore/path_text.hpp"
 #include "qcore/error.hpp"
 #include "qcore/resource.hpp"
 #include "qcore/result.hpp"
@@ -307,6 +308,23 @@ TEST(ResultVoid, OrElseRecovers) {
 // ---------------------------------------------------------------------------
 // config
 // ---------------------------------------------------------------------------
+
+// BASE-03 (defect sweep Commit 3): a missing config file under an
+// Arabic-named folder must produce an error message, not throw —
+// path.string() throws on Windows for paths the ANSI code page
+// cannot represent; the message is built with path_to_utf8 now.
+TEST(Config, MissingArabicPathErrorDoesNotThrow) {
+  const std::filesystem::path missing =
+      std::filesystem::temp_directory_path() /
+      std::filesystem::path(u8"\u0645\u062c\u0644\u062f") /
+      "missing.cfg";
+  qcore::result<qcore::config> loaded = qcore::config::from_string("");
+  EXPECT_NO_THROW(loaded = qcore::config::load_file(missing));
+  ASSERT_FALSE(loaded.has_value());
+  EXPECT_NE(loaded.error().message.find(
+                qcore::path_to_utf8(missing.parent_path().filename())),
+            std::string::npos);
+}
 
 TEST(Config, FromStringValid) {
   const auto loaded = qcore::config::from_string(
@@ -1031,5 +1049,29 @@ TEST(UniqueHandle, ResetToInvalidHandleValueEmpties) {
   EXPECT_EQ(handle.get(), INVALID_HANDLE_VALUE);
 }
 #endif
+
+// BASE-02 (defect sweep Commit 3): value()/error() misuse aborts in
+// EVERY build, including NDEBUG — the check is QCORE_VERIFY, not
+// assert. These death tests must die under -DNDEBUG too (pre-fix,
+// value() on an error dereferenced an empty optional: UB, no death).
+TEST(ResultDeathTest, ValueOnErrorAborts) {
+  const auto r = qcore::result<int>::err(TestError(qcore::errors::kInternal));
+  EXPECT_DEATH(static_cast<void>(r.value()), "QCORE_VERIFY");
+}
+
+TEST(ResultDeathTest, TakeValueOnErrorAborts) {
+  auto r = qcore::result<int>::err(TestError(qcore::errors::kInternal));
+  EXPECT_DEATH(static_cast<void>(std::move(r).take_value()), "QCORE_VERIFY");
+}
+
+TEST(ResultDeathTest, ErrorOnValueAborts) {
+  const auto r = qcore::result<int>::ok(7);
+  EXPECT_DEATH(static_cast<void>(r.error()), "QCORE_VERIFY");
+}
+
+TEST(ResultDeathTest, VoidValueOnErrorAborts) {
+  const auto r = qcore::result<void>::err(TestError(qcore::errors::kInternal));
+  EXPECT_DEATH(r.value(), "QCORE_VERIFY");
+}
 
 }  // namespace
