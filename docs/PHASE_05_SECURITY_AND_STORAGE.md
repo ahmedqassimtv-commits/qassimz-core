@@ -1,6 +1,8 @@
 # Phase 05 — SECURITY & STORAGE
 
-Status: **in progress (PR 3 active; PR 1 + PR 2 merged)**. Design + threat model approved in full by
+Status: **complete (PR 1–PR 4 merged; PR 4 = PR #21, CI run #110 7/7
+green, 594/594 tests, ASan 592/592, `clang-tidy mode=full count=0`,
+`/analyze` zero warnings, crash-test PASS)**. Design + threat model approved in full by
 Instinct (2026-12-03) with six binding amendments (§8) and owner-locked
 decisions D1–D8 (§6). Closed baseline: `v0.2.1` on `main`
 (`bbd85f496786555668f26bcb3c4d1391941525c5`, CI run #78 7/7 green, tag
@@ -129,8 +131,8 @@ Dependency direction: `qcore-storage` → `qcore-security` → `qcore-logging` �
 |---|---|---|---|
 | PR 1 | `phase05/pr1-hardening` | Threat model, `qcore-security` process hardening, `/DEPENDENTLOADFLAG`, DACLs, no-reparse + handle canonical path, `ipc_identity` + constant-time token compare | **Merged (PR #15)** |
 | PR 2 | `phase05/pr2-crypto` | `secret_buffer`, SHA-256, DPAPI envelope, Credential Manager, Ed25519 + rollback guard, Authenticode, `.dmp` secret-leak canary | **Merged (PR #16, main run #84 7/7, 506/506)** |
-| PR 3 | `phase05/pr3-storage` | `qcore-json` shared target, `qcore-storage` atomic file + `io_backend` seam, `instance_lock`, `recovery_journal`, `settings_store` (incl. DPAPI secret fields), `cache` | **In progress** |
-| PR 4 | `phase05/pr4-sqlite` | SQLite wrapper, transactional migrations + pre-backup + fail-closed downgrade, persistent rollback/revocation store, Phase 05 close-out | Pending PR 3 |
+| PR 3 | `phase05/pr3-storage` | `qcore-json` shared target, `qcore-storage` atomic file + `io_backend` seam, `instance_lock`, `recovery_journal`, `settings_store` (incl. DPAPI secret fields), `cache` | **Merged (PR #17, main run #95 7/7, 573/573)** |
+| PR 4 | `phase05/pr4-sqlite` | SQLite wrapper, transactional migrations + pre-backup + fail-closed downgrade, persistent rollback/revocation store, Phase 05 close-out | **Merged (PR #21, run #110 7/7, 594/594)** |
 
 ---
 
@@ -230,3 +232,35 @@ Standing organizational pins:
 - Ed25519 production pinned key stays fail-closed (`kSecurityNotConfigured`)
   until the owner's offline key ceremony; test keypair is isolated under
   `QASSIMZ_TESTING` and never accepted by production `verify_pinned`.
+
+---
+
+## 9. Phase 05 close-out
+
+Phase 05 is complete: PRs #15, #16, #17, #18, #19, #20, #21 merged; the
+final CI run (#110 on PR #21) is 7/7 green with 594/594 tests (ASan
+592/592), `clang-tidy mode=full count=0`, `/analyze` zero warnings, and
+crash-test PASS.
+
+Known open gaps, recorded as open — none of these is closed by this
+phase:
+
+- **Non-admin smoke on the owner's machine**: DPAPI envelope round-trip,
+  Credential Manager, and the app-dir DLL probe have executed only on CI
+  runners; a run under the owner's non-admin account on his own PC is
+  still outstanding.
+- **Self-hosted runner**: the plan exists
+  (`qassimz-self-hosted-runner-plan.md`); until it runs, the real
+  Defender lock on `MoveFileExW` and real `sleep_ms` timing remain
+  declared coverage gaps, not CI claims.
+- **Real `sleep_ms` timing**: retry backoff timing is verified by attempt
+  counts and fake-clock sums only; wall-clock timing on a real machine
+  is unverified.
+- **DLL with special imports**: the 0xA00 side-by-side probe covers a
+  plain DLL; a DLL with delay-load or forwarded imports is untested.
+- **Subfolders inside the app dir**: the side-by-side check covers DLLs
+  beside the exe; DLLs in subfolders of the application directory are
+  not covered by the probe.
+- **Host does not use `qcore-storage` yet**: wiring storage into the host
+  is Phase 06; storage startup failures must surface to the user there,
+  never continue with recovery silently skipped.
