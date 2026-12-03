@@ -76,6 +76,7 @@
 #include "qcore/host/window.hpp"
 
 #include "qcore/logging.hpp"
+#include "qcore/security/process_hardening.hpp"
 
 #include <cstdint>
 #include <fstream>
@@ -947,8 +948,17 @@ void window::save_state() noexcept {
     // it when it creates the WebView2 folder, but an explicit
     // webview.user_data_folder override skips that creation).
     const std::filesystem::path& state_file = *options_.state_file;
-    std::error_code dir_error;
-    std::filesystem::create_directories(state_file.parent_path(), dir_error);
+    const qcore::result<void> dir_secured =
+        qcore::security::secure_data_directory(state_file.parent_path());
+    if (!dir_secured.has_value()) {
+      detail::log_best_effort_noexcept([&dir_secured] {
+        log_window(qcore::logging::level::warning,
+                   "window state directory could not be secured; window state "
+                   "not saved: " +
+                       dir_secured.error().to_string());
+      });
+      return;
+    }
     std::filesystem::path tmp_file = state_file;
     tmp_file += ".tmp";
     {

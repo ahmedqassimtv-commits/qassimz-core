@@ -8,6 +8,7 @@ add_executable(qassimz-ipc-worker
 
 target_link_libraries(qassimz-ipc-worker PRIVATE
   qcore-ipc
+  qcore-security
 )
 
 # The worker uses the ipc detail helpers (hex token decode, env
@@ -27,3 +28,5 @@ if(TARGET qcore-ipc-tests)
 endif()
 
 qassimz_configure_target(qassimz-ipc-worker)
+# No side-by-side DLLs ship beside qassimz-ipc-worker.exe (Instinct amendment 2).
+qassimz_harden_executable(qassimz-ipc-worker SYSTEM32_ONLY)

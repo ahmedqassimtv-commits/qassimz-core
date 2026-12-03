@@ -53,4 +53,15 @@ if(QASSIMZ_BUILD_TESTS)
         "-DFILES=$<TARGET_PDB_FILE:qcore-security-tests>"
         -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
   endif()
+
+  if(WIN32)
+    add_executable(qcore-security-dll-probe
+      tests/dll_hardening_probe.cpp
+    )
+    target_link_libraries(qcore-security-dll-probe PRIVATE qcore-security)
+    qassimz_configure_test_target(qcore-security-dll-probe)
+    qassimz_harden_executable(qcore-security-dll-probe SYSTEM32_ONLY)
+    add_test(NAME security-dll-hardening-probe
+      COMMAND qcore-security-dll-probe)
+  endif()
 endif()
