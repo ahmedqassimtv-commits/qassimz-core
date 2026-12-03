@@ -1,0 +1,111 @@
+// Test-only fake I/O backend for deterministic fault injection
+// (Phase 05 PR 3). Lives in the test target only (QASSIMZ_TESTING); the
+// production seam is src/io_backend.hpp with no test hooks.
+//
+// The fake delegates to the real default backend and injects scripted
+// failures: partial writes, disk-full, and sharing violations. Sleeps are
+// recorded, never performed, so retry tests run instantly.
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "io_backend.hpp"
+#include "qcore/error.hpp"
+#include "qcore/storage/errors.hpp"
+
+namespace qcore::storage::tests {
+
+class fake_io_backend final : public detail::io_backend {
+ public:
+  // --- fault script -------------------------------------------------------
+  // write_all fails after writing this many bytes (-1 = never).
+  std::int64_t fail_write_after_bytes = -1;
+  int write_failure_code = errors::kStorageDiskFull;
+  // flush() fails with this code when >= 0.
+  int flush_failure_code = -1;
+  // replace() fails with kStorageSharingViolation this many times first.
+  int sharing_violations_before_success = 0;
+  // replace() always fails with this code when >= 0 (after sharing script).
+  int replace_failure_code = -1;
+
+  // --- observations -------------------------------------------------------
+  int replace_attempts = 0;
+  std::vector<int> sleeps_ms;
+  std::vector<std::filesystem::path> removed;
+
+  qcore::result<qcore::security::unique_file_handle> create_new(
+      const std::filesystem::path& path) override {
+    return real().create_new(path);
+  }
+
+  qcore::result<void> write_all(
+      const qcore::security::unique_file_handle& handle,
+      std::span<const std::uint8_t> data) override {
+    if (fail_write_after_bytes >= 0 &&
+        static_cast<std::int64_t>(data.size()) > fail_write_after_bytes) {
+      const auto partial =
+          data.first(static_cast<std::size_t>(fail_write_after_bytes));
+      auto written = real().write_all(handle, partial);
+      if (!written.has_value()) {
+        return written;
+      }
+      return qcore::result<void>::err(qcore::error{
+          write_failure_code, "injected write failure", "storage.test_fake"});
+    }
+    return real().write_all(handle, data);
+  }
+
+  qcore::result<void> flush(
+      const qcore::security::unique_file_handle& handle) override {
+    if (flush_failure_code >= 0) {
+      return qcore::result<void>::err(qcore::error{
+          flush_failure_code, "injected flush failure", "storage.test_fake"});
+    }
+    return real().flush(handle);
+  }
+
+  qcore::result<void> close(
+      qcore::security::unique_file_handle& handle) override {
+    return real().close(handle);
+  }
+
+  qcore::result<void> replace(const std::filesystem::path& temp,
+                              const std::filesystem::path& target) override {
+    ++replace_attempts;
+    if (sharing_violations_before_success > 0) {
+      --sharing_violations_before_success;
+      return qcore::result<void>::err(qcore::error{
+          errors::kStorageSharingViolation, "injected sharing violation",
+          "storage.test_fake"});
+    }
+    if (replace_failure_code >= 0) {
+      return qcore::result<void>::err(qcore::error{
+          replace_failure_code, "injected replace failure",
+          "storage.test_fake"});
+    }
+    return real().replace(temp, target);
+  }
+
+  qcore::result<void> remove(const std::filesystem::path& path) override {
+    removed.push_back(path);
+    return real().remove(path);
+  }
+
+  qcore::result<std::vector<std::filesystem::path>> list_files(
+      const std::filesystem::path& directory) override {
+    return real().list_files(directory);
+  }
+
+  std::uint32_t process_id() override { return 4242; }
+
+  void sleep_ms(int ms) override { sleeps_ms.push_back(ms); }
+
+ private:
+  detail::io_backend& real() { return detail::default_io_backend(); }
+};
+
+}  // namespace qcore::storage::tests
