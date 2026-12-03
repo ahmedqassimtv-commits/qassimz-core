@@ -26,6 +26,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 #include "qcore/security/process_hardening.hpp"
 
@@ -48,33 +49,27 @@ bool negative_preconditions_hold() {
                 static_cast<unsigned long>(::GetLastError()));
     return false;
   }
-  wchar_t beside_exe[MAX_PATH];
-  if (::wcscpy_s(beside_exe, exe_path) != 0) {
+  std::wstring beside_exe(exe_path, exe_len);
+  const std::size_t slash = beside_exe.find_last_of(L'\\');
+  if (slash == std::wstring::npos) {
     return false;
   }
-  wchar_t* slash = ::wcsrchr(beside_exe, L'\\');
-  if (slash == nullptr) {
-    return false;
-  }
-  slash[1] = L'\0';
-  if (::wcscat_s(beside_exe, L"qcore_probe_dll.dll") != 0) {
-    return false;
-  }
-  if (file_exists(beside_exe)) {
+  beside_exe.resize(slash + 1);
+  beside_exe += L"qcore_probe_dll.dll";
+  if (file_exists(beside_exe.c_str())) {
     std::printf("FAIL: precondition broken: DLL exists beside the exe\n");
     return false;
   }
-  wchar_t cwd_dll[MAX_PATH];
-  const DWORD cwd_len = ::GetCurrentDirectoryW(MAX_PATH, cwd_dll);
+  wchar_t cwd[MAX_PATH];
+  const DWORD cwd_len = ::GetCurrentDirectoryW(MAX_PATH, cwd);
   if (cwd_len == 0 || cwd_len >= MAX_PATH) {
     std::printf("FAIL: GetCurrentDirectoryW failed (error %lu)\n",
                 static_cast<unsigned long>(::GetLastError()));
     return false;
   }
-  if (::wcscat_s(cwd_dll, L"\\qcore_probe_dll.dll") != 0) {
-    return false;
-  }
-  if (!file_exists(cwd_dll)) {
+  std::wstring cwd_dll(cwd, cwd_len);
+  cwd_dll += L"\\qcore_probe_dll.dll";
+  if (!file_exists(cwd_dll.c_str())) {
     std::printf("FAIL: precondition broken: DLL missing from CWD\n");
     return false;
   }
