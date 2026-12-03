@@ -41,6 +41,13 @@ permissions:
   contents: read
 
 env:
+  # GTEST_SKIP allow-list (CI-03): comma-separated full test names
+  # (Suite.Test) permitted to skip. EMPTY by default — zero skips
+  # allowed on Windows CI. Any exception must be added here with its
+  # reason and removal condition recorded in docs/CI_GUARDRAILS.md §9.
+  # The worker-launch test must never be listed: a launch failure is
+  # a FAIL, not a skip.
+  ALLOWED_GTEST_SKIPS: ""
   # vcpkg binary cache: the supported `files` provider (the removed `x-gha`
   # backend must NOT be used). The directory is restored/saved by actions/cache.
   VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite"
@@ -60,7 +67,7 @@ jobs:
           - preset: windows-msvc-asan
             run-tests: true
           - preset: windows-msvc-release-cxx23
-            run-tests: false
+            run-tests: true
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,7 +112,25 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
         if: matrix.run-tests
-        run: ctest --preset ${{ matrix.preset }} --output-on-failure
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
+      - name: GTEST_SKIP gate (${{ matrix.preset }})
+        if: matrix.run-tests
+        run: python .github/scripts/check_gtest_skips.py junit-${{ matrix.preset }}.xml
+      - name: Verify CFG/CET in shipped binaries (release)
+        if: matrix.preset == 'windows-msvc-release'
+        run: |
+          foreach ($exe in @(
+            "out/build/windows-msvc-release/apps/qassimz-host/qassimz-host.exe",
+            "out/build/windows-msvc-release/apps/qassimz-ipc-worker/qassimz-ipc-worker.exe")) {
+            $headers = & dumpbin /headers $exe | Out-String
+            if ($headers -notmatch 'Control Flow Guard|Guard CF') {
+              throw "CFG markers missing in $exe"
+            }
+            if ($headers -notmatch 'CET compatible|CETCOMPAT') {
+              throw "CETCOMPAT missing in $exe"
+            }
+            Write-Output "CFG+CET verified: $exe"
+          }
 
   # Static analysis is two parallel jobs (CI-speedup PR): clang-tidy is
   # the long pole (~17 min) and /analyze is ~4 min, so running them
@@ -306,7 +331,9 @@ jobs:
         # duplicated — but these tests also prove the analyzed build
         # links and runs end to end, and they cost ~20 s. Removing them
         # is a coverage decision for a separate PR, not a speedup.
-        run: ctest --preset windows-msvc-analyze --output-on-failure
+        run: ctest --preset windows-msvc-analyze --output-on-failure --output-junit junit-windows-msvc-analyze.xml
+      - name: GTEST_SKIP gate (analyzed build)
+        run: python .github/scripts/check_gtest_skips.py junit-windows-msvc-analyze.xml
 
   crash-test:
     # Phase 2: deliberate-crash proof. A plain release build (NO ASan —

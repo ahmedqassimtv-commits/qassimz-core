@@ -54,7 +54,7 @@ $tempDir = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::G
 # --- Classification tables (all comparisons case-insensitive) ---------------
 
 # Extensions that force full mode wherever they appear (headers).
-$script:HeaderExtensions = @('.h', '.hpp', '.hxx', '.hh', '.inl', '.ipp', '.inc')
+$script:HeaderExtensions = @('.h', '.hpp', '.hxx', '.hh', '.inl', '.ipp', '.inc', '.tpp')
 
 # File names that force full mode at any depth.
 $script:BuildFileNames = @(
