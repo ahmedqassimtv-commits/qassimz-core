@@ -87,25 +87,47 @@ qcore::result<pipe_client_identity> inspect_pipe_client(
   pipe_client_identity identity{};
   identity.pid = static_cast<std::uint32_t>(client_pid);
 
-  // Failure to open the client process or its token is a valid observation
-  // (e.g. client exited or runs at higher privilege) reported as
-  // token_readable=false so decide_pipe_client rejects fail-closed.
-  HANDLE raw_client_proc =
-      ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, client_pid);
-  if (raw_client_proc == nullptr) {
+  // SEC-07: read the client SID by impersonating the pipe client, so
+  // the identity is bound to THIS pipe handle by the kernel. The old
+  // OpenProcess(pid) route raced PID reuse: a client that exited
+  // between GetNamedPipeClientProcessId and OpenProcess could have
+  // its PID recycled by an unrelated process, whose token would then
+  // be inspected instead. Each failure stage records its own reason
+  // (never flattened), and decide_pipe_client still fails closed.
+  if (::ImpersonateNamedPipeClient(pipe) == FALSE) {
+    identity.unreadable_reason =
+        token_unreadable_reason::impersonation_failed;
+    identity.token_win32_error = ::GetLastError();
     return qcore::result<pipe_client_identity>::ok(identity);
   }
-  unique_file_handle client_proc(raw_client_proc);
+  struct revert_guard {
+    ~revert_guard() noexcept { static_cast<void>(::RevertToSelf()); }
+  } revert;
 
   HANDLE raw_client_token = nullptr;
-  if (::OpenProcessToken(client_proc.native_handle(), TOKEN_QUERY,
-                         &raw_client_token) == FALSE) {
+  if (::OpenThreadToken(::GetCurrentThread(), TOKEN_QUERY, TRUE,
+                        &raw_client_token) == FALSE) {
+    identity.unreadable_reason = token_unreadable_reason::token_open_failed;
+    identity.token_win32_error = ::GetLastError();
     return qcore::result<pipe_client_identity>::ok(identity);
   }
   unique_file_handle client_token(raw_client_token);
 
   std::vector<std::uint8_t> client_sid;
   if (!read_token_user_sid(client_token.native_handle(), client_sid)) {
+    identity.unreadable_reason = token_unreadable_reason::sid_read_failed;
+    identity.token_win32_error = ::GetLastError();
+    return qcore::result<pipe_client_identity>::ok(identity);
+  }
+
+  // Re-read the client PID while still impersonating: if the pipe's
+  // client changed under inspection, the SID just read cannot be
+  // trusted to belong to the PID decide_pipe_client will check.
+  DWORD client_pid_after = 0;
+  if (::GetNamedPipeClientProcessId(pipe, &client_pid_after) == FALSE ||
+      client_pid_after != client_pid) {
+    identity.unreadable_reason = token_unreadable_reason::pid_changed;
+    identity.token_win32_error = ::GetLastError();
     return qcore::result<pipe_client_identity>::ok(identity);
   }
 

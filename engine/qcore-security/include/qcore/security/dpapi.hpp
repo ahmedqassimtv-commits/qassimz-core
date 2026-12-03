@@ -38,7 +38,9 @@ qcore::result<dpapi_envelope_view> parse_dpapi_envelope(
     std::span<const std::uint8_t> envelope);
 
 // Protects `plaintext` with Windows DPAPI CurrentUser (CRYPTPROTECT_UI_FORBIDDEN)
-// and wraps it in a versioned QSEC envelope bound to `entropy_id`.
+// and wraps it in a versioned QSEC envelope bound to `entropy_id`. Empty
+// plaintext is valid input: it produces a normal envelope whose unprotect
+// returns an empty secret_buffer (SEC-08).
 qcore::result<std::vector<std::uint8_t>> dpapi_protect(
     std::span<const std::uint8_t> plaintext,
     std::uint8_t entropy_id = kDpapiDefaultEntropyId);
@@ -49,5 +51,31 @@ qcore::result<std::vector<std::uint8_t>> dpapi_protect(
 // LocalFree.
 qcore::result<secret_buffer> dpapi_unprotect(
     std::span<const std::uint8_t> envelope);
+
+namespace detail {
+
+// SEC-08: classification of a CryptUnprotectData failure. DPAPI
+// CurrentUser blobs cannot distinguish every cause at the API level
+// (a wrong-user blob and a tampered blob both surface as
+// NTE_BAD_DATA), so the kinds name exactly what the Win32 code
+// proves — no more:
+//  - user_mismatch: the blob belongs to another user / access denied
+//    (ERROR_ACCESS_DENIED) -> kSecurityAccessDenied
+//  - key_unavailable: the master key is not available in this
+//    profile (NTE_BAD_KEY_STATE / NTE_BAD_KEYSET / CRYPT_E_NOT_FOUND)
+//    -> kSecurityAccessDenied with a distinct message
+//  - corrupt_or_tampered: NTE_BAD_DATA -> kSecurityDpapiFailed
+//  - other: anything else -> kSecurityDpapiFailed
+enum class dpapi_unprotect_failure : std::uint8_t {
+  user_mismatch = 0,
+  key_unavailable = 1,
+  corrupt_or_tampered = 2,
+  other = 3,
+};
+
+dpapi_unprotect_failure classify_dpapi_unprotect_error(
+    std::uint32_t win32_code) noexcept;
+
+}  // namespace detail
 
 }  // namespace qcore::security

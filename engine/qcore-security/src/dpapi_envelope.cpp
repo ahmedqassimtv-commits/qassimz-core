@@ -48,6 +48,22 @@ std::span<const std::uint8_t> dpapi_entropy_for_id(
   return {};
 }
 
+dpapi_unprotect_failure classify_dpapi_unprotect_error(
+    std::uint32_t win32_code) noexcept {
+  switch (win32_code) {
+    case 5U:  // ERROR_ACCESS_DENIED
+      return dpapi_unprotect_failure::user_mismatch;
+    case 0x8009000BU:  // NTE_BAD_KEY_STATE
+    case 0x80090016U:  // NTE_BAD_KEYSET
+    case 0x80092004U:  // CRYPT_E_NOT_FOUND
+      return dpapi_unprotect_failure::key_unavailable;
+    case 0x80090005U:  // NTE_BAD_DATA
+      return dpapi_unprotect_failure::corrupt_or_tampered;
+    default:
+      return dpapi_unprotect_failure::other;
+  }
+}
+
 }  // namespace detail
 
 qcore::result<dpapi_envelope_view> parse_dpapi_envelope(
