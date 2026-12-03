@@ -74,8 +74,10 @@ struct revocation_policy_input {
 // Pure portable D2 revocation policy evaluator (unit-tested on Linux & Windows).
 // Accepts verified_not_revoked; rejects revoked (kSecurityAuthenticodeInvalid);
 // for offline_unavailable, accepts with a logged warning iff
-// last_success_utc_seconds is present and 0 <= (now - last_success) <= max_age,
-// otherwise fails closed with kSecurityRevocationStale.
+// last_success_utc_seconds is present, positive, and
+// 0 <= (now - last_success) <= max_age — a missing (nullopt) or
+// non-positive recorded timestamp, and a clock rollback (now < last_success),
+// all fail closed with kSecurityRevocationStale (SEC-10).
 qcore::result<void> evaluate_revocation_policy(
     const revocation_policy_input& input);
 
@@ -99,14 +101,21 @@ qcore::result<void> verify_authenticode_file(
     const authenticode_verify_options& options);
 
 // Verifies an already-open file handle via WinVerifyTrust (WINTRUST_FILE_INFO
-// hFile set) + constant-time pinned thumbprint comparison + D2 revocation
-// policy.
+// hFile set) + D2 revocation policy. SEC-10: EVERY Authenticode signer in
+// the file (nested signatures included) must be error-free across its whole
+// certificate chain and its leaf thumbprint must match the pin
+// (constant-time); countersigners (timestamp authorities) must be
+// error-free but are not pin-matched. Recording the revocation-check
+// timestamp after a successful verification is best-effort bookkeeping: a
+// store failure is logged and never invalidates the verification result.
 qcore::result<void> verify_authenticode_handle(
     const unique_file_handle& handle,
     const authenticode_verify_options& options);
 
 // Extracts the SHA-256 thumbprint of the verified Authenticode signer leaf
 // certificate for `path` (reparse-safe; verifies signature & trust chain).
+// With multiple signers this returns signer 0's leaf; verify_* enforces
+// that every signer's leaf matches the pin (SEC-10).
 qcore::result<sha256_digest> extract_signer_sha256_thumbprint(
     const std::filesystem::path& path);
 
