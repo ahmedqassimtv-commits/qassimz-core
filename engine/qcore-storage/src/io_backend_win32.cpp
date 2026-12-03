@@ -57,6 +57,49 @@ class win32_backend final : public io_backend {
         qcore::security::unique_file_handle(file));
   }
 
+  qcore::result<qcore::security::unique_file_handle> open_append(
+      const std::filesystem::path& path) override {
+    // FILE_SHARE_WRITE is required: a second instance must be able to open
+    // the lock file so LockFileEx (not the open) reports the contention.
+    const HANDLE file = ::CreateFileW(
+        path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          win32_error("CreateFileW append", ::GetLastError()));
+    }
+    return qcore::result<qcore::security::unique_file_handle>::ok(
+        qcore::security::unique_file_handle(file));
+  }
+
+  qcore::result<void> try_lock(
+      const qcore::security::unique_file_handle& handle) override {
+    OVERLAPPED overlapped{};
+    if (::LockFileEx(handle_of(handle),
+                     LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0,
+                     MAXDWORD, MAXDWORD, &overlapped) == FALSE) {
+      const DWORD err = ::GetLastError();
+      if (err == ERROR_LOCK_VIOLATION) {
+        return qcore::result<void>::err(qcore::error{
+            errors::kStorageAlreadyRunning,
+            "another instance holds the lock", "storage.io_win32"});
+      }
+      return qcore::result<void>::err(win32_error("LockFileEx", err));
+    }
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> unlock(
+      const qcore::security::unique_file_handle& handle) override {
+    OVERLAPPED overlapped{};
+    if (::UnlockFileEx(handle_of(handle), 0, MAXDWORD, MAXDWORD,
+                       &overlapped) == FALSE) {
+      return qcore::result<void>::err(
+          win32_error("UnlockFileEx", ::GetLastError()));
+    }
+    return qcore::result<void>::ok();
+  }
+
   qcore::result<void> write_all(
       const qcore::security::unique_file_handle& handle,
       std::span<const std::uint8_t> data) override {

@@ -1,0 +1,58 @@
+// qcore::storage::instance_lock implementation (Phase 05 PR 3).
+#include "qcore/storage/instance_lock.hpp"
+
+#include <string>
+
+#include "io_backend.hpp"
+
+namespace qcore::storage {
+
+instance_lock::instance_lock(
+    qcore::security::unique_file_handle handle) noexcept
+    : handle_(std::move(handle)) {}
+
+instance_lock::~instance_lock() noexcept { release(); }
+
+instance_lock::instance_lock(instance_lock&& other) noexcept
+    : handle_(std::move(other.handle_)) {}
+
+instance_lock& instance_lock::operator=(instance_lock&& other) noexcept {
+  if (this != &other) {
+    release();
+    handle_ = std::move(other.handle_);
+  }
+  return *this;
+}
+
+void instance_lock::release() noexcept {
+  if (handle_) {
+    (void)detail::default_io_backend().unlock(handle_);
+    (void)detail::default_io_backend().close(handle_);
+  }
+}
+
+qcore::result<instance_lock> instance_lock::acquire(
+    const std::filesystem::path& lock_file) {
+  auto& backend = detail::default_io_backend();
+  auto opened = backend.open_append(lock_file);
+  if (!opened.has_value()) {
+    return qcore::result<instance_lock>::err(opened.error());
+  }
+  qcore::security::unique_file_handle handle =
+      std::move(opened).take_value();
+  auto locked = backend.try_lock(handle);
+  if (!locked.has_value()) {
+    (void)backend.close(handle);
+    return qcore::result<instance_lock>::err(locked.error());
+  }
+  // Diagnostic holder record (best effort — the lock is already held).
+  const std::string record =
+      "pid=" + std::to_string(backend.process_id()) + "\n";
+  (void)backend.write_all(
+      handle, {reinterpret_cast<const std::uint8_t*>(record.data()),
+               record.size()});
+  (void)backend.flush(handle);
+  return qcore::result<instance_lock>::ok(instance_lock(std::move(handle)));
+}
+
+}  // namespace qcore::storage

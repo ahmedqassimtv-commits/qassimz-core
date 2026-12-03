@@ -31,6 +31,8 @@ class fake_io_backend final : public detail::io_backend {
   int sharing_violations_before_success = 0;
   // replace() always fails with this code when >= 0 (after sharing script).
   int replace_failure_code = -1;
+  // try_lock() reports contention when true.
+  bool lock_contended = false;
 
   // --- observations -------------------------------------------------------
   int replace_attempts = 0;
@@ -40,6 +42,26 @@ class fake_io_backend final : public detail::io_backend {
   qcore::result<qcore::security::unique_file_handle> create_new(
       const std::filesystem::path& path) override {
     return real().create_new(path);
+  }
+
+  qcore::result<qcore::security::unique_file_handle> open_append(
+      const std::filesystem::path& path) override {
+    return real().open_append(path);
+  }
+
+  qcore::result<void> try_lock(
+      const qcore::security::unique_file_handle& handle) override {
+    if (lock_contended) {
+      return qcore::result<void>::err(qcore::error{
+          errors::kStorageAlreadyRunning, "injected lock contention",
+          "storage.test_fake"});
+    }
+    return real().try_lock(handle);
+  }
+
+  qcore::result<void> unlock(
+      const qcore::security::unique_file_handle& handle) override {
+    return real().unlock(handle);
   }
 
   qcore::result<void> write_all(

@@ -53,6 +53,38 @@ class posix_backend final : public io_backend {
         qcore::security::unique_file_handle(encode_fd(fd)));
   }
 
+  qcore::result<qcore::security::unique_file_handle> open_append(
+      const std::filesystem::path& path) override {
+    const int fd = ::open(path.c_str(), O_CREAT | O_APPEND | O_WRONLY, 0600);
+    if (fd < 0) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          posix_error("open append file", errno));
+    }
+    return qcore::result<qcore::security::unique_file_handle>::ok(
+        qcore::security::unique_file_handle(encode_fd(fd)));
+  }
+
+  qcore::result<void> try_lock(
+      const qcore::security::unique_file_handle& handle) override {
+    if (::flock(fd_of(handle), LOCK_EX | LOCK_NB) != 0) {
+      if (errno == EWOULDBLOCK) {
+        return qcore::result<void>::err(qcore::error{
+            errors::kStorageAlreadyRunning,
+            "another instance holds the lock", "storage.io_posix"});
+      }
+      return qcore::result<void>::err(posix_error("flock", errno));
+    }
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> unlock(
+      const qcore::security::unique_file_handle& handle) override {
+    if (::flock(fd_of(handle), LOCK_UN) != 0) {
+      return qcore::result<void>::err(posix_error("flock unlock", errno));
+    }
+    return qcore::result<void>::ok();
+  }
+
   qcore::result<void> write_all(
       const qcore::security::unique_file_handle& handle,
       std::span<const std::uint8_t> data) override {

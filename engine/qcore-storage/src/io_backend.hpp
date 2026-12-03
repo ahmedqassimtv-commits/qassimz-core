@@ -31,6 +31,16 @@ class io_backend {
   // Creates a new empty file at `path` (must not exist).
   virtual qcore::result<qcore::security::unique_file_handle> create_new(
       const std::filesystem::path& path) = 0;
+  // Opens `path` for appending, creating it if absent (journal/lock files).
+  virtual qcore::result<qcore::security::unique_file_handle> open_append(
+      const std::filesystem::path& path) = 0;
+  // Takes an exclusive advisory lock on the open file without blocking.
+  // Contention reports kStorageAlreadyRunning.
+  virtual qcore::result<void> try_lock(
+      const qcore::security::unique_file_handle& handle) = 0;
+  // Releases a lock taken with try_lock (closing also releases).
+  virtual qcore::result<void> unlock(
+      const qcore::security::unique_file_handle& handle) = 0;
   // Writes all bytes; partial writes loop internally.
   virtual qcore::result<void> write_all(
       const qcore::security::unique_file_handle& handle,
