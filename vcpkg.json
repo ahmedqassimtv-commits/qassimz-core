@@ -3,6 +3,10 @@
   "dependencies": [
     "gtest",
     "libsodium",
+    {
+      "name": "sqlite3",
+      "default-features": false
+    },
     "webview2"
   ],
   "name": "qassimz-core",
