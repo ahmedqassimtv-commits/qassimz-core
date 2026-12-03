@@ -8,7 +8,7 @@
 // is validated, contents are never logged).
 //
 // The IPC protocol version (kIpcProtocolVersion = 1) is its own constant,
-// unrelated to the application version (0.2.0): a version bump of the app
+// unrelated to the application version (0.2.1): a version bump of the app
 // never changes the wire protocol unless this constant is bumped.
 #pragma once
 
