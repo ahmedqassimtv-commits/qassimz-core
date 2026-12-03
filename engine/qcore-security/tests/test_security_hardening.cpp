@@ -98,6 +98,24 @@ TEST(SecurityHardeningTest, PathWithinHandlesArabicSegments) {
       path_containment_query{root, portable_abs("root") / arabic_file}));
 }
 
+// SEC-04 (defect sweep Commit 4): candidate == root is WITHIN
+// (within-or-equal containment), including under spelling variants
+// that normalize to the same components; a strict parent is not.
+TEST(SecurityHardeningTest, PathContainmentEdgeCases) {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() / "qassimz-edge-root";
+  EXPECT_TRUE(is_path_within(path_containment_query{root, root}));
+  EXPECT_TRUE(
+      is_path_within(path_containment_query{root, root / "child"}));
+  EXPECT_FALSE(is_path_within(
+      path_containment_query{root / "child", root}));
+  EXPECT_FALSE(is_path_within(path_containment_query{
+      root, root.parent_path()}));
+  // A trailing separator does not change equality.
+  EXPECT_TRUE(is_path_within(
+      path_containment_query{root, root / ""}));
+}
+
 TEST(SecurityHardeningTest, UniqueFileHandleEmptyAndMoveSemantics) {
   unique_file_handle empty;
   EXPECT_FALSE(static_cast<bool>(empty));
@@ -244,6 +262,10 @@ void assert_dacl_is_protected_current_user_only(
     EXPECT_NE(ace_header->AceFlags & CONTAINER_INHERIT_ACE, 0);
 
     auto* allowed_ace = static_cast<ACCESS_ALLOWED_ACE*>(ace_ptr);
+    // TST-02: the granted mask is part of the contract — a silently
+    // reduced mask (e.g. GENERIC_READ) must fail this test, not pass
+    // on SID/flag checks alone.
+    EXPECT_EQ(allowed_ace->Mask, static_cast<ACCESS_MASK>(FILE_ALL_ACCESS));
     PSID ace_sid = &allowed_ace->SidStart;
     const bool is_user = ::EqualSid(ace_sid, expected_user_sid.data()) != FALSE;
     const bool is_system = ::EqualSid(ace_sid, system_sid.sid) != FALSE;
@@ -493,6 +515,180 @@ TEST(SecurityHardeningTest,
       open_file_no_reparse(scratch.path / L"does_not_exist.txt");
   ASSERT_FALSE(missing_open.has_value());
   EXPECT_EQ(missing_open.error().code, qcore::errors::kNotFound);
+}
+
+// SEC-04 (Windows): the DOS device prefix is rejected, never
+// normalized into an accepted drive path; extended-prefix equality
+// still counts as within.
+TEST(SecurityHardeningTest, PathContainmentRejectsDevicePrefix) {
+  EXPECT_FALSE(is_path_within(path_containment_query{
+      std::filesystem::path(L"C:\\QassimzRoot"),
+      std::filesystem::path(L"\\\\.\\C:\\QassimzRoot\\child.dat"),
+  }));
+  EXPECT_FALSE(is_path_within(path_containment_query{
+      std::filesystem::path(L"\\\\.\\C:\\QassimzRoot"),
+      std::filesystem::path(L"C:\\QassimzRoot\\child.dat"),
+  }));
+  EXPECT_TRUE(is_path_within(path_containment_query{
+      std::filesystem::path(L"\\\\?\\C:\\QassimzRoot"),
+      std::filesystem::path(L"C:\\qassimzroot"),
+  }));
+}
+
+// SEC-01 (defect sweep Commit 4): a junction in a PARENT component
+// must reject both secure_data_directory and open_file_no_reparse —
+// pre-fix, only the final component was checked and the open was
+// silently redirected into the junction target.
+TEST(SecurityHardeningTest, SecureDirRejectsParentJunction) {
+  temp_test_dir scratch(L"parent-junction");
+  const std::filesystem::path target = scratch.path / L"target";
+  const std::filesystem::path link = scratch.path / L"link";
+  std::error_code ec;
+  ASSERT_TRUE(std::filesystem::create_directories(target, ec));
+  {
+    std::ofstream out(target / L"secret.txt", std::ios::binary);
+    ASSERT_TRUE(out.good());
+    out << "payload";
+  }
+  ASSERT_TRUE(create_ntfs_junction(link, target));
+
+  const auto secured = secure_data_directory(link / L"data");
+  ASSERT_FALSE(secured.has_value());
+  EXPECT_EQ(secured.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
+  // Nothing was created inside the junction target.
+  EXPECT_FALSE(std::filesystem::exists(target / L"data"));
+
+  const auto opened = open_file_no_reparse(link / L"secret.txt");
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
+
+  // Directory symlink variant when the platform allows creating one
+  // (developer mode / privilege); the junction assertions above are
+  // the binding coverage either way — no skip.
+  const std::filesystem::path sym = scratch.path / L"symlink";
+  if (::CreateSymbolicLinkW(sym.c_str(), target.c_str(),
+                            SYMBOLIC_LINK_FLAG_DIRECTORY) != FALSE) {
+    const auto sym_opened = open_file_no_reparse(sym / L"secret.txt");
+    ASSERT_FALSE(sym_opened.has_value());
+    EXPECT_EQ(sym_opened.error().code,
+              qcore::security::errors::kSecurityReparsePointRejected);
+  }
+}
+
+// SEC-03: a sharing violation is distinguished from access denied
+// and from a reparse rejection.
+TEST(SecurityHardeningTest, OpenNoReparseDistinguishesSharingViolation) {
+  temp_test_dir scratch(L"sharing");
+  const std::filesystem::path file = scratch.path / L"held.txt";
+  {
+    std::ofstream out(file, std::ios::binary);
+    ASSERT_TRUE(out.good());
+    out << "payload";
+  }
+  // Hold the file with NO sharing: any second open must fail with
+  // ERROR_SHARING_VIOLATION.
+  HANDLE raw = ::CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  ASSERT_NE(raw, INVALID_HANDLE_VALUE);
+  unique_file_handle holder(raw);
+
+  const auto opened = open_file_no_reparse(file);
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code, qcore::errors::kIoError);
+  EXPECT_NE(opened.error().code,
+            qcore::security::errors::kSecurityAccessDenied);
+  EXPECT_NE(opened.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
+  EXPECT_NE(opened.error().message.find("sharing violation"),
+            std::string::npos);
+}
+
+// SEC-02: the owner-trust predicate (synthetic SIDs, Phase 05 seam)
+// plus, when the test process can reassign ownership, an end-to-end
+// rejection of a directory owned by an untrusted SID.
+TEST(SecurityHardeningTest, SecureDirChecksOwnerSid) {
+  std::vector<std::uint8_t> user_sid;
+  ASSERT_TRUE(get_current_user_sid(user_sid));
+  SID_IDENTIFIER_AUTHORITY nt_authority = SECURITY_NT_AUTHORITY;
+  sid_guard system_sid;
+  ASSERT_NE(::AllocateAndInitializeSid(&nt_authority, 1,
+                                       SECURITY_LOCAL_SYSTEM_RID, 0, 0, 0, 0,
+                                       0, 0, 0, &system_sid.sid),
+            FALSE);
+  sid_guard admins_sid;
+  ASSERT_NE(::AllocateAndInitializeSid(&nt_authority, 2,
+                                       SECURITY_BUILTIN_DOMAIN_RID,
+                                       DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0,
+                                       0, &admins_sid.sid),
+            FALSE);
+  SID_IDENTIFIER_AUTHORITY world_auth = SECURITY_WORLD_SID_AUTHORITY;
+  sid_guard world_sid;
+  ASSERT_NE(::AllocateAndInitializeSid(&world_auth, 1, SECURITY_WORLD_RID, 0,
+                                       0, 0, 0, 0, 0, 0, &world_sid.sid),
+            FALSE);
+  sid_guard foreign_sid;
+  ASSERT_NE(::AllocateAndInitializeSid(&nt_authority, 5,
+                                       SECURITY_NT_NON_UNIQUE, 111, 222, 333,
+                                       1001, 0, 0, 0, &foreign_sid.sid),
+            FALSE);
+
+  EXPECT_TRUE(qcore::security::detail::owner_sid_is_trusted(
+      user_sid.data(), user_sid.data(), system_sid.sid, admins_sid.sid));
+  EXPECT_TRUE(qcore::security::detail::owner_sid_is_trusted(
+      system_sid.sid, user_sid.data(), system_sid.sid, admins_sid.sid));
+  EXPECT_TRUE(qcore::security::detail::owner_sid_is_trusted(
+      admins_sid.sid, user_sid.data(), system_sid.sid, admins_sid.sid));
+  EXPECT_FALSE(qcore::security::detail::owner_sid_is_trusted(
+      world_sid.sid, user_sid.data(), system_sid.sid, admins_sid.sid));
+  EXPECT_FALSE(qcore::security::detail::owner_sid_is_trusted(
+      foreign_sid.sid, user_sid.data(), system_sid.sid, admins_sid.sid));
+  EXPECT_FALSE(qcore::security::detail::owner_sid_is_trusted(
+      nullptr, user_sid.data(), system_sid.sid, admins_sid.sid));
+
+  // End-to-end: reassign ownership to Everyone (needs
+  // SeRestorePrivilege; enabled when available). When the platform
+  // allows it, secure_data_directory must refuse with
+  // kSecurityAccessDenied and leave the DACL untouched. When it does
+  // not, the predicate assertions above are the binding coverage.
+  temp_test_dir scratch(L"owner");
+  const std::filesystem::path dir = scratch.path / L"owned";
+  std::error_code ec;
+  ASSERT_TRUE(std::filesystem::create_directories(dir, ec));
+  HANDLE raw_token = nullptr;
+  bool owner_reassigned = false;
+  if (::OpenProcessToken(::GetCurrentProcess(),
+                         TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+                         &raw_token) != FALSE) {
+    unique_file_handle token(raw_token);
+    TOKEN_PRIVILEGES privileges{};
+    privileges.PrivilegeCount = 1;
+    if (::LookupPrivilegeValueW(nullptr, SE_RESTORE_NAME,
+                                &privileges.Privileges[0].Luid) != FALSE) {
+      privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+      static_cast<void>(::AdjustTokenPrivileges(
+          token.native_handle(), FALSE, &privileges, 0, nullptr, nullptr));
+      std::wstring mutable_dir = dir.native();
+      owner_reassigned =
+          ::SetNamedSecurityInfoW(mutable_dir.data(), SE_FILE_OBJECT,
+                                  OWNER_SECURITY_INFORMATION, world_sid.sid,
+                                  nullptr, nullptr, nullptr) ==
+          ERROR_SUCCESS;
+    }
+  }
+  if (owner_reassigned) {
+    const auto secured = secure_data_directory(dir);
+    ASSERT_FALSE(secured.has_value());
+    EXPECT_EQ(secured.error().code,
+              qcore::security::errors::kSecurityAccessDenied);
+  } else {
+    // Ownership could not be reassigned here: the directory is ours
+    // and securing it must still succeed end-to-end.
+    const auto secured = secure_data_directory(dir);
+    ASSERT_TRUE(secured.has_value()) << secured.error().to_string();
+    assert_dacl_is_protected_current_user_only(dir);
+  }
 }
 
 #endif  // _WIN32

@@ -312,6 +312,11 @@ std::optional<std::string> logger::file_error() const {
 // itself is doubled so the escaping stays unambiguous. format_line
 // is the single choke point: console, debugger, file, and the ring
 // buffer all consume its output.
+namespace {
+
+// Internal linkage (defect sweep Commit 4): a free function at
+// namespace scope would export an external symbol and trip
+// /WX + clang-tidy missing-internal-linkage diagnostics.
 std::string escape_line_breaks(std::string_view text) {
   std::string out;
   out.reserve(text.size());
@@ -328,6 +333,8 @@ std::string escape_line_breaks(std::string_view text) {
   }
   return out;
 }
+
+}  // namespace
 
 std::string logger::format_line(const record& rec) {
   std::string line;

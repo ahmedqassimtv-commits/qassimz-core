@@ -48,7 +48,11 @@ std::filesystem::path strip_win32_extended_prefix(
   }
   if (raw.size() >= kDevicePrefix.size() &&
       std::wstring_view(raw).starts_with(kDevicePrefix)) {
-    return std::filesystem::path(raw.substr(kDevicePrefix.size()));
+    // SEC-04: the DOS device prefix (\\.\\) names devices and pipes
+    // (\\.\PhysicalDrive0, \\.\pipe\...), never a contained file
+    // path. Reject it outright (empty path -> not absolute -> false)
+    // instead of normalizing it into an accepted drive path.
+    return std::filesystem::path{};
   }
   return input;
 }
@@ -148,6 +152,12 @@ bool is_path_within(const path_containment_query& query) {
       return false;
     }
   }
+  // SEC-04: candidate == root (same component count, all equal) is
+  // WITHIN by definition — containment is within-or-equal, pinned by
+  // PathWithinAcceptsExactAndDescendant. Callers that need strict
+  // descent (a file strictly inside the root) get it from the file
+  // checks around this predicate (directories are rejected as files
+  // by open_file_no_reparse), not from weakening containment itself.
   return true;
 }
 
