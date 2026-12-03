@@ -13,5 +13,14 @@ inline constexpr int kSecurityPeerPidMismatch = 2006;
 inline constexpr int kSecurityPeerTokenUnreadable = 2007;
 inline constexpr int kSecurityPeerSidMismatch = 2008;
 inline constexpr int kSecurityNotConfigured = 2009;
+inline constexpr int kSecurityCryptoFailed = 2010;
+inline constexpr int kSecurityDpapiFailed = 2011;
+inline constexpr int kSecurityEnvelopeInvalid = 2012;
+inline constexpr int kSecurityCredentialFailed = 2013;
+inline constexpr int kSecuritySignatureInvalid = 2014;
+inline constexpr int kSecurityRollbackRejected = 2015;
+inline constexpr int kSecurityAuthenticodeInvalid = 2016;
+inline constexpr int kSecurityThumbprintMismatch = 2017;
+inline constexpr int kSecurityRevocationStale = 2018;
 
 }  // namespace qcore::security::errors

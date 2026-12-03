@@ -1,0 +1,187 @@
+// qcore::security Ed25519 signature & rollback guard tests (Phase 05 PR 2).
+// Runs on both Linux and Windows using libsodium via signature_test_seam.hpp.
+#include <array>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "qcore/error.hpp"
+#include "qcore/security/errors.hpp"
+#include "qcore/security/signature.hpp"
+#include "signature_test_seam.hpp"
+
+namespace {
+
+using qcore::security::ed25519_signature;
+using qcore::security::in_memory_rollback_guard;
+using qcore::security::is_production_signing_key_configured;
+using qcore::security::signed_payload_request;
+using qcore::security::verify_and_commit_pinned_payload;
+using qcore::security::verify_pinned_payload;
+using qcore::security::testing::generate_test_keypair;
+using qcore::security::testing::sign_test_payload;
+using qcore::security::testing::test_keypair;
+using qcore::security::testing::verify_and_commit_with_test_key;
+using qcore::security::testing::verify_payload_with_test_key;
+
+TEST(SecuritySignatureTest, ProductionPinnedKeyFailsClosedUntilKeyCeremony) {
+  ASSERT_FALSE(is_production_signing_key_configured());
+
+  test_keypair keys;
+  ASSERT_TRUE(generate_test_keypair(keys));
+  const std::array<std::uint8_t, 4> payload{1, 2, 3, 4};
+  auto sig_res = sign_test_payload(keys, "manifest", 1ULL, payload);
+  ASSERT_TRUE(sig_res.has_value());
+  const ed25519_signature sig = std::move(sig_res).take_value();
+
+  in_memory_rollback_guard guard;
+  const signed_payload_request req{"manifest", payload, sig, 1ULL};
+
+  // Production API MUST fail closed with kSecurityNotConfigured and never
+  // accept a test-key signature.
+  const auto verified = verify_pinned_payload(req, guard);
+  ASSERT_FALSE(verified.has_value());
+  EXPECT_EQ(verified.error().code,
+            qcore::security::errors::kSecurityNotConfigured);
+
+  bool applied = false;
+  const auto committed = verify_and_commit_pinned_payload(req, guard, [&applied] {
+    applied = true;
+    return qcore::result<void>::ok();
+  });
+  ASSERT_FALSE(committed.has_value());
+  EXPECT_EQ(committed.error().code,
+            qcore::security::errors::kSecurityNotConfigured);
+  EXPECT_FALSE(applied);
+}
+
+TEST(SecuritySignatureTest, ValidSignatureAndMonotonicVersionsSucceed) {
+  test_keypair keys;
+  ASSERT_TRUE(generate_test_keypair(keys));
+  const std::vector<std::uint8_t> payload{'h', 'e', 'l', 'l', 'o'};
+  in_memory_rollback_guard guard;
+
+  auto sig1_res = sign_test_payload(keys, "update-manifest", 1ULL, payload);
+  ASSERT_TRUE(sig1_res.has_value());
+  const ed25519_signature sig1 = std::move(sig1_res).take_value();
+  const signed_payload_request req1{"update-manifest", payload, sig1, 1ULL};
+
+  ASSERT_TRUE(
+      verify_payload_with_test_key(req1, keys.public_key, guard).has_value());
+  ASSERT_TRUE(guard.record_seen("update-manifest", 1ULL).has_value());
+
+  auto sig2_res = sign_test_payload(keys, "update-manifest", 2ULL, payload);
+  ASSERT_TRUE(sig2_res.has_value());
+  const ed25519_signature sig2 = std::move(sig2_res).take_value();
+  const signed_payload_request req2{"update-manifest", payload, sig2, 2ULL};
+  EXPECT_TRUE(
+      verify_payload_with_test_key(req2, keys.public_key, guard).has_value());
+}
+
+TEST(SecuritySignatureTest, TamperedPayloadSignatureDomainAndVersionRejected) {
+  test_keypair keys;
+  ASSERT_TRUE(generate_test_keypair(keys));
+  const std::vector<std::uint8_t> payload{'p', 'a', 'y', 'l', 'o', 'a', 'd'};
+  in_memory_rollback_guard guard;
+
+  auto sig_res = sign_test_payload(keys, "config", 5ULL, payload);
+  ASSERT_TRUE(sig_res.has_value());
+  const ed25519_signature sig = std::move(sig_res).take_value();
+
+  // Tampered payload
+  std::vector<std::uint8_t> bad_payload = payload;
+  bad_payload[0] ^= 0x01U;
+  const auto tampered_payload = verify_payload_with_test_key(
+      signed_payload_request{"config", bad_payload, sig, 5ULL}, keys.public_key,
+      guard);
+  ASSERT_FALSE(tampered_payload.has_value());
+  EXPECT_EQ(tampered_payload.error().code,
+            qcore::security::errors::kSecuritySignatureInvalid);
+
+  // Tampered signature byte
+  ed25519_signature bad_sig = sig;
+  bad_sig[10] ^= 0x80U;
+  const auto tampered_sig = verify_payload_with_test_key(
+      signed_payload_request{"config", payload, bad_sig, 5ULL}, keys.public_key,
+      guard);
+  ASSERT_FALSE(tampered_sig.has_value());
+  EXPECT_EQ(tampered_sig.error().code,
+            qcore::security::errors::kSecuritySignatureInvalid);
+
+  // Wrong signature length
+  const std::array<std::uint8_t, 16> short_sig{};
+  const auto short_res = verify_payload_with_test_key(
+      signed_payload_request{"config", payload, short_sig, 5ULL},
+      keys.public_key, guard);
+  ASSERT_FALSE(short_res.has_value());
+  EXPECT_EQ(short_res.error().code,
+            qcore::security::errors::kSecuritySignatureInvalid);
+
+  // Wrong domain (signed as "config", verified as "updater")
+  const auto wrong_domain = verify_payload_with_test_key(
+      signed_payload_request{"updater", payload, sig, 5ULL}, keys.public_key,
+      guard);
+  ASSERT_FALSE(wrong_domain.has_value());
+  EXPECT_EQ(wrong_domain.error().code,
+            qcore::security::errors::kSecuritySignatureInvalid);
+
+  // Forged version number (signed for v5, presented as v6)
+  const auto wrong_version = verify_payload_with_test_key(
+      signed_payload_request{"config", payload, sig, 6ULL}, keys.public_key,
+      guard);
+  ASSERT_FALSE(wrong_version.has_value());
+  EXPECT_EQ(wrong_version.error().code,
+            qcore::security::errors::kSecuritySignatureInvalid);
+}
+
+TEST(SecuritySignatureTest, RollbackAndCrashBeforeApplyOrderingEnforced) {
+  test_keypair keys;
+  ASSERT_TRUE(generate_test_keypair(keys));
+  const std::vector<std::uint8_t> payload{'v', '1', '0'};
+  in_memory_rollback_guard guard;
+
+  auto sig10_res = sign_test_payload(keys, "manifest", 10ULL, payload);
+  ASSERT_TRUE(sig10_res.has_value());
+  const ed25519_signature sig10 = std::move(sig10_res).take_value();
+  const signed_payload_request req10{"manifest", payload, sig10, 10ULL};
+
+  // Amendment 5: simulate a failure/crash INSIDE apply_fn. highest_seen MUST
+  // already be persisted to 10 BEFORE apply_fn executes.
+  std::uint64_t seen_inside_apply = 0;
+  const auto commit_res = verify_and_commit_with_test_key(
+      req10, keys.public_key, guard, [&guard, &seen_inside_apply] {
+        const auto current = guard.highest_seen("manifest");
+        if (current.has_value()) {
+          seen_inside_apply = current.value();
+        }
+        return qcore::result<void>::err(qcore::make_error(
+            qcore::errors::kIoError, "simulated mid-apply failure",
+            "qcore.security.test"));
+      });
+  ASSERT_FALSE(commit_res.has_value());
+  EXPECT_EQ(commit_res.error().code, qcore::errors::kIoError);
+  EXPECT_EQ(seen_inside_apply, 10ULL);
+
+  // Replaying version 10 (or older version 9) MUST be rejected by the rollback
+  // guard even though apply_fn failed.
+  const auto replay_same =
+      verify_payload_with_test_key(req10, keys.public_key, guard);
+  ASSERT_FALSE(replay_same.has_value());
+  EXPECT_EQ(replay_same.error().code,
+            qcore::security::errors::kSecurityRollbackRejected);
+
+  auto sig9_res = sign_test_payload(keys, "manifest", 9ULL, payload);
+  ASSERT_TRUE(sig9_res.has_value());
+  const ed25519_signature sig9 = std::move(sig9_res).take_value();
+  const auto replay_older = verify_payload_with_test_key(
+      signed_payload_request{"manifest", payload, sig9, 9ULL}, keys.public_key,
+      guard);
+  ASSERT_FALSE(replay_older.has_value());
+  EXPECT_EQ(replay_older.error().code,
+            qcore::security::errors::kSecurityRollbackRejected);
+}
+
+}  // namespace
