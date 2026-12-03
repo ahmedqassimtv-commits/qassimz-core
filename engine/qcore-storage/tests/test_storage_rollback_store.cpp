@@ -1,18 +1,28 @@
-// Persistent rollback/revocation store tests (Phase 05 PR 4, D7):
-// round-trip across instances, non-increasing rejection, corrupt file
-// fail-closed, strict JSON, revocation timestamp monotonicity.
-// DPAPI round-trips require Windows; POSIX covers first-run + corruption.
+// Persistent rollback/revocation store tests (Phase 05 PR 4, D7; hardened in
+// Commit 5a: SEC-05, SEC-06, SEC-12, SEC-13, SEC-14, SEC-15).
+// Runs portable tests on Linux via internal rollback_store_internal.hpp hooks
+// and real DPAPI round-trips on Windows.
 #include <gtest/gtest.h>
 
+#include <array>
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 
 #include "qcore/error.hpp"
 #include "qcore/security/errors.hpp"
+#include "qcore/security/secret_buffer.hpp"
+#include "qcore/security/signature.hpp"
 #include "qcore/storage/errors.hpp"
 #include "qcore/storage/rollback_store.hpp"
+#include "rollback_store_internal.hpp"
 
 #if defined(_WIN32)
 #include "qcore/security/dpapi.hpp"
@@ -20,22 +30,71 @@
 
 namespace {
 
+using qcore::storage::kMaxRollbackStoreBytes;
 using qcore::storage::persistent_rollback_guard;
+using qcore::storage::detail::rollback_store_hooks;
+using qcore::storage::detail::scoped_rollback_store_hooks;
 namespace errors = qcore::storage::errors;
 namespace security_errors = qcore::security::errors;
+
+std::atomic<int> g_zero_calls{0};
+std::atomic<int> g_unprotect_calls{0};
+std::atomic<bool> g_fail_protect{false};
+
+void counting_zero(void* ptr, std::size_t size) noexcept {
+  g_zero_calls.fetch_add(1, std::memory_order_relaxed);
+  qcore::security::secure_zero(ptr, size);
+}
+
+qcore::result<std::vector<std::uint8_t>> fake_protect(
+    std::span<const std::uint8_t> plaintext) {
+  if (g_fail_protect.load(std::memory_order_acquire)) {
+    return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
+        security_errors::kSecurityDpapiFailed, "simulated protect failure",
+        "storage.rollback_store.test"));
+  }
+  std::vector<std::uint8_t> out;
+  out.reserve(4U + plaintext.size());
+  out.push_back('T');
+  out.push_back('S');
+  out.push_back('T');
+  out.push_back('1');
+  out.insert(out.end(), plaintext.begin(), plaintext.end());
+  return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
+}
+
+qcore::result<qcore::security::secret_buffer> fake_unprotect(
+    std::span<const std::uint8_t> envelope) {
+  g_unprotect_calls.fetch_add(1, std::memory_order_relaxed);
+  if (envelope.size() < 4U || envelope[0] != 'T' || envelope[1] != 'S' ||
+      envelope[2] != 'T' || envelope[3] != '1') {
+    return qcore::result<qcore::security::secret_buffer>::err(qcore::make_error(
+        security_errors::kSecurityEnvelopeInvalid, "bad test envelope",
+        "storage.rollback_store.test"));
+  }
+  return qcore::security::secret_buffer::from_bytes(envelope.subspan(4U));
+}
 
 class RollbackStoreTest : public ::testing::Test {
  protected:
   void SetUp() override {
+    g_zero_calls.store(0, std::memory_order_relaxed);
+    g_unprotect_calls.store(0, std::memory_order_relaxed);
+    g_fail_protect.store(false, std::memory_order_relaxed);
     dir_ = std::filesystem::temp_directory_path() /
            ("qassimz-rollback-" +
-            std::to_string(::testing::UnitTest::GetInstance()
-                               ->current_test_info()
-                               ->line()));
+            std::string(::testing::UnitTest::GetInstance()
+                            ->current_test_info()
+                            ->name()));
+    std::error_code ec;
+    std::filesystem::remove_all(dir_, ec);
     std::filesystem::create_directories(dir_);
     path_ = dir_ / "rollback-state.qsec";
   }
-  void TearDown() override { std::filesystem::remove_all(dir_); }
+  void TearDown() override {
+    std::error_code ec;
+    std::filesystem::remove_all(dir_, ec);
+  }
 
   std::filesystem::path dir_;
   std::filesystem::path path_;
@@ -77,6 +136,259 @@ TEST_F(RollbackStoreTest, CorruptFileFailsClosed) {
   EXPECT_EQ(content, "not a dpapi envelope at all");
 }
 
+TEST_F(RollbackStoreTest, OpenUnderRegularFileParentFailsClosedSec12) {
+  // SEC-12: path under a regular file (ENOTDIR) must fail closed with
+  // kStorageIoFailed rather than returning an empty first-run state.
+  const std::filesystem::path blocker = dir_ / "regular_file";
+  {
+    std::ofstream out(blocker, std::ios::binary);
+    out << "not a directory";
+  }
+  auto opened = persistent_rollback_guard::open(blocker / "rollback.qsec");
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code, errors::kStorageIoFailed);
+}
+
+TEST_F(RollbackStoreTest, OversizedStoreFileRejectedBeforeReadSec13) {
+  // SEC-13: files larger than kMaxRollbackStoreBytes (1 MiB) must be rejected
+  // before reading into memory or invoking decryption.
+  rollback_store_hooks hooks;
+  hooks.unprotect_fn = &fake_unprotect;
+  const scoped_rollback_store_hooks scoped(hooks);
+
+  {
+    std::ofstream out(path_, std::ios::binary);
+    const std::string block(65536U, 'A');
+    const std::size_t total = kMaxRollbackStoreBytes + 1U;
+    std::size_t written = 0;
+    while (written < total) {
+      const std::size_t n =
+          (total - written < block.size()) ? (total - written) : block.size();
+      out.write(block.data(), static_cast<std::streamsize>(n));
+      written += n;
+    }
+  }
+
+  auto opened = persistent_rollback_guard::open(path_);
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code, errors::kStorageIoFailed);
+  EXPECT_EQ(g_unprotect_calls.load(), 0);
+}
+
+#if !defined(_WIN32)
+TEST_F(RollbackStoreTest, SymlinkStoreFileRejectedBeforeReadSec13) {
+  // SEC-13: symlinks/reparse points must be rejected before reading.
+  rollback_store_hooks hooks;
+  hooks.unprotect_fn = &fake_unprotect;
+  const scoped_rollback_store_hooks scoped(hooks);
+
+  const std::filesystem::path target = dir_ / "real-target.qsec";
+  {
+    std::ofstream out(target, std::ios::binary);
+    out << "TST1{\"versions\":{},\"last_revocation_check\":0}";
+  }
+  std::filesystem::create_symlink(target, path_);
+
+  auto opened = persistent_rollback_guard::open(path_);
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code,
+            security_errors::kSecurityReparsePointRejected);
+  EXPECT_EQ(g_unprotect_calls.load(), 0);
+}
+#endif
+
+TEST_F(RollbackStoreTest, RevocationTimestampAboveExactJsonIntegerRejectedSec15) {
+  // SEC-15: record_revocation_check must reject timestamps > 2^53 - 1 with
+  // kInvalidArgument, matching record_seen.
+  auto opened = persistent_rollback_guard::open(path_);
+  ASSERT_TRUE(opened.has_value());
+  auto guard = std::move(opened).take_value();
+  ASSERT_TRUE(guard != nullptr);
+
+  constexpr std::int64_t kTooLarge = 9007199254740992LL;  // 2^53
+  auto res = guard->record_revocation_check(kTooLarge);
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.error().code, qcore::errors::kInvalidArgument);
+  EXPECT_EQ(guard->last_revocation_check(), 0);
+}
+
+TEST_F(RollbackStoreTest, PlaintextAndPersistJsonZeroedOnSuccessAndFailureSec14) {
+  // SEC-14: both persist() JSON and open() decrypted plaintext buffers must be
+  // zeroed via scope_exit on both success and failure paths.
+  rollback_store_hooks hooks;
+  hooks.zero_fn = &counting_zero;
+  hooks.protect_fn = &fake_protect;
+  hooks.unprotect_fn = &fake_unprotect;
+  const scoped_rollback_store_hooks scoped(hooks);
+
+  // 1. persist() success path zeroes serialized JSON.
+  {
+    auto opened = persistent_rollback_guard::open(path_);
+    ASSERT_TRUE(opened.has_value());
+    auto guard = std::move(opened).take_value();
+    g_zero_calls.store(0);
+    ASSERT_TRUE(guard->record_seen("update", 1U).has_value());
+    EXPECT_GT(g_zero_calls.load(), 0);
+  }
+
+  // 2. persist() failure path still zeroes serialized JSON.
+  {
+    auto opened = persistent_rollback_guard::open(path_);
+    ASSERT_TRUE(opened.has_value());
+    auto guard = std::move(opened).take_value();
+    g_zero_calls.store(0);
+    g_fail_protect.store(true);
+    auto failed = guard->record_seen("update", 2U);
+    g_fail_protect.store(false);
+    ASSERT_FALSE(failed.has_value());
+    EXPECT_GT(g_zero_calls.load(), 0);
+    // Rolled back in memory on persist failure.
+    auto seen = guard->highest_seen("update");
+    ASSERT_TRUE(seen.has_value());
+    EXPECT_EQ(seen.value(), 1U);
+  }
+
+  // 3. open() success path zeroes decrypted plaintext.
+  {
+    g_zero_calls.store(0);
+    auto opened = persistent_rollback_guard::open(path_);
+    ASSERT_TRUE(opened.has_value());
+    EXPECT_GT(g_zero_calls.load(), 0);
+  }
+
+  // 4. open() failure path (corrupt JSON inside valid envelope) still zeroes
+  // decrypted plaintext.
+  {
+    std::ofstream out(path_, std::ios::binary | std::ios::trunc);
+    out << "TST1{not valid json";
+  }
+  g_zero_calls.store(0);
+  auto corrupt_open = persistent_rollback_guard::open(path_);
+  ASSERT_FALSE(corrupt_open.has_value());
+  EXPECT_EQ(corrupt_open.error().code, errors::kStorageCorrupt);
+  EXPECT_GT(g_zero_calls.load(), 0);
+}
+
+TEST_F(RollbackStoreTest, PersistentRestartRejectsOlderVersionSec06) {
+  // SEC-06: after restart (reopen), older or equal versions must be rejected.
+  rollback_store_hooks hooks;
+  hooks.protect_fn = &fake_protect;
+  hooks.unprotect_fn = &fake_unprotect;
+  const scoped_rollback_store_hooks scoped(hooks);
+
+  {
+    auto opened = persistent_rollback_guard::open(path_);
+    ASSERT_TRUE(opened.has_value());
+    auto guard = std::move(opened).take_value();
+    ASSERT_TRUE(guard->record_seen("manifest", 5U).has_value());
+    ASSERT_TRUE(guard->record_revocation_check(1700000000LL).has_value());
+  }
+
+  auto reopened = persistent_rollback_guard::open(path_);
+  ASSERT_TRUE(reopened.has_value());
+  auto guard = std::move(reopened).take_value();
+  auto equal = guard->record_seen("manifest", 5U);
+  ASSERT_FALSE(equal.has_value());
+  EXPECT_EQ(equal.error().code, security_errors::kSecurityRollbackRejected);
+  auto older = guard->record_seen("manifest", 4U);
+  ASSERT_FALSE(older.has_value());
+  EXPECT_EQ(older.error().code, security_errors::kSecurityRollbackRejected);
+  EXPECT_TRUE(guard->record_seen("manifest", 6U).has_value());
+  EXPECT_EQ(guard->last_revocation_check(), 1700000000LL);
+}
+
+TEST_F(RollbackStoreTest, ConcurrentThreadsAndTwoInstancesLoseNoUpdatesSec05Sec06) {
+  // SEC-05 extension & SEC-06: concurrent threads on one guard AND two
+  // separate guard instances on the same file must not lose updates.
+  rollback_store_hooks hooks;
+  hooks.protect_fn = &fake_protect;
+  hooks.unprotect_fn = &fake_unprotect;
+  const scoped_rollback_store_hooks scoped(hooks);
+
+  // Part A: 4 threads concurrently recording distinct keys on one guard.
+  {
+    auto opened = persistent_rollback_guard::open(path_);
+    ASSERT_TRUE(opened.has_value());
+    auto guard = std::move(opened).take_value();
+
+    std::atomic<bool> start{false};
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 4; ++i) {
+      threads.emplace_back([&, i]() {
+        while (!start.load(std::memory_order_acquire)) {
+          std::this_thread::yield();
+        }
+        const std::string key = "worker." + std::to_string(i);
+        for (std::uint64_t v = 1; v <= 3; ++v) {
+          ASSERT_TRUE(guard->record_seen(key, v).has_value());
+        }
+      });
+    }
+    start.store(true, std::memory_order_release);
+    for (auto& th : threads) {
+      th.join();
+    }
+  }
+
+  // Part B: two independent guard instances opened on the same file.
+  {
+    auto a_res = persistent_rollback_guard::open(path_);
+    auto b_res = persistent_rollback_guard::open(path_);
+    ASSERT_TRUE(a_res.has_value());
+    ASSERT_TRUE(b_res.has_value());
+    auto guard_a = std::move(a_res).take_value();
+    auto guard_b = std::move(b_res).take_value();
+
+    ASSERT_TRUE(guard_a->record_seen("alpha", 3U).has_value());
+    ASSERT_TRUE(guard_b->record_seen("beta", 7U).has_value());
+    // guard_b trying to replay alpha=3 must fail after reloading disk state.
+    auto replay = guard_b->record_seen("alpha", 3U);
+    ASSERT_FALSE(replay.has_value());
+    EXPECT_EQ(replay.error().code, security_errors::kSecurityRollbackRejected);
+  }
+
+  // Verify all updates survived on disk.
+  auto verify_res = persistent_rollback_guard::open(path_);
+  ASSERT_TRUE(verify_res.has_value());
+  auto verify = std::move(verify_res).take_value();
+  for (int i = 0; i < 4; ++i) {
+    const auto seen = verify->highest_seen("worker." + std::to_string(i));
+    ASSERT_TRUE(seen.has_value());
+    EXPECT_EQ(seen.value(), 3U);
+  }
+  EXPECT_EQ(verify->highest_seen("alpha").value(), 3U);
+  EXPECT_EQ(verify->highest_seen("beta").value(), 7U);
+}
+
+TEST_F(RollbackStoreTest, ProductionKeyFailsClosedWithPersistentGuardSec05) {
+  // SEC-05: production pinned key remains all-zero and fails closed even when
+  // paired with persistent_rollback_guard.
+  ASSERT_FALSE(qcore::security::is_production_signing_key_configured());
+  auto opened = persistent_rollback_guard::open(path_);
+  ASSERT_TRUE(opened.has_value());
+  auto guard = std::move(opened).take_value();
+
+  const std::array<std::uint8_t, 4> payload{1, 2, 3, 4};
+  const std::array<std::uint8_t, 64> sig{};
+  const qcore::security::signed_payload_request req{"manifest", payload, sig,
+                                                    1ULL};
+
+  const auto verified = qcore::security::verify_pinned_payload(req, *guard);
+  ASSERT_FALSE(verified.has_value());
+  EXPECT_EQ(verified.error().code, security_errors::kSecurityNotConfigured);
+
+  bool applied = false;
+  const auto committed = qcore::security::verify_and_commit_pinned_payload(
+      req, *guard, [&applied] {
+        applied = true;
+        return qcore::result<void>::ok();
+      });
+  ASSERT_FALSE(committed.has_value());
+  EXPECT_EQ(committed.error().code, security_errors::kSecurityNotConfigured);
+  EXPECT_FALSE(applied);
+  EXPECT_EQ(guard->highest_seen("manifest").value(), 0U);
+}
+
 #if defined(_WIN32)
 
 TEST_F(RollbackStoreTest, RoundTripAcrossInstances) {
@@ -84,7 +396,7 @@ TEST_F(RollbackStoreTest, RoundTripAcrossInstances) {
     auto opened = persistent_rollback_guard::open(path_);
     ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
     auto guard = std::move(opened).take_value();
-  ASSERT_TRUE(guard != nullptr);
+    ASSERT_TRUE(guard != nullptr);
     ASSERT_TRUE(guard->record_seen("update", 5).has_value());
     ASSERT_TRUE(guard->record_seen("config", 2).has_value());
     ASSERT_TRUE(guard->record_revocation_check(1700000000).has_value());
@@ -152,7 +464,7 @@ TEST_F(RollbackStoreTest, TamperedEnvelopeFailsClosed) {
     auto opened = persistent_rollback_guard::open(path_);
     ASSERT_TRUE(opened.has_value());
     auto guard = std::move(opened).take_value();
-  ASSERT_TRUE(guard != nullptr);
+    ASSERT_TRUE(guard != nullptr);
     ASSERT_TRUE(guard->record_seen("update", 1).has_value());
   }
   std::ifstream input(path_, std::ios::binary);

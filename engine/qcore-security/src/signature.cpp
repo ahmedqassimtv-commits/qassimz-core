@@ -66,6 +66,51 @@ qcore::error sig_error(int code, const char* message) {
   return qcore::make_error(code, message, "qcore.security");
 }
 
+qcore::result<void> verify_signature_only(
+    const signed_payload_request& request,
+    const ed25519_public_key& public_key) {
+  if (is_all_zero(public_key)) {
+    return qcore::result<void>::err(sig_error(
+        errors::kSecurityNotConfigured,
+        "Ed25519 public key is not configured (fail-closed)"));
+  }
+  if (!is_valid_payload_type(request.payload_type)) {
+    return qcore::result<void>::err(sig_error(
+        qcore::errors::kInvalidArgument, "invalid payload_type identifier"));
+  }
+  if (request.version == 0ULL) {
+    return qcore::result<void>::err(sig_error(
+        errors::kSecurityRollbackRejected, "payload version must be > 0"));
+  }
+  if (request.signature.size() != kEd25519SignatureBytes) {
+    return qcore::result<void>::err(sig_error(
+        errors::kSecuritySignatureInvalid,
+        "Ed25519 signature must be exactly 64 bytes"));
+  }
+  if (!ensure_sodium_initialized()) {
+    return qcore::result<void>::err(sig_error(
+        errors::kSecurityCryptoFailed, "libsodium initialization failed"));
+  }
+
+  auto transcript_res = detail::build_signed_transcript(
+      request.payload_type, request.version, request.payload);
+  if (!transcript_res.has_value()) {
+    return qcore::result<void>::err(transcript_res.error());
+  }
+  const std::vector<std::uint8_t> transcript =
+      std::move(transcript_res).take_value();
+
+  const int verified = ::crypto_sign_verify_detached(
+      request.signature.data(), transcript.data(),
+      static_cast<unsigned long long>(transcript.size()), public_key.data());
+  if (verified != 0) {
+    return qcore::result<void>::err(sig_error(
+        errors::kSecuritySignatureInvalid,
+        "Ed25519 signature verification failed"));
+  }
+  return qcore::result<void>::ok();
+}
+
 }  // namespace
 
 qcore::result<std::uint64_t> in_memory_rollback_guard::highest_seen(
@@ -74,6 +119,7 @@ qcore::result<std::uint64_t> in_memory_rollback_guard::highest_seen(
     return qcore::result<std::uint64_t>::err(sig_error(
         qcore::errors::kInvalidArgument, "invalid payload_type identifier"));
   }
+  const std::lock_guard<std::mutex> lock(mutex_);
   const auto it = versions_.find(payload_type);
   if (it == versions_.end()) {
     return qcore::result<std::uint64_t>::ok(0ULL);
@@ -91,6 +137,7 @@ qcore::result<void> in_memory_rollback_guard::record_seen(
     return qcore::result<void>::err(sig_error(
         errors::kSecurityRollbackRejected, "payload version must be > 0"));
   }
+  const std::lock_guard<std::mutex> lock(mutex_);
   const auto it = versions_.find(payload_type);
   if (it != versions_.end() && version <= it->second) {
     return qcore::result<void>::err(sig_error(
@@ -144,46 +191,10 @@ qcore::result<std::vector<std::uint8_t>> build_signed_transcript(
 qcore::result<void> verify_payload_with_key(
     const signed_payload_request& request,
     const ed25519_public_key& public_key, const rollback_guard& guard) {
-  if (is_all_zero(public_key)) {
-    return qcore::result<void>::err(sig_error(
-        errors::kSecurityNotConfigured,
-        "Ed25519 public key is not configured (fail-closed)"));
+  auto sig_ok = verify_signature_only(request, public_key);
+  if (!sig_ok.has_value()) {
+    return sig_ok;
   }
-  if (!is_valid_payload_type(request.payload_type)) {
-    return qcore::result<void>::err(sig_error(
-        qcore::errors::kInvalidArgument, "invalid payload_type identifier"));
-  }
-  if (request.version == 0ULL) {
-    return qcore::result<void>::err(sig_error(
-        errors::kSecurityRollbackRejected, "payload version must be > 0"));
-  }
-  if (request.signature.size() != kEd25519SignatureBytes) {
-    return qcore::result<void>::err(sig_error(
-        errors::kSecuritySignatureInvalid,
-        "Ed25519 signature must be exactly 64 bytes"));
-  }
-  if (!ensure_sodium_initialized()) {
-    return qcore::result<void>::err(sig_error(
-        errors::kSecurityCryptoFailed, "libsodium initialization failed"));
-  }
-
-  auto transcript_res = build_signed_transcript(
-      request.payload_type, request.version, request.payload);
-  if (!transcript_res.has_value()) {
-    return qcore::result<void>::err(transcript_res.error());
-  }
-  const std::vector<std::uint8_t> transcript =
-      std::move(transcript_res).take_value();
-
-  const int verified = ::crypto_sign_verify_detached(
-      request.signature.data(), transcript.data(),
-      static_cast<unsigned long long>(transcript.size()), public_key.data());
-  if (verified != 0) {
-    return qcore::result<void>::err(sig_error(
-        errors::kSecuritySignatureInvalid,
-        "Ed25519 signature verification failed"));
-  }
-
   const auto seen = guard.highest_seen(request.payload_type);
   if (!seen.has_value()) {
     return qcore::result<void>::err(seen.error());
@@ -204,12 +215,14 @@ qcore::result<void> verify_and_commit_with_key(
     return qcore::result<void>::err(sig_error(
         qcore::errors::kInvalidArgument, "apply_fn must not be empty"));
   }
-  auto verified = verify_payload_with_key(request, public_key, guard);
-  if (!verified.has_value()) {
-    return verified;
+  auto sig_ok = verify_signature_only(request, public_key);
+  if (!sig_ok.has_value()) {
+    return sig_ok;
   }
-  // Amendment 5: persist highest_seen BEFORE applying/using the payload so a
-  // crash or error during apply_fn cannot reopen replay of this version.
+  // Amendment 5 & SEC-06: atomically check monotonicity and persist
+  // highest_seen BEFORE applying/using the payload. Relying on a single
+  // locked record_seen() eliminates the TOCTOU window between separate
+  // highest_seen() and record_seen() calls across concurrent threads.
   auto recorded = guard.record_seen(request.payload_type, request.version);
   if (!recorded.has_value()) {
     return recorded;
