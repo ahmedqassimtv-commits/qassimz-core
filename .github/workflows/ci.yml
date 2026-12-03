@@ -115,7 +115,7 @@ jobs:
         run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         if: matrix.run-tests
-        run: python .github/scripts/check_gtest_skips.py junit-${{ matrix.preset }}.xml
+        run: python .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
       - name: Verify CFG/CET in shipped binaries (release)
         if: matrix.preset == 'windows-msvc-release'
         run: |
@@ -131,6 +131,56 @@ jobs:
             }
             Write-Output "CFG+CET verified: $exe"
           }
+
+  # CI-02 (defect sweep Commit 11): portable units on Linux. The
+  # Windows matrix proves the Win32 surface; this job proves the
+  # platform-independent libraries and test suites (base, logging,
+  # diagnostics, json, ipc-pure, security-portable, storage-posix,
+  # plus the apps' portable tests) build and pass under GCC, in
+  # Debug and ASan+UBSan. Win32-only code is not compiled here —
+  # it remains CI-Windows territory (Win32 coverage rule).
+  build-test-linux:
+    name: build+test-linux (${{ matrix.preset }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: linux-gcc-debug
+          - preset: linux-gcc-asan
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Bootstrap vcpkg
+        run: |
+          if [ ! -x third_party/vcpkg/vcpkg ]; then
+            ./third_party/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          fi
+      - name: Tool versions
+        run: |
+          cmake --version
+          ninja --version
+          g++ --version | head -1
+          ./third_party/vcpkg/vcpkg --version
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Configure (${{ matrix.preset }})
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build (${{ matrix.preset }})
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test (${{ matrix.preset }})
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
+      - name: GTEST_SKIP gate (${{ matrix.preset }})
+        run: python3 .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
 
   # Static analysis is two parallel jobs (CI-speedup PR): clang-tidy is
   # the long pole (~17 min) and /analyze is ~4 min, so running them
@@ -333,7 +383,7 @@ jobs:
         # is a coverage decision for a separate PR, not a speedup.
         run: ctest --preset windows-msvc-analyze --output-on-failure --output-junit junit-windows-msvc-analyze.xml
       - name: GTEST_SKIP gate (analyzed build)
-        run: python .github/scripts/check_gtest_skips.py junit-windows-msvc-analyze.xml
+        run: python .github/scripts/check_gtest_skips.py out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
 
   crash-test:
     # Phase 2: deliberate-crash proof. A plain release build (NO ASan —

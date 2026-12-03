@@ -8,7 +8,7 @@ decisions D1–D8 (§6). Closed baseline: `v0.2.1` on `main`
 `v0.2.1`).
 
 Quality gates are non-negotiable for every PR in this phase: MSVC `/analyze`
-zero warnings, `clang-tidy mode=full count=0` with zero `NOLINT`, ASan green,
+zero warnings, `clang-tidy mode=full count=0`, ASan green,
 crash-test PASS, testing seams gated by `QASSIMZ_TESTING` in separate test
 headers (no ODR risk), and `docs/CI_GUARDRAILS.md` §1–§7 in full.
 

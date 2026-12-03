@@ -369,3 +369,47 @@ CMake أو `.github/` أو الاختبارات، وبموافقة صريحة م
 - **تغطية clang-tidy للهيدرز (CI-06):** أي تعديل هيدر (بما فيه
   `.tpp`) يفرض وضع tidy الكامل عبر `detect.ps1`، و`HeaderFilterRegex`
   يشمل هيدرز `engine/` و`apps/` معًا.
+
+## 10. NOLINT inventory (DOC-01)
+
+`grep -rn NOLINT engine/ apps/` returns exactly these lines —
+any new `NOLINT` must update this list in the same change:
+
+Production (4, each line-scoped and justified in
+`docs/BASE_AUDIT.md`):
+
+- `engine/qcore-base/include/qcore/config.hpp:31` —
+  `NOLINTNEXTLINE(bugprone-exception-escape)`
+- `engine/qcore-diagnostics/src/diagnostics.cpp:825` —
+  `NOLINTNEXTLINE(clang-analyzer-core.NullDereference)`
+- `engine/qcore-host/src/window.cpp:315` —
+  `NOLINTNEXTLINE(performance-no-int-to-ptr,bugprone-int-to-pointer-cast)`
+  (line 310 is a comment mentioning the suppression, not a
+  suppression itself)
+- `engine/qcore-host/include/qcore/host/bridge.hpp:146` —
+  `NOLINTNEXTLINE(bugprone-exception-escape)`
+
+Tests (3, intentional moved-from-state probes):
+
+- `engine/qcore-base/tests/test_qcore_foundation.cpp:687` —
+  `NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)`
+- `engine/qcore-base/tests/test_qcore_foundation.cpp:707` —
+  `NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)`
+- `engine/qcore-base/tests/test_qcore_foundation.cpp:799` —
+  `NOLINTNEXTLINE(bugprone-use-after-move)`
+
+There is no "zero NOLINT" claim anywhere in the docs: the
+policy is zero *unjustified* suppressions, with the inventory
+above as the complete list.
+
+## 11. Linux job (CI-02)
+
+`build-test-linux` on `ubuntu-latest` builds and tests the
+portable units with GCC (`linux-gcc-debug`, `linux-gcc-asan`
+with ASan+UBSan): qcore-base/logging/diagnostics/json,
+qcore-ipc pure parts, qcore-security portable tests,
+qcore-storage POSIX backend, and the apps' portable test
+suites. Win32-only code is not compiled there and remains
+Windows-CI territory (Win32 coverage rule). The same
+GTEST_SKIP gate applies. `vcpkg.json` gates `webview2` to the
+windows platform so the manifest installs on Linux.

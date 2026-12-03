@@ -102,3 +102,20 @@ implementation deltas at every security-relevant PR).
    `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` (breakaway never permitted;
    lifetime isolation, not AppContainer/restricted-token sandboxing); deeper
    worker sandboxing belongs to the Phase 06 worker contract.
+
+6. **Host bridge error surface (HOST-01/HOST-04):** bridge error
+   responses to the web carry one fixed generic message per
+   error code; internal detail stays in the local log. The
+   bridge overload without an explicit `security_policy` denies
+   all origins.
+7. **Frame navigation (HOST-02):** iframe navigations are
+   hooked to the same navigation policy as top-level
+   navigations (`is_frame_navigation_allowed` delegates to
+   `is_navigation_allowed`); a frame gets no extra allowance.
+8. **WebView2 profile isolation (HOST-03):** an empty
+   `user_data_folder` fails startup closed instead of falling
+   back to the shared default Edge profile.
+9. **DLL search subdirectories (GAP-01):** `APPLICATION_DIR`
+   (0xA00) covers the executable directory only; DLLs in
+   subdirectories are not loaded by bare name. Pinned by the
+   `security-appdir-dll-load-subdir-negative` probe.

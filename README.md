@@ -4,24 +4,29 @@ Native C++20 desktop platform for the QASSIMZ software system: a shared
 engine (Guardian, isolated workers, secure updates) plus a Win32 + WebView2
 host that reuses the existing React/TypeScript interfaces.
 
-> Phases 01–03 are closed; Phase 04 (IPC & process isolation) is in
-> closeout. The full audit this work is based on is
-> `docs/QASSIMZ_MASTER_AUDIT.md`.
+> Phases 01–05 are closed (Phase 05: Security & Storage). The
+> full audit this work is based on is `docs/QASSIMZ_MASTER_AUDIT.md`.
 
 ## Current state
 
 - Build infrastructure: CMake + Ninja + vcpkg Manifest Mode (pinned
-  baseline), CMake presets; GitHub Actions on `windows-latest` (7 jobs —
-  see CI below).
+  baseline), CMake presets; GitHub Actions on `windows-latest`
+  and `ubuntu-latest` (see CI below).
 - Engine libraries: `qcore-base` (version/build info, error/result
   model), `qcore-logging`, `qcore-diagnostics` (crash dumps),
-  `qcore-host` (Win32 + WebView2 host, bridge protocol v1), `qcore-ipc`
-  (versioned IPC protocol, Named Pipes transport, Job Object process
-  isolation). Apps: `qassimz-host`, `qassimz-ipc-worker`.
-- Phase status: Phases 01–04 are closed (Phase 04: IPC & process
-  isolation). The v0.2.1 amendment waves (`docs/V0_2_1.md`) are
-  complete and merged; project version is 0.2.1. Next: Phase 05 —
-  Security & Storage (design under review).
+  `qcore-json` (strict JSON parser), `qcore-host` (Win32 + WebView2
+  host, bridge protocol v1), `qcore-ipc` (versioned IPC protocol,
+  Named Pipes transport, Job Object process isolation),
+  `qcore-security` (DLL hardening, Authenticode/Ed25519, DPAPI,
+  credential store, IPC identity), `qcore-storage` (atomic files,
+  SQLite database, settings, rollback store, instance lock).
+  Apps: `qassimz-host`, `qassimz-ipc-worker`.
+- Phase status: Phases 01–05 are closed. Phase 04 delivered IPC &
+  process isolation; Phase 05 delivered Security & Storage
+  (merged; main CI green). The v0.2.1 amendment waves
+  (`docs/V0_2_1.md`) are complete and merged; project version is
+  0.2.1. Next: Phase 06 — host integration (IPC + worker into
+  qcore-host), not yet started.
 
 ## Prerequisites (Windows)
 
@@ -51,11 +56,15 @@ Presets: `windows-msvc-debug`, `windows-msvc-release`,
 
 ## CI
 
-GitHub Actions on `windows-latest`, 7 jobs: build + test
-(Debug / Release / ASan, plus a C++23 build-only check),
+GitHub Actions: on `windows-latest`, build + test
+(Debug / Release / ASan / C++23 — all four run the test suite),
 `static-analysis (clang-tidy)`, `static-analysis (MSVC
 /analyze)`, and `crash-test` (verifies a real, analysable
-crash dump tied to the build).
+crash dump tied to the build); on `ubuntu-latest`,
+build + test of the portable units (GCC Debug and
+ASan+UBSan). Every test job enforces the GTEST_SKIP
+allow-list gate (empty by default), and the Release job
+verifies CFG/CET markers in the shipped executables.
 
 The clang-tidy job runs in one of three modes (full / changed
 / skip): full on pushes to `main` and whenever a fallback

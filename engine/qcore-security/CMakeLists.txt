@@ -156,6 +156,22 @@ if(QASSIMZ_BUILD_TESTS)
         --expect-fail
       WORKING_DIRECTORY ${_appdir_neg_cwd_dir})
 
+    # GAP-01: subdirectory decision — APPLICATION_DIR is the exe
+    # directory only; a DLL in <exe-dir>\probe-sub\ must NOT load
+    # by bare name.
+    set(_appdir_sub_exe_dir ${CMAKE_CURRENT_BINARY_DIR}/appdir-subdir/exe)
+    add_custom_command(TARGET qcore-security-appdir-probe POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory
+        ${_appdir_sub_exe_dir}/probe-sub
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:qcore-security-appdir-probe> ${_appdir_sub_exe_dir}/
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:qcore-probe-dll> ${_appdir_sub_exe_dir}/probe-sub/)
+    add_test(NAME security-appdir-dll-load-subdir-negative
+      COMMAND ${_appdir_sub_exe_dir}/qcore-security-appdir-probe.exe
+        --expect-fail-subdir
+      WORKING_DIRECTORY ${_appdir_sub_exe_dir})
+
     # Amendment 4: crash-dump secret-leak canary probe (built in all presets;
     # CTest excluded under ASan because ASan's vectored handler intercepts the
     # deliberate AV before the crash filter runs, matching

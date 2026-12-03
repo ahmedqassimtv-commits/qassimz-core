@@ -1,0 +1,44 @@
+# APP-01/02/03 (defect sweep Commit 10) worker tests:
+#  * qassimz-ipc-worker-tests — handler registration under
+#    QASSIMZ_TESTING + real-process tests (env scrub, drain).
+#  * qassimz-ipc-worker-prod-tests — the SAME registration TU
+#    compiled WITHOUT QASSIMZ_TESTING: demo.* must be absent.
+# The portable suites build on Linux too (root CMakeLists adds this
+# directory there); the process tests are Windows-only.
+find_package(GTest CONFIG REQUIRED)
+add_executable(qassimz-ipc-worker-tests
+  test_worker_demo_handlers.cpp
+  $<$<BOOL:${WIN32}>:test_worker_process_win32.cpp>
+)
+target_include_directories(qassimz-ipc-worker-tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(qassimz-ipc-worker-tests PRIVATE
+  qcore-ipc
+  GTest::gtest
+  GTest::gtest_main
+)
+qassimz_configure_test_target(qassimz-ipc-worker-tests)
+if(WIN32)
+  add_dependencies(qassimz-ipc-worker-tests qassimz-ipc-worker)
+  target_include_directories(qassimz-ipc-worker-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/engine/qcore-ipc/src)
+endif()
+include(GoogleTest)
+gtest_discover_tests(qassimz-ipc-worker-tests
+  DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+
+add_executable(qassimz-ipc-worker-prod-tests
+  test_worker_prod_handlers.cpp
+)
+target_include_directories(qassimz-ipc-worker-prod-tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(qassimz-ipc-worker-prod-tests PRIVATE
+  qcore-ipc
+  GTest::gtest
+  GTest::gtest_main
+)
+# Deliberately NOT qassimz_configure_test_target: QASSIMZ_TESTING
+# must stay undefined so the production gating is what runs.
+qassimz_configure_target(qassimz-ipc-worker-prod-tests)
+gtest_discover_tests(qassimz-ipc-worker-prod-tests
+  DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})

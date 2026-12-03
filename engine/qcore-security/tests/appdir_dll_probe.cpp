@@ -77,10 +77,41 @@ bool negative_preconditions_hold() {
   return true;
 }
 
-int run(bool expect_fail) {
+// GAP-01 subdir decision: APPLICATION_DIR covers the executable
+// directory ONLY — subdirectories are not searched. The
+// --expect-fail-subdir mode pins that: the DLL sits in
+// <exe-dir>\probe-sub\ and the bare-name load must still fail.
+bool subdir_preconditions_hold() {
+  wchar_t exe_path[MAX_PATH];
+  const DWORD exe_len = ::GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+  if (exe_len == 0 || exe_len >= MAX_PATH) {
+    return false;
+  }
+  std::wstring exe_dir(exe_path, exe_len);
+  const std::size_t slash = exe_dir.find_last_of(L'\\');
+  if (slash == std::wstring::npos) {
+    return false;
+  }
+  exe_dir.resize(slash + 1);
+  if (file_exists((exe_dir + L"qcore_probe_dll.dll").c_str())) {
+    std::printf("FAIL: precondition broken: DLL exists beside the exe\n");
+    return false;
+  }
+  if (!file_exists((exe_dir + L"probe-sub\\qcore_probe_dll.dll").c_str())) {
+    std::printf("FAIL: precondition broken: DLL missing from subdir\n");
+    return false;
+  }
+  return true;
+}
+
+int run(bool expect_fail, bool expect_fail_subdir) {
   if (expect_fail && !negative_preconditions_hold()) {
     return 1;
   }
+  if (expect_fail_subdir && !subdir_preconditions_hold()) {
+    return 1;
+  }
+  expect_fail = expect_fail || expect_fail_subdir;
   const auto hardened = qcore::security::harden_dll_loading(
       qcore::security::dll_search_scope::system32_and_application_dir);
   if (!hardened.has_value()) {
@@ -124,7 +155,16 @@ int run(bool expect_fail) {
     return 1;
   }
   const int value = fn();
+  // The tick export proves a second imported API bound and ran.
+  using tick_fn = unsigned long long (*)();
+  const tick_fn tick = reinterpret_cast<tick_fn>(
+      ::GetProcAddress(module, "qcore_probe_tick"));
+  const bool tick_ok = tick != nullptr && tick() != 0;
   ::FreeLibrary(module);
+  if (!tick_ok) {
+    std::printf("FAIL: qcore_probe_tick missing or returned 0\n");
+    return 1;
+  }
   if (value != 42) {
     std::printf("FAIL: qcore_probe_value returned %d, expected 42\n", value);
     return 1;
@@ -142,7 +182,9 @@ int main(int argc, char** argv) {
   try {
     const bool expect_fail =
         argc > 1 && std::strcmp(argv[1], "--expect-fail") == 0;
-    return run(expect_fail);
+    const bool expect_fail_subdir =
+        argc > 1 && std::strcmp(argv[1], "--expect-fail-subdir") == 0;
+    return run(expect_fail, expect_fail_subdir);
   } catch (const std::exception& e) {
     std::printf("FAIL: exception escaped probe body: %s\n", e.what());
     return 1;
