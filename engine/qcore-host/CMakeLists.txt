@@ -97,7 +97,7 @@ if(QASSIMZ_BUILD_TESTS)
   qassimz_configure_test_target(qcore-host-tests)
 
   include(GoogleTest)
-  gtest_discover_tests(qcore-host-tests DISCOVERY_TIMEOUT 30)
+  gtest_discover_tests(qcore-host-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
 
   if(MSVC)
     # PDBs must exist next to the test binary (Debug produces them by

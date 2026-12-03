@@ -94,7 +94,7 @@ if(QASSIMZ_BUILD_TESTS)
   qassimz_configure_test_target(qcore-security-tests)
 
   include(GoogleTest)
-  gtest_discover_tests(qcore-security-tests DISCOVERY_TIMEOUT 30)
+  gtest_discover_tests(qcore-security-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
 
   if(MSVC)
     add_test(NAME qcore-security-tests-pdb-file-exists
