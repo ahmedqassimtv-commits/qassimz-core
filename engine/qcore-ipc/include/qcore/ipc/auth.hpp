@@ -66,18 +66,33 @@ class authorizer {
   virtual ~authorizer() = default;
   virtual bool is_allowed(role peer_role,
                           std::string_view type) const noexcept = 0;
+  // Whether the peer may SEND an event of this type (IPC-01). Events
+  // are authorized separately from requests: the default delegates to
+  // is_allowed so existing authorizers keep one policy, while
+  // default_authorizer overrides it with a dedicated event allowlist.
+  virtual bool is_event_allowed(role peer_role,
+                                std::string_view type) const noexcept {
+    return is_allowed(peer_role, type);
+  }
 };
 
 // The host role may call every type; the worker role may call only its
-// allowlist (empty by default: a worker may call nothing).
+// allowlist (empty by default: a worker may call nothing). Events have
+// their own worker allowlist (also empty by default: a worker may
+// send no events until one is listed); the host may send every event.
 class default_authorizer : public authorizer {
  public:
-  explicit default_authorizer(std::vector<std::string> worker_allowlist = {});
+  explicit default_authorizer(
+      std::vector<std::string> worker_allowlist = {},
+      std::vector<std::string> worker_event_allowlist = {});
   bool is_allowed(role peer_role,
                   std::string_view type) const noexcept override;
+  bool is_event_allowed(role peer_role,
+                        std::string_view type) const noexcept override;
 
  private:
   std::vector<std::string> worker_allowlist_;
+  std::vector<std::string> worker_event_allowlist_;
 };
 
 }  // namespace qcore::ipc

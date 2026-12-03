@@ -92,4 +92,22 @@ TEST(AuthAuthorizer, SameTypeDiffersByRole) {
   EXPECT_FALSE(auth.is_allowed(role::worker, "host.shutdown"));
 }
 
+// IPC-01: events have their own worker allowlist. Listing a type for
+// requests does NOT authorize it as an event, and vice versa.
+TEST(DefaultAuthorizer, EventAllowlistIsSeparate) {
+  const default_authorizer auth({"worker.echo"}, {"worker.event"});
+  EXPECT_TRUE(auth.is_event_allowed(role::host, "anything.at.all"));
+  EXPECT_TRUE(auth.is_event_allowed(role::worker, "worker.event"));
+  EXPECT_FALSE(auth.is_event_allowed(role::worker, "worker.echo"));
+  EXPECT_FALSE(auth.is_event_allowed(role::worker, ""));
+  EXPECT_TRUE(auth.is_allowed(role::worker, "worker.echo"));
+  EXPECT_FALSE(auth.is_allowed(role::worker, "worker.event"));
+}
+
+TEST(DefaultAuthorizer, WorkerEventsDeniedByDefault) {
+  const default_authorizer auth({"worker.echo"});
+  EXPECT_FALSE(auth.is_event_allowed(role::worker, "worker.echo"));
+  EXPECT_TRUE(auth.is_event_allowed(role::host, "worker.echo"));
+}
+
 }  // namespace

@@ -439,6 +439,85 @@ TEST_F(IpcTransportTest, EchoRoundTrip) {
             (std::vector<std::uint8_t>{'h', 'e', 'l', 'l', 'o'}));
 }
 
+// IPC-02 (defect sweep Commit 2): destroying a transport while a
+// read is pending must reap the cancelled operation before the
+// OVERLAPPED/buffers are freed. The loop shakes the race out under
+// ASan: pre-fix, disconnect_pipe cancelled and freed immediately, so
+// a late completion could write into freed memory (heap-use-after-
+// free); post-fix the teardown is clean every iteration, and a fresh
+// pair on a new pipe still round-trips afterwards.
+TEST_F(IpcTransportTest, CancelPendingReadNoUaf) {
+  for (int iteration = 0; iteration < 50; ++iteration) {
+    const std::string pipe = unique_pipe_name();
+    auto tokens = std::make_shared<deterministic_token_source>(
+        deterministic_token_source::default_token());
+    auto host_channel = make_channel(role::worker, tokens,
+                                     capture_responses(), nullptr);
+    ASSERT_NE(host_channel, nullptr);
+    auto worker_channel = make_channel(role::host, tokens,
+                                       ignore_responses(), &worker_router_);
+    ASSERT_NE(worker_channel, nullptr);
+    auto host_transport =
+        make_transport(pipe, true, host_channel.get(), self_pid());
+    ASSERT_NE(host_transport, nullptr);
+    auto worker_transport =
+        make_transport(pipe, false, worker_channel.get(), std::nullopt,
+                       self_pid());
+    ASSERT_NE(worker_transport, nullptr);
+    connect_pair(host_transport.get(), host_channel.get(),
+                 worker_transport.get(), worker_channel.get());
+    ASSERT_TRUE(pump_until(
+        [&] {
+          return host_channel->state() == channel_state::connected &&
+                 worker_channel->state() == channel_state::connected;
+        },
+        std::chrono::milliseconds(5000), host_transport.get(),
+        worker_transport.get()));
+    // One more pump round so both sides sit on a pending overlapped
+    // read with no data in flight, then destroy the host transport
+    // immediately — the pending read is cancelled mid-flight.
+    const auto host_pumped = host_transport->pump();
+    (void)host_pumped;
+    const auto worker_pumped = worker_transport->pump();
+    (void)worker_pumped;
+    host_transport.reset();
+    worker_transport.reset();
+  }
+  // No state corruption: a fresh pair still serves an echo.
+  const std::string pipe = unique_pipe_name();
+  auto tokens = std::make_shared<deterministic_token_source>(
+      deterministic_token_source::default_token());
+  auto host_channel = make_channel(role::worker, tokens,
+                                   capture_responses(), nullptr);
+  ASSERT_NE(host_channel, nullptr);
+  auto worker_channel = make_channel(role::host, tokens,
+                                     ignore_responses(), &worker_router_);
+  ASSERT_NE(worker_channel, nullptr);
+  auto host_transport =
+      make_transport(pipe, true, host_channel.get(), self_pid());
+  ASSERT_NE(host_transport, nullptr);
+  auto worker_transport =
+      make_transport(pipe, false, worker_channel.get(), std::nullopt,
+                     self_pid());
+  ASSERT_NE(worker_transport, nullptr);
+  connect_pair(host_transport.get(), host_channel.get(),
+               worker_transport.get(), worker_channel.get());
+  ASSERT_TRUE(pump_until(
+      [&] {
+        return host_channel->state() == channel_state::connected &&
+               worker_channel->state() == channel_state::connected;
+      },
+      std::chrono::milliseconds(5000), host_transport.get(),
+      worker_transport.get()));
+  const auto sent = host_channel->send_request(
+      "demo.echo", std::vector<std::uint8_t>{'o', 'k'});
+  ASSERT_TRUE(sent.has_value()) << sent.error().to_string();
+  ASSERT_TRUE(pump_until([&] { return !responses_.empty(); },
+                         std::chrono::milliseconds(5000),
+                         host_transport.get(), worker_transport.get()));
+  ASSERT_TRUE(responses_.front().second.has_value());
+}
+
 // Scenario 2 — worker crash: the host detects the broken pipe,
 // enters reconnecting, and a relaunched worker (same pipe, same job)
 // serves requests again. The PID check STAYS ON across the relaunch:

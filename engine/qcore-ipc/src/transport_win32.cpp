@@ -662,6 +662,23 @@ qcore::result<void> named_pipe_transport::impl::issue_write() {
 void named_pipe_transport::impl::disconnect_pipe() noexcept {
   if (pipe != INVALID_HANDLE_VALUE) {
     ::CancelIoEx(pipe, nullptr);
+    // IPC-02: reap every cancelled operation BEFORE the OVERLAPPED
+    // structs, the buffers, or the handle are reused or freed.
+    // CancelIoEx only requests cancellation — the I/O manager still
+    // writes the completion into the OVERLAPPED (and may touch the
+    // read/write buffers) until the operation actually completes.
+    // GetOverlappedResult with bWait=TRUE blocks until that happens,
+    // so the DisconnectNamedPipe/CloseHandle and the buffer clears
+    // below can never race a late completion into freed memory.
+    if (read_pending) {
+      DWORD bytes = 0;
+      static_cast<void>(::GetOverlappedResult(pipe, &read_ov, &bytes, TRUE));
+    }
+    if (write_pending) {
+      DWORD bytes = 0;
+      static_cast<void>(
+          ::GetOverlappedResult(pipe, &write_ov, &bytes, TRUE));
+    }
     if (options.is_server) {
       // The instance stays for the next connect().
       ::DisconnectNamedPipe(pipe);
