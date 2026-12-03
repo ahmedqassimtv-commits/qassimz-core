@@ -51,7 +51,7 @@ sqlite3_destructor_type transient_destructor() {
   const std::intptr_t minus_one = -1;
   sqlite3_destructor_type destructor = nullptr;
   static_assert(sizeof(destructor) == sizeof(minus_one));
-  std::memcpy(&destructor, &minus_one, sizeof(destructor));
+  std::memcpy(static_cast<void*>(&destructor), &minus_one, sizeof(destructor));
   return destructor;
 }
 
@@ -223,7 +223,7 @@ transaction::transaction(transaction&& other) noexcept
 transaction& transaction::operator=(transaction&& other) noexcept {
   if (this != &other) {
     if (active_) {
-      (void)rollback();
+      rollback_noexcept();
     }
     owner_ = other.owner_;
     active_ = other.active_;
@@ -235,8 +235,22 @@ transaction& transaction::operator=(transaction&& other) noexcept {
 
 transaction::~transaction() {
   if (active_) {
-    (void)rollback();
+    rollback_noexcept();
   }
+}
+
+// Rollback without allocating: used from noexcept contexts (destructor,
+// move assignment). Errors are intentionally swallowed here; the
+// fallible rollback() remains the API for callers that need the error.
+void transaction::rollback_noexcept() noexcept {
+  active_ = false;
+  if (owner_ == nullptr || owner_->impl_ == nullptr ||
+      owner_->impl_->db == nullptr) {
+    return;
+  }
+  owner_->impl_->transaction_active = false;
+  (void)sqlite3_exec(owner_->impl_->db, "ROLLBACK", nullptr, nullptr,
+                     nullptr);
 }
 
 qcore::result<void> transaction::commit() {

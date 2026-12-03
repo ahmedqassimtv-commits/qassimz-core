@@ -57,6 +57,9 @@ class transaction {
   qcore::result<void> commit();
   // Rolls back explicitly; safe to call on an inactive transaction.
   qcore::result<void> rollback();
+
+ private:
+  void rollback_noexcept() noexcept;
   bool active() const noexcept { return active_; }
 
  private:
