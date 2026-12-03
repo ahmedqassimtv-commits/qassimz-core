@@ -265,8 +265,11 @@ qcore::result<recovery_journal> recovery_journal::open(
     // Cut the torn bytes now: a later append would otherwise glue onto
     // them, silently swallowing the new record and polluting the torn
     // record's detail while the journal reports itself healthy.
+    // The handle must be read/write, not append: SetEndOfFile on a
+    // FILE_APPEND_DATA-only handle fails with ERROR_ACCESS_DENIED
+    // (run #88 — same handle-access family as the LockFileEx failure).
     auto& backend = detail::default_io_backend();
-    auto opened = backend.open_append(path);
+    auto opened = backend.open_lock_file(path);
     if (!opened.has_value()) {
       return qcore::result<recovery_journal>::err(opened.error());
     }
@@ -285,10 +288,10 @@ qcore::result<recovery_journal> recovery_journal::open(
     // Upgrade in place: rewrite pending ops in v2 (atomic) so the file
     // is single-version before any append. Failing here fails open()
     // closed rather than appending v2 records to a v1 file.
-    const std::string text = serialize_pending(value.pending);
+    const std::string upgraded_text = serialize_pending(value.pending);
     auto written = write_file_atomic(
-        path, {reinterpret_cast<const std::uint8_t*>(text.data()),
-               text.size()});
+        path, {reinterpret_cast<const std::uint8_t*>(upgraded_text.data()),
+               upgraded_text.size()});
     if (!written.has_value()) {
       return qcore::result<recovery_journal>::err(written.error());
     }
