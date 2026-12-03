@@ -57,6 +57,17 @@ function(qassimz_configure_target target)
     # matching PDB.
     target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:/Zi>)
     target_link_options(${target} PRIVATE $<$<CONFIG:Release>:/DEBUG>)
+    if(NOT QASSIMZ_ENABLE_ASAN)
+      # Control Flow Guard + CET (defect sweep Commit 1, CI-05):
+      # /guard:cf instruments indirect calls (compile) and builds the
+      # CFG target table (link); /CETCOMPAT marks the image CET
+      # shadow-stack compatible. Skipped under ASan: the MSVC ASan
+      # runtime DLL is not CFG-instrumented, so CFG checks on indirect
+      # calls into it can fail process startup — the same documented
+      # ASan exception family as /DEPENDENTLOADFLAG (CI-04).
+      target_compile_options(${target} PRIVATE /guard:cf)
+      target_link_options(${target} PRIVATE /guard:cf /CETCOMPAT)
+    endif()
     if(QASSIMZ_ENABLE_MSVC_ANALYZE)
       # /analyze:external-: analyse our code only, not vcpkg/system headers.
       target_compile_options(${target} PRIVATE /analyze /analyze:external-)

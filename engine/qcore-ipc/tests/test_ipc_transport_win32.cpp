@@ -998,11 +998,10 @@ TEST_F(IpcTransportTest, GracefulShutdownNoOrphans) {
 
 // Scenario 7b — host closes, workers terminated cleanly, no orphans
 // (forced path): closing the Job Object kills the worker
-// (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE). The launch is skipped —
-// not failed — when the runner forbids assigning a process to a job
-// (nested-job restriction): the graceful-shutdown test above uses
-// the same launch path and would fail on a real launch bug, so a
-// skip here cannot hide one.
+// (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE). A launch failure FAILS this
+// test (defect sweep CI-03): the GTEST_SKIP gate allows zero skips,
+// and a runner that forbids job assignment must surface as a visible
+// failure to investigate, never as a silently skipped test.
 TEST_F(IpcTransportTest, JobKillOnClose) {
   const std::string pipe = unique_pipe_name();
   const session_token token =
@@ -1019,8 +1018,8 @@ TEST_F(IpcTransportTest, JobKillOnClose) {
 
   auto worker = launch_worker(pipe, token, job.get());
   if (worker == nullptr) {
-    GTEST_SKIP() << "worker launch failed (nested job on this runner?): "
-                 << launch_error_;
+    FAIL() << "worker launch failed (nested job on this runner?): "
+           << launch_error_;
   }
   auto host_transport = make_transport(pipe, true, host_channel.get(),
                                        worker->pid());
