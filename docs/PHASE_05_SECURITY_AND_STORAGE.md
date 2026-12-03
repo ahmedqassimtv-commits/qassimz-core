@@ -1,8 +1,9 @@
 # Phase 05 — SECURITY & STORAGE
 
-Status: **complete (PR 1–PR 4 merged; PR 4 = PR #21, CI run #110 7/7
-green, 594/594 tests, ASan 592/592, `clang-tidy mode=full count=0`,
-`/analyze` zero warnings, crash-test PASS)**. Design + threat model approved in full by
+Status: **PR 4 (PR #21) closes Phase 05 upon merge; PR 1–PR 3 merged**.
+PR #21 code head `33b336a` is CI run #110 7/7 green (594/594 tests,
+ASan 592/592, `clang-tidy mode=full count=0`, `/analyze` zero warnings,
+crash-test PASS); the phase is complete when PR #21 merges. Design + threat model approved in full by
 Instinct (2026-12-03) with six binding amendments (§8) and owner-locked
 decisions D1–D8 (§6). Closed baseline: `v0.2.1` on `main`
 (`bbd85f496786555668f26bcb3c4d1391941525c5`, CI run #78 7/7 green, tag
@@ -132,7 +133,7 @@ Dependency direction: `qcore-storage` → `qcore-security` → `qcore-logging` �
 | PR 1 | `phase05/pr1-hardening` | Threat model, `qcore-security` process hardening, `/DEPENDENTLOADFLAG`, DACLs, no-reparse + handle canonical path, `ipc_identity` + constant-time token compare | **Merged (PR #15)** |
 | PR 2 | `phase05/pr2-crypto` | `secret_buffer`, SHA-256, DPAPI envelope, Credential Manager, Ed25519 + rollback guard, Authenticode, `.dmp` secret-leak canary | **Merged (PR #16, main run #84 7/7, 506/506)** |
 | PR 3 | `phase05/pr3-storage` | `qcore-json` shared target, `qcore-storage` atomic file + `io_backend` seam, `instance_lock`, `recovery_journal`, `settings_store` (incl. DPAPI secret fields), `cache` | **Merged (PR #17, main run #95 7/7, 573/573)** |
-| PR 4 | `phase05/pr4-sqlite` | SQLite wrapper, transactional migrations + pre-backup + fail-closed downgrade, persistent rollback/revocation store, Phase 05 close-out | **Merged (PR #21, run #110 7/7, 594/594)** |
+| PR 4 | `phase05/pr4-sqlite` | SQLite wrapper, transactional migrations + pre-backup + fail-closed downgrade, persistent rollback/revocation store, Phase 05 close-out | **Closes the phase on merge (PR #21, run #110 7/7, 594/594)** |
 
 ---
 
@@ -237,10 +238,10 @@ Standing organizational pins:
 
 ## 9. Phase 05 close-out
 
-Phase 05 is complete: PRs #15, #16, #17, #18, #19, #20, #21 merged; the
-final CI run (#110 on PR #21) is 7/7 green with 594/594 tests (ASan
-592/592), `clang-tidy mode=full count=0`, `/analyze` zero warnings, and
-crash-test PASS.
+Phase 05 closes when PR #21 merges: PRs #15–#20 are merged, and PR #21
+is the closing PR — its code head `33b336a` is CI run #110 7/7 green
+with 594/594 tests (ASan 592/592), `clang-tidy mode=full count=0`,
+`/analyze` zero warnings, and crash-test PASS.
 
 Known open gaps, recorded as open — none of these is closed by this
 phase:

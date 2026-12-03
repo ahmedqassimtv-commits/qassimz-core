@@ -5,6 +5,7 @@
 #include <sqlite3.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -13,6 +14,8 @@
 #include <utility>
 
 #include "qcore/storage/atomic_file.hpp"
+
+#include "io_backend.hpp"
 #include "qcore/storage/errors.hpp"
 
 namespace qcore::storage {
@@ -508,29 +511,100 @@ qcore::result<void> write_verified_backup(sqlite3* db,
                              "cannot read database file for backup",
                              kCategory));
   }
-  std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)),
-                                  std::istreambuf_iterator<char>());
-  if (input.bad()) {
-    return qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
-                             "database read failed during backup", kCategory));
-  }
 
-  const std::string base_name = db_path.filename().string() +
-                                ".pre-migration-v" +
-                                std::to_string(from_version) + "-" +
-                                utc_timestamp_now();
-  std::filesystem::path backup_path =
-      db_path.parent_path() / (base_name + ".bak");
+  // Build the backup path from the original filename itself: operator+=
+  // appends an ASCII-only suffix to the native filename, so a non-ASCII
+  // (e.g. Arabic) database name is preserved exactly — no narrow-string
+  // conversion of the filename ever happens.
+  const std::string suffix_base = ".pre-migration-v" +
+                                  std::to_string(from_version) + "-" +
+                                  utc_timestamp_now();
+  std::filesystem::path backup_path = db_path;
+  backup_path += suffix_base + ".bak";
   for (int suffix = 2; std::filesystem::exists(backup_path); ++suffix) {
-    backup_path = db_path.parent_path() /
-                  (base_name + "-" + std::to_string(suffix) + ".bak");
+    backup_path = db_path;
+    backup_path += suffix_base + "-" + std::to_string(suffix) + ".bak";
   }
 
-  auto written = write_file_atomic(backup_path, bytes);
-  if (!written.has_value()) {
+  // Copy in 1 MiB chunks into a same-directory temp file, then rename
+  // atomically with the io_backend replace mechanism atomic_file uses
+  // (same bounded retry budget: 10 attempts, 25ms x2 backoff capped at
+  // 200ms, retrying sharing violations and access-denied).
+  auto& backend = detail::default_io_backend();
+  static std::atomic<std::uint64_t> temp_counter{0};
+  std::filesystem::path temp_path = backup_path;
+  temp_path += ".qtmp-" + std::to_string(backend.process_id()) + "-" +
+               std::to_string(temp_counter.fetch_add(1));
+  auto created = backend.create_new(temp_path);
+  if (!created.has_value()) {
+    return qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
+                             "backup temp create failed: " +
+                                 created.error().message,
+                             kCategory));
+  }
+  auto handle = std::move(created).take_value();
+  std::vector<std::uint8_t> chunk(1024 * 1024);
+  bool copy_failed = false;
+  std::string copy_error;
+  while (input) {
+    input.read(reinterpret_cast<char*>(chunk.data()),
+               static_cast<std::streamsize>(chunk.size()));
+    const std::streamsize read_count = input.gcount();
+    if (read_count > 0) {
+      auto wrote = backend.write_all(
+          handle, std::span<const std::uint8_t>(
+                      chunk.data(), static_cast<std::size_t>(read_count)));
+      if (!wrote.has_value()) {
+        copy_failed = true;
+        copy_error = wrote.error().message;
+        break;
+      }
+    }
+  }
+  if (input.bad()) {
+    copy_failed = true;
+    copy_error = "database read failed during backup";
+  }
+  if (!copy_failed) {
+    auto flushed = backend.flush(handle);
+    if (!flushed.has_value()) {
+      copy_failed = true;
+      copy_error = flushed.error().message;
+    }
+  }
+  auto closed = backend.close(handle);
+  if (!copy_failed && !closed.has_value()) {
+    copy_failed = true;
+    copy_error = closed.error().message;
+  }
+  if (copy_failed) {
+    (void)backend.remove(temp_path);
+    return qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
+                             "backup copy failed: " + copy_error, kCategory));
+  }
+  qcore::result<void> replaced =
+      qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
+                                "backup rename not attempted", kCategory));
+  int backoff_ms = 25;
+  for (int attempt = 0; attempt < 10; ++attempt) {
+    replaced = backend.replace(temp_path, backup_path);
+    if (replaced.has_value()) {
+      break;
+    }
+    const int code = replaced.error().code;
+    const bool retryable = code == errors::kStorageSharingViolation ||
+                           code == errors::kStorageAccessDenied;
+    if (!retryable || attempt == 9) {
+      break;
+    }
+    backend.sleep_ms(backoff_ms);
+    backoff_ms = backoff_ms * 2 > 200 ? 200 : backoff_ms * 2;
+  }
+  if (!replaced.has_value()) {
+    (void)backend.remove(temp_path);
     return qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
                              "backup write failed: " +
-                                 written.error().message,
+                                 replaced.error().message,
                              kCategory));
   }
 
@@ -622,6 +696,10 @@ qcore::result<void> database::migrate(
       }
     }
     std::array<char, 48> version_sql{};
+    // PRAGMA does not accept bound parameters, so this snprintf is the
+    // single allowed exception to the no-text-built-SQL rule. The value
+    // is an unsigned integer from the validated, strictly ascending
+    // migration list — never caller-controlled text.
     std::snprintf(version_sql.data(), version_sql.size(),
                   "PRAGMA user_version = %u", step.to_version);
     auto versioned = exec(version_sql.data());

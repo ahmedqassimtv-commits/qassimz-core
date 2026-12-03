@@ -287,9 +287,14 @@ TEST_F(DatabaseTest, ArabicPathEndToEnd) {
 
   bool backup_found = false;
   for (const auto& entry : std::filesystem::directory_iterator(arabic_dir)) {
-    if (entry.path().filename().string().find(".pre-migration-") !=
-        std::string::npos) {
+    const std::u8string name = entry.path().filename().u8string();
+    if (name.find(u8".pre-migration-") != std::u8string::npos) {
       backup_found = true;
+      // The backup name must carry the FULL original database filename,
+      // not just the ASCII suffix (guards the no-narrow-conversion rule).
+      EXPECT_NE(name.find(arabic_db.filename().u8string()),
+                std::u8string::npos)
+          << "backup name lost the original Arabic filename";
     }
   }
   EXPECT_TRUE(backup_found);
