@@ -115,6 +115,47 @@ if(QASSIMZ_BUILD_TESTS)
     add_test(NAME security-dll-hardening-probe-app-dir
       COMMAND qcore-security-dll-probe --app-dir)
 
+    # APPLICATION_DIR (0xA00) side-by-side load probe: a separate target
+    # linked SYSTEM32_AND_APP_DIR (the probe above is SYSTEM32_ONLY and
+    # cannot prove the 0xA00 path). Positive: DLL beside the exe loads
+    # by bare name after harden_dll_loading(system32_and_application_dir).
+    # Negative control: exe copy without the DLL beside it, DLL present
+    # only in the CWD — the bare-name load must fail.
+    add_library(qcore-probe-dll SHARED
+      tests/probe_dll.cpp
+    )
+    set_target_properties(qcore-probe-dll PROPERTIES
+      OUTPUT_NAME qcore_probe_dll)
+    qassimz_configure_test_target(qcore-probe-dll)
+
+    add_executable(qcore-security-appdir-probe
+      tests/appdir_dll_probe.cpp
+    )
+    target_link_libraries(qcore-security-appdir-probe PRIVATE qcore-security)
+    qassimz_configure_test_target(qcore-security-appdir-probe)
+    qassimz_harden_executable(qcore-security-appdir-probe
+      SYSTEM32_AND_APP_DIR)
+    add_custom_command(TARGET qcore-security-appdir-probe POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:qcore-probe-dll>
+        $<TARGET_FILE_DIR:qcore-security-appdir-probe>)
+    add_test(NAME security-appdir-dll-load
+      COMMAND qcore-security-appdir-probe)
+
+    set(_appdir_neg_exe_dir ${CMAKE_CURRENT_BINARY_DIR}/appdir-negative/exe)
+    set(_appdir_neg_cwd_dir ${CMAKE_CURRENT_BINARY_DIR}/appdir-negative/cwd)
+    add_custom_command(TARGET qcore-security-appdir-probe POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${_appdir_neg_exe_dir}
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${_appdir_neg_cwd_dir}
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:qcore-security-appdir-probe> ${_appdir_neg_exe_dir}/
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:qcore-probe-dll> ${_appdir_neg_cwd_dir}/)
+    add_test(NAME security-appdir-dll-load-negative
+      COMMAND ${_appdir_neg_exe_dir}/qcore-security-appdir-probe.exe
+        --expect-fail
+      WORKING_DIRECTORY ${_appdir_neg_cwd_dir})
+
     # Amendment 4: crash-dump secret-leak canary probe (built in all presets;
     # CTest excluded under ASan because ASan's vectored handler intercepts the
     # deliberate AV before the crash filter runs, matching
