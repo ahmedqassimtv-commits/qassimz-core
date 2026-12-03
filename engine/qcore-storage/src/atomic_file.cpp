@@ -82,16 +82,16 @@ qcore::result<void> write_file_atomic_with_backend(
 
   // Retry policy lives here, with the budget: on replace, both
   // sharing violations (32/33) and ERROR_ACCESS_DENIED (5) are
-  // retryable — Defender/AV holds surface as 5 on MoveFileExW when
-  // the target is held without FILE_SHARE_DELETE. The backend only
-  // reports the raw outcome. Budgets differ by code: a sharing
-  // violation clears when the holder lets go, so it gets the full
-  // budget; access-denied may be a genuine ACL failure that never
-  // clears, so it is capped at 3 attempts (~175 ms of backoff)
-  // instead of sleeping the full ~1.4 s before failing. On
-  // exhaustion the original error (with its Win32 code) is returned,
-  // so a genuine ACL failure stays visible.
-  constexpr int kAccessDeniedMaxAttempts = 3;
+  // retryable with the SAME full budget — Defender/AV holds surface
+  // as 5 on MoveFileExW when the target is held without
+  // FILE_SHARE_DELETE, and the two causes (AV hold vs genuine ACL
+  // failure) cannot be discriminated by probing the target (replace
+  // needs DELETE, not GENERIC_READ, so a read probe can succeed
+  // while replace is still refused). A rare slow ACL failure
+  // (10 attempts, 1375 ms of backoff) is far cheaper than failing
+  // the normal Defender case. The backend only reports the raw
+  // outcome; on exhaustion the original error (with its Win32 code)
+  // is returned, so a genuine ACL failure stays visible.
   int backoff = options.first_backoff_ms;
   qcore::result<void> last = qcore::result<void>::err(storage_error(
       errors::kStorageIoFailed, "atomic replace not attempted"));
@@ -102,9 +102,8 @@ qcore::result<void> write_file_atomic_with_backend(
     }
     const int code = last.error().code;
     const bool retryable = code == errors::kStorageSharingViolation ||
-                           (code == errors::kStorageAccessDenied &&
-                            attempt < kAccessDeniedMaxAttempts);
-    if (!retryable) {
+                           code == errors::kStorageAccessDenied;
+    if (!retryable || attempt == options.max_replace_attempts) {
       break;
     }
     backend.sleep_ms(backoff);
