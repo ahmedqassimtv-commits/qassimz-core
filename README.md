@@ -18,11 +18,10 @@ host that reuses the existing React/TypeScript interfaces.
   `qcore-host` (Win32 + WebView2 host, bridge protocol v1), `qcore-ipc`
   (versioned IPC protocol, Named Pipes transport, Job Object process
   isolation). Apps: `qassimz-host`, `qassimz-ipc-worker`.
-- Phase status: Phases 01–03 are closed. Phase 04 (IPC & process
-  isolation) — protocol, transport, worker and CI hardening are merged;
-  closeout is in progress. Next, in order: the v0.2.1 amendment waves
-  (`docs/V0_2_1.md`), then Phase 05 — host integration (wiring the IPC
-  transport and worker into `qcore-host`).
+- Phase status: Phases 01–04 are closed (Phase 04: IPC & process
+  isolation). The v0.2.1 amendment waves (`docs/V0_2_1.md`) are
+  complete and merged; project version is 0.2.1. Next: Phase 05 —
+  Security & Storage (design under review).
 
 ## Prerequisites (Windows)
 

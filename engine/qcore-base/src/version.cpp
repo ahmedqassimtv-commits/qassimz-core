@@ -5,7 +5,7 @@ namespace qcore {
 namespace {
 constexpr int kMajor = 0;
 constexpr int kMinor = 2;
-constexpr int kPatch = 0;
+constexpr int kPatch = 1;
 }  // namespace
 
 int version_major() { return kMajor; }
