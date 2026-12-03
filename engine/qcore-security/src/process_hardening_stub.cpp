@@ -69,4 +69,15 @@ qcore::result<bool> is_handle_within_root(
   return qcore::result<bool>::err(unsupported_error("is_handle_within_root"));
 }
 
+namespace detail {
+
+bool owner_sid_is_trusted(const void* /*owner_sid*/,
+                          const void* /*user_sid*/,
+                          const void* /*system_sid*/,
+                          const void* /*admins_sid*/) {
+  return false;  // no SID model off Windows; callers are unsupported anyway
+}
+
+}  // namespace detail
+
 }  // namespace qcore::security

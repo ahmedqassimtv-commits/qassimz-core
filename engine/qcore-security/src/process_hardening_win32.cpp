@@ -129,6 +129,123 @@ DWORD map_file_share(file_share share) noexcept {
   return FILE_SHARE_READ;
 }
 
+// SEC-03: a sharing violation is transient contention (another handle
+// holds the object with incompatible sharing), not a permission or
+// reparse verdict. It is reported as kIoError naming the violation so
+// callers can distinguish "retry later" from "access denied".
+qcore::error sharing_violation_error(const std::string& what,
+                                     DWORD win32_code) {
+  return win32_error(qcore::errors::kIoError,
+                     what + " (sharing violation)", win32_code);
+}
+
+// Opens one ancestor directory without following reparse points.
+// The handle is opened WITHOUT FILE_SHARE_DELETE so the directory
+// cannot be renamed or replaced while the caller holds it.
+qcore::result<unique_file_handle> open_ancestor_no_reparse(
+    const std::filesystem::path& ancestor) {
+  HANDLE raw = ::CreateFileW(
+      ancestor.c_str(), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (raw == INVALID_HANDLE_VALUE) {
+    const DWORD open_error = ::GetLastError();
+    if (open_error == ERROR_SHARING_VIOLATION) {
+      return qcore::result<unique_file_handle>::err(sharing_violation_error(
+          "failed to open ancestor directory", open_error));
+    }
+    if (open_error == ERROR_FILE_NOT_FOUND ||
+        open_error == ERROR_PATH_NOT_FOUND) {
+      return qcore::result<unique_file_handle>::err(win32_error(
+          qcore::errors::kNotFound, "ancestor directory not found",
+          open_error));
+    }
+    if (open_error == ERROR_ACCESS_DENIED) {
+      return qcore::result<unique_file_handle>::err(win32_error(
+          errors::kSecurityAccessDenied,
+          "failed to open ancestor directory", open_error));
+    }
+    return qcore::result<unique_file_handle>::err(win32_error(
+        qcore::errors::kIoError, "failed to open ancestor directory",
+        open_error));
+  }
+  unique_file_handle handle(raw);
+  FILE_BASIC_INFO info{};
+  if (::GetFileInformationByHandleEx(handle.native_handle(), FileBasicInfo,
+                                     &info, sizeof(info)) == FALSE) {
+    return qcore::result<unique_file_handle>::err(win32_error(
+        qcore::errors::kIoError,
+        "GetFileInformationByHandleEx failed on ancestor directory",
+        ::GetLastError()));
+  }
+  if ((info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    return qcore::result<unique_file_handle>::err(security_error(
+        errors::kSecurityReparsePointRejected,
+        "ancestor directory must not be a reparse point"));
+  }
+  if ((info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+    return qcore::result<unique_file_handle>::err(security_error(
+        qcore::errors::kInvalidArgument,
+        "ancestor path component is not a directory"));
+  }
+  return qcore::result<unique_file_handle>::ok(std::move(handle));
+}
+
+// SEC-01: verifies every ancestor directory of `absolute_path`
+// (excluding the final component) without following reparse points.
+// Verified ancestor handles are appended to `held` so no ancestor can
+// be swapped for a junction between verification and the caller's
+// final open. With `stop_at_missing`, the first nonexistent ancestor
+// ends the walk successfully (the caller is about to create the rest
+// under the held, verified prefix); otherwise a missing ancestor is
+// kNotFound.
+qcore::result<void> verify_ancestors_no_reparse(
+    const std::filesystem::path& absolute_path, bool stop_at_missing,
+    std::vector<unique_file_handle>& held) {
+  std::filesystem::path prefix;
+  for (const std::filesystem::path& part : absolute_path) {
+    prefix /= part;
+    if (prefix == absolute_path) {
+      break;  // final component: the caller's own open checks it
+    }
+    auto opened = open_ancestor_no_reparse(prefix);
+    if (!opened.has_value()) {
+      if (stop_at_missing &&
+          opened.error().code == qcore::errors::kNotFound) {
+        return qcore::result<void>::ok();
+      }
+      return qcore::result<void>::err(opened.error());
+    }
+    held.push_back(std::move(opened).take_value());
+  }
+  return qcore::result<void>::ok();
+}
+
+std::size_t path_component_count(const std::filesystem::path& path) {
+  std::size_t count = 0;
+  for (const std::filesystem::path& part : path) {
+    if (!part.native().empty() && part.native() != L"\\") {
+      ++count;
+    }
+  }
+  return count;
+}
+
+// SEC-03: the object behind `handle` must be a DIRECT child of the
+// directory behind `parent_handle`, judged on final paths read from
+// the handles themselves. Component count + containment together
+// prove no reparse redirection happened, while still accepting 8.3
+// short-name aliases (the final path carries the long name, and the
+// parent prefix still matches component-wise).
+qcore::result<void> verify_direct_child_of_parent(
+    const unique_file_handle& handle,
+    const unique_file_handle& parent_handle);
+
+// Lexically absolute form (defined with verify_direct_child_of_parent
+// below, after final_path_of_handle).
+qcore::result<std::filesystem::path> lexical_absolute(
+    const std::filesystem::path& path);
+
 }  // namespace
 
 unique_file_handle::unique_file_handle(void* native_handle) noexcept
@@ -190,9 +307,27 @@ qcore::result<void> secure_data_directory(
         qcore::errors::kInvalidArgument, "directory path must not be empty"));
   }
 
+  auto absolute_result = lexical_absolute(directory);
+  if (!absolute_result.has_value()) {
+    return qcore::result<void>::err(absolute_result.error());
+  }
+  const std::filesystem::path absolute =
+      std::move(absolute_result).take_value();
+
+  // SEC-01 phase 1: verify every EXISTING ancestor without following
+  // reparse points, holding the verified handles open (no delete
+  // sharing) so create_directories below can never traverse a
+  // junction planted in a parent component.
+  std::vector<unique_file_handle> held_ancestors;
+  const auto ancestors_first =
+      verify_ancestors_no_reparse(absolute, true, held_ancestors);
+  if (!ancestors_first.has_value()) {
+    return ancestors_first;
+  }
+
   // If the target path already exists as a reparse point (junction/symlink),
   // fail closed before create_directories can traverse it.
-  const DWORD pre_attrs = ::GetFileAttributesW(directory.c_str());
+  const DWORD pre_attrs = ::GetFileAttributesW(absolute.c_str());
   if (pre_attrs != INVALID_FILE_ATTRIBUTES) {
     if ((pre_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
       return qcore::result<void>::err(security_error(
@@ -206,7 +341,7 @@ qcore::result<void> secure_data_directory(
     }
   } else {
     std::error_code ec;
-    std::filesystem::create_directories(directory, ec);
+    std::filesystem::create_directories(absolute, ec);
     if (ec) {
       return qcore::result<void>::err(security_error(
           qcore::errors::kIoError,
@@ -214,10 +349,20 @@ qcore::result<void> secure_data_directory(
     }
   }
 
+  // SEC-01 phase 2: now that every ancestor exists, verify the full
+  // chain again (catches anything swapped in during creation) and
+  // hold it through the DACL update.
+  std::vector<unique_file_handle> held_parents;
+  const auto ancestors_full =
+      verify_ancestors_no_reparse(absolute, false, held_parents);
+  if (!ancestors_full.has_value()) {
+    return ancestors_full;
+  }
+
   // Open the directory handle without following reparse points and apply the
   // protected current-user-only DACL directly to the handle (no path TOCTOU).
   HANDLE raw_dir = ::CreateFileW(
-      directory.c_str(), READ_CONTROL | WRITE_DAC,
+      absolute.c_str(), READ_CONTROL | WRITE_DAC,
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
       OPEN_EXISTING,
       FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -248,6 +393,16 @@ qcore::result<void> secure_data_directory(
     return qcore::result<void>::err(security_error(
         qcore::errors::kInvalidArgument,
         "data directory handle does not refer to a directory"));
+  }
+
+  // SEC-03: the directory behind this handle must be a direct child
+  // of the verified parent (final paths, same handles).
+  if (!held_parents.empty()) {
+    const auto child_check =
+        verify_direct_child_of_parent(dir_handle, held_parents.back());
+    if (!child_check.has_value()) {
+      return child_check;
+    }
   }
 
   auto sid_result = current_user_sid();
@@ -316,6 +471,48 @@ qcore::result<void> secure_data_directory(
     append_ace(admins_sid.sid, TRUSTEE_IS_WELL_KNOWN_GROUP);
   }
 
+  // SEC-02: verify the owner SID before replacing the DACL. The
+  // owner of an object can always rewrite its DACL, so applying our
+  // protected DACL to a directory owned by an untrusted SID (e.g.
+  // pre-created by another local user) would leave that owner in
+  // control. Trusted owners: the current user, SYSTEM, Administrators.
+  {
+    PSID owner_sid = nullptr;
+    PSECURITY_DESCRIPTOR raw_sd = nullptr;
+    const DWORD owner_status = ::GetSecurityInfo(
+        dir_handle.native_handle(), SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION, &owner_sid, nullptr, nullptr, nullptr,
+        &raw_sd);
+    if (owner_status != ERROR_SUCCESS) {
+      const int code = owner_status == ERROR_ACCESS_DENIED
+                           ? errors::kSecurityAccessDenied
+                           : errors::kSecurityDaclFailed;
+      return qcore::result<void>::err(win32_error(
+          code, "GetSecurityInfo failed on data directory", owner_status));
+    }
+    struct sd_guard {
+      PSECURITY_DESCRIPTOR sd = nullptr;
+      sd_guard() noexcept = default;
+      ~sd_guard() noexcept {
+        if (sd != nullptr) {
+          static_cast<void>(::LocalFree(sd));
+        }
+      }
+      sd_guard(const sd_guard&) = delete;
+      sd_guard& operator=(const sd_guard&) = delete;
+      sd_guard(sd_guard&&) = delete;
+      sd_guard& operator=(sd_guard&&) = delete;
+    } guard;
+    guard.sd = raw_sd;
+    if (!detail::owner_sid_is_trusted(owner_sid, sid_bytes.data(),
+                                      system_sid.sid, admins_sid.sid)) {
+      return qcore::result<void>::err(security_error(
+          errors::kSecurityAccessDenied,
+          "data directory is owned by an untrusted SID; refusing to "
+          "replace its DACL"));
+    }
+  }
+
   local_acl_guard acl_guard;
   const DWORD acl_status = ::SetEntriesInAclW(
       static_cast<ULONG>(entries.size()), entries.data(), nullptr,
@@ -347,6 +544,22 @@ qcore::result<unique_file_handle> open_file_no_reparse(
         qcore::errors::kInvalidArgument, "file path must not be empty"));
   }
 
+  auto absolute_result = lexical_absolute(path);
+  if (!absolute_result.has_value()) {
+    return qcore::result<unique_file_handle>::err(absolute_result.error());
+  }
+  const std::filesystem::path absolute =
+      std::move(absolute_result).take_value();
+
+  // SEC-01: verify and hold every ancestor directory first, so the
+  // final open below cannot be redirected by a parent junction.
+  std::vector<unique_file_handle> held_ancestors;
+  const auto ancestors =
+      verify_ancestors_no_reparse(absolute, false, held_ancestors);
+  if (!ancestors.has_value()) {
+    return qcore::result<unique_file_handle>::err(ancestors.error());
+  }
+
   const DWORD desired_access = map_file_access(options.access);
   const DWORD share_mode = map_file_share(options.share);
 
@@ -354,14 +567,18 @@ qcore::result<unique_file_handle> open_file_no_reparse(
   // are diagnosed deterministically as kSecurityReparsePointRejected instead
   // of failing earlier with ERROR_ACCESS_DENIED.
   HANDLE raw_handle = ::CreateFileW(
-      path.c_str(), desired_access, share_mode, nullptr, OPEN_EXISTING,
+      absolute.c_str(), desired_access, share_mode, nullptr, OPEN_EXISTING,
       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT |
           FILE_FLAG_BACKUP_SEMANTICS,
       nullptr);
   if (raw_handle == INVALID_HANDLE_VALUE) {
     const DWORD open_error = ::GetLastError();
+    if (open_error == ERROR_SHARING_VIOLATION) {
+      return qcore::result<unique_file_handle>::err(
+          sharing_violation_error("CreateFileW failed", open_error));
+    }
     if (open_error == ERROR_ACCESS_DENIED) {
-      const DWORD attrs = ::GetFileAttributesW(path.c_str());
+      const DWORD attrs = ::GetFileAttributesW(absolute.c_str());
       if (attrs != INVALID_FILE_ATTRIBUTES &&
           (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
         return qcore::result<unique_file_handle>::err(security_error(
@@ -402,6 +619,16 @@ qcore::result<unique_file_handle> open_file_no_reparse(
         "open_file_no_reparse requires a regular file, not a directory"));
   }
 
+  // SEC-03: final path on this same handle must be a direct child of
+  // the verified parent's final path.
+  if (!held_ancestors.empty()) {
+    const auto child_check =
+        verify_direct_child_of_parent(file_handle, held_ancestors.back());
+    if (!child_check.has_value()) {
+      return qcore::result<unique_file_handle>::err(child_check.error());
+    }
+  }
+
   return qcore::result<unique_file_handle>::ok(std::move(file_handle));
 }
 
@@ -436,6 +663,50 @@ qcore::result<std::filesystem::path> final_path_of_handle(
       std::filesystem::path(std::move(buffer)));
 }
 
+namespace {
+
+qcore::result<void> verify_direct_child_of_parent(
+    const unique_file_handle& handle,
+    const unique_file_handle& parent_handle) {
+  auto child_final = final_path_of_handle(handle);
+  if (!child_final.has_value()) {
+    return qcore::result<void>::err(child_final.error());
+  }
+  auto parent_final = final_path_of_handle(parent_handle);
+  if (!parent_final.has_value()) {
+    return qcore::result<void>::err(parent_final.error());
+  }
+  const std::filesystem::path child = std::move(child_final).take_value();
+  const std::filesystem::path parent = std::move(parent_final).take_value();
+  const bool direct_child =
+      path_component_count(child) == path_component_count(parent) + 1 &&
+      is_path_within(path_containment_query{parent, child});
+  if (!direct_child) {
+    return qcore::result<void>::err(security_error(
+        errors::kSecurityReparsePointRejected,
+        "final path is not a direct child of the verified parent "
+        "(reparse redirection)"));
+  }
+  return qcore::result<void>::ok();
+}
+
+// Lexically absolute form (GetFullPathNameW via std::filesystem):
+// resolves "." and ".." without touching the filesystem, so no
+// reparse point is ever followed by canonicalization itself.
+qcore::result<std::filesystem::path> lexical_absolute(
+    const std::filesystem::path& path) {
+  std::error_code ec;
+  std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+  if (ec) {
+    return qcore::result<std::filesystem::path>::err(security_error(
+        qcore::errors::kIoError,
+        "failed to absolutize path: " + ec.message()));
+  }
+  return qcore::result<std::filesystem::path>::ok(std::move(absolute));
+}
+
+}  // namespace
+
 qcore::result<bool> is_handle_within_root(
     const std::filesystem::path& root, const unique_file_handle& handle) {
   if (root.empty() || !handle) {
@@ -444,8 +715,24 @@ qcore::result<bool> is_handle_within_root(
         "root path and file handle must not be empty"));
   }
 
+  auto absolute_result = lexical_absolute(root);
+  if (!absolute_result.has_value()) {
+    return qcore::result<bool>::err(absolute_result.error());
+  }
+  const std::filesystem::path absolute_root =
+      std::move(absolute_result).take_value();
+
+  // SEC-01: the root's own ancestors are verified and held too — a
+  // junction above the root would otherwise silently move the root.
+  std::vector<unique_file_handle> held_ancestors;
+  const auto ancestors =
+      verify_ancestors_no_reparse(absolute_root, false, held_ancestors);
+  if (!ancestors.has_value()) {
+    return qcore::result<bool>::err(ancestors.error());
+  }
+
   HANDLE raw_root = ::CreateFileW(
-      root.c_str(), FILE_READ_ATTRIBUTES,
+      absolute_root.c_str(), FILE_READ_ATTRIBUTES,
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
       OPEN_EXISTING,
       FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -478,6 +765,13 @@ qcore::result<bool> is_handle_within_root(
         qcore::errors::kInvalidArgument,
         "root path must refer to a directory"));
   }
+  if (!held_ancestors.empty()) {
+    const auto child_check =
+        verify_direct_child_of_parent(root_handle, held_ancestors.back());
+    if (!child_check.has_value()) {
+      return qcore::result<bool>::err(child_check.error());
+    }
+  }
 
   auto root_final = final_path_of_handle(root_handle);
   if (!root_final.has_value()) {
@@ -493,5 +787,24 @@ qcore::result<bool> is_handle_within_root(
       std::move(handle_final).take_value(),
   }));
 }
+
+namespace detail {
+
+bool owner_sid_is_trusted(const void* owner_sid, const void* user_sid,
+                          const void* system_sid, const void* admins_sid) {
+  if (owner_sid == nullptr || user_sid == nullptr || system_sid == nullptr ||
+      admins_sid == nullptr) {
+    return false;
+  }
+  const auto* owner = static_cast<PSID>(const_cast<void*>(owner_sid));
+  return ::EqualSid(owner, static_cast<PSID>(const_cast<void*>(user_sid))) !=
+             FALSE ||
+         ::EqualSid(owner, static_cast<PSID>(const_cast<void*>(system_sid))) !=
+             FALSE ||
+         ::EqualSid(owner, static_cast<PSID>(const_cast<void*>(admins_sid))) !=
+             FALSE;
+}
+
+}  // namespace detail
 
 }  // namespace qcore::security
