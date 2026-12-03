@@ -5,6 +5,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -30,9 +31,18 @@ class TempDir {
   TempDir() {
     static std::atomic<unsigned> counter{0};
     const unsigned n = counter.fetch_add(1);
+    // Unique per process: a bare counter restarts at 0 in every
+    // test binary, so parallel ctest runs collided on the same
+    // directory (one process's remove_all deleted another's log
+    // mid-test — the LogInjectionNewlineEscaped flake).
+    static const unsigned process_tag = [] {
+      std::random_device rd;
+      return static_cast<unsigned>(rd());
+    }();
     std::error_code ec;
     path_ = fs::temp_directory_path(ec) /
-            ("qcore_logging_test_" + std::to_string(n));
+            ("qcore_logging_test_" + std::to_string(process_tag) +
+             "_" + std::to_string(n));
     EXPECT_FALSE(ec) << "could not resolve the temp directory";
     fs::create_directories(path_, ec);
     EXPECT_FALSE(ec) << "could not create temp dir " << path_.string();
