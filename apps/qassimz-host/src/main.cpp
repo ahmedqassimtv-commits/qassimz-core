@@ -20,6 +20,10 @@
 #include "qcore/diagnostics.hpp"
 #include "qcore/host/host.hpp"
 #include "qcore/security/process_hardening.hpp"
+#include "qcore/storage/errors.hpp"
+#include "qcore/storage/instance_lock.hpp"
+
+#include "host_paths.hpp"
 
 namespace {
 
@@ -40,15 +44,13 @@ std::optional<std::filesystem::path> local_app_data_folder() {
   return std::filesystem::path(buffer);
 }
 
-// Directory of this executable (fallback when %LOCALAPPDATA% is
-// unavailable — essentially never on a real Windows session).
-std::filesystem::path executable_directory() {
-  wchar_t buffer[MAX_PATH];
-  const DWORD size = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
-  if (size == 0) {
-    return std::filesystem::path(".");
-  }
-  return std::filesystem::path(buffer).parent_path();
+// APP-04: startup failures before the window exists are reported
+// explicitly (the old code silently fell back to an
+// executable-directory crash folder and exited without a word).
+void report_startup_failure(const std::string& message) {
+  const std::wstring wide(message.begin(), message.end());
+  ::MessageBoxW(nullptr, wide.c_str(), L"QASSIMZ Host",
+                MB_OK | MB_ICONERROR);
 }
 
 }  // namespace
@@ -77,18 +79,46 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // the dump that proves a crash happened (Phase 02 crash proof).
   const std::optional<std::filesystem::path> local_app_data =
       local_app_data_folder();
-  const std::filesystem::path dump_directory =
-      local_app_data.has_value()
-          ? *local_app_data / "QASSIMZ.Host" / "crashes"
-          : executable_directory() / "crashes";
-  const qcore::result<void> dump_dir_secured =
-      qcore::security::secure_data_directory(dump_directory);
-  if (!dump_dir_secured.has_value()) {
+  // APP-04: no executable-directory fallback — a missing
+  // LOCALAPPDATA or an over-long path fails startup explicitly.
+  const auto data_directory =
+      qassimz::host_app::resolve_data_directory(local_app_data);
+  if (!data_directory.has_value()) {
+    report_startup_failure(data_directory.error().to_string());
     return qcore::host::kExitStartupFailure;
   }
+  const auto dump_directory =
+      qassimz::host_app::resolve_dump_directory(local_app_data);
+  if (!dump_directory.has_value()) {
+    report_startup_failure(dump_directory.error().to_string());
+    return qcore::host::kExitStartupFailure;
+  }
+  const qcore::result<void> dump_dir_secured =
+      qcore::security::secure_data_directory(dump_directory.value());
+  if (!dump_dir_secured.has_value()) {
+    report_startup_failure(dump_dir_secured.error().to_string());
+    return qcore::host::kExitStartupFailure;
+  }
+  // APP-05: single-instance lock, held for the process lifetime
+  // (the OS releases it on exit, including crashes). A second
+  // instance exits explicitly instead of racing the first over
+  // the same data directory.
+  auto instance = qcore::storage::instance_lock::acquire(
+      qassimz::host_app::instance_lock_file(data_directory.value()));
+  if (!instance.has_value()) {
+    if (instance.error().code ==
+        qcore::storage::errors::kStorageAlreadyRunning) {
+      report_startup_failure("QASSIMZ Host is already running.");
+    } else {
+      report_startup_failure(instance.error().to_string());
+    }
+    return qcore::host::kExitStartupFailure;
+  }
+  const qcore::storage::instance_lock instance_lock =
+      std::move(instance).take_value();
   const qcore::result<void> crash_handler =
       qcore::diagnostics::install_crash_handler(
-          qcore::diagnostics::crash_handler_options{dump_directory});
+          qcore::diagnostics::crash_handler_options{dump_directory.value()});
   if (!crash_handler.has_value()) {
     return qcore::host::kExitStartupFailure;
   }

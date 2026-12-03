@@ -49,6 +49,9 @@
 #include "qcore/ipc/transport.hpp"
 #include "qcore/result.hpp"
 #include "qcore/security/process_hardening.hpp"
+#include "qcore/security/secret_buffer.hpp"
+
+#include "demo_handlers.hpp"
 
 namespace {
 
@@ -89,7 +92,36 @@ qcore::result<std::string> read_env_utf8(const char* name) {
         transport_error("GetEnvironmentVariable failed", ::GetLastError()));
   }
   value.resize(static_cast<std::size_t>(written));
-  return qcore::ipc::detail::wide_to_utf8(value);
+  auto utf8 = qcore::ipc::detail::wide_to_utf8(value);
+  // APP-02: the wide copy may hold the session token — zeroize it
+  // before it leaves scope.
+  qcore::security::secure_zero(value.data(),
+                               value.size() * sizeof(wchar_t));
+  return utf8;
+}
+
+// APP-02: token source holding the env-provided session token. The
+// channel re-fetches per connection (Commit 8 rotation), so the
+// source keeps the one authoritative copy; every other copy made
+// during startup (hex text, decoded bytes, wide buffers) is
+// zeroized, and the environment variable itself is removed.
+class fixed_token_source final : public qcore::ipc::token_source {
+ public:
+  explicit fixed_token_source(qcore::ipc::session_token token)
+      : token_(token) {}
+  qcore::result<qcore::ipc::session_token> next_token() override {
+    return qcore::result<qcore::ipc::session_token>::ok(token_);
+  }
+
+ private:
+  qcore::ipc::session_token token_;
+};
+
+void scrub_env_var(const char* name) {
+  const auto name_wide = qcore::ipc::detail::utf8_to_wide(name);
+  if (name_wide.has_value()) {
+    ::SetEnvironmentVariableW(name_wide.value().c_str(), nullptr);
+  }
 }
 
 }  // namespace
@@ -130,20 +162,23 @@ int wmain(int argc, wchar_t* argv[]) {
   const std::string pipe_name_utf8 = std::move(pipe_name).take_value();
 
   // Session token (required): 64 hex chars in the environment.
-  const auto token_text = read_env_utf8(kTokenEnv);
-  if (!token_text.has_value()) {
+  auto token_text_result = read_env_utf8(kTokenEnv);
+  if (!token_text_result.has_value()) {
     std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
-                 token_text.error().to_string().c_str());
+                 token_text_result.error().to_string().c_str());
     return 1;
   }
-  const auto token_bytes =
-      qcore::ipc::detail::hex_decode(token_text.value());
-  if (!token_bytes.has_value()) {
+  std::string token_text = std::move(token_text_result).take_value();
+  auto token_bytes_result = qcore::ipc::detail::hex_decode(token_text);
+  if (!token_bytes_result.has_value()) {
+    qcore::security::secure_zero(token_text.data(), token_text.size());
     std::fprintf(stderr, "qassimz-ipc-worker: %s is not valid hex\n",
                  kTokenEnv);
     return 1;
   }
-  if (token_bytes.value().size() != qcore::ipc::kSessionTokenBytes) {
+  std::vector<std::uint8_t> token_bytes =
+      std::move(token_bytes_result).take_value();
+  if (token_bytes.size() != qcore::ipc::kSessionTokenBytes) {
     std::fprintf(stderr, "qassimz-ipc-worker: %s must be %u hex chars\n",
                  kTokenEnv,
                  static_cast<unsigned int>(
@@ -151,10 +186,15 @@ int wmain(int argc, wchar_t* argv[]) {
     return 1;
   }
   qcore::ipc::session_token token{};
-  std::copy(token_bytes.value().begin(), token_bytes.value().end(),
-            token.begin());
-  auto tokens =
-      std::make_shared<qcore::ipc::deterministic_token_source>(token);
+  std::copy(token_bytes.begin(), token_bytes.end(), token.begin());
+  // APP-02: remove the token from the process environment (child
+  // processes and crash dumps must not inherit it) and zeroize the
+  // startup copies; the token source keeps the single live copy.
+  scrub_env_var(kTokenEnv);
+  qcore::security::secure_zero(token_text.data(), token_text.size());
+  qcore::security::secure_zero(token_bytes.data(), token_bytes.size());
+  auto tokens = std::make_shared<fixed_token_source>(token);
+  qcore::security::secure_zero(token.data(), token.size());
 
   // Host PID (REQUIRED, fail closed): the server this client will
   // accept. The transport's connect() rejects an unset expected PID,
@@ -183,44 +223,36 @@ int wmain(int argc, wchar_t* argv[]) {
     return 1;
   }
 
-  // Router: the three demo request types. The worker never sends
-  // requests, so the channel's response callback never fires.
+  // Router: demo.* handlers are testing-only (APP-01) — a
+  // production build registers none of them.
   bool shutdown_requested = false;
   qcore::ipc::router router;
-  const auto echo_registered = router.register_handler(
-      "demo.echo",
-      [](const std::vector<std::uint8_t>& payload) {
-        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
-      });
-  if (!echo_registered.has_value()) {
+  const auto demo_registered =
+      qassimz::worker::register_demo_handlers(router, shutdown_requested);
+  if (!demo_registered.has_value()) {
     std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
-                 echo_registered.error().to_string().c_str());
+                 demo_registered.error().to_string().c_str());
     return 1;
   }
-  const auto delay_registered = router.register_handler(
-      "demo.delay",
-      [](const std::vector<std::uint8_t>& payload) {
-        ::Sleep(300);
-        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
-      });
-  if (!delay_registered.has_value()) {
-    std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
-                 delay_registered.error().to_string().c_str());
-    return 1;
-  }
-  const auto shutdown_registered = router.register_handler(
-      "demo.shutdown",
-      [&shutdown_requested](
-          const std::vector<std::uint8_t>& /*payload*/) {
-        shutdown_requested = true;
+#ifdef QASSIMZ_TESTING
+  // APP-02 test seam (testing builds only): reports whether the
+  // token variable survived startup scrubbing.
+  const auto envcheck_registered = router.register_handler(
+      "demo.envcheck",
+      [](const std::vector<std::uint8_t>&) {
+        const DWORD needed =
+            ::GetEnvironmentVariableW(L"QASSIMZ_IPC_TOKEN", nullptr, 0);
+        const bool present = needed != 0;
+        const std::string answer = present ? "present" : "absent";
         return qcore::result<std::vector<std::uint8_t>>::ok(
-            std::vector<std::uint8_t>{'b', 'y', 'e'});
+            std::vector<std::uint8_t>(answer.begin(), answer.end()));
       });
-  if (!shutdown_registered.has_value()) {
+  if (!envcheck_registered.has_value()) {
     std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
-                 shutdown_registered.error().to_string().c_str());
+                 envcheck_registered.error().to_string().c_str());
     return 1;
   }
+#endif
 
   // Channel: the peer is the host (may call every type). Declared
   // BEFORE the transport so the transport is destroyed first.
@@ -269,16 +301,49 @@ int wmain(int argc, wchar_t* argv[]) {
 
   while (true) {
     const auto pumped = transport->pump();
-    (void)pumped;  // disconnects surface through the channel state
+    if (!pumped.has_value() && transport->is_connected()) {
+      // APP-03: a pump failure on a live transport is reported, not
+      // swallowed; disconnects still surface through channel state.
+      std::fprintf(stderr, "qassimz-ipc-worker: pump failed: %s\n",
+                   pumped.error().to_string().c_str());
+    }
     if (shutdown_requested) {
-      // Flush the "bye" response: two consecutive pumps with an empty
-      // outbound queue mean the last write completed. If the channel
-      // closed meanwhile the peer is gone; shutdown was requested, so
-      // the worker is done either way.
+      // APP-03: bounded drain — flush the "bye" response, but never
+      // spin forever: two consecutive pumps with an empty outbound
+      // queue mean the last write completed; a pump error or the
+      // drain deadline ends the worker with exit 2 instead of an
+      // unbounded (void)-pump loop.
+      const auto drain_deadline = std::chrono::steady_clock::now() +
+                                  std::chrono::milliseconds(2000);
       int drained = 0;
       while (true) {
+        if (std::chrono::steady_clock::now() >= drain_deadline) {
+          std::fprintf(stderr,
+                       "qassimz-ipc-worker: shutdown drain timed out\n");
+          return 2;
+        }
+#ifdef QASSIMZ_TESTING
+        // Test seam: injected write delay so the drain bound is
+        // exercisable (WorkerShutdownDrainDeliversBye).
+        if (const auto delay = read_env_utf8("QASSIMZ_WORKER_DRAIN_DELAY_MS");
+            delay.has_value()) {
+          std::uint32_t delay_ms = 0;
+          const std::string& delay_text = delay.value();
+          const auto parsed_delay = std::from_chars(
+              delay_text.data(), delay_text.data() + delay_text.size(),
+              delay_ms);
+          if (parsed_delay.ec == std::errc() &&
+              parsed_delay.ptr == delay_text.data() + delay_text.size()) {
+            ::Sleep(delay_ms);
+          }
+        }
+#endif
         const auto flushed = transport->pump();
-        (void)flushed;
+        if (!flushed.has_value()) {
+          std::fprintf(stderr, "qassimz-ipc-worker: drain pump failed: %s\n",
+                       flushed.error().to_string().c_str());
+          return 2;
+        }
         if (channel->state() == qcore::ipc::channel_state::closed) {
           return 0;
         }
