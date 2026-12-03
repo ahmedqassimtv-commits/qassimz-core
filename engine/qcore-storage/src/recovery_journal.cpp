@@ -269,18 +269,23 @@ qcore::result<recovery_journal> recovery_journal::open(
     // FILE_APPEND_DATA-only handle fails with ERROR_ACCESS_DENIED
     // (run #88 — same handle-access family as the LockFileEx failure).
     auto& backend = detail::default_io_backend();
-    auto opened = backend.open_lock_file(path);
+    auto opened = backend.open_read_write(path);
     if (!opened.has_value()) {
       return qcore::result<recovery_journal>::err(opened.error());
     }
     auto handle = std::move(opened).take_value();
+    // Truncate and flush are separate failure points with separate
+    // errors: without the flush, a crash could resurrect the pre-cut
+    // size and the torn bytes with it — the same bug, after a crash.
     auto truncated = backend.truncate(handle, value.valid_bytes);
-    if (truncated.has_value()) {
-      truncated = backend.flush(handle);
-    }
-    (void)backend.close(handle);
     if (!truncated.has_value()) {
+      (void)backend.close(handle);
       return qcore::result<recovery_journal>::err(truncated.error());
+    }
+    auto flushed = backend.flush(handle);
+    (void)backend.close(handle);
+    if (!flushed.has_value()) {
+      return qcore::result<recovery_journal>::err(flushed.error());
     }
     value.torn_tail = false;
   }

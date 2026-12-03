@@ -34,11 +34,20 @@ class io_backend {
   // Opens `path` for appending, creating it if absent (journal files).
   virtual qcore::result<qcore::security::unique_file_handle> open_append(
       const std::filesystem::path& path) = 0;
-  // Opens/creates `path` with read+write access suitable for LockFileEx
-  // (FILE_APPEND_DATA alone is rejected by LockFileEx with
-  // ERROR_ACCESS_DENIED — the lock needs FILE_WRITE_DATA).
-  virtual qcore::result<qcore::security::unique_file_handle> open_lock_file(
+  // Opens/creates `path` with read+write access. Required by LockFileEx
+  // and SetEndOfFile: FILE_APPEND_DATA alone is rejected by both with
+  // ERROR_ACCESS_DENIED (runs #85 and #88). This is the single
+  // definition of read/write rights; call sites name their intent
+  // through the alias below or this name directly.
+  virtual qcore::result<qcore::security::unique_file_handle> open_read_write(
       const std::filesystem::path& path) = 0;
+  // Lock-file opener: read/write today, but kept as its own name so the
+  // lock and truncate paths can diverge in share mode later without one
+  // silently changing the other.
+  qcore::result<qcore::security::unique_file_handle> open_lock_file(
+      const std::filesystem::path& path) {
+    return open_read_write(path);
+  }
   // Takes an exclusive advisory lock on the open file without blocking.
   // Contention reports kStorageAlreadyRunning.
   virtual qcore::result<void> try_lock(

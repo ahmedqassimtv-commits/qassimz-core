@@ -64,7 +64,7 @@ class posix_backend final : public io_backend {
         qcore::security::unique_file_handle(encode_fd(fd)));
   }
 
-  qcore::result<qcore::security::unique_file_handle> open_lock_file(
+  qcore::result<qcore::security::unique_file_handle> open_read_write(
       const std::filesystem::path& path) override {
     const int fd = ::open(path.c_str(), O_CREAT | O_RDWR, 0600);
     if (fd < 0) {

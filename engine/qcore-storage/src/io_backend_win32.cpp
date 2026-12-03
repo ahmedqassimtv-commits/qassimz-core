@@ -76,7 +76,7 @@ class win32_backend final : public io_backend {
         qcore::security::unique_file_handle(file));
   }
 
-  qcore::result<qcore::security::unique_file_handle> open_lock_file(
+  qcore::result<qcore::security::unique_file_handle> open_read_write(
       const std::filesystem::path& path) override {
     const HANDLE file = ::CreateFileW(
         path.c_str(), GENERIC_READ | GENERIC_WRITE,
