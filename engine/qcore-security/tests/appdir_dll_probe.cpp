@@ -57,7 +57,7 @@ int run(bool expect_fail) {
                 static_cast<unsigned long>(::GetLastError()));
     return 1;
   }
-  const auto* fn = reinterpret_cast<probe_value_fn>(
+  const probe_value_fn fn = reinterpret_cast<probe_value_fn>(
       ::GetProcAddress(module, "qcore_probe_value"));
   if (fn == nullptr) {
     std::printf("FAIL: qcore_probe_value not exported (error %lu)\n",
