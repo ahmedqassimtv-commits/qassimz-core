@@ -71,10 +71,20 @@ inline constexpr int kErrorWebView2RuntimeTooOld = 1002;
 // (navigation is mapped-host-only). It is accepted and documented
 // here; no extra wiring is added for it.
 
+// HOST-03: option validation, checked before any WebView2 call.
+// An empty user_data_folder is kInvalidArgument (fail closed —
+// no silent fallback to the shared default Edge profile).
+qcore::result<void> validate_webview_options(
+    const struct webview_options& options);
+
 struct webview_options {
   security_policy security;
   std::filesystem::path ui_folder;         // local UI assets (verified at startup)
-  std::filesystem::path user_data_folder;  // isolated WebView2 profile
+  // Isolated WebView2 profile. HOST-03 (Breaking Change): an
+  // empty user_data_folder now FAILS create() with
+  // kInvalidArgument instead of falling back to the shared
+  // default Edge profile with a warning.
+  std::filesystem::path user_data_folder;
   // Invoked ONCE when the first content is ready — the first
   // NavigationCompleted success — or on the fallback path (see webview.cpp:
   // if the first navigation fails and no fallback page exists yet, on_ready

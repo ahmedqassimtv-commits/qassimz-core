@@ -4,6 +4,24 @@
 
 ### Changed
 
+- **HOST-01 (qcore-host bridge):** error responses to the web now
+  carry one fixed generic message per error code. Internal detail
+  (parser text, handler messages, echoed type/field names) is
+  written to the local log only and never sent to the page.
+- **HOST-02 (qcore-host webview):** iframe navigations are now
+  hooked (FrameNavigationStarting) to the same navigation policy
+  as top-level navigations; frames get no extra allowance.
+- **HOST-03 (qcore-host webview):** an empty `user_data_folder`
+  now fails `create()` with `kInvalidArgument` instead of falling
+  back to the shared default Edge profile with a warning.
+- **HOST-04 (qcore-host bridge):** the `handle_incoming(origin,
+  raw)` overload without a `security_policy` now denies all
+  origins instead of silently applying the default policy.
+- **HOST-10 (qcore-host recovery):** the `recovery` constructor
+  no longer throws on invalid options (it falls back to the
+  defaults); `recovery::create()` is the checked path returning
+  `kInvalidArgument`.
+
 - **APP-01 (qassimz-ipc-worker):** the `demo.echo`, `demo.delay`
   and `demo.shutdown` request handlers are now testing-only. They
   register exclusively in `QASSIMZ_TESTING` builds; a production

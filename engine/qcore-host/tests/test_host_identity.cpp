@@ -24,9 +24,14 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <atomic>
+#include <chrono>
+#include <thread>
+#include <utility>
 
 #include "qcore/host/host.hpp"
 #include "qcore/host/security.hpp"
+#include "qcore/host/webview.hpp"
 #include "qcore/host/window.hpp"
 
 namespace {
@@ -111,3 +116,47 @@ TEST(HostIdentity, AllowedHostDefaultIsKeptButOverridable) {
 }
 
 }  // namespace
+
+// HOST-03: empty user-data folder fails closed at option
+// validation (before any WebView2 call).
+TEST(WebViewOptions, WebViewRejectsEmptyUserDataFolder) {
+  qcore::host::webview_options options;
+  const auto rejected = qcore::host::validate_webview_options(options);
+  ASSERT_FALSE(rejected.has_value());
+  EXPECT_EQ(rejected.error().code, qcore::errors::kInvalidArgument);
+  options.user_data_folder = "some/profile";
+  EXPECT_TRUE(qcore::host::validate_webview_options(options).has_value());
+}
+
+#if defined(_WIN32)
+// HOST-09 + HOST-08 (Windows-only): a shutdown requested during
+// startup terminates run() promptly with a clean exit, and the
+// teardown order (webview reset before CoUninitialize) leaves COM
+// usable — a second create/run cycle in the same process works.
+TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
+  for (int cycle = 0; cycle < 2; ++cycle) {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    auto created = qcore::host::host::create(options);
+    ASSERT_TRUE(created.has_value()) << created.error().message;
+    auto host_instance = std::move(created).take_value();
+    std::atomic<int> exit_code{-1};
+    std::thread runner([&] { exit_code = host_instance->run(); });
+    // Request shutdown as soon as the lifecycle leaves `created`
+    // (starting or running): either path must end the loop.
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (host_instance->current_state() ==
+               qcore::host::lifecycle_state::created &&
+           std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ASSERT_TRUE(host_instance->request_shutdown().has_value());
+    runner.join();
+    EXPECT_EQ(exit_code.load(), qcore::host::kExitClean);
+    const auto state = host_instance->current_state();
+    EXPECT_TRUE(state == qcore::host::lifecycle_state::failed ||
+                state == qcore::host::lifecycle_state::stopped);
+  }
+}
+#endif

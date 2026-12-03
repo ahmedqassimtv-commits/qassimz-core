@@ -14,6 +14,7 @@
 #include "qcore/memory_monitor.hpp"
 #include "qcore/version.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <charconv>
 #include <cmath>
@@ -122,27 +123,78 @@ std::string echo_id_for(const json_value& top) {
 // that was dispatched successfully, warning for any validation failure
 // (including drops). Fields carry type/id/size or code/id/size only,
 // never payload contents. A null logger means no logging at all.
+// HOST-05: log fields are sanitized before they reach any sink —
+// control characters (CR/LF above all) become '?' so a crafted
+// type/id cannot forge log lines, and values are truncated.
+std::string sanitize_log_field(const std::string& text) {
+  std::string out;
+  out.reserve(std::min<std::size_t>(text.size(), 64U));
+  for (const char ch : text) {
+    if (out.size() >= 64U) {
+      break;
+    }
+    const auto uc = static_cast<unsigned char>(ch);
+    out.push_back((uc < 0x20U || uc == 0x7FU) ? '?' : ch);
+  }
+  return out;
+}
+
 void log_handled(qcore::logging::logger* logger, const std::string& type,
                  const std::string& id, std::size_t size) {
   if (logger == nullptr) {
     return;
   }
   logger->log(qcore::logging::level::debug, "message handled", "host.bridge",
-              std::vector<qcore::logging::field>{{"type", type},
-                                                 {"id", id},
-                                                 {"size", std::to_string(size)}});
+              std::vector<qcore::logging::field>{
+                  {"type", sanitize_log_field(type)},
+                  {"id", sanitize_log_field(id)},
+                  {"size", std::to_string(size)}});
+}
+
+// HOST-01: the web side receives ONE fixed generic message per
+// error code. Internal detail (parser text, handler messages,
+// echoed field/type names, version numbers) goes to the local log
+// only — never into the response the page can read.
+std::string web_message_for(const std::string& code) {
+  if (code == "bad_json") {
+    return "bad_json: message is not valid JSON";
+  }
+  if (code == "bad_envelope") {
+    return "bad_envelope: message envelope is invalid";
+  }
+  if (code == "unsupported_version") {
+    return "unsupported_version: protocol version is not supported";
+  }
+  if (code == "unexpected_field") {
+    return "unexpected_field: unexpected top-level field";
+  }
+  if (code == "unknown_type") {
+    return "unknown_type: message type is not registered";
+  }
+  if (code == "bad_payload") {
+    return "bad_payload: payload is invalid";
+  }
+  if (code == "handler_failed") {
+    return "handler_failed: handler failed";
+  }
+  return code + ": request failed";
 }
 
 void log_rejected(qcore::logging::logger* logger, const std::string& code,
-                  const std::string& id, std::size_t size) {
+                  const std::string& id, std::size_t size,
+                  const std::string& detail = {}) {
   if (logger == nullptr) {
     return;
   }
+  std::vector<qcore::logging::field> fields{
+      {"code", code},
+      {"id", sanitize_log_field(id)},
+      {"size", std::to_string(size)}};
+  if (!detail.empty()) {
+    fields.push_back({"detail", sanitize_log_field(detail)});
+  }
   logger->log(qcore::logging::level::warning, "message rejected: " + code,
-              "host.bridge",
-              std::vector<qcore::logging::field>{{"code", code},
-                                                 {"id", id},
-                                                 {"size", std::to_string(size)}});
+              "host.bridge", std::move(fields));
 }
 
 }  // namespace
@@ -194,19 +246,23 @@ qcore::result<std::string> bridge::handle_incoming(const std::string& raw) {
   // so the error response carries id "".
   qcore::result<json_value> parsed = parse_json(raw);
   if (!parsed.has_value()) {
-    log_rejected(logger_, "bad_json", "", raw.size());
+    log_rejected(logger_, "bad_json", "", raw.size(), parsed.error().message);
     return qcore::result<std::string>::ok(
-        error_response_json("", message_error{"bad_json", parsed.error().message})
+        error_response_json("", message_error{"bad_json", web_message_for("bad_json")})
             .to_string());
   }
   const json_value& top = parsed.value();
   const std::string echo_id = echo_id_for(top);
 
   // Steps 4-7 failures return ok() holding an error response.
+  // HOST-01: `message` is INTERNAL detail — it is logged locally
+  // and never sent to the web; the response carries the fixed
+  // generic message for the code.
   auto fail = [&](const std::string& code, const std::string& message) {
-    log_rejected(logger_, code, echo_id, raw.size());
+    log_rejected(logger_, code, echo_id, raw.size(), message);
     return qcore::result<std::string>::ok(
-        error_response_json(echo_id, message_error{code, message}).to_string());
+        error_response_json(echo_id, message_error{code, web_message_for(code)})
+            .to_string());
   };
 
   // Step 4 — envelope, checked in order: v, id, type, payload, then
@@ -296,9 +352,16 @@ qcore::result<std::string> bridge::handle_incoming(
 
 qcore::result<std::string> bridge::handle_incoming(std::string_view origin,
                                                    const std::string& raw) {
-  // The default policy (allowed_host kDefaultAllowedHost). Callers with
-  // an overridden allowed_host use the policy overload above.
-  return handle_incoming(security_policy{}, origin, raw);
+  // HOST-04: without an explicit security_policy this overload
+  // denies everything. It previously fell back to the default
+  // policy, silently accepting the default mapped origin for
+  // callers who never configured one; callers must now pass their
+  // policy to the overload above.
+  static_cast<void>(origin);
+  log_rejected(logger_, "bad_origin", "", raw.size(),
+               "no security policy configured");
+  return qcore::result<std::string>::err(
+      bridge_error("bad_origin: no security policy configured"));
 }
 
 std::string bridge::make_event(const std::string& type, const json_value& payload) {

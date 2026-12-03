@@ -362,3 +362,62 @@ TEST(WebViewSettingsPolicy, StructDefaultsMatchTheReleasePolicy) {
 }
 
 }  // namespace
+
+// HOST-02: iframe navigations follow the same policy as top-level.
+TEST(FrameNavigation, IframeNavigationPolicyBlocked) {
+  const qcore::host::security_policy policy;
+  EXPECT_TRUE(qcore::host::is_frame_navigation_allowed(
+      policy, "https://app.qassimz.local/page"));
+  EXPECT_TRUE(
+      qcore::host::is_frame_navigation_allowed(policy, "about:blank"));
+  EXPECT_FALSE(qcore::host::is_frame_navigation_allowed(
+      policy, "https://evil.example/frame"));
+  EXPECT_FALSE(qcore::host::is_frame_navigation_allowed(
+      policy, "http://app.qassimz.local/page"));
+  EXPECT_FALSE(qcore::host::is_frame_navigation_allowed(
+      policy, "data:text/html,<script>1</script>"));
+  EXPECT_FALSE(qcore::host::is_frame_navigation_allowed(
+      policy, "javascript:alert(1)"));
+  EXPECT_FALSE(qcore::host::is_frame_navigation_allowed(
+      policy, "https://app.qassimz.local.evil.example/"));
+}
+
+// HOST-05: loggable URL form is origin-only.
+TEST(UrlOriginForLog, HostLogRedactsUrlQueryAndPath) {
+  EXPECT_EQ(qcore::host::url_origin_for_log(
+                "https://app.qassimz.local/secret/path?token=abc#frag"),
+            "https://app.qassimz.local");
+  EXPECT_EQ(qcore::host::url_origin_for_log(
+                "https://user:pass@app.qassimz.local:8443/x?y=1"),
+            "https://app.qassimz.local:8443");
+  EXPECT_EQ(qcore::host::url_origin_for_log("about:blank"), "about:");
+  EXPECT_EQ(qcore::host::url_origin_for_log("data:text/html,hi"), "data:");
+  EXPECT_EQ(qcore::host::url_origin_for_log("not a url"), "<invalid-url>");
+}
+
+// HOST-07: app_id validation.
+TEST(AppIdValidation, RejectsTraversalSeparatorsAndReservedNames) {
+  EXPECT_TRUE(qcore::host::validate_app_id("my-app").has_value());
+  EXPECT_TRUE(qcore::host::validate_app_id("QASSIMZ.Host").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id("").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id("..").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id(".").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id("my-app.").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id("my-app ").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id("a/../b").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id("a/b").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id("a\\b").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id("C:evil").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id(std::string("a\x01" "b"))
+                   .has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id(std::string(129, 'a'))
+                   .has_value());
+  EXPECT_TRUE(qcore::host::validate_app_id(std::string(128, 'a'))
+                  .has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id("CON").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id("nul.txt").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id("com1").has_value());
+  EXPECT_FALSE(qcore::host::validate_app_id("LPT9").has_value());
+  EXPECT_TRUE(qcore::host::validate_app_id("console").has_value());
+  EXPECT_TRUE(qcore::host::validate_app_id("com10").has_value());
+}

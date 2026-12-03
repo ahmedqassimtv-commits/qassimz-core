@@ -185,7 +185,7 @@ class bridge {
   // A bad origin drops the message and returns err() with code
   // "bad_origin" (no response string). This is the overload the host
   // uses when its allowed_host is overridden — the 2-argument overload
-  // below is the same check against the DEFAULT policy.
+  // below denies everything (HOST-04).
   // `origin` is a string_view (not a second const std::string&): it is
   // only compared, never stored — and two adjacent string parameters
   // would be easily swappable.
@@ -193,10 +193,12 @@ class bridge {
       const security_policy& policy, std::string_view origin,
       const std::string& raw);
 
-  // Same as above, against the default policy (allowed_host
-  // kDefaultAllowedHost, security.hpp). Kept for direct callers and the
-  // tests; the host's WebView2 adapter origin-checks with the host's own
-  // (possibly overridden) policy and calls the single-argument overload.
+  // HOST-04 (Breaking Change): without an explicit policy this
+  // overload DENIES ALL origins (err "bad_origin") — it no longer
+  // falls back to the default policy. Callers must pass their
+  // policy to the overload above; the host's WebView2 adapter
+  // origin-checks with the host's own policy and calls the
+  // single-argument overload.
   qcore::result<std::string> handle_incoming(std::string_view origin,
                                              const std::string& raw);
 

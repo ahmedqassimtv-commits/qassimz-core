@@ -107,6 +107,77 @@ bool is_navigation_allowed(const security_policy& policy,
   return equals_ignore_case_ascii(authority, policy.allowed_host);
 }
 
+qcore::result<void> validate_app_id(std::string_view app_id) {
+  const auto invalid = [](const char* reason) {
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument,
+        std::string("app_id is invalid: ") + reason, "host.security"));
+  };
+  if (app_id.empty()) {
+    return invalid("must not be empty");
+  }
+  if (app_id.size() > 128U) {
+    return invalid("longer than 128 characters");
+  }
+  if (app_id == "." ||
+      app_id.find("..") != std::string_view::npos) {
+    return invalid("path traversal is not allowed");
+  }
+  // Windows strips a trailing dot or space from path segments,
+  // so "my-app." / "my-app " would silently alias "my-app" as a
+  // directory name — reject both instead of letting two ids map
+  // to one folder.
+  if (app_id.back() == '.' || app_id.back() == ' ') {
+    return invalid("must not end with a dot or space");
+  }
+  for (const char ch : app_id) {
+    const auto uc = static_cast<unsigned char>(ch);
+    if (ch == '/' || ch == '\\' || ch == ':') {
+      return invalid("path separators and ':' are not allowed");
+    }
+    if (uc < 0x20U || uc == 0x7FU) {
+      return invalid("control characters are not allowed");
+    }
+  }
+  std::string stem(app_id.substr(0, app_id.find('.')));
+  for (char& ch : stem) {
+    if (ch >= 'a' && ch <= 'z') {
+      ch = static_cast<char>(ch - 'a' + 'A');
+    }
+  }
+  const bool reserved =
+      stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" ||
+      (stem.size() == 4U &&
+       (stem.rfind("COM", 0) == 0 || stem.rfind("LPT", 0) == 0) &&
+       stem[3] >= '0' && stem[3] <= '9');
+  if (reserved) {
+    return invalid("reserved Windows device name");
+  }
+  return qcore::result<void>::ok();
+}
+
+bool is_frame_navigation_allowed(const security_policy& policy,
+                                 const std::string& url) {
+  return is_navigation_allowed(policy, url);
+}
+
+std::string url_origin_for_log(const std::string& url) {
+  std::string scheme;
+  std::string_view authority;
+  if (!split_scheme_authority(url, scheme, authority)) {
+    const std::size_t colon = url.find(':');
+    if (colon == std::string_view::npos) {
+      return "<invalid-url>";
+    }
+    return to_lower_ascii(url.substr(0, colon)) + ":";
+  }
+  // Strip any userinfo: only host[:port] is loggable.
+  const std::size_t at = authority.rfind('@');
+  const std::string_view host_port =
+      at == std::string_view::npos ? authority : authority.substr(at + 1);
+  return scheme + "://" + std::string(host_port);
+}
+
 bool is_message_origin_allowed(const security_policy& policy,
                                const std::string& origin) {
   // Exact match only: "https://<allowed_host>" — no trailing slash, no

@@ -15,6 +15,8 @@
 
 #include <cstdint>
 #include <optional>
+#include "qcore/result.hpp"
+
 #include <string>
 #include <string_view>
 
@@ -46,6 +48,30 @@ bool is_navigation_allowed(const security_policy& policy,
                            const std::string& url);
 
 // §7 rule 12 — message-origin allow/deny predicate.
+// HOST-07: app_id validation. The id becomes a path segment
+// (%LOCALAPPDATA%\<app_id>) and the Windows app identity, so it
+// must be non-empty, at most 128 chars, free of path separators,
+// traversal ("." / ".."), drive colons and control characters,
+// must not end with a dot or space (Windows strips both from
+// path segments, which would alias two ids to one folder), and not
+// a reserved Windows device name (CON/PRN/AUX/NUL/COM0-9/LPT0-9,
+// with or without an extension). Ordinary ids ("my-app",
+// "QASSIMZ.Host") are valid.
+qcore::result<void> validate_app_id(std::string_view app_id);
+
+// HOST-02: frame (iframe) navigations follow the SAME policy as
+// top-level navigations — a frame gets no extra allowance. Kept as
+// its own predicate so the frame rule is explicit at the call site
+// and independently testable.
+bool is_frame_navigation_allowed(const security_policy& policy,
+                                 const std::string& url);
+
+// HOST-05: the loggable form of a URL — scheme and authority only
+// (no path, query, fragment, or userinfo), so navigation logs
+// never carry tokens or page state. Non-hierarchical URLs
+// (about:blank, data:...) reduce to their scheme.
+std::string url_origin_for_log(const std::string& url);
+
 bool is_message_origin_allowed(const security_policy& policy,
                                const std::string& origin);
 

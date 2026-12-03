@@ -503,12 +503,30 @@ TEST(RecoveryStability, NegativeStabilityIsRejected) {
   const auto valid = qcore::host::validate_recovery_options(options);
   ASSERT_FALSE(valid.has_value());
   EXPECT_EQ(valid.error().code, qcore::errors::kInvalidArgument);
-  EXPECT_THROW(recovery{options}, std::invalid_argument);
+  // HOST-10: the constructor never throws; create() returns the
+  // kInvalidArgument error instead.
+  EXPECT_NO_THROW(recovery{options});
+  const auto created = recovery::create(options);
+  ASSERT_FALSE(created.has_value());
+  EXPECT_EQ(created.error().code, qcore::errors::kInvalidArgument);
   // The boundary values are accepted.
   options.stability_seconds = 0;
   EXPECT_TRUE(qcore::host::validate_recovery_options(options).has_value());
   options.stability_seconds = 30;
   EXPECT_TRUE(qcore::host::validate_recovery_options(options).has_value());
+}
+
+// HOST-06: zero budget/window are misconfigurations, rejected.
+TEST(RecoveryOptions, ZeroBudgetAndWindowRejected) {
+  recovery_options options;
+  options.max_failures = 0;
+  EXPECT_FALSE(qcore::host::validate_recovery_options(options).has_value());
+  EXPECT_FALSE(recovery::create(options).has_value());
+  options = recovery_options{};
+  options.window_seconds = 0;
+  EXPECT_FALSE(qcore::host::validate_recovery_options(options).has_value());
+  options = recovery_options{};
+  EXPECT_TRUE(recovery::create(options).has_value());
 }
 
 TEST(RecoveryStability, StaleRecoveryDoesNotClearAfterNewFailure) {

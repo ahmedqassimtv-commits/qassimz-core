@@ -189,6 +189,19 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
         "app_id must not be empty: set host_options.app_id to the "
         "application's Windows identity"));
   }
+  // HOST-07: app_id becomes a path segment (%LOCALAPPDATA%\<app_id>)
+  // and a Windows identity, so it is validated before anything is
+  // derived from it (see validate_app_id in security.hpp).
+  {
+    const qcore::result<void> app_id_valid = validate_app_id(options.app_id);
+    if (!app_id_valid.has_value()) {
+      log_host(qcore::logging::level::fatal, "invalid app_id",
+               {{"error", app_id_valid.error().message}});
+      return qcore::result<std::unique_ptr<host>>::err(
+          host_error(qcore::errors::kInvalidArgument,
+                     app_id_valid.error().message));
+    }
+  }
 
   com_init_guard com;
   const qcore::result<void> com_init = com.init();
@@ -293,7 +306,14 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   {
     recovery_options recovery_opts;
     recovery_opts.logger = &qcore::logging::logger::instance();
-    instance->recovery_ = recovery(std::move(recovery_opts));
+    // HOST-10: checked construction — invalid recovery options
+    // fail startup with the validation error.
+    auto recovery_created = recovery::create(std::move(recovery_opts));
+    if (!recovery_created.has_value()) {
+      return qcore::result<std::unique_ptr<host>>::err(
+          recovery_created.error());
+    }
+    instance->recovery_ = std::move(recovery_created).take_value();
   }
   // `self` is the heap address of the host: stable for the host's whole
   // life (the caller owns it through unique_ptr<host> and never moves
@@ -574,7 +594,12 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
                  std::string(
                      lifecycle_state_name(self->lifecycle_.state()))}});
     }
-    if (self->window_ != nullptr) {
+    // HOST-06: only show the window when the host actually
+    // reached `running`. A late on_ready after a shutdown during
+    // startup (lifecycle `failed`, HOST-09) must not resurrect a
+    // window the user already closed.
+    if (self->lifecycle_.state() == lifecycle_state::running &&
+        self->window_ != nullptr) {
       self->window_->show();
     }
   };
@@ -582,8 +607,8 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // controller creation). Records the exit code (kExitRuntimeMissing when
   // the Runtime is missing, else kExitStartupFailure) and ends the message
   // even when the loop has not started yet — the queued WM_QUIT ends
-  // run() immediately. This does NOT go through request_shutdown(): that
-  // is a no-op outside `running`, and a startup failure can arrive while
+  // run() immediately. This does NOT go through request_shutdown(): a
+  // startup failure is not a user shutdown, and it can arrive while
   // the lifecycle is still `created` (before run()) or `starting`.
   // Lifecycle bookkeeping: starting->failed is the only legal move to
   // `failed`; from `created` there is none, so the state stays `created`
@@ -1000,6 +1025,11 @@ int host::run() {
     exit_code_ = exit_code;
   }
 
+  // HOST-08: destroy the webview (COM objects) BEFORE releasing
+  // COM — CoUninitialize with live WebView2 COM pointers still
+  // held by webview_ would tear COM down under them.
+  webview_.reset();
+
   // COM release: exactly once, only if create() initialized it. run()
   // owns this — the destructor deliberately does not CoUninitialize.
   if (com_initialized_) {
@@ -1065,9 +1095,24 @@ void host::on_end_session() {
 
 qcore::result<void> host::request_shutdown() {
   // Idempotent: the close button, Alt+F4, and host.shutdown can all fire.
-  // Outside `running` there is nothing to shut down — a close requested
-  // while `starting` is swallowed (the user closes again once running);
-  // a startup failure quits via on_startup_failed instead.
+  // HOST-09: a shutdown requested while `starting` is honored, not
+  // swallowed: the lifecycle moves to `failed` (startup aborted by
+  // request) and WM_QUIT is posted so run()'s loop exits instead
+  // of waiting for a startup that will never be used.
+  if (lifecycle_.state() == lifecycle_state::starting) {
+    const qcore::result<void> failed =
+        lifecycle_.transition(lifecycle_state::failed);
+    if (!failed.has_value()) {
+      log_host(qcore::logging::level::error,
+               "lifecycle transition to failed failed",
+               {{"error", failed.error().message}});
+      exit_code_ = kExitTeardownFailure;
+      return qcore::result<void>::err(failed.error());
+    }
+    exit_code_ = kExitClean;
+    PostQuitMessage(exit_code_);
+    return qcore::result<void>::ok();
+  }
   if (lifecycle_.state() != lifecycle_state::running) {
     return qcore::result<void>::ok();
   }

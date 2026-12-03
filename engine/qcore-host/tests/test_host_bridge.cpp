@@ -176,6 +176,43 @@ TEST(BridgeResponse, ErrorResponseIdEchoesValidRequestId) {
 // Drop rules: origin and size (err(), no response string)
 // ---------------------------------------------------------------------------
 
+// HOST-01: web responses carry only the fixed generic message per
+// code — parser text, handler messages, echoed type/field names
+// and version numbers stay in the local log.
+TEST(BridgeError, BridgeErrorScrubsInternalDetails) {
+  bridge b = BuiltinBridge();
+  // Handler failure with a sensitive internal message.
+  ASSERT_TRUE(b.register_handler(
+                  "test.secret",
+                  [](const json_value&) {
+                    return qcore::result<json_value>::err(qcore::make_error(
+                        qcore::errors::kInternal,
+                        "db password hunter2 at C:\\secret\\path",
+                        "test"));
+                  })
+                  .has_value());
+  const auto failed = b.handle_incoming(Request("req-1", "test.secret", "{}"));
+  ASSERT_TRUE(failed.has_value());
+  EXPECT_EQ(ErrorCodeOf(failed.value()), "handler_failed");
+  EXPECT_EQ(failed.value().find("hunter2"), std::string::npos);
+  EXPECT_EQ(failed.value().find("secret"), std::string::npos);
+  EXPECT_NE(failed.value().find("handler_failed: handler failed"),
+            std::string::npos);
+
+  // Unknown type: the attacker-supplied type name is not echoed.
+  const auto unknown =
+      b.handle_incoming(Request("req-2", "evil.injected.type", "{}"));
+  ASSERT_TRUE(unknown.has_value());
+  EXPECT_EQ(unknown.value().find("evil.injected"), std::string::npos);
+
+  // Bad JSON: parser detail (offsets/expectations) is not echoed.
+  const auto bad = b.handle_incoming("{not json at all,,,");
+  ASSERT_TRUE(bad.has_value());
+  EXPECT_EQ(ErrorCodeOf(bad.value()), "bad_json");
+  EXPECT_NE(bad.value().find("bad_json: message is not valid JSON"),
+            std::string::npos);
+}
+
 TEST(BridgeDrop, BadOriginReturnsErrWithBadOriginMessage) {
   bridge b = BuiltinBridge();
   const auto result = b.handle_incoming("https://evil.com",
@@ -194,12 +231,28 @@ TEST(BridgeDrop, OriginWithTrailingSlashIsBadOrigin) {
 }
 
 TEST(BridgeDrop, CorrectOriginIsAccepted) {
+  // HOST-04: acceptance goes through the explicit-policy overload;
+  // the no-policy overload denies everything (see
+  // BridgeDefaultPolicyDeniesAll).
   bridge b = BuiltinBridge();
-  const auto result = b.handle_incoming("https://app.qassimz.local",
-                                        Request("req-1", "host.ping", "{}"));
+  const qcore::host::security_policy policy;
+  const auto result = b.handle_incoming(
+      policy, "https://app.qassimz.local",
+      Request("req-1", "host.ping", "{}"));
   EXPECT_TRUE(result.has_value());
   EXPECT_EQ(result.value(),
             "{\"v\":1,\"id\":\"req-1\",\"ok\":true,\"result\":{\"pong\":true}}");
+}
+
+// HOST-04: the overload without a security_policy denies all
+// origins — including the default mapped origin it used to accept.
+TEST(BridgeDrop, BridgeDefaultPolicyDeniesAll) {
+  bridge b = BuiltinBridge();
+  const auto result = b.handle_incoming("https://app.qassimz.local",
+                                        Request("req-1", "host.ping", "{}"));
+  EXPECT_FALSE(result.has_value());
+  EXPECT_TRUE(result.error().message.starts_with("bad_origin"))
+      << result.error().message;
 }
 
 TEST(BridgeDrop, BadOriginBeatsOversize) {
@@ -905,7 +958,8 @@ TEST(LivePayloads, CustomPolicyOriginIsAcceptedByThePolicyOverload) {
       Request("req-1", "host.ping", "{}"));
   EXPECT_FALSE(rejected.has_value());
   EXPECT_TRUE(rejected.error().message.starts_with("bad_origin"));
-  // And the default overload still only accepts the default origin.
+  // And the no-policy overload denies even the custom origin
+  // (HOST-04: deny-all without an explicit policy).
   const auto default_rejects_custom = b.handle_incoming(
       "https://app.example.test", Request("req-1", "host.ping", "{}"));
   EXPECT_FALSE(default_rejects_custom.has_value());
