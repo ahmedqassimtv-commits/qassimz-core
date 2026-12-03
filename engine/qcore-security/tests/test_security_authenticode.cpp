@@ -145,7 +145,7 @@ std::optional<std::filesystem::path> find_embedded_signed_system_binary() {
       L"kernel32.dll",
   };
   for (const wchar_t* name : candidates) {
-    const std::filesystem::path candidate = root / name;
+    std::filesystem::path candidate = root / name;
     if (extract_signer_sha256_thumbprint(candidate).has_value()) {
       return candidate;
     }
@@ -157,10 +157,13 @@ TEST(SecurityAuthenticodeWin32Test,
      SignedSystemBinaryPinningTamperAndUnsignedRejection) {
   const std::optional<std::filesystem::path> sys_bin =
       find_embedded_signed_system_binary();
-  ASSERT_TRUE(sys_bin.has_value())
-      << "no embedded-signed Windows system binary found in System32";
+  if (!sys_bin.has_value()) {
+    ADD_FAILURE() << "no embedded-signed Windows system binary found in System32";
+    return;
+  }
+  const std::filesystem::path& sys_bin_path = *sys_bin;
 
-  auto thumb_res = extract_signer_sha256_thumbprint(sys_bin.value());
+  auto thumb_res = extract_signer_sha256_thumbprint(sys_bin_path);
   ASSERT_TRUE(thumb_res.has_value()) << thumb_res.error().to_string();
   const sha256_digest real_thumb = std::move(thumb_res).take_value();
 
@@ -173,7 +176,7 @@ TEST(SecurityAuthenticodeWin32Test,
   ok_opts.revocation_store = &fresh_store;
   ok_opts.now_utc_seconds = kNow;
 
-  const auto verified = verify_authenticode_file(sys_bin.value(), ok_opts);
+  const auto verified = verify_authenticode_file(sys_bin_path, ok_opts);
   ASSERT_TRUE(verified.has_value()) << verified.error().to_string();
 
   // Wrong pinned thumbprint -> kSecurityThumbprintMismatch.
@@ -181,7 +184,7 @@ TEST(SecurityAuthenticodeWin32Test,
   wrong_pin_opts.pinned_sha256_thumbprint[0] = static_cast<std::uint8_t>(
       wrong_pin_opts.pinned_sha256_thumbprint[0] ^ 0xFFU);
   const auto wrong_pin =
-      verify_authenticode_file(sys_bin.value(), wrong_pin_opts);
+      verify_authenticode_file(sys_bin_path, wrong_pin_opts);
   ASSERT_FALSE(wrong_pin.has_value());
   EXPECT_EQ(wrong_pin.error().code,
             qcore::security::errors::kSecurityThumbprintMismatch);
@@ -191,7 +194,7 @@ TEST(SecurityAuthenticodeWin32Test,
   const std::filesystem::path tampered_copy = scratch.path / L"tampered.exe";
   std::error_code copy_ec;
   ASSERT_TRUE(
-      std::filesystem::copy_file(sys_bin.value(), tampered_copy, copy_ec))
+      std::filesystem::copy_file(sys_bin_path, tampered_copy, copy_ec))
       << copy_ec.message();
   {
     std::fstream mut(tampered_copy,

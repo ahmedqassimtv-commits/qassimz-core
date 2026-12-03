@@ -59,7 +59,7 @@ struct zeroing_bytes_guard {
   zeroing_bytes_guard& operator=(zeroing_bytes_guard&&) = delete;
 };
 
-qcore::result<std::wstring> utf8_to_wide_strict(std::string_view utf8) {
+qcore::result<std::wstring> utf8_to_wide_strict(const std::string& utf8) {
   if (utf8.empty()) {
     return qcore::result<std::wstring>::ok(std::wstring{});
   }
@@ -70,7 +70,7 @@ qcore::result<std::wstring> utf8_to_wide_strict(std::string_view utf8) {
   }
   const auto in_len = static_cast<int>(utf8.size());
   const int needed = ::MultiByteToWideChar(
-      CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), in_len, nullptr, 0);
+      CP_UTF8, MB_ERR_INVALID_CHARS, utf8.c_str(), in_len, nullptr, 0);
   if (needed <= 0) {
     return qcore::result<std::wstring>::err(qcore::make_error(
         qcore::errors::kInvalidArgument, "credential target is not valid UTF-8",
@@ -78,7 +78,7 @@ qcore::result<std::wstring> utf8_to_wide_strict(std::string_view utf8) {
   }
   std::wstring wide(static_cast<std::size_t>(needed), L'\0');
   const int written = ::MultiByteToWideChar(
-      CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), in_len, wide.data(), needed);
+      CP_UTF8, MB_ERR_INVALID_CHARS, utf8.c_str(), in_len, wide.data(), needed);
   if (written != needed) {
     return qcore::result<std::wstring>::err(qcore::make_error(
         errors::kSecurityCredentialFailed, "MultiByteToWideChar failed",
