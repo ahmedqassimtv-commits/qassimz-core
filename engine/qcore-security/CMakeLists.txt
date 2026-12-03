@@ -9,6 +9,7 @@ add_library(qcore-security STATIC
   src/ipc_identity.cpp
   src/path_containment.cpp
   src/secret_buffer.cpp
+  src/signature.cpp
   $<$<BOOL:${WIN32}>:src/credential_store_win32.cpp>
   $<$<NOT:$<BOOL:${WIN32}>>:src/credential_store_stub.cpp>
   $<$<BOOL:${WIN32}>:src/crypto_win32.cpp>
@@ -34,10 +35,21 @@ target_link_libraries(qcore-security PUBLIC
 )
 
 if(WIN32)
+  find_package(unofficial-sodium CONFIG REQUIRED)
   # Advapi32: ACLs, token SIDs, CredWriteW/ReadW/DeleteW.
   # Bcrypt: CNG SHA-256.
   # Crypt32: CryptProtectData/CryptUnprotectData (DPAPI).
-  target_link_libraries(qcore-security PRIVATE Advapi32 Bcrypt Crypt32)
+  # unofficial-sodium::sodium: Ed25519 (decision D1).
+  target_link_libraries(qcore-security PRIVATE
+    Advapi32
+    Bcrypt
+    Crypt32
+    unofficial-sodium::sodium
+  )
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(LIBSODIUM REQUIRED IMPORTED_TARGET libsodium)
+  target_link_libraries(qcore-security PRIVATE PkgConfig::LIBSODIUM)
 endif()
 
 # --- Tests ------------------------------------------------------------------
@@ -49,6 +61,12 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_security_dpapi_cred.cpp
     tests/test_security_hardening.cpp
     tests/test_security_ipc_identity.cpp
+    tests/test_security_signature.cpp
+  )
+  # Test-only seam (signature_test_seam.hpp) accesses src/signature_internal.hpp
+  # without exposing any test key override in public headers.
+  target_include_directories(qcore-security-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
   )
   target_link_libraries(qcore-security-tests PRIVATE
     qcore-security
@@ -56,8 +74,14 @@ if(QASSIMZ_BUILD_TESTS)
     GTest::gtest_main
   )
   if(WIN32)
-    # Tests inspect DACLs directly with GetNamedSecurityInfoW / EqualSid.
-    target_link_libraries(qcore-security-tests PRIVATE Advapi32)
+    # Tests inspect DACLs directly (Advapi32) and sign Ed25519 test vectors
+    # via signature_test_seam.hpp (unofficial-sodium).
+    target_link_libraries(qcore-security-tests PRIVATE
+      Advapi32
+      unofficial-sodium::sodium
+    )
+  else()
+    target_link_libraries(qcore-security-tests PRIVATE PkgConfig::LIBSODIUM)
   endif()
   qassimz_configure_test_target(qcore-security-tests)
 
