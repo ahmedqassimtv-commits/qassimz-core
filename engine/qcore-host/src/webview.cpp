@@ -812,7 +812,7 @@ class webview_adapter : public webview {
     if (const qcore::result<void> step = checked(
             core_->add_FrameNavigationStarting(
                 Microsoft::WRL::Callback<
-                    ICoreWebView2FrameNavigationStartingEventHandler>(
+                    ICoreWebView2NavigationStartingEventHandler>(
                     [this](ICoreWebView2* /*sender*/,
                            ICoreWebView2NavigationStartingEventArgs* args)
                         -> HRESULT {
