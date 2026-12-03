@@ -26,6 +26,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <string>
 
 #include "qcore/security/process_hardening.hpp"
@@ -135,8 +136,20 @@ int run(bool expect_fail) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  const bool expect_fail = argc > 1 && std::strcmp(argv[1], "--expect-fail") == 0;
-  return run(expect_fail);
+  // The probe builds std::wstring paths, whose allocation can throw;
+  // an exception escaping main is a tidy bugprone-exception-escape
+  // error and, worse, an ambiguous test outcome. Report and fail.
+  try {
+    const bool expect_fail =
+        argc > 1 && std::strcmp(argv[1], "--expect-fail") == 0;
+    return run(expect_fail);
+  } catch (const std::exception& e) {
+    std::printf("FAIL: exception escaped probe body: %s\n", e.what());
+    return 1;
+  } catch (...) {
+    std::printf("FAIL: unknown exception escaped probe body\n");
+    return 1;
+  }
 }
 
 #endif  // _WIN32
