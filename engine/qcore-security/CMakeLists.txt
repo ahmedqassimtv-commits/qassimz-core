@@ -3,6 +3,7 @@
 # Public headers (include/qcore/security/) are pure C++20: no windows.h, no
 # DWORD/HANDLE, no vendor headers. Win32 details live in src/.
 add_library(qcore-security STATIC
+  src/authenticode.cpp
   src/credential_store.cpp
   src/crypto.cpp
   src/dpapi_envelope.cpp
@@ -10,6 +11,8 @@ add_library(qcore-security STATIC
   src/path_containment.cpp
   src/secret_buffer.cpp
   src/signature.cpp
+  $<$<BOOL:${WIN32}>:src/authenticode_win32.cpp>
+  $<$<NOT:$<BOOL:${WIN32}>>:src/authenticode_stub.cpp>
   $<$<BOOL:${WIN32}>:src/credential_store_win32.cpp>
   $<$<NOT:$<BOOL:${WIN32}>>:src/credential_store_stub.cpp>
   $<$<BOOL:${WIN32}>:src/crypto_win32.cpp>
@@ -38,12 +41,14 @@ if(WIN32)
   find_package(unofficial-sodium CONFIG REQUIRED)
   # Advapi32: ACLs, token SIDs, CredWriteW/ReadW/DeleteW.
   # Bcrypt: CNG SHA-256.
-  # Crypt32: CryptProtectData/CryptUnprotectData (DPAPI).
+  # Crypt32: CryptProtectData/CryptUnprotectData (DPAPI), cert structs.
+  # Wintrust: WinVerifyTrust, WTHelper* (Authenticode).
   # unofficial-sodium::sodium: Ed25519 (decision D1).
   target_link_libraries(qcore-security PRIVATE
     Advapi32
     Bcrypt
     Crypt32
+    Wintrust
     unofficial-sodium::sodium
   )
 else()
@@ -57,6 +62,7 @@ if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
 
   add_executable(qcore-security-tests
+    tests/test_security_authenticode.cpp
     tests/test_security_crypto.cpp
     tests/test_security_dpapi_cred.cpp
     tests/test_security_hardening.cpp
