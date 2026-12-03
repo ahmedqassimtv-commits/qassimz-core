@@ -110,10 +110,16 @@ struct parsed_journal {
   std::vector<journal_pending_op> pending;
   bool torn_tail = false;
   std::size_t valid_bytes = 0;
+  // True when every record used the legacy v1 format (no CRC). open()
+  // rewrites such a file to v2 before returning, so appends never mix
+  // format versions in one file.
+  bool legacy_v1 = false;
 };
 
 qcore::result<parsed_journal> parse_journal_text(const std::string& text) {
   parsed_journal parsed;
+  bool saw_v1 = false;
+  bool saw_v2 = false;
   std::size_t pos = 0;
   while (pos < text.size()) {
     const std::size_t newline = text.find('\n', pos);
@@ -132,21 +138,44 @@ qcore::result<parsed_journal> parse_journal_text(const std::string& text) {
     if (line.empty()) {
       continue;
     }
-    // Format: v2|B|<op>|<escaped detail>|<crc32hex>  or  v2|C|<op>||<crc>
-    const std::size_t plast = line.rfind('|');
-    if (plast == std::string::npos ||
-        crc_hex(line.substr(0, plast)) != line.substr(plast + 1)) {
-      return qcore::result<parsed_journal>::err(journal_error(
-          errors::kStorageJournalCorrupt, "journal line CRC mismatch"));
+    // Formats:
+    //   v2|B|<op>|<escaped detail>|<crc32hex>  or  v2|C|<op>||<crc>
+    //   v1|B|<op>|<escaped detail>            or  v1|C|<op>|  (legacy,
+    //   no CRC — accepted read-only so a journal written before an
+    //   upgrade still recovers; open() rewrites it to v2. A file mixing
+    //   v1 and v2 records is corrupt: no writer produces one.)
+    std::string body;
+    if (line.rfind("v1|", 0) == 0) {
+      if (saw_v2) {
+        return qcore::result<parsed_journal>::err(journal_error(
+            errors::kStorageJournalCorrupt,
+            "mixed journal format versions"));
+      }
+      saw_v1 = true;
+      body = line;
+    } else {
+      if (saw_v1) {
+        return qcore::result<parsed_journal>::err(journal_error(
+            errors::kStorageJournalCorrupt,
+            "mixed journal format versions"));
+      }
+      saw_v2 = true;
+      const std::size_t plast = line.rfind('|');
+      if (plast == std::string::npos ||
+          crc_hex(line.substr(0, plast)) != line.substr(plast + 1)) {
+        return qcore::result<parsed_journal>::err(journal_error(
+            errors::kStorageJournalCorrupt, "journal line CRC mismatch"));
+      }
+      body = line.substr(0, plast);
     }
-    const std::string body = line.substr(0, plast);
     const std::size_t p1 = body.find('|');
     const std::size_t p2 =
         p1 == std::string::npos ? p1 : body.find('|', p1 + 1);
     const std::size_t p3 =
         p2 == std::string::npos ? p2 : body.find('|', p2 + 1);
     if (p1 == std::string::npos || p2 == std::string::npos ||
-        p3 == std::string::npos || body.substr(0, p1) != "v2") {
+        p3 == std::string::npos ||
+        (body.substr(0, p1) != "v2" && body.substr(0, p1) != "v1")) {
       return qcore::result<parsed_journal>::err(journal_error(
           errors::kStorageJournalCorrupt, "malformed journal line"));
     }
@@ -184,6 +213,7 @@ qcore::result<parsed_journal> parse_journal_text(const std::string& text) {
           errors::kStorageJournalCorrupt, "unknown journal record kind"));
     }
   }
+  parsed.legacy_v1 = saw_v1;
   return qcore::result<parsed_journal>::ok(std::move(parsed));
 }
 
@@ -250,6 +280,18 @@ qcore::result<recovery_journal> recovery_journal::open(
       return qcore::result<recovery_journal>::err(truncated.error());
     }
     value.torn_tail = false;
+  }
+  if (value.legacy_v1) {
+    // Upgrade in place: rewrite pending ops in v2 (atomic) so the file
+    // is single-version before any append. Failing here fails open()
+    // closed rather than appending v2 records to a v1 file.
+    const std::string text = serialize_pending(value.pending);
+    auto written = write_file_atomic(
+        path, {reinterpret_cast<const std::uint8_t*>(text.data()),
+               text.size()});
+    if (!written.has_value()) {
+      return qcore::result<recovery_journal>::err(written.error());
+    }
   }
   return qcore::result<recovery_journal>::ok(
       recovery_journal(path, std::move(value.pending), value.torn_tail));

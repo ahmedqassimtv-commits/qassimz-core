@@ -5,10 +5,16 @@
 // flushes; after the mutation completes it records complete(op). On the
 // next start, pending() lists operations that began but never completed —
 // the caller finishes or rolls them back. Each record is one text line
-// (`v1|B|<op>|<detail>` / `v1|C|<op>|`), flushed to durable storage before
-// the call returns. A torn final line (crash mid-append) is tolerated and
-// reported via torn_tail(); a corrupt complete line fails open() with
+// (`v2|B|<op>|<detail>|<crc32>` / `v2|C|<op>||<crc32>`), flushed to
+// durable storage before the call returns. A torn final line (crash
+// mid-append) is truncated by open() before any append can glue onto it;
+// a corrupt complete line (including a CRC mismatch) fails open() with
 // kStorageJournalCorrupt (fail-closed: the caller decides recovery).
+// Format-version policy: legacy v1 files (no CRC) are accepted read-only
+// and rewritten to v2 by open(), so a journal written before an upgrade
+// still recovers instead of failing closed and losing the recovery data
+// it exists to preserve; a file mixing versions is corrupt. Any future
+// format bump must keep accepting the previous version the same way.
 //
 // Pure C++20 public header.
 #pragma once

@@ -123,6 +123,47 @@ TEST_F(LockJournalTest, TornTailTruncatedAndAppendStaysClean) {
   EXPECT_EQ(again.value().pending()[1].detail, "x");
 }
 
+TEST_F(LockJournalTest, LegacyV1JournalRecoversAndUpgrades) {
+  const auto path = dir_ / "journal.log";
+  {
+    std::ofstream out(path, std::ios::binary);
+    out << "v1|B|old-op|legacy detail\n";
+    out << "v1|B|done-op|x\n";
+    out << "v1|C|done-op|\n";
+  }
+  auto opened = qcore::storage::recovery_journal::open(path);
+  ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+  auto journal = std::move(opened).take_value();
+  ASSERT_EQ(journal.pending().size(), 1U);
+  EXPECT_EQ(journal.pending()[0].op, "old-op");
+  EXPECT_EQ(journal.pending()[0].detail, "legacy detail");
+  // open() rewrote the file to v2: appends stay single-version.
+  ASSERT_TRUE(journal.begin("new-op", "y").has_value());
+  std::ifstream in(path, std::ios::binary);
+  const std::string text{std::istreambuf_iterator<char>(in),
+                         std::istreambuf_iterator<char>()};
+  EXPECT_EQ(text.find("v1|"), std::string::npos);
+  auto again = qcore::storage::recovery_journal::open(path);
+  ASSERT_TRUE(again.has_value());
+  EXPECT_EQ(again.value().pending().size(), 2U);
+}
+
+TEST_F(LockJournalTest, MixedFormatVersionsAreCorrupt) {
+  const auto path = dir_ / "journal.log";
+  {
+    auto opened = qcore::storage::recovery_journal::open(path);
+    ASSERT_TRUE(opened.has_value());
+    auto journal = std::move(opened).take_value();
+    ASSERT_TRUE(journal.begin("v2-op", "d").has_value());
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    out << "v1|B|v1-op|d\n";
+  }
+  auto opened = qcore::storage::recovery_journal::open(path);
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code,
+            qcore::storage::errors::kStorageJournalCorrupt);
+}
+
 TEST_F(LockJournalTest, BitFlipInDetailFailsCrc) {
   const auto path = dir_ / "journal.log";
   {
