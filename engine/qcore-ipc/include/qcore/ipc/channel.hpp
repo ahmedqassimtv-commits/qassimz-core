@@ -286,6 +286,7 @@ class channel {
 
   // Introspection (tests + the Step 2 transport).
   std::uint64_t next_correlation_id() const noexcept { return next_id_; }
+#ifdef QASSIMZ_TESTING
   // TEST ONLY — positions the next correlation id. Production code
   // must never call this: it breaks the monotonic-id invariant by
   // design (the counter normally only advances past issued ids).
@@ -293,8 +294,12 @@ class channel {
   // REAL send_request() with a busy id: through the public API the
   // counter is monotonic, so without this seam the skip branch is
   // only reachable on u64 wraparound. The value is used verbatim as
-  // the next probe start (0 means 1, like the probe).
+  // the next probe start (0 means 1, like the probe). Gated behind
+  // QASSIMZ_TESTING (defined for test targets only, see
+  // qassimz_configure_test_target) so the shipped surface does not
+  // carry the seam.
   void set_next_id_for_test(std::uint64_t id) noexcept { next_id_ = id; }
+#endif
   std::size_t pending_count() const noexcept { return pending_.size(); }
   std::uint32_t heartbeat_misses() const noexcept {
     return heartbeat_misses_;

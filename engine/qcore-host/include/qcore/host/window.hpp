@@ -77,6 +77,24 @@ struct window_options {
   std::optional<std::uint16_t> icon_resource_id;
 };
 
+// Pure mirror of the WINDOWPLACEMENT fields the fullscreen restore
+// path needs (flags, showCmd, ptMinPosition, ptMaxPosition,
+// rcNormalPosition). Plain integers so this header stays free of
+// Windows types; window.cpp converts to/from WINDOWPLACEMENT at the
+// API boundary. rcDevice is not mirrored (output-only).
+struct saved_placement {
+  std::uint32_t flags = 0;
+  std::int32_t show_cmd = 0;
+  std::int32_t min_x = 0;
+  std::int32_t min_y = 0;
+  std::int32_t max_x = 0;
+  std::int32_t max_y = 0;
+  std::int32_t normal_left = 0;
+  std::int32_t normal_top = 0;
+  std::int32_t normal_right = 0;
+  std::int32_t normal_bottom = 0;
+};
+
 class window {
  public:
   // Creates the window (hidden — the host shows it after the first content
@@ -171,10 +189,17 @@ class window {
   std::function<void()> webview_focus_callback_;
   std::function<void()> timer_callback_;
   std::function<void()> end_session_callback_;
-  // Saved placement for borderless fullscreen (heap-owned WINDOWPLACEMENT;
-  // opaque here because Windows types may not appear in this header).
-  // Non-null only while fullscreen_ is true.
-  void* fullscreen_placement_ = nullptr;
+  // Saved placement for borderless fullscreen, as a pure mirror of
+  // the WINDOWPLACEMENT fields the restore path needs (Windows types
+  // may not appear in this header — window.cpp converts at the
+  // Get/SetWindowPlacement boundary; rcDevice is deliberately not
+  // mirrored, it is output-only). Value + flag instead of a heap
+  // allocation (PR D: MSVC /analyze C28182 on the old
+  // new(std::nothrow) shape — no allocation, no warning, and the
+  // OOM path at fullscreen entry disappears with it).
+  // has_saved_placement_ is true exactly while fullscreen_ is true.
+  saved_placement fullscreen_placement_;
+  bool has_saved_placement_ = false;
 };
 
 }  // namespace qcore::host

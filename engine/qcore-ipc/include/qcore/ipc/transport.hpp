@@ -97,7 +97,10 @@ class named_pipe_transport {
   // Server: creates the pipe instance (FIRST_PIPE_INSTANCE +
   // REJECT_REMOTE_CLIENTS, DACL = current user SID only) and waits
   // for a client; on success the channel is notified via
-  // on_transport_connected() and the first async read is issued.
+  // on_transport_connected(). connect() does NOT issue the first
+  // async read: pump() issues it (`if (connected && !read_pending)
+  // issue_read()`), so no read can complete before the channel has
+  // processed the connection.
   // Client: connects to the pipe (WaitNamedPipeW + CreateFileW) and
   // validates the server PID. A PID mismatch is err()
   // (kIpcPeerMismatch); a timeout is err() (kIpcTimeout); any other

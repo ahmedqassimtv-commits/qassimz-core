@@ -300,6 +300,23 @@ class IpcTransportTest : public ::testing::Test {
   std::unique_ptr<child_process> launch_worker(
       const std::string& pipe_name, const session_token& token,
       job_object* job) {
+    return launch_worker_with_host_pid(
+        pipe_name, token, job,
+        std::to_string(::GetCurrentProcessId()));
+  }
+
+  // launch_worker variant for the missing/invalid-PID tests (PR D
+  // item 5): host_pid_env = std::nullopt omits QASSIMZ_IPC_HOST_PID
+  // from env_extra entirely (the child then inherits only what the
+  // test process itself carries — the missing-PID test asserts the
+  // variable is absent from its own environment first, so a polluted
+  // environment fails loudly instead of passing for the wrong
+  // reason). The token is always valid: the worker validates it
+  // before the PID, so an invalid token would mask the PID path.
+  std::unique_ptr<child_process> launch_worker_with_host_pid(
+      const std::string& pipe_name, const session_token& token,
+      job_object* job,
+      const std::optional<std::string>& host_pid_env) {
     const std::string exe = worker_exe_path();
     if (exe.empty()) {
       launch_error_ = "worker exe not found next to the test binary";
@@ -310,10 +327,11 @@ class IpcTransportTest : public ::testing::Test {
     child_process_options options;
     options.exe_path = exe;
     options.arguments = pipe_name;
-    options.env_extra = {
-        {"QASSIMZ_IPC_TOKEN", token_hex},
-        {"QASSIMZ_IPC_HOST_PID",
-         std::to_string(::GetCurrentProcessId())}};
+    options.env_extra = {{"QASSIMZ_IPC_TOKEN", token_hex}};
+    if (host_pid_env.has_value()) {
+      options.env_extra.emplace_back("QASSIMZ_IPC_HOST_PID",
+                                     host_pid_env.value());
+    }
     auto launched = child_process::launch(options, job);
     if (!launched.has_value()) {
       launch_error_ = launched.error().to_string();
@@ -1026,6 +1044,127 @@ TEST_F(IpcTransportTest, JobKillOnClose) {
   const auto exit = worker->wait_for_exit(std::chrono::milliseconds(5000));
   ASSERT_TRUE(exit.has_value())
       << "worker survived the job close — orphan risk";
+  EXPECT_FALSE(worker->is_running());
+}
+
+// Scenario 8 (PR D item 5) — worker launched WITHOUT
+// QASSIMZ_IPC_HOST_PID: the worker must fail startup (exit 1)
+// instead of connecting to any pipe server (fail closed). The
+// behaviour shipped with Step 2; this is its dedicated test. The
+// pipe never gets a server — the worker exits before connecting.
+TEST_F(IpcTransportTest, WorkerMissingHostPidExitsOne) {
+  // The child inherits this process's environment plus env_extra;
+  // the omission below is only meaningful if the variable is absent
+  // here too.
+  ::SetLastError(0);
+  const DWORD probe =
+      ::GetEnvironmentVariableW(L"QASSIMZ_IPC_HOST_PID", nullptr, 0);
+  ASSERT_EQ(probe, 0U);
+  ASSERT_EQ(::GetLastError(),
+            static_cast<DWORD>(ERROR_ENVVAR_NOT_FOUND))
+      << "QASSIMZ_IPC_HOST_PID is set in the test environment — "
+         "the missing-PID case cannot be exercised";
+
+  const session_token token =
+      deterministic_token_source::default_token();
+  auto worker = launch_worker_with_host_pid(unique_pipe_name(), token,
+                                            nullptr, std::nullopt);
+  ASSERT_NE(worker, nullptr) << launch_error_;
+  const auto exit = worker->wait_for_exit(std::chrono::milliseconds(5000));
+  ASSERT_TRUE(exit.has_value())
+      << "worker without QASSIMZ_IPC_HOST_PID did not exit";
+  EXPECT_EQ(exit.value(), 1U);
+  EXPECT_FALSE(worker->is_running());
+}
+
+// Scenario 8b (PR D item 5) — worker launched with an INVALID
+// QASSIMZ_IPC_HOST_PID: every malformed value exits 1. The cases
+// pin the parser's strictness (std::from_chars, whole-string,
+// non-zero): empty, non-decimal, trailing junk, zero, negative,
+// uint32 overflow, leading space, and an explicit plus sign.
+TEST_F(IpcTransportTest, WorkerInvalidHostPidExitsOne) {
+  const session_token token =
+      deterministic_token_source::default_token();
+  const std::vector<std::string> invalid_values = {
+      "", "abc", "12x", "0", "-1", "4294967296", " 42", "+42"};
+  for (const std::string& value : invalid_values) {
+    auto worker = launch_worker_with_host_pid(unique_pipe_name(), token,
+                                              nullptr, value);
+    ASSERT_NE(worker, nullptr) << launch_error_;
+    const auto exit =
+        worker->wait_for_exit(std::chrono::milliseconds(5000));
+    ASSERT_TRUE(exit.has_value())
+        << "worker with QASSIMZ_IPC_HOST_PID=\"" << value
+        << "\" did not exit";
+    EXPECT_EQ(exit.value(), 1U)
+        << "QASSIMZ_IPC_HOST_PID=\"" << value << "\"";
+    EXPECT_FALSE(worker->is_running());
+  }
+}
+
+// Scenario 9 (PR D item 7) — Arabic (non-Latin) pipe name through
+// the full UTF-16 path: the name is built as UTF-8, the server
+// creates the pipe via CreateNamedPipeW, child_process carries it
+// on a wide CreateProcessW command line, the worker's wmain
+// receives it as UTF-16 argv and converts back to UTF-8 for
+// CreateFileW. A mangled hop fails the connect, so a green echo
+// round-trip proves the name survived every conversion.
+TEST_F(IpcTransportTest, ArabicPipeNameEchoRoundTrip) {
+  const std::wstring wide_name =
+      L"\\\\.\\pipe\\qassimz-ipc-test-" +
+      std::to_wstring(::GetCurrentProcessId()) +
+      L"-\u0627\u0644\u0627\u062e\u062a\u0628\u0627\u0631-" +
+      std::to_wstring(pipe_counter_++);
+  const auto pipe_utf8 = qcore::ipc::detail::wide_to_utf8(wide_name);
+  ASSERT_TRUE(pipe_utf8.has_value()) << pipe_utf8.error().to_string();
+  const std::string& pipe = pipe_utf8.value();
+
+  const session_token token =
+      deterministic_token_source::default_token();
+  auto tokens =
+      std::make_shared<deterministic_token_source>(token);
+  auto host_channel = make_channel(role::worker, tokens,
+                                   capture_responses(), nullptr);
+  ASSERT_NE(host_channel, nullptr);
+
+  auto job_made = job_object::create();
+  ASSERT_TRUE(job_made.has_value()) << job_made.error().to_string();
+  auto job = std::move(job_made).take_value();
+
+  auto worker = launch_worker(pipe, token, job.get());
+  ASSERT_NE(worker, nullptr) << launch_error_;
+  auto host_transport = make_transport(pipe, true, host_channel.get(),
+                                       worker->pid());
+  ASSERT_NE(host_transport, nullptr);
+
+  connect_host_to_worker(host_transport.get(), host_channel.get());
+  ASSERT_TRUE(pump_until(
+      [&] { return host_channel->state() == channel_state::connected; },
+      std::chrono::milliseconds(5000), host_transport.get()))
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "}";
+
+  const auto sent = host_channel->send_request(
+      "demo.echo", std::vector<std::uint8_t>{'h', 'i'});
+  ASSERT_TRUE(sent.has_value()) << sent.error().to_string();
+  ASSERT_TRUE(pump_until([&] { return !responses_.empty(); },
+                         std::chrono::milliseconds(5000),
+                         host_transport.get()));
+  ASSERT_TRUE(responses_.front().second.has_value());
+  EXPECT_EQ(responses_.front().second.value().payload,
+            (std::vector<std::uint8_t>{'h', 'i'}));
+
+  responses_.clear();
+  const auto shut = host_channel->send_request("demo.shutdown", {});
+  ASSERT_TRUE(shut.has_value()) << shut.error().to_string();
+  ASSERT_TRUE(pump_until([&] { return !responses_.empty(); },
+                         std::chrono::milliseconds(5000),
+                         host_transport.get()));
+  ASSERT_TRUE(responses_.front().second.has_value());
+
+  const auto exit = worker->wait_for_exit(std::chrono::milliseconds(5000));
+  ASSERT_TRUE(exit.has_value()) << exit.error().to_string();
+  EXPECT_EQ(exit.value(), 0U);
   EXPECT_FALSE(worker->is_running());
 }
 
