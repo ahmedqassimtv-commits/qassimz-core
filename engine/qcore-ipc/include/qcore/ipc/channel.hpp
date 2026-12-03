@@ -122,6 +122,11 @@ std::string_view channel_state_name(channel_state state);
 
 struct channel_options {
   ipc_options limits;
+  // IPC-12: inbound frame rate limit (token bucket: burst capacity
+  // equals one second of budget). Frames over the limit are dropped
+  // and counted (rate_limited_frames()), never processed; the
+  // channel stays up. 0 disables the limit.
+  std::uint32_t max_inbound_frames_per_second{10000};
   timeout_policy timeouts;
   // Role of the PEER (authorizes its incoming requests).
   role peer_role = role::worker;
@@ -315,6 +320,15 @@ class channel {
     return consecutive_failures_;
   }
   bool reconnect_due() const noexcept { return reconnect_due_; }
+  // IPC-11: outbound bytes discarded because the connection ended
+  // before they could be sent (cumulative over the channel's life).
+  std::uint64_t dropped_outbound_bytes() const noexcept {
+    return dropped_outbound_bytes_;
+  }
+  // IPC-12: inbound frames dropped by the rate limiter.
+  std::uint64_t rate_limited_frames() const noexcept {
+    return rate_limited_frames_;
+  }
   bool handshake_complete() const noexcept { return handshake_complete_; }
   // Backoff for attempt N (0-based): base * 2^N, capped at max delay.
   // Pure and saturating: safe for any attempt count.
@@ -324,6 +338,9 @@ class channel {
  private:
   struct pending_request {
     std::chrono::steady_clock::time_point deadline;
+    // IPC-09: the request type, matched against the response type
+    // when the reply arrives.
+    std::string request_type;
   };
 
   channel(channel_options options, std::shared_ptr<clock_source> clock,
@@ -332,6 +349,10 @@ class channel {
           response_callback on_response, qcore::logging::logger* logger);
 
   qcore::result<void> queue_frame(const envelope& message);
+  // IPC-11: clears outbound_, accounting + logging any dropped bytes.
+  void drop_outbound(const char* why) noexcept;
+  // IPC-12: token-bucket admission for one inbound frame.
+  bool admit_inbound_frame() noexcept;
   void fail_pending(const qcore::error& error) noexcept;
   // Next correlation id not currently pending. The pending table is
   // bounded (limits.max_pending_requests <= hard cap), so a free id
@@ -393,6 +414,11 @@ class channel {
   // IPC-03: armed on transport connect, disarmed when the handshake
   // completes (or the connection ends).
   std::optional<std::chrono::steady_clock::time_point> handshake_deadline_;
+  std::uint64_t dropped_outbound_bytes_ = 0;
+  std::uint64_t rate_limited_frames_ = 0;
+  // IPC-12 token bucket (frames): refilled from the channel clock.
+  double rate_bucket_tokens_ = 0.0;
+  std::optional<std::chrono::steady_clock::time_point> rate_bucket_last_;
   bool reconnect_due_ = false;
   std::chrono::steady_clock::time_point next_retry_time_{};
 };

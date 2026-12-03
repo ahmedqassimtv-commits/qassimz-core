@@ -247,7 +247,7 @@ void channel::on_transport_disconnected() noexcept {
     if (options_.timeouts.reconnect_max_attempts == 0) {
       // Reconnect disabled: a disconnect is terminal.
       state_ = channel_state::closed;
-      outbound_.clear();
+      drop_outbound("disconnect-terminal");
       return;
     }
     // Flapping protection (Step 2 fix batch): the reconnect budget is
@@ -274,6 +274,10 @@ void channel::on_transport_disconnected() noexcept {
            options_.timeouts.reconnect_stability_period);
       connected_since_.reset();
       handshake_deadline_.reset();
+      // IPC-12: rotate the session token per connection — the next
+      // handshake fetches a fresh token from the token source
+      // instead of reusing this session's.
+      session_token_.reset();
       if (stable) {
         reconnect_attempts_ = 0;
         consecutive_failures_ = 0;
@@ -291,7 +295,7 @@ void channel::on_transport_disconnected() noexcept {
           }
         });
         state_ = channel_state::closed;
-        outbound_.clear();
+        drop_outbound("reconnect-exhausted");
         return;
       }
     }
@@ -327,7 +331,7 @@ void channel::on_reconnect_failed() noexcept {
         }
       });
       state_ = channel_state::closed;
-      outbound_.clear();
+      drop_outbound("reconnect-exhausted");
     }
   } catch (...) {
     detail::log_best_effort_noexcept([this] {
@@ -450,7 +454,8 @@ qcore::result<std::uint64_t> channel::send_request(
   // Registered only after the frame encoded successfully: a failed
   // encode (oversize payload) must not leak a pending entry.
   pending_.emplace(id, pending_request{clock_->now() +
-                                       options_.timeouts.request_timeout});
+                                           options_.timeouts.request_timeout,
+                                       request.type});
   // Correlation ids are monotonic from 1; 0 is reserved. The u64 wrap
   // is unreachable in practice (2^64 requests), but never emit id 0.
   next_id_ = (id == UINT64_MAX) ? 1 : id + 1;
@@ -495,6 +500,27 @@ qcore::result<void> channel::on_bytes_received(const std::uint8_t* data,
     return qcore::result<void>::err(decoded.error());
   }
   for (const envelope& message : decoded.value()) {
+    // IPC-12 reentrancy: a response/event callback may have closed
+    // the channel while handling the previous envelope — stop
+    // processing the rest of this batch instead of feeding frames
+    // into a closed channel.
+    if (state_ == channel_state::closed) {
+      break;
+    }
+    // IPC-12 rate limit: over-limit inbound frames are dropped and
+    // counted, never processed.
+    if (!admit_inbound_frame()) {
+      ++rate_limited_frames_;
+      detail::log_best_effort_noexcept([this, &message] {
+        if (logger_ != nullptr) {
+          logger_->warning("ipc: inbound frame rate-limited", kLogSource,
+                           {{"type", message.type},
+                            {"dropped_total",
+                             std::to_string(rate_limited_frames_)}});
+        }
+      });
+      continue;
+    }
     const bool was_connected = (state_ == channel_state::connected);
     const auto processed = process_envelope(message);
     if (!processed.has_value()) {
@@ -512,6 +538,31 @@ qcore::result<void> channel::on_bytes_received(const std::uint8_t* data,
     }
   }
   return qcore::result<void>::ok();
+}
+
+bool channel::admit_inbound_frame() noexcept {
+  const std::uint32_t rate = options_.max_inbound_frames_per_second;
+  if (rate == 0) {
+    return true;
+  }
+  const auto now = clock_->now();
+  if (!rate_bucket_last_.has_value()) {
+    rate_bucket_last_ = now;
+    rate_bucket_tokens_ = static_cast<double>(rate);
+  }
+  const double elapsed_seconds =
+      std::chrono::duration<double>(now - rate_bucket_last_.value()).count();
+  if (elapsed_seconds > 0.0) {
+    rate_bucket_tokens_ =
+        std::min(static_cast<double>(rate),
+                 rate_bucket_tokens_ + elapsed_seconds * rate);
+    rate_bucket_last_ = now;
+  }
+  if (rate_bucket_tokens_ >= 1.0) {
+    rate_bucket_tokens_ -= 1.0;
+    return true;
+  }
+  return false;
 }
 
 void channel::tick() noexcept {
@@ -543,7 +594,13 @@ void channel::tick() noexcept {
         }
       }
       for (const std::uint64_t id : expired) {
-        pending_.erase(id);
+        // IPC-12 reentrancy: a callback from an earlier timeout in
+        // this sweep may have cancelled or closed (fail_pending
+        // drains the table) — only fire for ids still pending, so
+        // every callback fires exactly once.
+        if (pending_.erase(id) == 0) {
+          continue;
+        }
         invoke_response(id, qcore::result<envelope>::err(ipc_error(
                                 errors::kIpcTimeout, "request timed out")));
       }
@@ -596,7 +653,7 @@ void channel::tick() noexcept {
             }
           });
           state_ = channel_state::closed;
-          outbound_.clear();
+          drop_outbound("reconnect-exhausted");
           return;
         }
         // Backoff elapsed: the transport may attempt a reconnect.
@@ -619,7 +676,7 @@ void channel::close() noexcept {
     }
     state_ = channel_state::closed;
     fail_pending(ipc_error(errors::kIpcNotConnected, "channel closed"));
-    outbound_.clear();
+    drop_outbound("closed");
   } catch (...) {
     detail::log_best_effort_noexcept([this] {
       if (logger_ != nullptr) {
@@ -735,6 +792,22 @@ void channel::fail_pending(const qcore::error& error) noexcept {
   }
 }
 
+void channel::drop_outbound(const char* why) noexcept {
+  if (!outbound_.empty()) {
+    dropped_outbound_bytes_ += outbound_.size();
+    detail::log_best_effort_noexcept([this, why] {
+      if (logger_ != nullptr) {
+        logger_->warning("ipc: dropped unsent outbound bytes", kLogSource,
+                         {{"bytes", std::to_string(outbound_.size())},
+                          {"dropped_total",
+                           std::to_string(dropped_outbound_bytes_)},
+                          {"reason", why}});
+      }
+    });
+  }
+  outbound_.clear();
+}
+
 void channel::enter_reconnecting() noexcept {
   // The reconnect budget is NOT reset here: it survives across
   // reconnect cycles until a connection proves stable (see
@@ -749,8 +822,8 @@ void channel::enter_reconnecting() noexcept {
   // Drop queued outbound bytes: they belong to the dead session and
   // must never leak into the next one (a stale heartbeat sent after a
   // reconnect would arrive before the new handshake and kill the
-  // channel).
-  outbound_.clear();
+  // channel). IPC-11: the drop is counted and logged.
+  drop_outbound("reconnecting");
   next_retry_time_ =
       clock_->now() + reconnect_delay_for_attempt(reconnect_attempts_);
   detail::log_best_effort_noexcept([this] {
@@ -933,13 +1006,53 @@ qcore::result<void> channel::process_response(const envelope& message) {
     });
     return qcore::result<void>::ok();
   }
+  // IPC-09: the reply type must match the request type recorded at
+  // send time. A mismatch means the peer answered a different call
+  // than the one this id belongs to: fail the pending request
+  // (never deliver the foreign reply as its result) and log.
+  const std::string expected_type = found->second.request_type;
   pending_.erase(found);
-  if ((message.flags & kFlagError) != 0) {
-    const std::string code_text(message.payload.begin(),
-                                message.payload.end());
+  if (message.type != expected_type) {
+    detail::log_best_effort_noexcept([this, &message, &expected_type] {
+      if (logger_ != nullptr) {
+        logger_->warning("ipc: response type mismatch", kLogSource,
+                         {{"id", std::to_string(message.correlation_id)},
+                          {"expected_type", expected_type},
+                          {"actual_type", message.type}});
+      }
+    });
     invoke_response(message.correlation_id,
                     qcore::result<envelope>::err(ipc_error(
-                        code_for_string(code_text), code_text)));
+                        errors::kIpcBadEnvelope,
+                        "response type does not match request type")));
+    return qcore::result<void>::ok();
+  }
+  if ((message.flags & kFlagError) != 0) {
+    // IPC-10: the peer's error text is untrusted input — sanitize
+    // control characters and truncate before it reaches logs or
+    // callers; the mapped code is preserved and logged as-is.
+    const std::string raw_code(message.payload.begin(),
+                               message.payload.end());
+    const int mapped_code = code_for_string(raw_code);
+    std::string sanitized;
+    sanitized.reserve(std::min<std::size_t>(raw_code.size(), 128U));
+    for (const char ch : raw_code) {
+      if (sanitized.size() >= 128U) {
+        break;
+      }
+      const auto uc = static_cast<unsigned char>(ch);
+      sanitized.push_back((uc < 0x20U || uc == 0x7FU) ? '?' : ch);
+    }
+    detail::log_best_effort_noexcept([this, &message, mapped_code] {
+      if (logger_ != nullptr) {
+        logger_->warning("ipc: peer returned an error", kLogSource,
+                         {{"id", std::to_string(message.correlation_id)},
+                          {"peer_code", std::to_string(mapped_code)}});
+      }
+    });
+    invoke_response(message.correlation_id,
+                    qcore::result<envelope>::err(
+                        ipc_error(mapped_code, sanitized)));
     return qcore::result<void>::ok();
   }
   invoke_response(message.correlation_id,

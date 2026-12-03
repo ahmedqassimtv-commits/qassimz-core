@@ -11,6 +11,7 @@
 
 #include "qcore/ipc/protocol.hpp"
 #include "qcore/ipc/router.hpp"
+#include "qcore/logging.hpp"
 
 namespace {
 
@@ -372,6 +373,70 @@ TEST(RouterEvent, SubscribeBadTypeRejected) {
       "", [](const envelope& event) { (void)event; });
   ASSERT_FALSE(subscribed.has_value());
   EXPECT_EQ(subscribed.error().code, qcore::errors::kInvalidArgument);
+}
+
+// IPC-13 (defect sweep Commit 8): a throwing handler is logged as a
+// warning (distinctly from an ordinary handler failure), still
+// answers handler_failed, and registration during dispatch is
+// rejected.
+TEST(RouterDispatch, RouterLogsHandlerException) {
+  qcore::logging::logger_options log_options;
+  log_options.min_level = qcore::logging::level::trace;
+  log_options.console_sink = false;
+  log_options.debugger_sink = false;
+  qcore::logging::logger log(log_options);
+  router r(&log);
+  ASSERT_TRUE(r.register_handler(
+                  "demo.boom",
+                  [](const std::vector<std::uint8_t>&)
+                      -> qcore::result<std::vector<std::uint8_t>> {
+                    throw std::runtime_error("kaboom-secret-text");
+                  })
+                  .has_value());
+  envelope request;
+  request.kind = message_kind::request;
+  request.correlation_id = 7;
+  request.type = "demo.boom";
+  request.payload = {1};
+  const auto response = r.dispatch(request);
+  ASSERT_TRUE(response.has_value());
+  EXPECT_NE(response.value().flags & kFlagError, 0U);
+  const auto records = log.recent_breadcrumbs(16);
+  bool saw_throw_warning = false;
+  for (const auto& rec : records) {
+    if (rec.message.find("handler threw") != std::string::npos) {
+      saw_throw_warning = true;
+      EXPECT_EQ(rec.severity, qcore::logging::level::warning);
+    }
+    // The exception text must never reach the log.
+    EXPECT_EQ(rec.message.find("kaboom"), std::string::npos);
+  }
+  EXPECT_TRUE(saw_throw_warning);
+
+  // Registration from inside a handler (during dispatch) is rejected.
+  router r2(&log);
+  qcore::result<void> inner = qcore::result<void>::ok();
+  ASSERT_TRUE(r2.register_handler(
+                  "demo.outer",
+                  [&r2, &inner](const std::vector<std::uint8_t>&) {
+                    inner = r2.register_handler(
+                        "demo.inner",
+                        [](const std::vector<std::uint8_t>& payload) {
+                          return qcore::result<
+                              std::vector<std::uint8_t>>::ok(payload);
+                        });
+                    return qcore::result<std::vector<std::uint8_t>>::ok(
+                        std::vector<std::uint8_t>{});
+                  })
+                  .has_value());
+  envelope outer;
+  outer.kind = message_kind::request;
+  outer.correlation_id = 8;
+  outer.type = "demo.outer";
+  const auto outer_response = r2.dispatch(outer);
+  ASSERT_TRUE(outer_response.has_value());
+  EXPECT_FALSE(inner.has_value());
+  EXPECT_EQ(inner.error().code, qcore::errors::kInvalidArgument);
 }
 
 }  // namespace

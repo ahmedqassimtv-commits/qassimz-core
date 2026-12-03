@@ -1326,6 +1326,81 @@ TEST_F(IpcTransportTest, JobAssignUsesProcessHandle) {
   EXPECT_FALSE(worker->is_running());
 }
 
+// IPC-14 (defect sweep Commit 8): the unified DACL helper builds a
+// DACL granting GENERIC_ALL to the current user SID only.
+TEST_F(IpcTransportTest, UserOnlyDaclHelperBuildsCurrentUserDacl) {
+  qcore::ipc::detail::user_only_security security;
+  const auto built = qcore::ipc::detail::build_user_only_security(security);
+  ASSERT_TRUE(built.has_value()) << built.error().to_string();
+  BOOL dacl_present = FALSE;
+  BOOL dacl_defaulted = FALSE;
+  PACL dacl = nullptr;
+  ASSERT_NE(::GetSecurityDescriptorDacl(&security.descriptor, &dacl_present,
+                                        &dacl, &dacl_defaulted),
+            FALSE);
+  EXPECT_NE(dacl_present, FALSE);
+  ASSERT_NE(dacl, nullptr);
+  EXPECT_EQ(dacl->AceCount, 1U);
+  LPVOID ace_ptr = nullptr;
+  ASSERT_NE(::GetAce(dacl, 0, &ace_ptr), FALSE);
+  const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(ace_ptr);
+  EXPECT_EQ(ace->Mask, static_cast<DWORD>(GENERIC_ALL));
+  EXPECT_NE(::EqualSid(const_cast<PSID>(reinterpret_cast<const SID*>(
+                           &ace->SidStart)),
+                       security.sid_storage.data()),
+            FALSE);
+}
+
+// IPC-15: argument quoting pins + env validation + explicit
+// termination on close.
+TEST_F(IpcTransportTest, ProcessArgsEscapingAndEnvValidation) {
+  using qcore::ipc::detail::quote_windows_argument;
+  EXPECT_EQ(quote_windows_argument(L"plain"), L"plain");
+  EXPECT_EQ(quote_windows_argument(L"a b"), L"\"a b\"");
+  EXPECT_EQ(quote_windows_argument(L""), L"\"\"");
+  EXPECT_EQ(quote_windows_argument(L"a\"b"), L"\"a\\\"b\"");
+  EXPECT_EQ(quote_windows_argument(L"C:\\dir with space\\"),
+            L"\"C:\\dir with space\\\\\"");
+  EXPECT_EQ(quote_windows_argument(L"a\\b"), L"a\\b");
+
+  // Env validation: bad names / NUL values / duplicates rejected.
+  const std::string pipe = unique_pipe_name();
+  const session_token token = deterministic_token_source::default_token();
+  child_process_options bad_name;
+  bad_name.exe_path = worker_exe_path();
+  bad_name.arguments_list = {pipe};
+  bad_name.env_extra = {{"BAD=NAME", "x"}};
+  const auto bad_name_res = child_process::launch(bad_name, nullptr);
+  ASSERT_FALSE(bad_name_res.has_value());
+  EXPECT_EQ(bad_name_res.error().code, qcore::errors::kInvalidArgument);
+
+  child_process_options duplicate;
+  duplicate.exe_path = worker_exe_path();
+  duplicate.arguments_list = {pipe};
+  duplicate.env_extra = {{"QASSIMZ_DUP", "1"}, {"qassimz_dup", "2"}};
+  const auto dup_res = child_process::launch(duplicate, nullptr);
+  ASSERT_FALSE(dup_res.has_value());
+  EXPECT_EQ(dup_res.error().code, qcore::errors::kInvalidArgument);
+
+  // arguments_list launches the real worker; close() terminates it
+  // explicitly (no orphan left running).
+  child_process_options listed;
+  listed.exe_path = worker_exe_path();
+  listed.arguments_list = {pipe};
+  listed.env_extra = {
+      {"QASSIMZ_IPC_TOKEN",
+       qcore::ipc::detail::hex_encode(token.data(), token.size())},
+      {"QASSIMZ_IPC_HOST_PID", std::to_string(::GetCurrentProcessId())}};
+  auto launched = child_process::launch(listed, nullptr);
+  ASSERT_TRUE(launched.has_value()) << launched.error().to_string();
+  auto worker = std::move(launched).take_value();
+  EXPECT_TRUE(worker->is_running());
+  worker->close();
+  EXPECT_FALSE(worker->is_running());
+  const auto exit = worker->wait_for_exit(std::chrono::milliseconds(5000));
+  EXPECT_FALSE(exit.has_value());  // handle closed by close()
+}
+
 }  // namespace
 
 #endif  // _WIN32

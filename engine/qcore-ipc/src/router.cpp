@@ -29,6 +29,14 @@ qcore::result<void> router::register_handler(const std::string& type,
 qcore::result<void> router::register_handler(const std::string& type,
                                              handler fn,
                                              payload_validator validator) {
+  // IPC-13: registration is a setup-time act. A handler that tries
+  // to register (reentrantly, from inside dispatch) is rejected
+  // instead of mutating the table mid-dispatch.
+  if (dispatching_) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument,
+        "handler registration during dispatch is not allowed"));
+  }
   if (type.empty() || type.size() > kMaxTypeLength) {
     return qcore::result<void>::err(ipc_error(
         qcore::errors::kInvalidArgument, "type must be 1..128 bytes"));
@@ -72,6 +80,17 @@ qcore::result<envelope> router::dispatch(const envelope& request) {
     } catch (...) {
       // A throwing validator cannot validate the payload: treat the
       // payload as invalid (bad_payload), never let it escape.
+      // IPC-13: log it — a throwing validator is a defect in the
+      // registrant's code, not a silent bad_payload.
+      if (logger_ != nullptr) {
+        try {
+          logger_->warning("ipc: payload validator threw", "qcore.ipc",
+                           {{"type", request.type},
+                            {"id", std::to_string(request.correlation_id)}});
+        } catch (...) {
+          (void)0;
+        }
+      }
       valid = false;
     }
     if (!valid) {
@@ -86,15 +105,43 @@ qcore::result<envelope> router::dispatch(const envelope& request) {
   qcore::result<std::vector<std::uint8_t>> outcome =
       qcore::result<std::vector<std::uint8_t>>::err(
           ipc_error(errors::kIpcHandlerFailed, "handler threw"));
+  // IPC-13: registration during dispatch is rejected (see
+  // register_handler) — mark the dispatch window.
+  dispatching_ = true;
   try {
     outcome = found->second(request.payload);
+  } catch (const std::exception&) {
+    // A throwing handler is a handler failure, never an escape.
+    // IPC-13: log the throw distinctly (type/id/size only — the
+    // exception text is handler-authored and may embed payload
+    // data, so it is never logged).
+    if (logger_ != nullptr) {
+      try {
+        logger_->warning("ipc: handler threw std::exception", "qcore.ipc",
+                         {{"type", request.type},
+                          {"id", std::to_string(request.correlation_id)},
+                          {"size", std::to_string(request.payload.size())}});
+      } catch (...) {
+        (void)0;
+      }
+    }
+    outcome = qcore::result<std::vector<std::uint8_t>>::err(
+        ipc_error(errors::kIpcHandlerFailed, "handler threw"));
   } catch (...) {
-    // A throwing handler is a handler failure, never an escape:
-    // restore the handler-failed outcome (the failed assignment above
-    // left the initial value in place, but say so explicitly).
+    if (logger_ != nullptr) {
+      try {
+        logger_->warning("ipc: handler threw unknown exception", "qcore.ipc",
+                         {{"type", request.type},
+                          {"id", std::to_string(request.correlation_id)},
+                          {"size", std::to_string(request.payload.size())}});
+      } catch (...) {
+        (void)0;
+      }
+    }
     outcome = qcore::result<std::vector<std::uint8_t>>::err(
         ipc_error(errors::kIpcHandlerFailed, "handler threw"));
   }
+  dispatching_ = false;
   if (!outcome.has_value()) {
     if (logger_ != nullptr) {
       logger_->debug("ipc: handler failed", "qcore.ipc",

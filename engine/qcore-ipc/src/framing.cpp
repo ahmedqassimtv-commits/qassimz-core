@@ -164,15 +164,33 @@ qcore::result<std::vector<envelope>> frame_decoder::feed(
   if (!options_ok.has_value()) {
     return qcore::result<std::vector<envelope>>::err(options_ok.error());
   }
-  buffer_.insert(buffer_.end(), data, data + size);
 
+  // IPC-17: bounded buffering + read-offset decode. Input is
+  // appended only up to what the current frame needs (the 4-byte
+  // prefix first, then exactly 4 + frame_len), so the buffer never
+  // holds more than one maximum frame plus its prefix no matter how
+  // large a single feed() is; complete frames advance a read offset
+  // and the consumed prefix is erased ONCE at the end (the old code
+  // appended the whole input up front and erased per frame — O(n^2)
+  // memmoves on many small frames).
   std::vector<envelope> decoded;
+  std::size_t offset = 0;     // consumed prefix of buffer_
+  std::size_t consumed = 0;   // consumed prefix of the input
+  const auto buffered = [&] { return buffer_.size() - offset; };
+  const auto append_up_to = [&](std::size_t want) {
+    const std::size_t take = std::min(want, size - consumed);
+    buffer_.insert(buffer_.end(), data + consumed, data + consumed + take);
+    consumed += take;
+  };
+
   while (true) {
-    // Need the 4-byte length prefix before anything can be decided.
-    if (buffer_.size() < kLengthPrefixBytes) {
-      return qcore::result<std::vector<envelope>>::ok(std::move(decoded));
+    if (buffered() < kLengthPrefixBytes) {
+      append_up_to(kLengthPrefixBytes - buffered());
+      if (buffered() < kLengthPrefixBytes) {
+        break;  // need more input for the prefix
+      }
     }
-    const std::uint32_t frame_len = read_u32_le(buffer_.data());
+    const std::uint32_t frame_len = read_u32_le(buffer_.data() + offset);
     // Reject an oversize frame from the prefix alone, before buffering
     // its body: a malicious peer cannot force unbounded buffering.
     if (frame_len > options_.max_frame_bytes) {
@@ -185,11 +203,14 @@ qcore::result<std::vector<envelope>> frame_decoder::feed(
     // buffered to check the magic and they are wrong, the failure is
     // bad magic (trailing garbage); otherwise the frame is too short.
     if (frame_len < kEnvelopeFixedBytes) {
-      // Decide BEFORE clearing: the magic check reads the buffer.
+      // Pull in just enough to judge the magic when available.
+      if (buffered() < kLengthPrefixBytes + kIpcMagic.size()) {
+        append_up_to(kLengthPrefixBytes + kIpcMagic.size() - buffered());
+      }
       const bool bad_magic =
           frame_len >= kIpcMagic.size() &&
-          buffer_.size() >= kLengthPrefixBytes + kIpcMagic.size() &&
-          std::memcmp(buffer_.data() + kLengthPrefixBytes,
+          buffered() >= kLengthPrefixBytes + kIpcMagic.size() &&
+          std::memcmp(buffer_.data() + offset + kLengthPrefixBytes,
                       kIpcMagic.data(), kIpcMagic.size()) != 0;
       if (bad_magic) {
         return fail(ipc_error(errors::kIpcBadMagic, "bad frame magic"));
@@ -197,13 +218,16 @@ qcore::result<std::vector<envelope>> frame_decoder::feed(
       return fail(ipc_error(errors::kIpcBadEnvelope,
                             "frame shorter than the fixed envelope"));
     }
-    if (buffer_.size() < kLengthPrefixBytes + frame_len) {
-      // Incomplete frame: wait for the remaining bytes.
-      return qcore::result<std::vector<envelope>>::ok(std::move(decoded));
+    const std::size_t frame_total = kLengthPrefixBytes + frame_len;
+    if (buffered() < frame_total) {
+      append_up_to(frame_total - buffered());
+      if (buffered() < frame_total) {
+        break;  // incomplete frame: wait for the remaining bytes
+      }
     }
 
     // A complete frame is buffered: validate it strictly, in wire order.
-    const std::uint8_t* frame = buffer_.data() + kLengthPrefixBytes;
+    const std::uint8_t* frame = buffer_.data() + offset + kLengthPrefixBytes;
     if (std::memcmp(frame, kIpcMagic.data(), kIpcMagic.size()) != 0) {
       return fail(
           ipc_error(errors::kIpcBadMagic, "bad frame magic"));
@@ -248,7 +272,10 @@ qcore::result<std::vector<envelope>> frame_decoder::feed(
     const std::uint32_t payload_len =
         read_u32_le(frame + payload_len_offset);
     const std::size_t payload_offset = payload_len_offset + 4;
-    if (payload_offset + payload_len != frame_len) {
+    // IPC-16: compare by subtraction (payload_offset <= frame_len is
+    // established above) so a crafted payload_len near 2^32 cannot
+    // wrap the sum into a false match on 32-bit size_t.
+    if (payload_len != frame_len - payload_offset) {
       return fail(ipc_error(
           errors::kIpcBadEnvelope,
           "payload length does not match the frame length"));
@@ -264,13 +291,15 @@ qcore::result<std::vector<envelope>> frame_decoder::feed(
     message.payload.assign(frame + payload_offset,
                            frame + payload_offset + payload_len);
     decoded.push_back(std::move(message));
-
-    // Consume the frame (prefix + body) and continue with any bytes
-    // that follow — a second frame in the same feed is decoded here.
-    buffer_.erase(buffer_.begin(),
-                  buffer_.begin() + static_cast<std::ptrdiff_t>(
-                                        kLengthPrefixBytes + frame_len));
+    offset += frame_total;
   }
+
+  // Single compaction: drop the consumed prefix once.
+  if (offset > 0) {
+    buffer_.erase(buffer_.begin(),
+                  buffer_.begin() + static_cast<std::ptrdiff_t>(offset));
+  }
+  return qcore::result<std::vector<envelope>>::ok(std::move(decoded));
 }
 
 }  // namespace qcore::ipc

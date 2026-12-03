@@ -4,6 +4,7 @@
 // garbage) and the envelope validation on encode and decode.
 #include "gtest/gtest.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -524,6 +525,82 @@ TEST(FramingValidation, NullDataRejected) {
   const auto decoded = decoder.feed(nullptr, 3);
   ASSERT_FALSE(decoded.has_value());
   EXPECT_EQ(decoded.error().code, qcore::errors::kInvalidArgument);
+}
+
+// IPC-16/17 (defect sweep Commit 8): decoder bounds + latch audit.
+// - A crafted payload_len near 2^32 is rejected (no wrap match).
+// - feed() never buffers more than one max frame + prefix, even
+//   when handed a huge chunk at once.
+// - The latch holds after a violation and reset() clears it.
+// - 10,000 small frames in one feed decode fully and fast
+//   (read-offset decode, single compaction).
+TEST(FramingDecoder, FramingDecoderBoundsAndLatch) {
+  ipc_options opts;
+  opts.max_frame_bytes = 256;
+  frame_decoder decoder(opts);
+
+  // Crafted payload_len = 0xFFFFFFFF with a plausible frame_len.
+  envelope base;
+  base.kind = message_kind::event;
+  base.correlation_id = 0;
+  base.type = "demo.event";
+  base.payload = {1, 2, 3};
+  const auto good = encode_frame(base, opts);
+  ASSERT_TRUE(good.has_value());
+  std::vector<std::uint8_t> crafted = good.value();
+  // payload_len field sits after prefix(4) + fixed(18) + type(10).
+  const std::size_t payload_len_at = 4 + 18 + base.type.size();
+  crafted[payload_len_at] = 0xFF;
+  crafted[payload_len_at + 1] = 0xFF;
+  crafted[payload_len_at + 2] = 0xFF;
+  crafted[payload_len_at + 3] = 0xFF;
+  const auto rejected = decoder.feed(crafted);
+  ASSERT_FALSE(rejected.has_value());
+  EXPECT_EQ(rejected.error().code, qcore::ipc::errors::kIpcBadEnvelope);
+  // Latch: the same error verbatim, buffering nothing.
+  const auto latched = decoder.feed(good.value());
+  ASSERT_FALSE(latched.has_value());
+  EXPECT_EQ(latched.error().code, rejected.error().code);
+  EXPECT_EQ(latched.error().message, rejected.error().message);
+  EXPECT_EQ(decoder.buffered_bytes(), 0U);
+  decoder.reset();
+  const auto after_reset = decoder.feed(good.value());
+  ASSERT_TRUE(after_reset.has_value());
+  ASSERT_EQ(after_reset.value().size(), 1U);
+
+  // Bounded buffering: feed a partial max-size frame in one huge
+  // chunk of garbage-tail bytes; buffered bytes stay <= 4 + max.
+  frame_decoder bounded(opts);
+  std::vector<std::uint8_t> chunk;
+  const auto one = encode_frame(base, opts);
+  ASSERT_TRUE(one.has_value());
+  // One valid frame + 100000 trailing zero bytes (next prefix = 0 ->
+  // too-short frame error after the valid frame decodes... zeros
+  // form frame_len 0, decided from the prefix).
+  chunk.insert(chunk.end(), one.value().begin(), one.value().end());
+  chunk.insert(chunk.end(), 100000U, 0U);
+  const auto fed = bounded.feed(chunk);
+  EXPECT_FALSE(fed.has_value());  // trailing garbage fails closed
+  EXPECT_LE(bounded.buffered_bytes(), 4U + opts.max_frame_bytes);
+
+  // 10,000 small frames, one feed.
+  frame_decoder many(opts);
+  std::vector<std::uint8_t> bulk;
+  for (int i = 0; i < 10000; ++i) {
+    const auto frame = encode_frame(base, opts);
+    ASSERT_TRUE(frame.has_value());
+    bulk.insert(bulk.end(), frame.value().begin(), frame.value().end());
+  }
+  const auto started = std::chrono::steady_clock::now();
+  const auto decoded = many.feed(bulk);
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - started);
+  ASSERT_TRUE(decoded.has_value()) << decoded.error().to_string();
+  EXPECT_EQ(decoded.value().size(), 10000U);
+  EXPECT_EQ(many.buffered_bytes(), 0U);
+  // Generous bound: the read-offset decoder is ~linear; the old
+  // erase-per-frame loop was quadratic in the buffered size.
+  EXPECT_LT(elapsed, std::chrono::milliseconds(5000));
 }
 
 }  // namespace

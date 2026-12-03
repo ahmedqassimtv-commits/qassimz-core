@@ -15,7 +15,10 @@
 
 #include <windows.h>
 
+#include <Aclapi.h>
+
 #include "qcore/error.hpp"
+#include "qcore/ipc/protocol.hpp"
 #include "qcore/result.hpp"
 
 namespace qcore::ipc::detail {
@@ -160,6 +163,129 @@ inline std::chrono::milliseconds client_not_found_backoff(
 inline DWORD client_create_file_flags() noexcept {
   return FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT |
          SECURITY_IDENTIFICATION;
+}
+
+// IPC-14: THE current-user-only DACL builder for qcore-ipc (one
+// implementation, shared by every pipe creation path). Owns a
+// SECURITY_ATTRIBUTES whose DACL grants GENERIC_ALL to the current
+// user SID only; valid while the object lives (CreateNamedPipeW
+// copies the DACL at creation).
+struct user_only_security {
+  HANDLE token = nullptr;
+  std::vector<std::uint8_t> sid_storage;
+  PACL acl = nullptr;
+  SECURITY_DESCRIPTOR descriptor{};
+  SECURITY_ATTRIBUTES attributes{};
+  user_only_security() {
+    attributes.nLength = sizeof(attributes);
+    attributes.lpSecurityDescriptor = &descriptor;
+    attributes.bInheritHandle = FALSE;
+  }
+  ~user_only_security() {
+    if (acl != nullptr) {
+      ::LocalFree(acl);
+      acl = nullptr;
+    }
+    if (token != nullptr) {
+      ::CloseHandle(token);
+      token = nullptr;
+    }
+  }
+  user_only_security(const user_only_security&) = delete;
+  user_only_security& operator=(const user_only_security&) = delete;
+  user_only_security(user_only_security&&) = delete;
+  user_only_security& operator=(user_only_security&&) = delete;
+};
+
+inline qcore::result<void> build_user_only_security(user_only_security& out) {
+  const auto fail = [](const char* what, DWORD code) {
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kIpcTransportError,
+        std::string(what) + " (win32=" + std::to_string(code) + ")",
+        "qcore.ipc"));
+  };
+  HANDLE raw_token = nullptr;
+  if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &raw_token) ==
+      FALSE) {
+    return fail("OpenProcessToken failed", ::GetLastError());
+  }
+  out.token = raw_token;
+  DWORD size = 0;
+  ::GetTokenInformation(out.token, TokenUser, nullptr, 0, &size);
+  if (::GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
+    return fail("GetTokenInformation size query failed", ::GetLastError());
+  }
+  std::vector<std::uint8_t> buffer(size);
+  if (::GetTokenInformation(out.token, TokenUser, buffer.data(), size,
+                            &size) == FALSE) {
+    return fail("GetTokenInformation failed", ::GetLastError());
+  }
+  const TOKEN_USER* user =
+      reinterpret_cast<const TOKEN_USER*>(buffer.data());
+  if (user->User.Sid == nullptr || ::IsValidSid(user->User.Sid) == FALSE) {
+    return fail("current user SID is invalid", ::GetLastError());
+  }
+  const DWORD sid_length = ::GetLengthSid(user->User.Sid);
+  out.sid_storage.resize(sid_length);
+  if (::CopySid(sid_length, out.sid_storage.data(), user->User.Sid) ==
+      FALSE) {
+    return fail("CopySid failed", ::GetLastError());
+  }
+  EXPLICIT_ACCESSW access{};
+  access.grfAccessPermissions = GENERIC_ALL;
+  access.grfAccessMode = SET_ACCESS;
+  access.grfInheritance = NO_INHERITANCE;
+  access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+  access.Trustee.TrusteeType = TRUSTEE_IS_USER;
+  access.Trustee.ptstrName =
+      reinterpret_cast<LPWSTR>(out.sid_storage.data());
+  PACL acl = nullptr;
+  const DWORD acl_result = ::SetEntriesInAclW(1, &access, nullptr, &acl);
+  if (acl_result != ERROR_SUCCESS) {
+    return fail("SetEntriesInAcl failed", acl_result);
+  }
+  out.acl = acl;
+  if (::InitializeSecurityDescriptor(&out.descriptor,
+                                     SECURITY_DESCRIPTOR_REVISION) == FALSE) {
+    return fail("InitializeSecurityDescriptor failed", ::GetLastError());
+  }
+  if (::SetSecurityDescriptorDacl(&out.descriptor, TRUE, out.acl, FALSE) ==
+      FALSE) {
+    return fail("SetSecurityDescriptorDacl failed", ::GetLastError());
+  }
+  return qcore::result<void>::ok();
+}
+
+// IPC-15: CommandLineToArgvW-compatible argument quoting: quote
+// when the argument is empty or contains space/tab/quote; escape
+// quotes with backslashes and double backslash runs before a quote
+// or the closing quote.
+inline std::wstring quote_windows_argument(std::wstring_view arg) {
+  const bool needs_quotes =
+      arg.empty() || arg.find_first_of(L" \t\"") != std::wstring_view::npos;
+  if (!needs_quotes) {
+    return std::wstring(arg);
+  }
+  std::wstring out;
+  out.push_back(L'"');
+  std::size_t backslashes = 0;
+  for (const wchar_t ch : arg) {
+    if (ch == L'\\') {
+      ++backslashes;
+      continue;
+    }
+    if (ch == L'"') {
+      out.append(backslashes * 2U + 1U, L'\\');
+      out.push_back(L'"');
+    } else {
+      out.append(backslashes, L'\\');
+      out.push_back(ch);
+    }
+    backslashes = 0;
+  }
+  out.append(backslashes * 2U, L'\\');
+  out.push_back(L'"');
+  return out;
 }
 
 }  // namespace qcore::ipc::detail
