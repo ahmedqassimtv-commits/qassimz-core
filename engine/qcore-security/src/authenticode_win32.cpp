@@ -22,6 +22,7 @@
 
 #include "qcore/error.hpp"
 #include "qcore/security/authenticode.hpp"
+#include "authenticode_internal.hpp"
 #include "qcore/security/crypto.hpp"
 #include "qcore/security/errors.hpp"
 #include "qcore/security/process_hardening.hpp"
@@ -117,6 +118,70 @@ qcore::result<sha256_digest> extract_leaf_thumbprint_from_state(
   return sha256(der);
 }
 
+// SEC-10: checks one signer's certificate chain for errors and
+// returns its leaf thumbprint. Every certificate in the chain must
+// be error-free — WinVerifyTrust's overall success covers the
+// primary signature; nested signers surface their chain state here.
+qcore::result<sha256_digest> check_signer_chain(CRYPT_PROVIDER_SGNR* signer,
+                                                DWORD signer_index) {
+  if (signer == nullptr) {
+    return qcore::result<sha256_digest>::err(auth_error(
+        errors::kSecurityAuthenticodeInvalid,
+        "Authenticode signer missing at index " +
+            std::to_string(signer_index)));
+  }
+  if (signer->dwError != 0) {
+    return qcore::result<sha256_digest>::err(auth_status_error(
+        errors::kSecurityAuthenticodeInvalid,
+        "Authenticode signer " + std::to_string(signer_index) +
+            " chain verification failed",
+        static_cast<LONG>(signer->dwError)));
+  }
+  if (signer->csCertChain == 0) {
+    return qcore::result<sha256_digest>::err(auth_error(
+        errors::kSecurityAuthenticodeInvalid,
+        "Authenticode signer " + std::to_string(signer_index) +
+            " has an empty certificate chain"));
+  }
+  sha256_digest leaf_thumbprint{};
+  for (DWORD cert_index = 0; cert_index < signer->csCertChain; ++cert_index) {
+    CRYPT_PROVIDER_CERT* cert =
+        ::WTHelperGetProvCertFromChain(signer, cert_index);
+    if (cert == nullptr || cert->pCert == nullptr) {
+      return qcore::result<sha256_digest>::err(auth_error(
+          errors::kSecurityAuthenticodeInvalid,
+          "Authenticode signer " + std::to_string(signer_index) +
+              " certificate missing at chain index " +
+              std::to_string(cert_index)));
+    }
+    if (cert->dwError != 0) {
+      return qcore::result<sha256_digest>::err(auth_status_error(
+          errors::kSecurityAuthenticodeInvalid,
+          "Authenticode signer " + std::to_string(signer_index) +
+              " certificate chain error at index " +
+              std::to_string(cert_index),
+          static_cast<LONG>(cert->dwError)));
+    }
+    if (cert_index == 0) {
+      if (cert->pCert->pbCertEncoded == nullptr ||
+          cert->pCert->cbCertEncoded == 0) {
+        return qcore::result<sha256_digest>::err(auth_error(
+            errors::kSecurityAuthenticodeInvalid,
+            "signer leaf certificate missing or empty"));
+      }
+      const std::span<const std::uint8_t> der(
+          cert->pCert->pbCertEncoded,
+          static_cast<std::size_t>(cert->pCert->cbCertEncoded));
+      auto thumb = sha256(der);
+      if (!thumb.has_value()) {
+        return qcore::result<sha256_digest>::err(thumb.error());
+      }
+      leaf_thumbprint = thumb.value();
+    }
+  }
+  return qcore::result<sha256_digest>::ok(leaf_thumbprint);
+}
+
 LONG run_win_verify_trust(const std::wstring& canonical_path, HANDLE raw_handle,
                           bool check_revocation, wintrust_state_guard& guard) {
   guard.file_info = {};
@@ -140,6 +205,79 @@ LONG run_win_verify_trust(const std::wstring& canonical_path, HANDLE raw_handle,
 
   guard.needs_close = true;
   return ::WinVerifyTrust(nullptr, &guard.action, &guard.data);
+}
+
+}  // namespace
+
+namespace detail {
+
+qcore::result<void> verify_signers_against_pin(const void* prov_data_ptr,
+                                               const sha256_digest& pin) {
+  if (prov_data_ptr == nullptr) {
+    return qcore::result<void>::err(auth_error(
+        errors::kSecurityAuthenticodeInvalid,
+        "WinVerifyTrust provider data is null"));
+  }
+  auto* prov_data = static_cast<CRYPT_PROVIDER_DATA*>(
+      const_cast<void*>(prov_data_ptr));
+  if (prov_data->csSigners == 0) {
+    return qcore::result<void>::err(auth_error(
+        errors::kSecurityAuthenticodeInvalid,
+        "no Authenticode signer found in certificate chain"));
+  }
+  // SEC-10: EVERY signer (nested signatures included) must be
+  // error-free and pin-matched. Checking only signer 0 let an
+  // appended attacker signature ride along unexamined — appending a
+  // nested signature does not invalidate the primary one.
+  for (DWORD signer_index = 0; signer_index < prov_data->csSigners;
+       ++signer_index) {
+    CRYPT_PROVIDER_SGNR* signer = ::WTHelperGetProvSignerFromChain(
+        prov_data, signer_index, FALSE, 0);
+    auto leaf = check_signer_chain(signer, signer_index);
+    if (!leaf.has_value()) {
+      return qcore::result<void>::err(leaf.error());
+    }
+    if (!constant_time_equal(leaf.value(), pin)) {
+      return qcore::result<void>::err(auth_error(
+          errors::kSecurityThumbprintMismatch,
+          "Authenticode signer " + std::to_string(signer_index) +
+              " leaf thumbprint does not match pin"));
+    }
+    // Countersigners are timestamp authorities: their chains must be
+    // error-free, but their leaf is the TSA certificate, never the
+    // pinned publisher leaf.
+    for (DWORD counter_index = 0; counter_index < signer->csCounterSigners;
+         ++counter_index) {
+      CRYPT_PROVIDER_SGNR* countersigner = ::WTHelperGetProvSignerFromChain(
+          prov_data, signer_index, TRUE, counter_index);
+      auto counter_leaf = check_signer_chain(countersigner, signer_index);
+      if (!counter_leaf.has_value()) {
+        return qcore::result<void>::err(counter_leaf.error());
+      }
+    }
+  }
+  return qcore::result<void>::ok();
+}
+
+}  // namespace detail
+
+namespace {
+
+// SEC-10: full signer verification from WinVerifyTrust state data.
+qcore::result<void> verify_all_signers_from_state(HANDLE state_data,
+                                                  const sha256_digest& pin) {
+  if (state_data == nullptr) {
+    return qcore::result<void>::err(auth_error(
+        errors::kSecurityAuthenticodeInvalid, "WinVerifyTrust state is null"));
+  }
+  CRYPT_PROVIDER_DATA* prov_data =
+      ::WTHelperProvDataFromStateData(state_data);
+  if (prov_data == nullptr) {
+    return qcore::result<void>::err(auth_error(
+        errors::kSecurityAuthenticodeInvalid,
+        "WTHelperProvDataFromStateData returned null"));
+  }
+  return detail::verify_signers_against_pin(prov_data, pin);
 }
 
 }  // namespace
@@ -176,25 +314,15 @@ qcore::result<void> verify_authenticode_handle(
       canonical_wide, handle.native_handle(), true, primary_guard);
 
   if (primary_status == ERROR_SUCCESS) {
-    auto thumb_res =
-        extract_leaf_thumbprint_from_state(primary_guard.data.hWVTStateData);
-    if (!thumb_res.has_value()) {
-      return qcore::result<void>::err(thumb_res.error());
+    const auto signers_ok = verify_all_signers_from_state(
+        primary_guard.data.hWVTStateData, options.pinned_sha256_thumbprint);
+    if (!signers_ok.has_value()) {
+      return signers_ok;
     }
-    if (!constant_time_equal(thumb_res.value(),
-                             options.pinned_sha256_thumbprint)) {
-      return qcore::result<void>::err(auth_error(
-          errors::kSecurityThumbprintMismatch,
-          "Authenticode signer certificate thumbprint does not match pin"));
-    }
-    if (options.revocation_store != nullptr) {
-      auto recorded =
-          options.revocation_store->record_successful_revocation_check_utc(
-              now_utc);
-      if (!recorded.has_value()) {
-        return recorded;
-      }
-    }
+    // SEC-10: recording the revocation-check time is bookkeeping; a
+    // store failure must not invalidate a successful verification.
+    detail::record_revocation_success_best_effort(options.revocation_store,
+                                                  now_utc);
     return qcore::result<void>::ok();
   }
 
@@ -222,27 +350,17 @@ qcore::result<void> verify_authenticode_handle(
         "WinVerifyTrust signature/chain verification failed", chain_status));
   }
 
-  auto thumb_res =
-      extract_leaf_thumbprint_from_state(chain_guard.data.hWVTStateData);
-  if (!thumb_res.has_value()) {
-    return qcore::result<void>::err(thumb_res.error());
-  }
-  if (!constant_time_equal(thumb_res.value(),
-                           options.pinned_sha256_thumbprint)) {
-    return qcore::result<void>::err(auth_error(
-        errors::kSecurityThumbprintMismatch,
-        "Authenticode signer certificate thumbprint does not match pin"));
+  const auto signers_ok = verify_all_signers_from_state(
+      chain_guard.data.hWVTStateData, options.pinned_sha256_thumbprint);
+  if (!signers_ok.has_value()) {
+    return signers_ok;
   }
 
-  std::optional<std::int64_t> last_success;
-  if (options.revocation_store != nullptr) {
-    auto last_res =
-        options.revocation_store->last_successful_revocation_check_utc();
-    if (!last_res.has_value()) {
-      return qcore::result<void>::err(last_res.error());
-    }
-    last_success = last_res.value();
-  }
+  // SEC-10: a store read failure is treated as "no recorded check"
+  // so the policy fails closed with kSecurityRevocationStale.
+  const std::optional<std::int64_t> last_success =
+      detail::read_last_revocation_success_best_effort(
+          options.revocation_store);
 
   return evaluate_revocation_policy(revocation_policy_input{
       revocation_check_outcome::offline_unavailable,

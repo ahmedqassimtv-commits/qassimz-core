@@ -22,6 +22,7 @@
 #include "qcore/security/authenticode.hpp"
 #include "qcore/security/crypto.hpp"
 #include "qcore/security/errors.hpp"
+#include "authenticode_internal.hpp"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -31,6 +32,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <wincrypt.h>
 #endif
 
 namespace {
@@ -101,6 +103,96 @@ TEST(SecurityAuthenticodePolicyTest, OfflineGraceWindowEnforces30DayCap) {
   ASSERT_FALSE(clock_skew.has_value());
   EXPECT_EQ(clock_skew.error().code,
             qcore::security::errors::kSecurityRevocationStale);
+}
+
+// SEC-10: a non-positive recorded timestamp is corrupt store data
+// and must fail closed — pre-fix it produced a small positive age
+// and was accepted inside the grace window.
+TEST(SecurityAuthenticodePolicyTest, OfflineRejectsNonPositiveLastSuccess) {
+  constexpr std::int64_t kNow = 1700000000LL;
+  for (const std::int64_t bad_last : {0LL, -5LL, -1700000000LL}) {
+    const auto res = evaluate_revocation_policy(revocation_policy_input{
+        revocation_check_outcome::offline_unavailable, kNow, bad_last,
+        kDefaultRevocationOfflineMaxAgeSeconds});
+    ASSERT_FALSE(res.has_value()) << "last_success=" << bad_last;
+    EXPECT_EQ(res.error().code,
+              qcore::security::errors::kSecurityRevocationStale);
+  }
+  // Clock rollback to before the epoch with a negative last_success
+  // must also fail closed (age arithmetic never goes negative-accept).
+  const auto res = evaluate_revocation_policy(revocation_policy_input{
+      revocation_check_outcome::offline_unavailable, 100LL, -5LL,
+      kDefaultRevocationOfflineMaxAgeSeconds});
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.error().code,
+            qcore::security::errors::kSecurityRevocationStale);
+}
+
+namespace {
+
+class failing_revocation_store final
+    : public qcore::security::revocation_timestamp_store {
+ public:
+  qcore::result<std::optional<std::int64_t>>
+  last_successful_revocation_check_utc() const override {
+    ++read_calls;
+    return qcore::result<std::optional<std::int64_t>>::err(
+        qcore::make_error(qcore::errors::kIoError, "store read failed",
+                          "test"));
+  }
+  qcore::result<void> record_successful_revocation_check_utc(
+      std::int64_t /*unix_seconds*/) override {
+    ++record_calls;
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kIoError, "store write failed", "test"));
+  }
+  mutable int read_calls = 0;
+  int record_calls = 0;
+};
+
+}  // namespace
+
+// SEC-10: revocation timestamp bookkeeping is decoupled from the
+// verification verdict — a failing store neither propagates an error
+// on record nor leaks its raw error on read (read failure reads as
+// "no recorded check", so the policy fails closed on its own code).
+TEST(SecurityAuthenticodePolicyTest, RevocationStoreFailureIsDecoupled) {
+  failing_revocation_store store;
+  qcore::security::detail::record_revocation_success_best_effort(
+      &store, 1700000000LL);
+  EXPECT_EQ(store.record_calls, 1);
+
+  const auto last =
+      qcore::security::detail::read_last_revocation_success_best_effort(
+          &store);
+  EXPECT_EQ(store.read_calls, 1);
+  EXPECT_FALSE(last.has_value());
+
+  // The policy then fails closed with ITS verdict, not the store's.
+  const auto policy = evaluate_revocation_policy(revocation_policy_input{
+      revocation_check_outcome::offline_unavailable, 1700000000LL, last,
+      kDefaultRevocationOfflineMaxAgeSeconds});
+  ASSERT_FALSE(policy.has_value());
+  EXPECT_EQ(policy.error().code,
+            qcore::security::errors::kSecurityRevocationStale);
+
+  // Null store: both helpers are inert.
+  qcore::security::detail::record_revocation_success_best_effort(nullptr,
+                                                                 1700000000LL);
+  EXPECT_FALSE(
+      qcore::security::detail::read_last_revocation_success_best_effort(
+          nullptr)
+          .has_value());
+
+  // A working store still records and reads back through the helpers.
+  in_memory_revocation_store working;
+  qcore::security::detail::record_revocation_success_best_effort(
+      &working, 1700000000LL);
+  const auto read_back =
+      qcore::security::detail::read_last_revocation_success_best_effort(
+          &working);
+  ASSERT_TRUE(read_back.has_value());
+  EXPECT_EQ(read_back.value_or(0LL), 1700000000LL);
 }
 
 #ifdef _WIN32
@@ -227,6 +319,230 @@ TEST(SecurityAuthenticodeWin32Test,
   ASSERT_FALSE(unsigned_res.has_value());
   EXPECT_EQ(unsigned_res.error().code,
             qcore::security::errors::kSecurityAuthenticodeInvalid);
+}
+
+// SEC-10: revocation timestamp bookkeeping must not invalidate a
+// successful verification. A store whose record() always fails still
+// yields a successful verify of the signed system binary (pre-fix,
+// the primary-success path returned the store's error).
+TEST(SecurityAuthenticodeWin32Test,
+     RevocationStoreFailureDoesNotInvalidateVerification) {
+  const std::optional<std::filesystem::path> sys_bin =
+      find_embedded_signed_system_binary();
+  if (!sys_bin.has_value()) {
+    ADD_FAILURE() << "no embedded-signed Windows system binary found in System32";
+    return;
+  }
+  auto thumb_res = extract_signer_sha256_thumbprint(*sys_bin);
+  ASSERT_TRUE(thumb_res.has_value()) << thumb_res.error().to_string();
+
+  // Record fails, read returns a fresh timestamp: whichever path
+  // WinVerifyTrust takes (online success or offline grace), the
+  // verdict must be success.
+  class record_failing_store final
+      : public qcore::security::revocation_timestamp_store {
+   public:
+    explicit record_failing_store(std::int64_t last_ok) : last_ok_(last_ok) {}
+    qcore::result<std::optional<std::int64_t>>
+    last_successful_revocation_check_utc() const override {
+      return qcore::result<std::optional<std::int64_t>>::ok(last_ok_);
+    }
+    qcore::result<void> record_successful_revocation_check_utc(
+        std::int64_t /*unix_seconds*/) override {
+      return qcore::result<void>::err(qcore::make_error(
+          qcore::errors::kIoError, "simulated store write failure", "test"));
+    }
+
+   private:
+    std::int64_t last_ok_;
+  };
+
+  constexpr std::int64_t kNow = 1750000000LL;
+  record_failing_store store(kNow - 3600LL);
+  authenticode_verify_options opts{};
+  opts.pinned_sha256_thumbprint = std::move(thumb_res).take_value();
+  opts.revocation_store = &store;
+  opts.now_utc_seconds = kNow;
+  const auto verified = verify_authenticode_file(*sys_bin, opts);
+  EXPECT_TRUE(verified.has_value()) << verified.error().to_string();
+}
+
+namespace {
+
+// SEC-10 seam fixtures: fabricated CRYPT_PROVIDER_DATA so the
+// nested-signature policy is testable without a dual-signed binary.
+// WTHelperGetProvSignerFromChain / WTHelperGetProvCertFromChain are
+// plain array indexing over these structs.
+struct fake_cert {
+  CERT_CONTEXT context{};
+  std::vector<std::uint8_t> der;
+  explicit fake_cert(std::vector<std::uint8_t> der_bytes)
+      : der(std::move(der_bytes)) {
+    context.dwCertEncodingType = X509_ASN_ENCODING;
+    context.pbCertEncoded = der.data();
+    context.cbCertEncoded = static_cast<DWORD>(der.size());
+  }
+};
+
+struct fake_signer {
+  std::vector<fake_cert> certs;
+  std::vector<CRYPT_PROVIDER_CERT> prov_certs;
+  std::vector<CRYPT_PROVIDER_SGNR> countersigners;
+  CRYPT_PROVIDER_SGNR signer{};
+
+  void build(DWORD dw_error) {
+    prov_certs.resize(certs.size());
+    for (std::size_t i = 0; i < certs.size(); ++i) {
+      prov_certs[i] = {};
+      prov_certs[i].cbStruct = sizeof(CRYPT_PROVIDER_CERT);
+      prov_certs[i].pCert = &certs[i].context;
+      prov_certs[i].dwError = 0;
+    }
+    signer = {};
+    signer.cbStruct = sizeof(CRYPT_PROVIDER_SGNR);
+    signer.csCertChain = static_cast<DWORD>(prov_certs.size());
+    signer.pasCertChain = prov_certs.data();
+    signer.dwError = dw_error;
+    signer.csCounterSigners =
+        static_cast<DWORD>(countersigners.size());
+    signer.pasCounterSigners =
+        countersigners.empty() ? nullptr : countersigners.data();
+  }
+};
+
+struct fake_provider {
+  std::vector<fake_signer> signers;
+  CRYPT_PROVIDER_DATA prov{};
+
+  void build() {
+    prov = {};
+    prov.cbStruct = sizeof(CRYPT_PROVIDER_DATA);
+    prov.csSigners = static_cast<DWORD>(signers.size());
+    // pasSigners must point at a contiguous CRYPT_PROVIDER_SGNR array;
+    // fake_signer owns one each, so rebuild a contiguous view.
+    signer_array.clear();
+    for (fake_signer& s : signers) {
+      signer_array.push_back(s.signer);
+    }
+    prov.pasSigners = signer_array.data();
+  }
+  std::vector<CRYPT_PROVIDER_SGNR> signer_array;
+};
+
+sha256_digest thumb_of(const std::vector<std::uint8_t>& der) {
+  auto digest = qcore::security::sha256(der);
+  EXPECT_TRUE(digest.has_value());
+  return digest.value();
+}
+
+}  // namespace
+
+TEST(SecurityAuthenticodeWin32Test, NestedSignersAllMustMatchPin) {
+  const std::vector<std::uint8_t> der_a = {0x30, 0x03, 0x02, 0x01, 0x05};
+  const std::vector<std::uint8_t> der_b = {0x30, 0x03, 0x02, 0x01, 0x07};
+  const sha256_digest pin = thumb_of(der_a);
+
+  // Two signers, both pinned -> accepted.
+  {
+    fake_provider provider;
+    provider.signers.resize(2);
+    provider.signers[0].certs.emplace_back(der_a);
+    provider.signers[0].build(0);
+    provider.signers[1].certs.emplace_back(der_a);
+    provider.signers[1].build(0);
+    provider.build();
+    const auto res = qcore::security::detail::verify_signers_against_pin(
+        &provider.prov, pin);
+    EXPECT_TRUE(res.has_value()) << res.error().to_string();
+  }
+
+  // Second signer not pinned -> mismatch (pre-fix only signer 0 was
+  // checked, so this passed: the nested-signature hole).
+  {
+    fake_provider provider;
+    provider.signers.resize(2);
+    provider.signers[0].certs.emplace_back(der_a);
+    provider.signers[0].build(0);
+    provider.signers[1].certs.emplace_back(der_b);
+    provider.signers[1].build(0);
+    provider.build();
+    const auto res = qcore::security::detail::verify_signers_against_pin(
+        &provider.prov, pin);
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error().code,
+              qcore::security::errors::kSecurityThumbprintMismatch);
+  }
+
+  // Signer chain error -> invalid, even with a matching leaf.
+  {
+    fake_provider provider;
+    provider.signers.resize(1);
+    provider.signers[0].certs.emplace_back(der_a);
+    provider.signers[0].build(CERT_E_UNTRUSTEDROOT);
+    provider.build();
+    const auto res = qcore::security::detail::verify_signers_against_pin(
+        &provider.prov, pin);
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error().code,
+              qcore::security::errors::kSecurityAuthenticodeInvalid);
+  }
+
+  // Zero signers -> invalid.
+  {
+    fake_provider provider;
+    provider.build();
+    const auto res = qcore::security::detail::verify_signers_against_pin(
+        &provider.prov, pin);
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error().code,
+              qcore::security::errors::kSecurityAuthenticodeInvalid);
+  }
+}
+
+TEST(SecurityAuthenticodeWin32Test, CountersignerMustBeErrorFreeNotPinned) {
+  const std::vector<std::uint8_t> der_a = {0x30, 0x03, 0x02, 0x01, 0x05};
+  const std::vector<std::uint8_t> der_tsa = {0x30, 0x03, 0x02, 0x01, 0x09};
+  const sha256_digest pin = thumb_of(der_a);
+
+  fake_cert tsa_cert(der_tsa);
+  CRYPT_PROVIDER_CERT tsa_prov_cert{};
+  tsa_prov_cert.cbStruct = sizeof(CRYPT_PROVIDER_CERT);
+  tsa_prov_cert.pCert = &tsa_cert.context;
+  tsa_prov_cert.dwError = 0;
+
+  auto make_provider = [&](DWORD countersigner_error) {
+    fake_provider provider;
+    provider.signers.resize(1);
+    provider.signers[0].certs.emplace_back(der_a);
+    CRYPT_PROVIDER_SGNR counter{};
+    counter.cbStruct = sizeof(CRYPT_PROVIDER_SGNR);
+    counter.csCertChain = 1;
+    counter.pasCertChain = &tsa_prov_cert;
+    counter.dwError = countersigner_error;
+    provider.signers[0].countersigners.push_back(counter);
+    provider.signers[0].build(0);
+    provider.build();
+    return provider;
+  };
+
+  // Timestamp countersigner with a different (TSA) leaf, error-free:
+  // accepted — countersigners are not pin-matched.
+  {
+    fake_provider provider = make_provider(0);
+    const auto res = qcore::security::detail::verify_signers_against_pin(
+        &provider.prov, pin);
+    EXPECT_TRUE(res.has_value()) << res.error().to_string();
+  }
+
+  // Countersigner chain error -> invalid.
+  {
+    fake_provider provider = make_provider(CERT_E_EXPIRED);
+    const auto res = qcore::security::detail::verify_signers_against_pin(
+        &provider.prov, pin);
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error().code,
+              qcore::security::errors::kSecurityAuthenticodeInvalid);
+  }
 }
 
 #endif  // _WIN32
