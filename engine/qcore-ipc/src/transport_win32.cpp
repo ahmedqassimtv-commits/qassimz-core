@@ -33,6 +33,7 @@
 #include "detail/ipc_log.hpp"
 #include "detail/win32_util.hpp"
 #include "qcore/error.hpp"
+#include "qcore/security/ipc_identity.hpp"
 
 namespace qcore::ipc {
 namespace {
@@ -364,27 +365,36 @@ qcore::result<void> named_pipe_transport::impl::connect_server() {
           transport_error("ConnectNamedPipe failed", error));
     }
   }
-  DWORD client_pid = 0;
-  if (::GetNamedPipeClientProcessId(pipe, &client_pid) == FALSE) {
-    const DWORD error = ::GetLastError();
+  // Verify client PID, readable token, and current-user SID equality
+  // (Phase 05 PR 1, defense in depth alongside the current-user-only pipe
+  // DACL).
+  const auto identity_result = qcore::security::inspect_pipe_client(pipe);
+  if (!identity_result.has_value()) {
+    const std::string err_text = identity_result.error().to_string();
     disconnect_pipe();
-    return qcore::result<void>::err(transport_error(
-        "GetNamedPipeClientProcessId failed", error));
-  }
-  peer_pid = client_pid;
-  if (options.expected_peer_pid.has_value() &&
-      client_pid != options.expected_peer_pid.value()) {
-    disconnect_pipe();
-    peer_pid = 0;
-    detail::log_best_effort_noexcept([this, client_pid] {
-      if (logger != nullptr) {
-        logger->error("ipc: client PID mismatch", kLogSource,
-                      {{"pid", std::to_string(client_pid)}});
-      }
-    });
     return qcore::result<void>::err(ipc_error(
-        errors::kIpcPeerMismatch,
-        "client PID does not match the launched worker"));
+        errors::kIpcTransportError,
+        "pipe client identity inspection failed: " + err_text));
+  }
+  const qcore::security::pipe_client_identity& identity =
+      identity_result.value();
+  peer_pid = identity.pid;
+  if (options.expected_peer_pid.has_value()) {
+    const auto decision = qcore::security::decide_pipe_client(
+        identity, options.expected_peer_pid.value());
+    if (!decision.has_value()) {
+      const std::string reason = decision.error().to_string();
+      disconnect_pipe();
+      peer_pid = 0;
+      detail::log_best_effort_noexcept([this, pid = identity.pid, &reason] {
+        if (logger != nullptr) {
+          logger->error("ipc: client identity rejected", kLogSource,
+                        {{"pid", std::to_string(pid)}, {"reason", reason}});
+        }
+      });
+      return qcore::result<void>::err(
+          ipc_error(errors::kIpcPeerMismatch, decision.error().message));
+    }
   }
   connected = true;
   auto notified = channel->on_transport_connected();

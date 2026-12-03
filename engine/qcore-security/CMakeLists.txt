@@ -3,9 +3,13 @@
 # Public headers (include/qcore/security/) are pure C++20: no windows.h, no
 # DWORD/HANDLE, no vendor headers. Win32 details live in src/.
 add_library(qcore-security STATIC
+  src/crypto.cpp
+  src/ipc_identity.cpp
   src/path_containment.cpp
   $<$<BOOL:${WIN32}>:src/process_hardening_win32.cpp>
   $<$<NOT:$<BOOL:${WIN32}>>:src/process_hardening_stub.cpp>
+  $<$<BOOL:${WIN32}>:src/ipc_identity_win32.cpp>
+  $<$<NOT:$<BOOL:${WIN32}>>:src/ipc_identity_stub.cpp>
 )
 
 target_include_directories(qcore-security PUBLIC
@@ -22,7 +26,7 @@ target_link_libraries(qcore-security PUBLIC
 
 if(WIN32)
   # Advapi32: OpenProcessToken, GetTokenInformation, SetEntriesInAclW,
-  # SetSecurityInfo.
+  # SetSecurityInfo, EqualSid.
   target_link_libraries(qcore-security PRIVATE Advapi32)
 endif()
 
@@ -32,6 +36,7 @@ if(QASSIMZ_BUILD_TESTS)
 
   add_executable(qcore-security-tests
     tests/test_security_hardening.cpp
+    tests/test_security_ipc_identity.cpp
   )
   target_link_libraries(qcore-security-tests PRIVATE
     qcore-security

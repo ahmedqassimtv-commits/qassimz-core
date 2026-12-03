@@ -3,6 +3,7 @@
 // Windows; Win32 DACL, reparse-point/junction, 8.3 short-name, and Arabic-path
 // integration tests run on Windows.
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -139,14 +140,33 @@ struct temp_test_dir {
   }
 
   ~temp_test_dir() noexcept {
-    std::error_code ec;
-    std::filesystem::remove_all(path, ec);
+    try {
+      std::error_code ec;
+      std::filesystem::remove_all(path, ec);
+    } catch (...) {
+      std::fprintf(stderr, "temp_test_dir: cleanup threw an exception\n");
+    }
   }
 
   temp_test_dir(const temp_test_dir&) = delete;
   temp_test_dir& operator=(const temp_test_dir&) = delete;
   temp_test_dir(temp_test_dir&&) = delete;
   temp_test_dir& operator=(temp_test_dir&&) = delete;
+};
+
+struct sid_guard {
+  PSID sid = nullptr;
+  sid_guard() noexcept = default;
+  ~sid_guard() noexcept {
+    if (sid != nullptr) {
+      static_cast<void>(::FreeSid(sid));
+      sid = nullptr;
+    }
+  }
+  sid_guard(const sid_guard&) = delete;
+  sid_guard& operator=(const sid_guard&) = delete;
+  sid_guard(sid_guard&&) = delete;
+  sid_guard& operator=(sid_guard&&) = delete;
 };
 
 bool get_current_user_sid(std::vector<std::uint8_t>& sid_out) {
@@ -280,16 +300,10 @@ TEST(SecurityHardeningTest, SecureDataDirectoryReSecuresExistingWeakDacl) {
 
   // Grant Everyone read access to simulate a pre-existing weak DACL.
   SID_IDENTIFIER_AUTHORITY world_auth = SECURITY_WORLD_SID_AUTHORITY;
-  PSID world_sid = nullptr;
+  sid_guard world_sid;
   ASSERT_NE(::AllocateAndInitializeSid(&world_auth, 1, SECURITY_WORLD_RID, 0,
-                                       0, 0, 0, 0, 0, 0, &world_sid),
+                                       0, 0, 0, 0, 0, 0, &world_sid.sid),
             FALSE);
-  auto free_world_sid = [&world_sid]() noexcept {
-    if (world_sid != nullptr) {
-      ::FreeSid(world_sid);
-      world_sid = nullptr;
-    }
-  };
 
   EXPLICIT_ACCESSW weak_ace{};
   weak_ace.grfAccessPermissions = GENERIC_READ;
@@ -297,7 +311,7 @@ TEST(SecurityHardeningTest, SecureDataDirectoryReSecuresExistingWeakDacl) {
   weak_ace.grfInheritance = NO_INHERITANCE;
   weak_ace.Trustee.TrusteeForm = TRUSTEE_IS_SID;
   weak_ace.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
-  weak_ace.Trustee.ptstrName = static_cast<LPWSTR>(world_sid);
+  weak_ace.Trustee.ptstrName = static_cast<LPWSTR>(world_sid.sid);
 
   PACL existing_dacl = nullptr;
   PSECURITY_DESCRIPTOR raw_sd = nullptr;
@@ -311,7 +325,6 @@ TEST(SecurityHardeningTest, SecureDataDirectoryReSecuresExistingWeakDacl) {
   PACL weak_dacl = nullptr;
   const DWORD merge_status =
       ::SetEntriesInAclW(1, &weak_ace, existing_dacl, &weak_dacl);
-  free_world_sid();
   ASSERT_EQ(merge_status, static_cast<DWORD>(ERROR_SUCCESS));
   local_free_guard weak_acl_guard;
   weak_acl_guard.ptr = weak_dacl;

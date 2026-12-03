@@ -3,6 +3,8 @@
 
 #include <algorithm>
 
+#include "qcore/security/crypto.hpp"
+
 namespace qcore::ipc {
 
 deterministic_token_source::deterministic_token_source(session_token token)
@@ -21,12 +23,7 @@ qcore::result<session_token> deterministic_token_source::next_token() {
 }
 
 bool tokens_equal(const session_token& a, const session_token& b) noexcept {
-  // Accumulate the xor of every byte: no early exit, no timing leak.
-  std::uint8_t diff = 0;
-  for (std::size_t i = 0; i < a.size(); ++i) {
-    diff |= static_cast<std::uint8_t>(a[i] ^ b[i]);
-  }
-  return diff == 0;
+  return qcore::security::constant_time_equal(a, b);
 }
 
 default_authorizer::default_authorizer(
