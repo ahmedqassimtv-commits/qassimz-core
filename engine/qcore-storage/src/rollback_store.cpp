@@ -207,7 +207,7 @@ qcore::result<read_store_result> read_store_file_bounded_no_reparse(
   }
   std::vector<std::uint8_t> envelope;
   envelope.reserve(static_cast<std::size_t>(file_size.QuadPart));
-  std::array<std::uint8_t, 16384> chunk{};
+  std::vector<std::uint8_t> chunk(16384);  // heap: 16 KiB on the stack trips C6262 under /analyze
   while (true) {
     DWORD bytes_read = 0;
     if (::ReadFile(raw, chunk.data(), static_cast<DWORD>(chunk.size()),
@@ -264,7 +264,7 @@ qcore::result<read_store_result> read_store_file_bounded_no_reparse(
 
   std::vector<std::uint8_t> envelope;
   envelope.reserve(static_cast<std::size_t>(sb.st_size));
-  std::array<std::uint8_t, 16384> chunk{};
+  std::vector<std::uint8_t> chunk(16384);  // heap: 16 KiB on the stack trips C6262 under /analyze
   while (true) {
     const ssize_t n = ::read(fd, chunk.data(), chunk.size());
     if (n < 0) {

@@ -814,7 +814,7 @@ class webview_adapter : public webview {
                 Microsoft::WRL::Callback<
                     ICoreWebView2FrameNavigationStartingEventHandler>(
                     [this](ICoreWebView2* /*sender*/,
-                           ICoreWebView2FrameNavigationStartingEventArgs* args)
+                           ICoreWebView2NavigationStartingEventArgs* args)
                         -> HRESULT {
                       return on_frame_navigation_starting(args);
                     })
@@ -1034,7 +1034,7 @@ class webview_adapter : public webview {
   // HOST-02: FrameNavigationStarting — identical policy and
   // fail-closed behavior to NavigationStarting above.
   HRESULT on_frame_navigation_starting(
-      ICoreWebView2FrameNavigationStartingEventArgs* args) noexcept {
+      ICoreWebView2NavigationStartingEventArgs* args) noexcept {
     try {
       if (closed_ || args == nullptr) {
         return S_OK;
