@@ -9,15 +9,20 @@
 
 #include <bit>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
+#include <system_error>
 #include <thread>
 
 #include "io_backend.hpp"
 #include "qcore/error.hpp"
+#include "qcore/security/errors.hpp"
 #include "qcore/storage/errors.hpp"
 
 namespace qcore::storage::detail {
 namespace {
+
+constexpr const char* kCategory = "storage.io_posix";
 
 qcore::error posix_error(const char* what, int err) {
   const int code = (err == ENOSPC || err == EDQUOT)
@@ -25,7 +30,7 @@ qcore::error posix_error(const char* what, int err) {
                        : errors::kStorageIoFailed;
   return qcore::error{code,
                       std::string(what) + ": " + std::strerror(err),
-                      "storage.io_posix"};
+                      kCategory};
 }
 
 // File descriptors are stored offset by +1 so fd 0 never reads as the
@@ -69,7 +74,37 @@ class posix_backend final : public io_backend {
     const int fd = ::open(path.c_str(), O_CREAT | O_RDWR, 0600);
     if (fd < 0) {
       return qcore::result<qcore::security::unique_file_handle>::err(
-          posix_error("open lock file", errno));
+          posix_error("open read/write file", errno));
+    }
+    return qcore::result<qcore::security::unique_file_handle>::ok(
+        qcore::security::unique_file_handle(encode_fd(fd)));
+  }
+
+  qcore::result<qcore::security::unique_file_handle> open_lock_file(
+      const std::filesystem::path& path) override {
+    const int fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+      const int err = errno;
+      if (err == ELOOP) {
+        return qcore::result<qcore::security::unique_file_handle>::err(
+            qcore::error{qcore::security::errors::kSecurityReparsePointRejected,
+                         "lock file is a symlink", kCategory});
+      }
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          posix_error("open lock file", err));
+    }
+    struct stat st {};
+    if (::fstat(fd, &st) != 0) {
+      const int err = errno;
+      (void)::close(fd);
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          posix_error("fstat lock file", err));
+    }
+    if (!S_ISREG(st.st_mode)) {
+      (void)::close(fd);
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          qcore::error{qcore::errors::kInvalidArgument,
+                       "lock file is not a regular file", kCategory});
     }
     return qcore::result<qcore::security::unique_file_handle>::ok(
         qcore::security::unique_file_handle(encode_fd(fd)));
@@ -81,7 +116,7 @@ class posix_backend final : public io_backend {
       if (errno == EWOULDBLOCK) {
         return qcore::result<void>::err(qcore::error{
             errors::kStorageAlreadyRunning,
-            "another instance holds the lock", "storage.io_posix"});
+            "another instance holds the lock", kCategory});
       }
       return qcore::result<void>::err(posix_error("flock", errno));
     }
@@ -109,19 +144,22 @@ class posix_backend final : public io_backend {
       const qcore::security::unique_file_handle& handle,
       std::span<const std::uint8_t> data) override {
     const int fd = fd_of(handle);
-    std::size_t done = 0;
-    while (done < data.size()) {
-      const ssize_t n =
-          ::write(fd, data.data() + done, data.size() - done);
-      if (n < 0) {
-        if (errno == EINTR) {
-          continue;
-        }
-        return qcore::result<void>::err(posix_error("write temp file", errno));
-      }
-      done += static_cast<std::size_t>(n);
-    }
-    return qcore::result<void>::ok();
+    return write_all_loop(
+        data, kCategory,
+        [fd](std::span<const std::uint8_t> remaining)
+            -> qcore::result<std::size_t> {
+          while (true) {
+            const ssize_t n = ::write(fd, remaining.data(), remaining.size());
+            if (n < 0) {
+              if (errno == EINTR) {
+                continue;
+              }
+              return qcore::result<std::size_t>::err(
+                  posix_error("write temp file", errno));
+            }
+            return qcore::result<std::size_t>::ok(static_cast<std::size_t>(n));
+          }
+        });
   }
 
   qcore::result<void> flush(
@@ -171,15 +209,57 @@ class posix_backend final : public io_backend {
       const std::filesystem::path& directory) override {
     std::vector<std::filesystem::path> out;
     std::error_code ec;
-    if (!std::filesystem::is_directory(directory, ec)) {
+    const auto status = std::filesystem::status(directory, ec);
+    if (ec) {
+      if (ec == std::errc::no_such_file_or_directory) {
+        return qcore::result<std::vector<std::filesystem::path>>::ok(
+            std::move(out));
+      }
+      return qcore::result<std::vector<std::filesystem::path>>::err(
+          qcore::error{errors::kStorageIoFailed,
+                       "list_files stat failed: " + ec.message(), kCategory});
+    }
+    if (!std::filesystem::exists(status)) {
       return qcore::result<std::vector<std::filesystem::path>>::ok(
           std::move(out));
     }
-    for (const auto& entry :
-         std::filesystem::directory_iterator(directory, ec)) {
-      if (entry.is_regular_file(ec)) {
-        out.push_back(entry.path());
+    if (!std::filesystem::is_directory(status)) {
+      return qcore::result<std::vector<std::filesystem::path>>::err(
+          qcore::error{errors::kStorageIoFailed,
+                       "list_files target is not a directory", kCategory});
+    }
+    std::filesystem::directory_iterator it(directory, ec);
+    if (ec) {
+      return qcore::result<std::vector<std::filesystem::path>>::err(
+          qcore::error{errors::kStorageIoFailed,
+                       "list_files open directory failed: " + ec.message(),
+                       kCategory});
+    }
+    const std::filesystem::directory_iterator end;
+    for (; it != end; it.increment(ec)) {
+      if (ec) {
+        return qcore::result<std::vector<std::filesystem::path>>::err(
+            qcore::error{errors::kStorageIoFailed,
+                         "list_files iteration failed: " + ec.message(),
+                         kCategory});
       }
+      std::error_code entry_ec;
+      const bool is_reg = it->is_regular_file(entry_ec);
+      if (entry_ec) {
+        return qcore::result<std::vector<std::filesystem::path>>::err(
+            qcore::error{errors::kStorageIoFailed,
+                         "list_files entry stat failed: " + entry_ec.message(),
+                         kCategory});
+      }
+      if (is_reg) {
+        out.push_back(it->path());
+      }
+    }
+    if (ec) {
+      return qcore::result<std::vector<std::filesystem::path>>::err(
+          qcore::error{errors::kStorageIoFailed,
+                       "list_files iteration failed: " + ec.message(),
+                       kCategory});
     }
     return qcore::result<std::vector<std::filesystem::path>>::ok(
         std::move(out));

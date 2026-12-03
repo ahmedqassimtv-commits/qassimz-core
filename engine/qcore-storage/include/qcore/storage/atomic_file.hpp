@@ -6,9 +6,10 @@
 // replace the target (MoveFileExW MOVEFILE_WRITE_THROUGH on Windows,
 // rename + directory fsync on POSIX). Replace is retried a bounded number
 // of times on sharing violations (Windows Defender routinely holds files
-// open briefly during scans). A crash at any point leaves either the old
-// file fully intact or the new file fully in place; orphaned temp files
-// are removed by cleanup_orphan_temps() at startup.
+// open briefly during scans) and a smaller bounded number of times on
+// ERROR_ACCESS_DENIED. A crash at any point leaves either the old file
+// fully intact or the new file fully in place; orphaned temp files are
+// removed by cleanup_orphan_temps() at startup.
 //
 // Pure C++20 public header: no <windows.h>. The I/O seam used for fault
 // injection lives in src/io_backend.hpp (internal); the test fake is a
@@ -26,6 +27,9 @@ namespace qcore::storage {
 struct atomic_write_options {
   // Bounded replace retries on sharing violations (Defender locks).
   int max_replace_attempts = 10;
+  // Tighter retry cap for ERROR_ACCESS_DENIED so genuine ACL failures
+  // surface quickly while brief AV holds still get a short retry window.
+  int max_access_denied_attempts = 3;
   // Backoff between attempts: starts at first_backoff_ms, doubles each
   // retry, capped at max_backoff_ms.
   int first_backoff_ms = 25;
@@ -35,7 +39,8 @@ struct atomic_write_options {
 // Atomically replaces `path` with `data`. The parent directory must exist
 // (callers secure it via qcore::security::secure_data_directory first).
 // Errors: kStorageDiskFull, kStorageSharingViolation (retries exhausted),
-// kStorageIoFailed, kInvalidArgument (bad options / missing parent).
+// kStorageAccessDenied, kStorageIoFailed, kInvalidArgument (bad options /
+// missing parent).
 qcore::result<void> write_file_atomic(
     const std::filesystem::path& path, std::span<const std::uint8_t> data,
     const atomic_write_options& options = {});

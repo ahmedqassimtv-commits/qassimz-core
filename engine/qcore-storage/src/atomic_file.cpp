@@ -2,7 +2,9 @@
 // (Phase 05 PR 3). See atomic_file.hpp for the protocol contract.
 #include "qcore/storage/atomic_file.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <string>
 #include <system_error>
 
@@ -17,9 +19,21 @@ qcore::error storage_error(int code, const std::string& message) {
   return qcore::error{code, message, "storage.atomic_file"};
 }
 
+std::string path_to_utf8(const std::filesystem::path& path) {
+  const std::u8string utf8 = path.u8string();
+  return std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size());
+}
+
 bool is_temp_name(const std::filesystem::path& name) {
-  const std::string text = name.filename().string();
-  return text.find(".qtmp-") != std::string::npos;
+  const std::u8string text = name.filename().u8string();
+  return text.find(u8".qtmp-") != std::u8string::npos;
+}
+
+bool valid_options(const atomic_write_options& options) {
+  return options.max_replace_attempts >= 1 &&
+         options.max_access_denied_attempts >= 1 &&
+         options.first_backoff_ms >= 0 &&
+         options.max_backoff_ms >= options.first_backoff_ms;
 }
 
 std::filesystem::path temp_path_for(detail::io_backend& backend,
@@ -36,12 +50,50 @@ std::filesystem::path temp_path_for(detail::io_backend& backend,
 
 namespace detail {
 
+qcore::result<void> replace_with_retry(
+    io_backend& backend, const std::filesystem::path& temp,
+    const std::filesystem::path& target,
+    const atomic_write_options& options) {
+  if (!valid_options(options)) {
+    return qcore::result<void>::err(storage_error(
+        qcore::errors::kInvalidArgument, "invalid atomic_write_options"));
+  }
+  // Sharing violations (32/33) get the full max_replace_attempts budget.
+  // ERROR_ACCESS_DENIED (5) gets a tighter max_access_denied_attempts cap
+  // (STO-06) so brief AV locks can still recover without stalling genuine
+  // ACL failures for the full sharing-violation budget.
+  int backoff = options.first_backoff_ms;
+  int access_denied_attempts = 0;
+  qcore::result<void> last = qcore::result<void>::err(storage_error(
+      errors::kStorageIoFailed, "atomic replace not attempted"));
+  for (int attempt = 1; attempt <= options.max_replace_attempts; ++attempt) {
+    last = backend.replace(temp, target);
+    if (last.has_value()) {
+      return last;
+    }
+    const int code = last.error().code;
+    bool retryable = false;
+    if (code == errors::kStorageSharingViolation) {
+      retryable = attempt < options.max_replace_attempts;
+    } else if (code == errors::kStorageAccessDenied) {
+      ++access_denied_attempts;
+      retryable = access_denied_attempts < options.max_access_denied_attempts &&
+                  attempt < options.max_replace_attempts;
+    }
+    if (!retryable) {
+      break;
+    }
+    backend.sleep_ms(backoff);
+    backoff = std::min(backoff * 2, options.max_backoff_ms);
+  }
+  return last;
+}
+
 qcore::result<void> write_file_atomic_with_backend(
     io_backend& backend, const std::filesystem::path& path,
     std::span<const std::uint8_t> data,
     const atomic_write_options& options) {
-  if (options.max_replace_attempts < 1 || options.first_backoff_ms < 0 ||
-      options.max_backoff_ms < options.first_backoff_ms) {
+  if (!valid_options(options)) {
     return qcore::result<void>::err(storage_error(
         qcore::errors::kInvalidArgument, "invalid atomic_write_options"));
   }
@@ -50,7 +102,8 @@ qcore::result<void> write_file_atomic_with_backend(
   if (!parent.empty() && !std::filesystem::is_directory(parent, ec)) {
     return qcore::result<void>::err(storage_error(
         qcore::errors::kInvalidArgument,
-        "atomic write parent directory does not exist: " + parent.string()));
+        "atomic write parent directory does not exist: " +
+            path_to_utf8(parent)));
   }
 
   const std::filesystem::path temp = temp_path_for(backend, path);
@@ -80,37 +133,11 @@ qcore::result<void> write_file_atomic_with_backend(
     return closed;
   }
 
-  // Retry policy lives here, with the budget: on replace, both
-  // sharing violations (32/33) and ERROR_ACCESS_DENIED (5) are
-  // retryable with the SAME full budget — Defender/AV holds surface
-  // as 5 on MoveFileExW when the target is held without
-  // FILE_SHARE_DELETE, and the two causes (AV hold vs genuine ACL
-  // failure) cannot be discriminated by probing the target (replace
-  // needs DELETE, not GENERIC_READ, so a read probe can succeed
-  // while replace is still refused). A rare slow ACL failure
-  // (10 attempts, 1375 ms of backoff) is far cheaper than failing
-  // the normal Defender case. The backend only reports the raw
-  // outcome; on exhaustion the original error (with its Win32 code)
-  // is returned, so a genuine ACL failure stays visible.
-  int backoff = options.first_backoff_ms;
-  qcore::result<void> last = qcore::result<void>::err(storage_error(
-      errors::kStorageIoFailed, "atomic replace not attempted"));
-  for (int attempt = 1; attempt <= options.max_replace_attempts; ++attempt) {
-    last = backend.replace(temp, path);
-    if (last.has_value()) {
-      return last;
-    }
-    const int code = last.error().code;
-    const bool retryable = code == errors::kStorageSharingViolation ||
-                           code == errors::kStorageAccessDenied;
-    if (!retryable || attempt == options.max_replace_attempts) {
-      break;
-    }
-    backend.sleep_ms(backoff);
-    backoff = std::min(backoff * 2, options.max_backoff_ms);
+  auto replaced = replace_with_retry(backend, temp, path, options);
+  if (!replaced.has_value()) {
+    cleanup_temp();
   }
-  cleanup_temp();
-  return last;
+  return replaced;
 }
 
 qcore::result<void> cleanup_orphan_temps_with_backend(

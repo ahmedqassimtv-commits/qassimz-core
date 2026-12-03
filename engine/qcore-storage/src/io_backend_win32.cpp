@@ -5,9 +5,8 @@
 // MOVEFILE_WRITE_THROUGH). The backend only reports raw outcomes
 // (ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION ->
 // kStorageSharingViolation, ERROR_ACCESS_DENIED -> kStorageAccessDenied,
-// Win32 code preserved in the message); the retry policy — including
-// treating access-denied on replace as retryable for Defender scan
-// locks — lives in atomic_file, which owns the budget.
+// Win32 code preserved in the message); the retry policy lives in
+// atomic_file, which owns the budget.
 #if defined(_WIN32)
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -18,14 +17,23 @@
 #endif
 #include <windows.h>
 
+#include <chrono>
+#include <filesystem>
+#include <string>
+#include <system_error>
 #include <thread>
+#include <vector>
 
 #include "io_backend.hpp"
 #include "qcore/error.hpp"
+#include "qcore/security/errors.hpp"
+#include "qcore/security/process_hardening.hpp"
 #include "qcore/storage/errors.hpp"
 
 namespace qcore::storage::detail {
 namespace {
+
+constexpr const char* kCategory = "storage.io_win32";
 
 qcore::error win32_error(const char* what, DWORD err) {
   int code = errors::kStorageIoFailed;
@@ -33,8 +41,7 @@ qcore::error win32_error(const char* what, DWORD err) {
     code = errors::kStorageDiskFull;
   } else if (err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION) {
     // Only 32/33 are retryable sharing conflicts. ERROR_ACCESS_DENIED (5)
-    // is a real denial (ACL, wrong handle access) and must fail fast —
-    // mapping it to sharing would turn programmatic errors into retries.
+    // is reported distinctly so atomic_file can apply its tighter retry cap.
     code = errors::kStorageSharingViolation;
   } else if (err == ERROR_ACCESS_DENIED) {
     code = errors::kStorageAccessDenied;
@@ -42,7 +49,7 @@ qcore::error win32_error(const char* what, DWORD err) {
   return qcore::error{code,
                       std::string(what) + " failed (Win32 error " +
                           std::to_string(err) + ")",
-                      "storage.io_win32"};
+                      kCategory};
 }
 
 HANDLE handle_of(const qcore::security::unique_file_handle& handle) {
@@ -66,8 +73,6 @@ class win32_backend final : public io_backend {
 
   qcore::result<qcore::security::unique_file_handle> open_append(
       const std::filesystem::path& path) override {
-    // FILE_SHARE_WRITE is required: a second instance must be able to open
-    // the lock file so LockFileEx (not the open) reports the contention.
     const HANDLE file = ::CreateFileW(
         path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -87,10 +92,61 @@ class win32_backend final : public io_backend {
         FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
       return qcore::result<qcore::security::unique_file_handle>::err(
-          win32_error("CreateFileW lock file", ::GetLastError()));
+          win32_error("CreateFileW read/write", ::GetLastError()));
     }
     return qcore::result<qcore::security::unique_file_handle>::ok(
         qcore::security::unique_file_handle(file));
+  }
+
+  qcore::result<qcore::security::unique_file_handle> open_lock_file(
+      const std::filesystem::path& path) override {
+    std::error_code ec;
+    const auto status = std::filesystem::symlink_status(path, ec);
+    if (!ec && std::filesystem::is_symlink(status)) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          qcore::error{qcore::security::errors::kSecurityReparsePointRejected,
+                       "lock file is a symlink or reparse point", kCategory});
+    }
+    const HANDLE file = ::CreateFileW(
+        path.c_str(), GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          win32_error("CreateFileW lock file", ::GetLastError()));
+    }
+    qcore::security::unique_file_handle handle(file);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (::GetFileInformationByHandle(file, &info) == FALSE) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          win32_error("GetFileInformationByHandle lock file",
+                      ::GetLastError()));
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          qcore::error{qcore::security::errors::kSecurityReparsePointRejected,
+                       "lock file is a reparse point", kCategory});
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0U) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          qcore::error{qcore::errors::kInvalidArgument,
+                       "lock file path is a directory", kCategory});
+    }
+    const std::filesystem::path parent = path.parent_path();
+    if (!parent.empty()) {
+      auto within = qcore::security::is_handle_within_root(parent, handle);
+      if (!within.has_value()) {
+        return qcore::result<qcore::security::unique_file_handle>::err(
+            within.error());
+      }
+      if (!within.value()) {
+        return qcore::result<qcore::security::unique_file_handle>::err(
+            qcore::error{qcore::security::errors::kSecurityPathOutsideRoot,
+                         "lock file escaped parent directory", kCategory});
+      }
+    }
+    return qcore::result<qcore::security::unique_file_handle>::ok(
+        std::move(handle));
   }
 
   qcore::result<void> try_lock(
@@ -103,14 +159,12 @@ class win32_backend final : public io_backend {
       if (err == ERROR_LOCK_VIOLATION) {
         return qcore::result<void>::err(qcore::error{
             errors::kStorageAlreadyRunning,
-            "another instance holds the lock", "storage.io_win32"});
+            "another instance holds the lock", kCategory});
       }
-      // Lock-context access denial is a real failure, not a Defender
-      // sharing retry — report it as I/O failure, not sharing violation.
       return qcore::result<void>::err(qcore::error{
           errors::kStorageIoFailed,
           "LockFileEx failed (Win32 error " + std::to_string(err) + ")",
-          "storage.io_win32"});
+          kCategory});
     }
     return qcore::result<void>::ok();
   }
@@ -143,20 +197,21 @@ class win32_backend final : public io_backend {
   qcore::result<void> write_all(
       const qcore::security::unique_file_handle& handle,
       std::span<const std::uint8_t> data) override {
-    std::size_t done = 0;
-    while (done < data.size()) {
-      const std::size_t remaining = data.size() - done;
-      const DWORD chunk = static_cast<DWORD>(
-          remaining > 0x40000000U ? 0x40000000U : remaining);
-      DWORD written = 0;
-      if (::WriteFile(handle_of(handle), data.data() + done, chunk, &written,
-                      nullptr) == FALSE) {
-        return qcore::result<void>::err(
-            win32_error("WriteFile temp", ::GetLastError()));
-      }
-      done += written;
-    }
-    return qcore::result<void>::ok();
+    return write_all_loop(
+        data, kCategory,
+        [&handle](
+            std::span<const std::uint8_t> remaining) -> qcore::result<std::size_t> {
+          const DWORD chunk = static_cast<DWORD>(
+              remaining.size() > 0x40000000U ? 0x40000000U : remaining.size());
+          DWORD written = 0;
+          if (::WriteFile(handle_of(handle), remaining.data(), chunk, &written,
+                          nullptr) == FALSE) {
+            return qcore::result<std::size_t>::err(
+                win32_error("WriteFile", ::GetLastError()));
+          }
+          return qcore::result<std::size_t>::ok(
+              static_cast<std::size_t>(written));
+        });
   }
 
   qcore::result<void> flush(
@@ -187,9 +242,6 @@ class win32_backend final : public io_backend {
     if (::MoveFileExW(temp.c_str(), target.c_str(),
                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ==
         FALSE) {
-      // The backend reports the raw outcome (mapped code + Win32 code
-      // in the message); whether it is retryable is atomic_file's
-      // policy call, not the backend's — see the retry predicate there.
       return qcore::result<void>::err(
           win32_error("MoveFileExW replace", ::GetLastError()));
     }
@@ -210,15 +262,57 @@ class win32_backend final : public io_backend {
       const std::filesystem::path& directory) override {
     std::vector<std::filesystem::path> out;
     std::error_code ec;
-    if (!std::filesystem::is_directory(directory, ec)) {
+    const auto status = std::filesystem::status(directory, ec);
+    if (ec) {
+      if (ec == std::errc::no_such_file_or_directory) {
+        return qcore::result<std::vector<std::filesystem::path>>::ok(
+            std::move(out));
+      }
+      return qcore::result<std::vector<std::filesystem::path>>::err(
+          qcore::error{errors::kStorageIoFailed,
+                       "list_files stat failed: " + ec.message(), kCategory});
+    }
+    if (!std::filesystem::exists(status)) {
       return qcore::result<std::vector<std::filesystem::path>>::ok(
           std::move(out));
     }
-    for (const auto& entry :
-         std::filesystem::directory_iterator(directory, ec)) {
-      if (entry.is_regular_file(ec)) {
-        out.push_back(entry.path());
+    if (!std::filesystem::is_directory(status)) {
+      return qcore::result<std::vector<std::filesystem::path>>::err(
+          qcore::error{errors::kStorageIoFailed,
+                       "list_files target is not a directory", kCategory});
+    }
+    std::filesystem::directory_iterator it(directory, ec);
+    if (ec) {
+      return qcore::result<std::vector<std::filesystem::path>>::err(
+          qcore::error{errors::kStorageIoFailed,
+                       "list_files open directory failed: " + ec.message(),
+                       kCategory});
+    }
+    const std::filesystem::directory_iterator end;
+    for (; it != end; it.increment(ec)) {
+      if (ec) {
+        return qcore::result<std::vector<std::filesystem::path>>::err(
+            qcore::error{errors::kStorageIoFailed,
+                         "list_files iteration failed: " + ec.message(),
+                         kCategory});
       }
+      std::error_code entry_ec;
+      const bool is_reg = it->is_regular_file(entry_ec);
+      if (entry_ec) {
+        return qcore::result<std::vector<std::filesystem::path>>::err(
+            qcore::error{errors::kStorageIoFailed,
+                         "list_files entry stat failed: " + entry_ec.message(),
+                         kCategory});
+      }
+      if (is_reg) {
+        out.push_back(it->path());
+      }
+    }
+    if (ec) {
+      return qcore::result<std::vector<std::filesystem::path>>::err(
+          qcore::error{errors::kStorageIoFailed,
+                       "list_files iteration failed: " + ec.message(),
+                       kCategory});
     }
     return qcore::result<std::vector<std::filesystem::path>>::ok(
         std::move(out));

@@ -7,14 +7,17 @@
 // header is internal to src/ and never installed).
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <span>
 #include <vector>
 
+#include "qcore/error.hpp"
 #include "qcore/result.hpp"
 #include "qcore/security/process_hardening.hpp"
 #include "qcore/storage/atomic_file.hpp"
+#include "qcore/storage/errors.hpp"
 
 namespace qcore::storage::detail {
 
@@ -36,15 +39,12 @@ class io_backend {
       const std::filesystem::path& path) = 0;
   // Opens/creates `path` with read+write access. Required by LockFileEx
   // and SetEndOfFile: FILE_APPEND_DATA alone is rejected by both with
-  // ERROR_ACCESS_DENIED (runs #85 and #88). This is the single
-  // definition of read/write rights; call sites name their intent
-  // through the alias below or this name directly.
+  // ERROR_ACCESS_DENIED (runs #85 and #88).
   virtual qcore::result<qcore::security::unique_file_handle> open_read_write(
       const std::filesystem::path& path) = 0;
-  // Lock-file opener: read/write today, but kept as its own name so the
-  // lock and truncate paths can diverge in share mode later without one
-  // silently changing the other.
-  qcore::result<qcore::security::unique_file_handle> open_lock_file(
+  // Opens/creates a lock file without following symlinks or NTFS reparse
+  // points (STO-08). Rejects reparse points with kSecurityReparsePointRejected.
+  virtual qcore::result<qcore::security::unique_file_handle> open_lock_file(
       const std::filesystem::path& path) {
     return open_read_write(path);
   }
@@ -59,7 +59,8 @@ class io_backend {
   virtual qcore::result<void> truncate(
       const qcore::security::unique_file_handle& handle,
       std::uint64_t size) = 0;
-  // Writes all bytes; partial writes loop internally.
+  // Writes all bytes; partial writes loop internally and 0-byte progress
+  // returns kStorageIoFailed (STO-05).
   virtual qcore::result<void> write_all(
       const qcore::security::unique_file_handle& handle,
       std::span<const std::uint8_t> data) = 0;
@@ -77,7 +78,7 @@ class io_backend {
   // Removes a file; missing file is success.
   virtual qcore::result<void> remove(const std::filesystem::path& path) = 0;
   // Lists regular-file names directly inside `directory` (empty when the
-  // directory does not exist).
+  // directory does not exist; propagates I/O and non-directory errors).
   virtual qcore::result<std::vector<std::filesystem::path>> list_files(
       const std::filesystem::path& directory) = 0;
   // Current process id, for temp-file naming.
@@ -86,8 +87,43 @@ class io_backend {
   virtual void sleep_ms(int ms) = 0;
 };
 
+// Shared write-all loop used by both Win32 and POSIX backends (STO-05).
+// Treats a 0-byte write return while bytes remain as kStorageIoFailed so
+// a stalled handle can never spin forever.
+template <typename WriteChunkFn>
+qcore::result<void> write_all_loop(std::span<const std::uint8_t> data,
+                                   const char* category,
+                                   WriteChunkFn&& write_chunk) {
+  std::size_t done = 0;
+  while (done < data.size()) {
+    auto chunk_result = write_chunk(data.subspan(done));
+    if (!chunk_result.has_value()) {
+      return qcore::result<void>::err(chunk_result.error());
+    }
+    const std::size_t written = chunk_result.value();
+    if (written == 0U) {
+      return qcore::result<void>::err(qcore::error{
+          errors::kStorageIoFailed, "write made zero progress", category});
+    }
+    if (written > data.size() - done) {
+      return qcore::result<void>::err(qcore::error{
+          errors::kStorageIoFailed, "write reported more bytes than requested",
+          category});
+    }
+    done += written;
+  }
+  return qcore::result<void>::ok();
+}
+
 // The production backend for this platform (function-local static).
 io_backend& default_io_backend();
+
+// Shared bounded replace-retry helper used by both atomic_file and database
+// backup commits (STO-06, STO-15).
+qcore::result<void> replace_with_retry(
+    io_backend& backend, const std::filesystem::path& temp,
+    const std::filesystem::path& target,
+    const atomic_write_options& options);
 
 // Atomic write over an explicit backend (the test seam entry point).
 qcore::result<void> write_file_atomic_with_backend(

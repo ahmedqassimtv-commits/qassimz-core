@@ -2,8 +2,11 @@
 #include "qcore/storage/instance_lock.hpp"
 
 #include <string>
+#include <system_error>
 
 #include "io_backend.hpp"
+#include "qcore/error.hpp"
+#include "qcore/security/errors.hpp"
 
 namespace qcore::storage {
 
@@ -33,6 +36,13 @@ void instance_lock::release() noexcept {
 
 qcore::result<instance_lock> instance_lock::acquire(
     const std::filesystem::path& lock_file) {
+  std::error_code ec;
+  const auto status = std::filesystem::symlink_status(lock_file, ec);
+  if (!ec && std::filesystem::is_symlink(status)) {
+    return qcore::result<instance_lock>::err(qcore::error{
+        qcore::security::errors::kSecurityReparsePointRejected,
+        "lock file is a symlink or reparse point", "storage.instance_lock"});
+  }
   auto& backend = detail::default_io_backend();
   auto opened = backend.open_lock_file(lock_file);
   if (!opened.has_value()) {

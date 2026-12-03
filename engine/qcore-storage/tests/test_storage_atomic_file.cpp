@@ -36,8 +36,8 @@ std::vector<std::filesystem::path> temp_files_in(
     const std::filesystem::path& dir) {
   std::vector<std::filesystem::path> out;
   for (const auto& entry : std::filesystem::directory_iterator(dir)) {
-    if (entry.path().filename().string().find(".qtmp-") !=
-        std::string::npos) {
+    if (entry.path().filename().u8string().find(u8".qtmp-") !=
+        std::u8string::npos) {
       out.push_back(entry.path());
     }
   }
@@ -128,8 +128,8 @@ TEST_F(AtomicFileTest, SharingViolationsRetryWithBackoffThenSucceed) {
 
 TEST_F(AtomicFileTest, AccessDeniedOnReplaceRetriesThenSucceeds) {
   // Defender surfaces AV holds as ERROR_ACCESS_DENIED (5) on
-  // MoveFileExW, not 32 — the retry predicate in atomic_file must
-  // treat kStorageAccessDenied from replace as retryable.
+  // MoveFileExW, not 32 — the retry predicate in atomic_file treats
+  // kStorageAccessDenied from replace as retryable within its tighter cap.
   const auto target = dir_ / "settings.json";
   fake_.replace_failure_code =
       qcore::storage::errors::kStorageAccessDenied;
@@ -151,14 +151,31 @@ TEST_F(AtomicFileTest, AccessDeniedExhaustedReturnsOriginalError) {
   // must not be masked as a generic sharing exhaustion.
   EXPECT_EQ(result.error().code,
             qcore::storage::errors::kStorageAccessDenied);
-  // Access-denied gets the SAME full budget as sharing violations:
-  // Defender holds surface as 5, and the causes cannot be
-  // discriminated, so the normal Defender case must not be starved.
-  // 10 attempts, backoff 25,50,100,200x6 = 1375 ms, no sleep after
-  // the final attempt.
-  EXPECT_EQ(fake_.replace_attempts, 10);
-  EXPECT_EQ(fake_.sleeps_ms,
-            (std::vector<int>{25, 50, 100, 200, 200, 200, 200, 200, 200}));
+  // STO-06: ACCESS_DENIED uses a tighter cap (default 3 attempts, sleeps
+  // 25 and 50 ms) than sharing violations (10 attempts).
+  EXPECT_EQ(fake_.replace_attempts, 3);
+  EXPECT_EQ(fake_.sleeps_ms, (std::vector<int>{25, 50}));
+}
+
+TEST_F(AtomicFileTest, AtomicReplaceAccessDeniedBoundedRetries) {
+  // STO-06: ACCESS_DENIED retries are capped strictly below
+  // max_replace_attempts and respect custom max_access_denied_attempts.
+  const auto target = dir_ / "acl-denied.json";
+  fake_.replace_failure_code = qcore::storage::errors::kStorageAccessDenied;
+  fake_.replace_failures_before_success = 100;
+  atomic_write_options options;
+  options.max_replace_attempts = 10;
+  options.max_access_denied_attempts = 2;
+  options.first_backoff_ms = 10;
+  options.max_backoff_ms = 40;
+  auto result =
+      write_file_atomic_with_backend(fake_, target, bytes_of("payload"),
+                                     options);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code,
+            qcore::storage::errors::kStorageAccessDenied);
+  EXPECT_EQ(fake_.replace_attempts, 2);
+  EXPECT_EQ(fake_.sleeps_ms, (std::vector<int>{10}));
 }
 
 TEST_F(AtomicFileTest, SharingViolationsExhaustedKeepsOriginal) {
@@ -239,10 +256,40 @@ TEST_F(AtomicFileTest, CleanupMissingDirectoryIsNotAnError) {
   EXPECT_TRUE(result.has_value());
 }
 
+TEST_F(AtomicFileTest, ListFilesPropagatesError) {
+  // STO-02: list_files must propagate errors (e.g., regular file or path
+  // beneath a regular file) instead of silently returning an empty list.
+  const auto regular_file = dir_ / "not-a-directory.txt";
+  std::ofstream(regular_file) << "x";
+  auto on_file =
+      qcore::storage::detail::default_io_backend().list_files(regular_file);
+  ASSERT_FALSE(on_file.has_value());
+  EXPECT_EQ(on_file.error().code, qcore::storage::errors::kStorageIoFailed);
+
+  auto under_file = qcore::storage::detail::default_io_backend().list_files(
+      regular_file / "child");
+  ASSERT_FALSE(under_file.has_value());
+  EXPECT_EQ(under_file.error().code, qcore::storage::errors::kStorageIoFailed);
+}
+
+TEST_F(AtomicFileTest, WriteAllZeroBytesReturnsError) {
+  // STO-05: 0 bytes written while bytes remain must fail immediately with
+  // kStorageIoFailed rather than looping forever.
+  int calls = 0;
+  auto result = qcore::storage::detail::write_all_loop(
+      bytes_of("payload"), "storage.test",
+      [&calls](std::span<const std::uint8_t>) -> qcore::result<std::size_t> {
+        ++calls;
+        return qcore::result<std::size_t>::ok(0U);
+      });
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code, qcore::storage::errors::kStorageIoFailed);
+  EXPECT_EQ(calls, 1);
+}
+
 TEST_F(AtomicFileTest, ArabicPathRoundTrip) {
   const std::filesystem::path arabic_dir =
-      dir_ / std::filesystem::path(
-                 std::u8string(u8"مجلد-الإعدادات"));
+      dir_ / std::filesystem::path(std::u8string(u8"مجلد-الإعدادات"));
   std::filesystem::create_directories(arabic_dir);
   const auto target = arabic_dir / std::filesystem::path(
                                        std::u8string(u8"الإعدادات.json"));
@@ -251,6 +298,30 @@ TEST_F(AtomicFileTest, ArabicPathRoundTrip) {
   ASSERT_TRUE(result.has_value()) << result.error().to_string();
   EXPECT_EQ(read_file(target), "{\"lang\":\"ar\"}");
   EXPECT_TRUE(temp_files_in(arabic_dir).empty());
+}
+
+TEST_F(AtomicFileTest, AtomicFileArabicFilenameRoundTrip) {
+  // STO-07: round-trip write AND orphan temp cleanup on Arabic filenames
+  // without narrow filename().string() conversions.
+  const std::filesystem::path arabic_dir =
+      dir_ / std::filesystem::path(std::u8string(u8"مجلد-النسخ"));
+  std::filesystem::create_directories(arabic_dir);
+  const auto target = arabic_dir / std::filesystem::path(
+                                       std::u8string(u8"بيانات-المستخدم.json"));
+  const auto orphan =
+      arabic_dir /
+      std::filesystem::path(std::u8string(u8"بيانات-المستخدم.json.qtmp-4242-9"));
+  std::ofstream(orphan, std::ios::binary) << "stale-temp";
+
+  auto wrote = qcore::storage::write_file_atomic(
+      target, bytes_of("{\"name\":\"قاسم\"}"));
+  ASSERT_TRUE(wrote.has_value()) << wrote.error().to_string();
+  EXPECT_EQ(read_file(target), "{\"name\":\"قاسم\"}");
+
+  auto cleaned = qcore::storage::cleanup_orphan_temps(arabic_dir);
+  ASSERT_TRUE(cleaned.has_value()) << cleaned.error().to_string();
+  EXPECT_TRUE(std::filesystem::exists(target));
+  EXPECT_FALSE(std::filesystem::exists(orphan));
 }
 
 TEST_F(AtomicFileTest, EmptyPayloadWritesEmptyFile) {
