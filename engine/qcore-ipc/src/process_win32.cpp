@@ -59,7 +59,24 @@ qcore::result<std::vector<wchar_t>> build_env_block(
   }
   std::vector<std::wstring> entries = parse_env_block(parent);
   ::FreeEnvironmentStringsW(parent);
+  std::vector<std::wstring> seen_names;
   for (const auto& [name, value] : extra) {
+    // IPC-15: validate the child's environment entries before they
+    // reach the block — an empty name, a name containing '=' or a
+    // NUL, or a NUL in the value would corrupt the block's
+    // NAME=VALUE\0 structure; duplicate names (case-insensitive)
+    // are rejected instead of silently shadowing.
+    const auto env_invalid = [](const char* message) {
+      return qcore::result<std::vector<wchar_t>>::err(
+          ipc_error(qcore::errors::kInvalidArgument, message));
+    };
+    if (name.empty() || name.find('=') != std::string::npos ||
+        name.find('\0') != std::string::npos) {
+      return env_invalid("environment variable name is invalid");
+    }
+    if (value.find('\0') != std::string::npos) {
+      return env_invalid("environment variable value contains a NUL");
+    }
     auto name_wide = detail::utf8_to_wide(name);
     if (!name_wide.has_value()) {
       return qcore::result<std::vector<wchar_t>>::err(name_wide.error());
@@ -69,6 +86,15 @@ qcore::result<std::vector<wchar_t>> build_env_block(
       return qcore::result<std::vector<wchar_t>>::err(value_wide.error());
     }
     const std::wstring& name_value = name_wide.value();
+    for (const std::wstring& seen : seen_names) {
+      if (seen.size() == name_value.size() &&
+          ::_wcsnicmp(seen.c_str(), name_value.c_str(), seen.size()) == 0) {
+        return qcore::result<std::vector<wchar_t>>::err(ipc_error(
+            qcore::errors::kInvalidArgument,
+            "duplicate environment variable name"));
+      }
+    }
+    seen_names.push_back(name_value);
     std::wstring entry = name_value + L"=" + value_wide.value();
     bool replaced = false;
     for (auto& existing : entries) {
@@ -216,8 +242,21 @@ qcore::result<std::unique_ptr<child_process>> child_process::launch(
   // local that stays alive until the call returns. NEVER cast the
   // const away.
   std::vector<wchar_t> env_block = std::move(env).take_value();
-  std::wstring command_line = L"\"" + exe.value() + L"\"";
-  if (!args.value().empty()) {
+  // IPC-15: the exe path and each arguments_list entry are quoted
+  // with CommandLineToArgvW rules; the legacy raw `arguments` tail
+  // is appended verbatim only when no list is given.
+  std::wstring command_line = detail::quote_windows_argument(exe.value());
+  if (!options.arguments_list.empty()) {
+    for (const std::string& arg : options.arguments_list) {
+      auto arg_wide = detail::utf8_to_wide(arg);
+      if (!arg_wide.has_value()) {
+        return qcore::result<std::unique_ptr<child_process>>::err(
+            arg_wide.error());
+      }
+      command_line += L" ";
+      command_line += detail::quote_windows_argument(arg_wide.value());
+    }
+  } else if (!args.value().empty()) {
     command_line += L" ";
     command_line += args.value();
   }
@@ -303,6 +342,14 @@ void child_process::terminate() noexcept {
 
 void child_process::close() noexcept {
   if (impl_->process != nullptr) {
+    // IPC-15: explicit termination on close — a still-running child
+    // is terminated rather than detached as an orphan (previously
+    // close() only dropped the handle). An already-exited child is
+    // unaffected (TerminateProcess on a signalled handle fails
+    // harmlessly; the is_running check keeps it clean).
+    if (is_running()) {
+      ::TerminateProcess(impl_->process, 1);
+    }
     ::CloseHandle(impl_->process);
     impl_->process = nullptr;
   }

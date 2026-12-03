@@ -89,89 +89,6 @@ struct handle_guard {
   HANDLE get() const noexcept { return handle; }
 };
 
-// Owns a SECURITY_ATTRIBUTES whose DACL grants access to the current
-// user SID only. The descriptor is valid only while this object lives;
-// it is used for the CreateNamedPipeW call and then discarded (the
-// pipe copies the DACL at creation).
-struct user_only_security {
-  handle_guard token;
-  std::vector<std::uint8_t> sid_storage;
-  PACL acl = nullptr;
-  SECURITY_DESCRIPTOR descriptor{};
-  SECURITY_ATTRIBUTES attributes{};
-  user_only_security() {
-    attributes.nLength = sizeof(attributes);
-    attributes.lpSecurityDescriptor = &descriptor;
-    attributes.bInheritHandle = FALSE;
-  }
-  ~user_only_security() {
-    if (acl != nullptr) {
-      ::LocalFree(acl);
-      acl = nullptr;
-    }
-  }
-  user_only_security(const user_only_security&) = delete;
-  user_only_security& operator=(const user_only_security&) = delete;
-  user_only_security(user_only_security&&) = delete;
-  user_only_security& operator=(user_only_security&&) = delete;
-};
-
-qcore::result<void> build_user_only_security(user_only_security& out) {
-  HANDLE raw_token = nullptr;
-  if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &raw_token) ==
-      FALSE) {
-    return qcore::result<void>::err(
-        transport_error("OpenProcessToken failed", ::GetLastError()));
-  }
-  out.token.reset(raw_token);
-  DWORD size = 0;
-  ::GetTokenInformation(out.token.get(), TokenUser, nullptr, 0, &size);
-  if (::GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
-    return qcore::result<void>::err(transport_error(
-        "GetTokenInformation size query failed", ::GetLastError()));
-  }
-  std::vector<std::uint8_t> buffer(size);
-  if (::GetTokenInformation(out.token.get(), TokenUser, buffer.data(), size,
-                            &size) == FALSE) {
-    return qcore::result<void>::err(
-        transport_error("GetTokenInformation failed", ::GetLastError()));
-  }
-  const TOKEN_USER* user =
-      reinterpret_cast<const TOKEN_USER*>(buffer.data());
-  const DWORD sid_length = ::GetLengthSid(user->User.Sid);
-  out.sid_storage.resize(sid_length);
-  if (::CopySid(sid_length, out.sid_storage.data(), user->User.Sid) ==
-      FALSE) {
-    return qcore::result<void>::err(
-        transport_error("CopySid failed", ::GetLastError()));
-  }
-  EXPLICIT_ACCESSW access{};
-  access.grfAccessPermissions = GENERIC_ALL;
-  access.grfAccessMode = SET_ACCESS;
-  access.grfInheritance = NO_INHERITANCE;
-  access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-  access.Trustee.TrusteeType = TRUSTEE_IS_USER;
-  access.Trustee.ptstrName =
-      reinterpret_cast<LPWSTR>(out.sid_storage.data());
-  PACL acl = nullptr;
-  const DWORD acl_result = ::SetEntriesInAclW(1, &access, nullptr, &acl);
-  if (acl_result != ERROR_SUCCESS) {
-    return qcore::result<void>::err(
-        transport_error("SetEntriesInAcl failed", acl_result));
-  }
-  out.acl = acl;
-  if (::InitializeSecurityDescriptor(&out.descriptor,
-                                     SECURITY_DESCRIPTOR_REVISION) == FALSE) {
-    return qcore::result<void>::err(transport_error(
-        "InitializeSecurityDescriptor failed", ::GetLastError()));
-  }
-  if (::SetSecurityDescriptorDacl(&out.descriptor, TRUE, out.acl, FALSE) ==
-      FALSE) {
-    return qcore::result<void>::err(transport_error(
-        "SetSecurityDescriptorDacl failed", ::GetLastError()));
-  }
-  return qcore::result<void>::ok();
-}
 
 }  // namespace
 
@@ -304,8 +221,8 @@ void named_pipe_transport::set_expected_host_pid(std::uint32_t pid) noexcept {
 
 qcore::result<void> named_pipe_transport::impl::connect_server() {
   if (pipe == INVALID_HANDLE_VALUE) {
-    user_only_security security;
-    auto security_ok = build_user_only_security(security);
+    detail::user_only_security security;
+    auto security_ok = detail::build_user_only_security(security);
     if (!security_ok.has_value()) {
       return security_ok;
     }
@@ -371,7 +288,16 @@ qcore::result<void> named_pipe_transport::impl::connect_server() {
   // DACL).
   const auto identity_result = qcore::security::inspect_pipe_client(pipe);
   if (!identity_result.has_value()) {
+    // IPC-14: identity-inspection failures are logged like
+    // identity rejections (previously only the rejection path
+    // logged, so an inspection failure left no trace).
     const std::string err_text = identity_result.error().to_string();
+    detail::log_best_effort_noexcept([this, &err_text] {
+      if (logger != nullptr) {
+        logger->error("ipc: client identity inspection failed", kLogSource,
+                      {{"reason", err_text}});
+      }
+    });
     disconnect_pipe();
     return qcore::result<void>::err(ipc_error(
         errors::kIpcTransportError,

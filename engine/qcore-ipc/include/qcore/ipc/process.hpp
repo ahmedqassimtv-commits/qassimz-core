@@ -83,7 +83,13 @@ struct child_process_options {
   std::string exe_path;
   // Command-line tail after the exe path (UTF-8), e.g. the pipe name.
   // Never carries secrets: the session token goes in env_extra.
+  // Raw tail, appended verbatim (legacy). Prefer arguments_list,
+  // whose entries are quoted per CommandLineToArgvW rules (IPC-15).
   std::string arguments;
+  // IPC-15: individual arguments, each quoted with
+  // quote_windows_argument rules (spaces/quotes/backslashes safe).
+  // When non-empty, used instead of the raw `arguments` tail.
+  std::vector<std::string> arguments_list;
   // Extra environment variables (NAME, VALUE), merged over the parent
   // environment (an entry replaces a same-named parent variable).
   // The session token travels here (QASSIMZ_IPC_TOKEN=<64 hex chars>):
@@ -124,8 +130,10 @@ class child_process {
   // already on the forced-kill path).
   void terminate() noexcept;
 
-  // Closes the process handle. Idempotent. Does NOT terminate the
-  // process — the job object (if any) owns its lifetime.
+  // IPC-15: closes the child explicitly — terminates it first if it
+  // is still running (no detached orphans when no job object owns
+  // the lifetime), then closes the handle. Idempotent. Callers that
+  // want a graceful exit wait_for_exit() before close().
   void close() noexcept;
 
  private:

@@ -522,6 +522,330 @@ TEST(ChannelHandshake, HandshakeTimeoutClosesChannel) {
   }
 }
 
+// IPC-09 (defect sweep Commit 8): a response whose type does not
+// match the recorded request type fails the pending request with
+// kIpcBadEnvelope instead of being delivered as its result.
+TEST(ChannelReply, ReplyTypeMismatchRejected) {
+  auto host = make_endpoint(role::worker);
+  auto worker = make_endpoint(role::host);
+  ASSERT_TRUE(host->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(host->chan->begin_handshake().has_value());
+  ASSERT_TRUE(worker->chan->begin_handshake().has_value());
+  pump(*host, *worker);
+  ASSERT_EQ(host->chan->state(), channel_state::connected);
+
+  const auto sent = host->chan->send_request("demo.echo", {1});
+  ASSERT_TRUE(sent.has_value());
+  // Deliver the request to the worker, then forge a reply with a
+  // different type but the right correlation id.
+  const std::vector<std::uint8_t> request_bytes = host->chan->take_outbound();
+  ASSERT_TRUE(worker->chan->on_bytes_received(request_bytes.data(),
+                                              request_bytes.size())
+                  .has_value());
+  envelope forged;
+  forged.kind = message_kind::response;
+  forged.flags = kFlagAck;
+  forged.correlation_id = sent.value();
+  forged.type = "demo.other";
+  forged.payload = {9, 9, 9};
+  ipc_options opts;
+  const auto encoded = encode_frame(forged, opts);
+  ASSERT_TRUE(encoded.has_value());
+  ASSERT_TRUE(host->chan->on_bytes_received(encoded.value().data(),
+                                            encoded.value().size())
+                  .has_value());
+  ASSERT_EQ(host->responses.size(), 1U);
+  const auto& outcome = host->responses.begin()->second;
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_EQ(outcome.error().code, qcore::ipc::errors::kIpcBadEnvelope);
+  // Channel stays up for the next request.
+  EXPECT_EQ(host->chan->state(), channel_state::connected);
+}
+
+// IPC-10: peer error text is sanitized (control chars replaced) and
+// truncated to 128 chars; the mapped code survives.
+TEST(ChannelReply, PeerErrorMessageSanitizedAndTruncated) {
+  auto host = make_endpoint(role::worker);
+  auto worker = make_endpoint(role::host);
+  ASSERT_TRUE(host->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(host->chan->begin_handshake().has_value());
+  ASSERT_TRUE(worker->chan->begin_handshake().has_value());
+  pump(*host, *worker);
+  ASSERT_EQ(host->chan->state(), channel_state::connected);
+
+  const auto sent = host->chan->send_request("demo.echo", {1});
+  ASSERT_TRUE(sent.has_value());
+  const std::vector<std::uint8_t> request_bytes = host->chan->take_outbound();
+  ASSERT_TRUE(worker->chan->on_bytes_received(request_bytes.data(),
+                                              request_bytes.size())
+                  .has_value());
+  envelope error_reply;
+  error_reply.kind = message_kind::response;
+  error_reply.flags = kFlagError;
+  error_reply.correlation_id = sent.value();
+  error_reply.type = "demo.echo";
+  std::string nasty = "handler_failed\nINJECTED\r\t";
+  nasty += std::string(400, 'x');
+  error_reply.payload.assign(nasty.begin(), nasty.end());
+  ipc_options opts;
+  const auto encoded = encode_frame(error_reply, opts);
+  ASSERT_TRUE(encoded.has_value());
+  ASSERT_TRUE(host->chan->on_bytes_received(encoded.value().data(),
+                                            encoded.value().size())
+                  .has_value());
+  ASSERT_EQ(host->responses.size(), 1U);
+  const auto& outcome = host->responses.begin()->second;
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_EQ(outcome.error().code, qcore::ipc::errors::kIpcHandlerFailed);
+  EXPECT_LE(outcome.error().message.size(), 128U);
+  EXPECT_EQ(outcome.error().message.find('\n'), std::string::npos);
+  EXPECT_EQ(outcome.error().message.find('\r'), std::string::npos);
+  EXPECT_EQ(outcome.error().message.find('\t'), std::string::npos);
+}
+
+// IPC-11: unsent outbound bytes dropped at disconnect are counted.
+TEST(ChannelReconnect, ReconnectIncrementsDroppedOutboundCounter) {
+  auto host = make_endpoint(role::worker);
+  auto worker = make_endpoint(role::host);
+  ASSERT_TRUE(host->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(host->chan->begin_handshake().has_value());
+  ASSERT_TRUE(worker->chan->begin_handshake().has_value());
+  pump(*host, *worker);
+  ASSERT_EQ(host->chan->state(), channel_state::connected);
+  EXPECT_EQ(host->chan->dropped_outbound_bytes(), 0U);
+
+  // Queue a request but never pump it out; disconnect drops it.
+  ASSERT_TRUE(host->chan->send_request("demo.echo", {1, 2, 3}).has_value());
+  ASSERT_TRUE(host->chan->has_outbound());
+  host->chan->on_transport_disconnected();
+  EXPECT_GT(host->chan->dropped_outbound_bytes(), 0U);
+  EXPECT_FALSE(host->chan->has_outbound());
+}
+
+// IPC-12 (rate limit): frames over the inbound budget are dropped
+// and counted; the channel stays up.
+TEST(ChannelRateLimit, ExcessInboundFramesDropped) {
+  channel_options options;
+  options.max_inbound_frames_per_second = 3;
+  auto host = make_endpoint_with_options(role::worker, {}, options,
+                                         {"demo.event"});
+  auto worker = make_endpoint(role::host);
+  ASSERT_TRUE(host->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(host->chan->begin_handshake().has_value());
+  ASSERT_TRUE(worker->chan->begin_handshake().has_value());
+  pump(*host, *worker);
+  ASSERT_EQ(host->chan->state(), channel_state::connected);
+  // The handshake frames consumed part of the burst; refill fully.
+  host->clock->advance(std::chrono::milliseconds{1000});
+  const std::uint64_t limited_before = host->chan->rate_limited_frames();
+
+  std::vector<envelope> delivered;
+  ASSERT_TRUE(host->router_.subscribe("demo.event",
+                                      [&delivered](const envelope& e) {
+                                        delivered.push_back(e);
+                                      })
+                  .has_value());
+  for (int i = 0; i < 6; ++i) {
+    ASSERT_TRUE(worker->chan->send_event("demo.event", {1}).has_value());
+  }
+  pump(*host, *worker);
+  EXPECT_EQ(delivered.size(), 3U);
+  EXPECT_EQ(host->chan->rate_limited_frames(), limited_before + 3U);
+  EXPECT_EQ(host->chan->state(), channel_state::connected);
+}
+
+// IPC-12 (token rotation): the session token is re-fetched per
+// connection. Phase 1: both sides rotate -> reconnect succeeds.
+// Phase 2: only the host rotates -> the handshake must FAIL (the
+// host now presents the new token, the worker still expects the
+// previous one). Pre-fix the cached token made phase 2 succeed.
+TEST(ChannelReconnect, TokenRotatedOnReconnect) {
+  struct rotating_source final : token_source {
+    session_token current{};
+    qcore::result<session_token> next_token() override {
+      return qcore::result<session_token>::ok(current);
+    }
+  };
+  auto host_source = std::make_shared<rotating_source>();
+  auto worker_source = std::make_shared<rotating_source>();
+  host_source->current = deterministic_token_source::default_token();
+  worker_source->current = deterministic_token_source::default_token();
+  auto make = [](role peer, std::shared_ptr<rotating_source> source) {
+    auto ep = std::make_unique<endpoint>();
+    ep->authorizer = std::make_shared<default_authorizer>();
+    endpoint* raw = ep.get();
+    channel_options options;
+    options.peer_role = peer;
+    auto created = channel::create(
+        options, ep->clock, source, ep->authorizer, &ep->router_,
+        [raw](std::uint64_t id, qcore::result<envelope> outcome) {
+          raw->responses.emplace(id, std::move(outcome));
+        });
+    EXPECT_TRUE(created.has_value()) << created.error().to_string();
+    ep->chan = std::move(created).take_value();
+    return ep;
+  };
+  auto host = make(role::worker, host_source);
+  auto worker = make(role::host, worker_source);
+  auto connect_pair = [&] {
+    ASSERT_TRUE(host->chan->on_transport_connected().has_value());
+    ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+    ASSERT_TRUE(host->chan->begin_handshake().has_value());
+    ASSERT_TRUE(worker->chan->begin_handshake().has_value());
+    pump(*host, *worker);
+  };
+  connect_pair();
+  ASSERT_EQ(host->chan->state(), channel_state::connected);
+
+  // Phase 1: both rotate to B -> reconnect succeeds with B.
+  host->chan->on_transport_disconnected();
+  worker->chan->on_transport_disconnected();
+  session_token token_b{};
+  token_b.fill(0xAB);
+  host_source->current = token_b;
+  worker_source->current = token_b;
+  host->clock->advance(std::chrono::milliseconds{1000});
+  worker->clock->advance(std::chrono::milliseconds{1000});
+  host->chan->tick();
+  worker->chan->tick();
+  connect_pair();
+  EXPECT_EQ(host->chan->state(), channel_state::connected);
+  EXPECT_EQ(worker->chan->state(), channel_state::connected);
+
+  // Phase 2: only the host rotates to C -> handshake must fail.
+  host->chan->on_transport_disconnected();
+  worker->chan->on_transport_disconnected();
+  session_token token_c{};
+  token_c.fill(0xCD);
+  host_source->current = token_c;
+  host->clock->advance(std::chrono::milliseconds{1000});
+  worker->clock->advance(std::chrono::milliseconds{1000});
+  host->chan->tick();
+  worker->chan->tick();
+  ASSERT_TRUE(host->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(host->chan->begin_handshake().has_value());
+  ASSERT_TRUE(worker->chan->begin_handshake().has_value());
+  // Manual exchange: the mismatched handshake legitimately errors.
+  for (int i = 0; i < 4; ++i) {
+    if (host->chan->has_outbound()) {
+      const auto bytes = host->chan->take_outbound();
+      static_cast<void>(
+          worker->chan->on_bytes_received(bytes.data(), bytes.size()));
+    }
+    if (worker->chan->has_outbound()) {
+      const auto bytes = worker->chan->take_outbound();
+      static_cast<void>(
+          host->chan->on_bytes_received(bytes.data(), bytes.size()));
+    }
+  }
+  EXPECT_NE(host->chan->state(), channel_state::connected);
+  EXPECT_NE(worker->chan->state(), channel_state::connected);
+}
+
+// IPC-12 (reentrancy): a response callback that closes the channel
+// (and sends a request) reentrantly, mid-batch, must not
+// double-fire callbacks, crash, or process further envelopes into
+// the closed channel.
+TEST(ChannelReentrancy, CallbackReentrancySafe) {
+  auto worker = make_endpoint(role::host);
+  ASSERT_TRUE(worker->router_.register_handler(
+                  "demo.echo",
+                  [](const std::vector<std::uint8_t>& payload) {
+                    return qcore::result<std::vector<std::uint8_t>>::ok(
+                        payload);
+                  })
+                  .has_value());
+
+  // Host endpoint whose response callback closes the channel on the
+  // first response and tries to send another request reentrantly.
+  struct host_side {
+    std::shared_ptr<manual_clock> clock = std::make_shared<manual_clock>();
+    std::shared_ptr<deterministic_token_source> tokens =
+        std::make_shared<deterministic_token_source>();
+    std::shared_ptr<default_authorizer> authorizer =
+        std::make_shared<default_authorizer>();
+    router router_;
+    std::map<std::uint64_t, qcore::result<envelope>> responses;
+    int callback_count = 0;
+    std::unique_ptr<channel> chan;
+  };
+  host_side host;
+  channel_options options;
+  options.peer_role = role::worker;
+  auto created = channel::create(
+      options, host.clock, host.tokens, host.authorizer, &host.router_,
+      [&host](std::uint64_t id, qcore::result<envelope> outcome) {
+        ++host.callback_count;
+        host.responses.emplace(id, std::move(outcome));
+        if (host.callback_count == 1) {
+          // Reentrant calls from inside the callback.
+          static_cast<void>(host.chan->send_request("demo.echo", {7}));
+          host.chan->close();
+        }
+      });
+  ASSERT_TRUE(created.has_value()) << created.error().to_string();
+  host.chan = std::move(created).take_value();
+
+  ASSERT_TRUE(host.chan->on_transport_connected().has_value());
+  ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(host.chan->begin_handshake().has_value());
+  ASSERT_TRUE(worker->chan->begin_handshake().has_value());
+  // Pump handshake bytes manually (pump() takes endpoints).
+  for (int i = 0; i < 10; ++i) {
+    bool moved = false;
+    if (host.chan->has_outbound()) {
+      const auto bytes = host.chan->take_outbound();
+      ASSERT_TRUE(worker->chan->on_bytes_received(bytes.data(), bytes.size())
+                      .has_value());
+      moved = true;
+    }
+    if (worker->chan->has_outbound()) {
+      const auto bytes = worker->chan->take_outbound();
+      ASSERT_TRUE(host.chan->on_bytes_received(bytes.data(), bytes.size())
+                      .has_value());
+      moved = true;
+    }
+    if (!moved) {
+      break;
+    }
+  }
+  ASSERT_EQ(host.chan->state(), channel_state::connected);
+
+  const auto first = host.chan->send_request("demo.echo", {1});
+  const auto second = host.chan->send_request("demo.echo", {2});
+  ASSERT_TRUE(first.has_value());
+  ASSERT_TRUE(second.has_value());
+  // Deliver both requests to the worker; both replies come back in
+  // ONE batch. The first reply's callback closes the channel; the
+  // second reply must not be processed into the closed channel,
+  // and each pending fires exactly once (first: ok; second: failed
+  // by close()).
+  {
+    const auto bytes = host.chan->take_outbound();
+    ASSERT_TRUE(worker->chan->on_bytes_received(bytes.data(), bytes.size())
+                    .has_value());
+  }
+  {
+    const auto bytes = worker->chan->take_outbound();
+    ASSERT_TRUE(host.chan->on_bytes_received(bytes.data(), bytes.size())
+                    .has_value());
+  }
+  EXPECT_EQ(host.chan->state(), channel_state::closed);
+  // Exactly-once per pending: first ok; second and the reentrantly
+  // sent third failed by close(). No callback fires twice.
+  EXPECT_EQ(host.responses.size(), 3U);
+  EXPECT_EQ(host.callback_count, 3);
+  ASSERT_TRUE(host.responses.count(first.value()) == 1U);
+  EXPECT_TRUE(host.responses.at(first.value()).has_value());
+  ASSERT_TRUE(host.responses.count(second.value()) == 1U);
+  EXPECT_FALSE(host.responses.at(second.value()).has_value());
+}
+
 TEST(ChannelEvent, UnauthorizedEventRejected) {
   auto host = make_host();
   auto worker = make_worker();
