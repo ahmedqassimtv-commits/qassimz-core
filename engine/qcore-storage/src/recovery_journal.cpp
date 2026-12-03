@@ -76,9 +76,40 @@ bool valid_op_name(const std::string& op) {
   return true;
 }
 
+// CRC-32 (IEEE) over the record prefix, stored as 8 hex digits. A bit
+// flip inside a complete line is detected at parse time instead of
+// reaching recovery as truth.
+std::uint32_t crc32(const std::string& text) {
+  std::uint32_t crc = 0xFFFFFFFFU;
+  for (const unsigned char byte : text) {
+    crc ^= byte;
+    for (int bit = 0; bit < 8; ++bit) {
+      crc = (crc >> 1U) ^ (0xEDB88320U & (0U - (crc & 1U)));
+    }
+  }
+  return crc ^ 0xFFFFFFFFU;
+}
+
+std::string crc_hex(const std::string& text) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  const std::uint32_t crc = crc32(text);
+  std::string out;
+  for (int shift = 28; shift >= 0; shift -= 4) {
+    out.push_back(kHex[(crc >> static_cast<unsigned>(shift)) & 0xFU]);
+  }
+  return out;
+}
+
+std::string make_line(const std::string& kind, const std::string& op,
+                      const std::string& detail) {
+  const std::string prefix = "v2|" + kind + "|" + op + "|" + escape_detail(detail);
+  return prefix + "|" + crc_hex(prefix) + "\n";
+}
+
 struct parsed_journal {
   std::vector<journal_pending_op> pending;
   bool torn_tail = false;
+  std::size_t valid_bytes = 0;
 };
 
 qcore::result<parsed_journal> parse_journal_text(const std::string& text) {
@@ -94,26 +125,34 @@ qcore::result<parsed_journal> parse_journal_text(const std::string& text) {
     }
     std::string line = text.substr(pos, newline - pos);
     pos = newline + 1;
+    parsed.valid_bytes = pos;
     if (!line.empty() && line.back() == '\r') {
       line.pop_back();
     }
     if (line.empty()) {
       continue;
     }
-    // Format: v1|B|<op>|<escaped detail>  or  v1|C|<op>|
-    const std::size_t p1 = line.find('|');
+    // Format: v2|B|<op>|<escaped detail>|<crc32hex>  or  v2|C|<op>||<crc>
+    const std::size_t plast = line.rfind('|');
+    if (plast == std::string::npos ||
+        crc_hex(line.substr(0, plast)) != line.substr(plast + 1)) {
+      return qcore::result<parsed_journal>::err(journal_error(
+          errors::kStorageJournalCorrupt, "journal line CRC mismatch"));
+    }
+    const std::string body = line.substr(0, plast);
+    const std::size_t p1 = body.find('|');
     const std::size_t p2 =
-        p1 == std::string::npos ? p1 : line.find('|', p1 + 1);
+        p1 == std::string::npos ? p1 : body.find('|', p1 + 1);
     const std::size_t p3 =
-        p2 == std::string::npos ? p2 : line.find('|', p2 + 1);
+        p2 == std::string::npos ? p2 : body.find('|', p2 + 1);
     if (p1 == std::string::npos || p2 == std::string::npos ||
-        p3 == std::string::npos || line.substr(0, p1) != "v1") {
+        p3 == std::string::npos || body.substr(0, p1) != "v2") {
       return qcore::result<parsed_journal>::err(journal_error(
           errors::kStorageJournalCorrupt, "malformed journal line"));
     }
-    const std::string kind = line.substr(p1 + 1, p2 - p1 - 1);
-    const std::string op = line.substr(p2 + 1, p3 - p2 - 1);
-    const std::string detail = line.substr(p3 + 1);
+    const std::string kind = body.substr(p1 + 1, p2 - p1 - 1);
+    const std::string op = body.substr(p2 + 1, p3 - p2 - 1);
+    const std::string detail = body.substr(p3 + 1);
     if (!valid_op_name(op)) {
       return qcore::result<parsed_journal>::err(journal_error(
           errors::kStorageJournalCorrupt, "invalid op in journal line"));
@@ -151,7 +190,7 @@ qcore::result<parsed_journal> parse_journal_text(const std::string& text) {
 std::string serialize_pending(const std::vector<journal_pending_op>& pending) {
   std::string out;
   for (const auto& op : pending) {
-    out += "v1|B|" + op.op + "|" + escape_detail(op.detail) + "\n";
+    out += make_line("B", op.op, op.detail);
   }
   return out;
 }
@@ -192,6 +231,26 @@ qcore::result<recovery_journal> recovery_journal::open(
     return qcore::result<recovery_journal>::err(parsed.error());
   }
   auto value = std::move(parsed).take_value();
+  if (value.torn_tail) {
+    // Cut the torn bytes now: a later append would otherwise glue onto
+    // them, silently swallowing the new record and polluting the torn
+    // record's detail while the journal reports itself healthy.
+    auto& backend = detail::default_io_backend();
+    auto opened = backend.open_append(path);
+    if (!opened.has_value()) {
+      return qcore::result<recovery_journal>::err(opened.error());
+    }
+    auto handle = std::move(opened).take_value();
+    auto truncated = backend.truncate(handle, value.valid_bytes);
+    if (truncated.has_value()) {
+      truncated = backend.flush(handle);
+    }
+    (void)backend.close(handle);
+    if (!truncated.has_value()) {
+      return qcore::result<recovery_journal>::err(truncated.error());
+    }
+    value.torn_tail = false;
+  }
   return qcore::result<recovery_journal>::ok(
       recovery_journal(path, std::move(value.pending), value.torn_tail));
 }
@@ -219,8 +278,7 @@ qcore::result<void> recovery_journal::begin(const std::string& op,
     return qcore::result<void>::err(journal_error(
         qcore::errors::kInvalidArgument, "invalid journal op name"));
   }
-  auto appended = append_line("v1|B|" + op + "|" + escape_detail(detail) +
-                              "\n");
+  auto appended = append_line(make_line("B", op, detail));
   if (!appended.has_value()) {
     return appended;
   }
@@ -241,7 +299,7 @@ qcore::result<void> recovery_journal::complete(const std::string& op) {
         qcore::errors::kInvalidArgument,
         "complete() for an op that never began"));
   }
-  auto appended = append_line("v1|C|" + op + "|\n");
+  auto appended = append_line(make_line("C", op, ""));
   if (!appended.has_value()) {
     return appended;
   }

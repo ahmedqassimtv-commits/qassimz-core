@@ -174,7 +174,12 @@ qcore::result<cache> cache::open(const std::filesystem::path& directory,
       }
     }
   }
-  for (const auto& file : std::filesystem::directory_iterator(directory)) {
+  std::filesystem::directory_iterator it(directory, ec);
+  if (ec) {
+    return qcore::result<cache>::err(cache_error(
+        errors::kStorageIoFailed, "cannot list cache directory"));
+  }
+  for (const auto& file : it) {
     if (file.path().extension() != ".bin") {
       continue;
     }
@@ -319,11 +324,21 @@ qcore::result<std::vector<std::uint8_t>> cache::get(const std::string& key) {
     return qcore::result<std::vector<std::uint8_t>>::err(
         cache_error(errors::kStorageCorrupt, "cache entry key mismatch"));
   }
+  bool day_changed = false;
   for (auto& known_entry : entries_) {
     if (known_entry.first == key) {
-      known_entry.second.last_day = today();
+      if (known_entry.second.last_day != today()) {
+        known_entry.second.last_day = today();
+        day_changed = true;
+      }
       break;
     }
+  }
+  if (day_changed) {
+    // Persist recency so eviction survives restarts. Best effort: the
+    // payload was already read successfully, so a failed index write
+    // must not turn a hit into an error.
+    (void)save_index();
   }
   return qcore::result<std::vector<std::uint8_t>>::ok(
       std::move(entry).take_value().payload);

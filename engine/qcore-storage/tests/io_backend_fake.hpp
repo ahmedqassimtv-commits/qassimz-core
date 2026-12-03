@@ -33,6 +33,8 @@ class fake_io_backend final : public detail::io_backend {
   int replace_failure_code = -1;
   // try_lock() reports contention when true.
   bool lock_contended = false;
+  // remove() fails for this exact path when set.
+  std::filesystem::path fail_remove_for;
 
   // --- observations -------------------------------------------------------
   int replace_attempts = 0;
@@ -125,6 +127,11 @@ class fake_io_backend final : public detail::io_backend {
 
   qcore::result<void> remove(const std::filesystem::path& path) override {
     removed.push_back(path);
+    if (path == fail_remove_for) {
+      return qcore::result<void>::err(qcore::error{
+          errors::kStorageSharingViolation, "injected remove failure",
+          "storage.test_fake"});
+    }
     return real().remove(path);
   }
 

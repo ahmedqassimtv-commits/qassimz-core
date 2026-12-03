@@ -93,25 +93,63 @@ TEST_F(LockJournalTest, JournalDetailEscapingRoundTrips) {
   EXPECT_EQ(reopened.value().pending()[0].detail, tricky);
 }
 
-TEST_F(LockJournalTest, TornTailTolerated) {
+TEST_F(LockJournalTest, TornTailTruncatedAndAppendStaysClean) {
   const auto path = dir_ / "journal.log";
   {
-    std::ofstream out(path, std::ios::binary);
-    out << "v1|B|op-one|detail\n";
-    out << "v1|B|op-two|partial-det";  // crash mid-append: no newline
+    auto opened = qcore::storage::recovery_journal::open(path);
+    ASSERT_TRUE(opened.has_value());
+    auto journal = std::move(opened).take_value();
+    ASSERT_TRUE(journal.begin("op-one", "detail").has_value());
   }
-  auto opened = qcore::storage::recovery_journal::open(path);
-  ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
-  EXPECT_TRUE(opened.value().torn_tail());
-  ASSERT_EQ(opened.value().pending().size(), 1U);
-  EXPECT_EQ(opened.value().pending()[0].op, "op-one");
+  {
+    // Simulate a crash mid-append: torn bytes after the complete line.
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    out << "v2|B|op-two|partial-det";
+  }
+  auto reopened = qcore::storage::recovery_journal::open(path);
+  ASSERT_TRUE(reopened.has_value()) << reopened.error().to_string();
+  auto journal = std::move(reopened).take_value();
+  ASSERT_EQ(journal.pending().size(), 1U);
+  EXPECT_EQ(journal.pending()[0].op, "op-one");
+  // The regression: appending after a torn tail must not glue onto the
+  // torn bytes (which silently swallowed the new record before).
+  ASSERT_TRUE(journal.begin("op-three", "x").has_value());
+  auto again = qcore::storage::recovery_journal::open(path);
+  ASSERT_TRUE(again.has_value());
+  ASSERT_EQ(again.value().pending().size(), 2U);
+  EXPECT_EQ(again.value().pending()[0].op, "op-one");
+  EXPECT_EQ(again.value().pending()[0].detail, "detail");
+  EXPECT_EQ(again.value().pending()[1].op, "op-three");
+  EXPECT_EQ(again.value().pending()[1].detail, "x");
+}
+
+TEST_F(LockJournalTest, BitFlipInDetailFailsCrc) {
+  const auto path = dir_ / "journal.log";
+  {
+    auto opened = qcore::storage::recovery_journal::open(path);
+    ASSERT_TRUE(opened.has_value());
+    auto journal = std::move(opened).take_value();
+    ASSERT_TRUE(journal.begin("op", "important-detail").has_value());
+  }
+  {
+    std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
+    f.seekp(12);  // inside the detail
+    f.put('X');
+  }
+  auto reopened = qcore::storage::recovery_journal::open(path);
+  ASSERT_FALSE(reopened.has_value());
+  EXPECT_EQ(reopened.error().code,
+            qcore::storage::errors::kStorageJournalCorrupt);
 }
 
 TEST_F(LockJournalTest, CorruptCompleteLineFailsClosed) {
   const auto path = dir_ / "journal.log";
   {
-    std::ofstream out(path, std::ios::binary);
-    out << "v1|B|op-one|detail\n";
+    auto opened = qcore::storage::recovery_journal::open(path);
+    ASSERT_TRUE(opened.has_value());
+    auto journal = std::move(opened).take_value();
+    ASSERT_TRUE(journal.begin("op-one", "detail").has_value());
+    std::ofstream out(path, std::ios::binary | std::ios::app);
     out << "garbage-line\n";
   }
   auto opened = qcore::storage::recovery_journal::open(path);
@@ -123,8 +161,21 @@ TEST_F(LockJournalTest, CorruptCompleteLineFailsClosed) {
 TEST_F(LockJournalTest, CompletionWithoutBeginIsCorrupt) {
   const auto path = dir_ / "journal.log";
   {
-    std::ofstream out(path, std::ios::binary);
-    out << "v1|C|never-began|\n";
+    auto opened = qcore::storage::recovery_journal::open(path);
+    ASSERT_TRUE(opened.has_value());
+    auto journal = std::move(opened).take_value();
+    ASSERT_TRUE(journal.begin("real-op", "d").has_value());
+    ASSERT_TRUE(journal.complete("real-op").has_value());
+  }
+  {
+    // Drop the begin line, keep the (CRC-valid) completion line.
+    std::ifstream in(path, std::ios::binary);
+    std::string text{std::istreambuf_iterator<char>(in),
+                     std::istreambuf_iterator<char>()};
+    const auto newline = text.find('\n');
+    ASSERT_NE(newline, std::string::npos);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << text.substr(newline + 1);
   }
   auto opened = qcore::storage::recovery_journal::open(path);
   ASSERT_FALSE(opened.has_value());
@@ -160,7 +211,7 @@ TEST_F(LockJournalTest, CompactKeepsOnlyPending) {
   std::ifstream in(path, std::ios::binary);
   const std::string text{std::istreambuf_iterator<char>(in),
                          std::istreambuf_iterator<char>()};
-  EXPECT_EQ(text, "v1|B|pending-op|y\n");
+  EXPECT_EQ(text.rfind("v2|B|pending-op|y|", 0), 0U);
 }
 
 TEST_F(LockJournalTest, ArabicJournalPath) {

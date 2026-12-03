@@ -10,6 +10,12 @@
 // reports recovered_from_backup(); when both are corrupt it fails with
 // kStorageSettingsInvalid (fail-closed — the caller decides reset).
 // A schema_version newer than supported fails with kStorageSchemaTooNew.
+// Decision (2026-12-03): the document keeps the file's schema_version on
+// save — no silent upgrade; a future migration is an explicit step that
+// bumps the version. Secret fields store the DPAPI envelope verbatim
+// (hex), whose own QSEC header carries envelope version + entropy_id, so
+// scope/entropy rotation stays distinguishable without a second version
+// byte in the settings layer.
 //
 // Pure C++20 public header.
 #pragma once

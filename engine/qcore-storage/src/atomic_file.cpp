@@ -105,15 +105,19 @@ qcore::result<void> cleanup_orphan_temps_with_backend(
   if (!listed.has_value()) {
     return qcore::result<void>::err(listed.error());
   }
+  // Best-effort sweep: one temp held by an AV scan must not stop the
+  // rest from being removed. Attempt every temp, then report the first
+  // failure (the caller logs it; startup is never blocked on cleanup).
+  qcore::result<void> first_failure = qcore::result<void>::ok();
   for (const auto& file : listed.value()) {
     if (is_temp_name(file)) {
       auto removed = backend.remove(file);
-      if (!removed.has_value()) {
-        return removed;
+      if (!removed.has_value() && first_failure.has_value()) {
+        first_failure = removed;
       }
     }
   }
-  return qcore::result<void>::ok();
+  return first_failure;
 }
 
 }  // namespace detail

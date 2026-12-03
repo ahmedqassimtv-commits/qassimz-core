@@ -184,8 +184,20 @@ class win32_backend final : public io_backend {
     if (::MoveFileExW(temp.c_str(), target.c_str(),
                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ==
         FALSE) {
+      const DWORD err = ::GetLastError();
+      // Per-operation mapping: on replace, ERROR_ACCESS_DENIED is how
+      // Defender/AV holds surface (MoveFileExW returns 5, not 32, when
+      // the target is held open without FILE_SHARE_DELETE), so 5 is
+      // retryable HERE only. Open/lock paths keep 5 -> kStorageAccessDenied
+      // (fail fast). The message preserves the original Win32 code so a
+      // genuine ACL failure stays visible after retries exhaust.
+      if (err == ERROR_ACCESS_DENIED) {
+        return qcore::result<void>::err(qcore::error{
+            errors::kStorageSharingViolation,
+            "MoveFileExW replace failed (Win32 error 5)", "storage.io_win32"});
+      }
       return qcore::result<void>::err(
-          win32_error("MoveFileExW replace", ::GetLastError()));
+          win32_error("MoveFileExW replace", err));
     }
     return qcore::result<void>::ok();
   }

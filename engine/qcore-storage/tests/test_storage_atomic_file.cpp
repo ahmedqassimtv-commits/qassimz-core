@@ -186,6 +186,19 @@ TEST_F(AtomicFileTest, CleanupRemovesOnlyOwnTemps) {
   EXPECT_TRUE(std::filesystem::exists(lookalike));
 }
 
+TEST_F(AtomicFileTest, CleanupContinuesPastOneFailure) {
+  const auto orphan_a = dir_ / "a.bin.qtmp-1-1";
+  const auto orphan_b = dir_ / "b.bin.qtmp-1-2";
+  for (const auto& p : {orphan_a, orphan_b}) {
+    std::ofstream(p) << "x";
+  }
+  fake_.fail_remove_for = orphan_a;
+  auto result = cleanup_orphan_temps_with_backend(fake_, dir_);
+  EXPECT_FALSE(result.has_value());  // first failure reported...
+  EXPECT_TRUE(std::filesystem::exists(orphan_a));
+  EXPECT_FALSE(std::filesystem::exists(orphan_b));  // ...but the sweep continued
+}
+
 TEST_F(AtomicFileTest, CleanupMissingDirectoryIsNotAnError) {
   auto result = cleanup_orphan_temps_with_backend(fake_, dir_ / "missing");
   EXPECT_TRUE(result.has_value());
