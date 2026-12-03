@@ -9,6 +9,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -45,11 +46,27 @@ class token_source {
 // from production code, so the class and default_token() are gated
 // behind QASSIMZ_TESTING (defined for test targets only).
 // Production code uses cng_token_source (BCryptGenRandom).
+//
+// Defined inline in the header so test targets (compiled with
+// QASSIMZ_TESTING) link cleanly against the production qcore-ipc
+// library (compiled without QASSIMZ_TESTING).
 class deterministic_token_source : public token_source {
  public:
-  explicit deterministic_token_source(session_token token = default_token());
-  qcore::result<session_token> next_token() override;
-  static session_token default_token();
+  inline explicit deterministic_token_source(
+      session_token token = default_token())
+      : token_(token) {}
+
+  inline qcore::result<session_token> next_token() override {
+    return qcore::result<session_token>::ok(token_);
+  }
+
+  inline static session_token default_token() {
+    session_token token{};
+    for (std::size_t i = 0; i < token.size(); ++i) {
+      token[i] = static_cast<std::uint8_t>(i);
+    }
+    return token;
+  }
 
  private:
   session_token token_;

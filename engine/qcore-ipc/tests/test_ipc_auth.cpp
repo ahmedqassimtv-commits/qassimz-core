@@ -4,6 +4,7 @@
 #include "gtest/gtest.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,19 @@ TEST(AuthTokenSource, CustomToken) {
   EXPECT_TRUE(tokens_equal(got, custom));
   EXPECT_FALSE(tokens_equal(got,
                             deterministic_token_source::default_token()));
+}
+
+// Regression guard: deterministic_token_source must link cleanly (ctor,
+// default_token, next_token, vtable/typeinfo) when test targets (with
+// QASSIMZ_TESTING) link against the production qcore-ipc library (built
+// without QASSIMZ_TESTING).
+TEST(AuthTokenSource, DeterministicTokenSourceLinksThroughBaseInterface) {
+  std::unique_ptr<token_source> base =
+      std::make_unique<deterministic_token_source>();
+  const auto got = base->next_token();
+  ASSERT_TRUE(got.has_value());
+  EXPECT_TRUE(tokens_equal(got.value(),
+                           deterministic_token_source::default_token()));
 }
 
 TEST(AuthTokensEqual, EqualAndUnequal) {
