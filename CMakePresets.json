@@ -23,6 +23,14 @@
     {
       "configurePreset": "windows-msvc-clang-tidy",
       "name": "windows-msvc-clang-tidy"
+    },
+    {
+      "name": "linux-gcc-debug",
+      "configurePreset": "linux-gcc-debug"
+    },
+    {
+      "name": "linux-gcc-asan",
+      "configurePreset": "linux-gcc-asan"
     }
   ],
   "cmakeMinimumRequired": {
@@ -86,6 +94,25 @@
       "displayName": "Windows MSVC Debug + clang-tidy",
       "inherits": "windows-msvc-debug",
       "name": "windows-msvc-clang-tidy"
+    },
+    {
+      "name": "linux-gcc-debug",
+      "displayName": "Linux GCC Debug (portable units, CI-02)",
+      "generator": "Ninja",
+      "binaryDir": "out/build/${presetName}",
+      "toolchainFile": "${sourceDir}/third_party/vcpkg/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "linux-gcc-asan",
+      "displayName": "Linux GCC ASan+UBSan (portable units, CI-02)",
+      "inherits": "linux-gcc-debug",
+      "cacheVariables": {
+        "QASSIMZ_ENABLE_ASAN": "ON"
+      },
+      "toolchainFile": "${sourceDir}/third_party/vcpkg/scripts/buildsystems/vcpkg.cmake"
     }
   ],
   "testPresets": [
@@ -127,6 +154,20 @@
     {
       "configurePreset": "windows-msvc-clang-tidy",
       "name": "windows-msvc-clang-tidy",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-gcc-debug",
+      "configurePreset": "linux-gcc-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-gcc-asan",
+      "configurePreset": "linux-gcc-asan",
       "output": {
         "outputOnFailure": true
       }

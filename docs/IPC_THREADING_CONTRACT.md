@@ -113,3 +113,33 @@ the same PR.
 publicly known session token. Production code must use
 `cng_token_source` (BCryptGenRandom). Test targets are unaffected:
 `qassimz_configure_test_target` defines `QASSIMZ_TESTING`.
+
+## Behavior checklist (verified against code, DOC-03)
+
+- Handshake deadline: `timeout_policy.handshake_timeout`
+  (5000 ms default); expiry fails pending requests with
+  `kIpcTimeout` and closes the channel.
+- Client connect: `WaitNamedPipe` `FILE_NOT_FOUND` retries with
+  25→200 ms backoff inside the connect deadline.
+- Session token rotates per connection (re-fetched on every
+  reconnect); `deterministic_token_source` exists only under
+  `QASSIMZ_TESTING` (see Breaking changes).
+- Reply correlation: a response whose type does not match the
+  request type fails that request with `kIpcBadEnvelope`; the
+  channel stays up.
+- Peer error text is sanitized (control characters replaced)
+  and truncated to 128 chars before it reaches the caller; the
+  original peer code is preserved in the log.
+- Outbound bytes dropped on reconnect/close are counted
+  (`dropped_outbound_bytes()`) and logged.
+- Inbound rate limit: `channel_options.max_inbound_frames_per_second`
+  (10000 default, 0 disables); excess frames are dropped and
+  counted (`rate_limited_frames()`).
+- Callbacks may re-enter the channel (close/send from inside a
+  callback): pending callbacks fire exactly once.
+- Router: handler exceptions are logged (never the exception
+  text) and answered with `kIpcHandlerFailed`; registering a
+  handler during dispatch is rejected.
+- Framing: the decoder never buffers more than one maximum
+  frame plus its length prefix; oversize and malformed frames
+  latch the decoder until reset.

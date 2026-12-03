@@ -73,4 +73,10 @@ if(WIN32)
   add_subdirectory(apps/qassimz-host)
   # Phase 4 Step 2 demo worker (Windows only: Named Pipes transport).
   add_subdirectory(apps/qassimz-ipc-worker)
+elseif(QASSIMZ_BUILD_TESTS)
+  # CI-02 (defect sweep Commit 11): the apps' portable test suites
+  # (host paths/lock, worker demo-handler gating) build and run on
+  # Linux; the WIN32 executables stay Windows-only above.
+  add_subdirectory(apps/qassimz-host/tests)
+  add_subdirectory(apps/qassimz-ipc-worker/tests)
 endif()

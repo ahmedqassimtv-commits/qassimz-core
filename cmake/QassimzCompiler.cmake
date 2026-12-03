@@ -79,8 +79,10 @@ function(qassimz_configure_target target)
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
     if(QASSIMZ_ENABLE_ASAN)
-      target_compile_options(${target} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
-      target_link_options(${target} PRIVATE -fsanitize=address)
+      # CI-02: the Linux ASan preset runs ASan+UBSan (GCC supports
+      # both; MSVC has no UBSan, so the Windows branch stays ASan).
+      target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+      target_link_options(${target} PRIVATE -fsanitize=address,undefined)
     endif()
   endif()
 endfunction()

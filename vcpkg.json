@@ -7,7 +7,10 @@
       "name": "sqlite3",
       "default-features": false
     },
-    "webview2"
+    {
+      "name": "webview2",
+      "platform": "windows"
+    }
   ],
   "name": "qassimz-core",
   "version": "0.2.1"

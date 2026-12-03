@@ -1,5 +1,5 @@
 // Windows implementation of qcore::security::inspect_pipe_client
-// (Phase 05 PR 1, Instinct amendment 6).
+// (Phase 05 PR 1; design record: docs/PHASE_05_SECURITY_AND_STORAGE.md).
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif

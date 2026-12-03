@@ -11,7 +11,24 @@
 #endif
 #include <windows.h>
 
-extern "C" __declspec(dllexport) int qcore_probe_value() { return 42; }
+// GAP-01: the probe DLL carries a REAL import table (KERNEL32 +
+// USER32 entries the loader must bind), so the side-by-side load
+// proves dependent-DLL resolution under the hardened search
+// order — not just mapping an import-free image.
+extern "C" __declspec(dllexport) int qcore_probe_value() {
+  const DWORD pid = ::GetCurrentProcessId();
+  const int screens = ::GetSystemMetrics(SM_CXSCREEN);
+  if (pid == 0 || screens <= 0) {
+    return -1;
+  }
+  return 42;
+}
+
+// Second export exercising another imported API, so the import
+// table cannot be optimized down to a single entry.
+extern "C" __declspec(dllexport) unsigned long long qcore_probe_tick() {
+  return static_cast<unsigned long long>(::GetTickCount64());
+}
 
 BOOL WINAPI DllMain(HINSTANCE /*instance*/, DWORD /*reason*/,
                     LPVOID /*reserved*/) {

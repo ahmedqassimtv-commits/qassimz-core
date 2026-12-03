@@ -50,4 +50,5 @@ family beyond the one line.
 BASE-01 is closed as *verified*: the four units are read, the four
 production NOLINTs are justified and correctly scoped, and the
 defects the read surfaced are the ones this commit fixes. The
-"zero NOLINT" wording alignment remains DOC-01 (Commit 11).
+"zero NOLINT" wording alignment is done (DOC-01, Commit 11):
+the exact inventory lives in `docs/CI_GUARDRAILS.md` §10.
