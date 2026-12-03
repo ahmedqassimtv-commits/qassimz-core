@@ -19,6 +19,10 @@
 //     open). No silent downgrade, no reinitialization.
 //   - Migrations are transactional (one transaction per step) and each
 //     step is preceded by an atomic, verified, never-overwritten backup.
+//   - Lifetime: database::impl is shared with live statements via
+//     std::shared_ptr and referenced weakly by transactions via
+//     std::weak_ptr (STO-12), using sqlite3_close_v2() so destroying a
+//     database while a statement is still alive never causes a UAF.
 //   - Threading: a database (and its statements/transactions) is confined
 //     to a single thread. It is NOT thread-safe for concurrent use; the
 //     connection is opened serialized at the SQLite level only as a safety
@@ -37,8 +41,14 @@
 #include <vector>
 
 #include "qcore/result.hpp"
+#include "qcore/storage/atomic_file.hpp"
 
 namespace qcore::storage {
+
+namespace detail {
+struct database_impl;
+class io_backend;
+}  // namespace detail
 
 class database;
 class statement;
@@ -69,9 +79,10 @@ class transaction {
 
  private:
   friend class database;
-  explicit transaction(database* owner) noexcept : owner_(owner) {}
+  explicit transaction(std::weak_ptr<detail::database_impl> owner) noexcept
+      : owner_(std::move(owner)) {}
 
-  database* owner_ = nullptr;
+  std::weak_ptr<detail::database_impl> owner_;
   bool active_ = false;
   bool rollback_failed_ = false;
 };
@@ -81,7 +92,7 @@ class transaction {
 // only until the next step()/reset().
 class statement {
  public:
-  statement() = default;
+  statement() noexcept;
   statement(const statement&) = delete;
   statement& operator=(const statement&) = delete;
   statement(statement&& other) noexcept;
@@ -153,12 +164,18 @@ class database {
   // failure aborts before the step starts (kStorageBackupFailed). A failed
   // step rolls back completely (kStorageMigrationFailed) and the database
   // stays on the previous version with its data intact.
-  qcore::result<void> migrate(const std::vector<migration>& migrations);
+  qcore::result<void> migrate(const std::vector<migration>& migrations,
+                              const atomic_write_options& backup_options = {});
 
  private:
   friend class transaction;
-  struct impl;
-  std::unique_ptr<impl> impl_;
+  friend qcore::result<void> migrate_with_backend(
+      database& db, const std::vector<migration>& migrations,
+      detail::io_backend& backend,
+      const atomic_write_options& backup_options);
+
+  using impl = detail::database_impl;
+  std::shared_ptr<impl> impl_;
 };
 
 }  // namespace qcore::storage

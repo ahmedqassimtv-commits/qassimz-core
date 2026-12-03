@@ -5,12 +5,13 @@
 #include <fstream>
 #include <string>
 
+#include "io_backend.hpp"
+#include "io_backend_fake.hpp"
 #include "qcore/error.hpp"
+#include "qcore/security/errors.hpp"
 #include "qcore/storage/errors.hpp"
 #include "qcore/storage/instance_lock.hpp"
 #include "qcore/storage/recovery_journal.hpp"
-
-#include "io_backend.hpp"
 
 namespace {
 
@@ -61,6 +62,27 @@ TEST_F(LockJournalTest, MovedLockKeepsHolding) {
             qcore::storage::errors::kStorageAlreadyRunning);
 }
 
+#if !defined(_WIN32)
+TEST_F(LockJournalTest, InstanceLockRejectsReparsePoint) {
+  // STO-08: instance_lock must refuse to follow symlinks / reparse points.
+  const auto target = dir_ / "real.lock";
+  std::ofstream(target, std::ios::binary) << "untouched";
+  const auto link = dir_ / "instance.lock";
+  std::filesystem::create_symlink(target, link);
+
+  auto acquired = qcore::storage::instance_lock::acquire(link);
+  ASSERT_FALSE(acquired.has_value());
+  EXPECT_EQ(acquired.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
+
+  // Target must remain untouched (no pid written into it).
+  std::ifstream in(target, std::ios::binary);
+  const std::string content{std::istreambuf_iterator<char>(in),
+                            std::istreambuf_iterator<char>()};
+  EXPECT_EQ(content, "untouched");
+}
+#endif
+
 TEST_F(LockJournalTest, JournalRoundTripPending) {
   const auto path = dir_ / "journal.log";
   {
@@ -78,6 +100,7 @@ TEST_F(LockJournalTest, JournalRoundTripPending) {
   EXPECT_EQ(journal.pending()[0].op, "cache-write");
   EXPECT_EQ(journal.pending()[0].detail, "entry=42");
   EXPECT_FALSE(journal.torn_tail());
+  EXPECT_FALSE(journal.truncated());
 }
 
 TEST_F(LockJournalTest, JournalDetailEscapingRoundTrips) {
@@ -111,6 +134,9 @@ TEST_F(LockJournalTest, TornTailTruncatedAndAppendStaysClean) {
   auto reopened = qcore::storage::recovery_journal::open(path);
   ASSERT_TRUE(reopened.has_value()) << reopened.error().to_string();
   auto journal = std::move(reopened).take_value();
+  // STO-04: caller is notified that a torn tail was truncated.
+  EXPECT_TRUE(journal.truncated());
+  EXPECT_TRUE(journal.torn_tail());
   ASSERT_EQ(journal.pending().size(), 1U);
   EXPECT_EQ(journal.pending()[0].op, "op-one");
   // The regression: appending after a torn tail must not glue onto the
@@ -118,11 +144,84 @@ TEST_F(LockJournalTest, TornTailTruncatedAndAppendStaysClean) {
   ASSERT_TRUE(journal.begin("op-three", "x").has_value());
   auto again = qcore::storage::recovery_journal::open(path);
   ASSERT_TRUE(again.has_value());
+  EXPECT_FALSE(again.value().truncated());
   ASSERT_EQ(again.value().pending().size(), 2U);
   EXPECT_EQ(again.value().pending()[0].op, "op-one");
   EXPECT_EQ(again.value().pending()[0].detail, "detail");
   EXPECT_EQ(again.value().pending()[1].op, "op-three");
   EXPECT_EQ(again.value().pending()[1].detail, "x");
+}
+
+TEST_F(LockJournalTest, JournalFailedAppendDoesNotCorruptNext) {
+  // STO-01: a partial/failed append via io_backend_fake marks the journal
+  // needing repair and safely reinitializes before the next append so the
+  // subsequent record is never glued onto torn bytes.
+  qcore::storage::tests::fake_io_backend fake;
+  const auto path = dir_ / "journal.log";
+  auto opened =
+      qcore::storage::detail::open_journal_with_backend(fake, path);
+  ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+  auto journal = std::move(opened).take_value();
+
+  ASSERT_TRUE(journal.begin("op-1", "good").has_value());
+  fake.fail_write_after_bytes = 8;
+  fake.write_failure_code = qcore::storage::errors::kStorageDiskFull;
+  auto failed = journal.begin("op-2", "partial-write");
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, qcore::storage::errors::kStorageDiskFull);
+  EXPECT_TRUE(journal.needs_repair());
+
+  // Clear fault and issue the next append; journal must repair cleanly.
+  fake.fail_write_after_bytes = -1;
+  auto next = journal.begin("op-3", "after-failure");
+  ASSERT_TRUE(next.has_value()) << next.error().to_string();
+  EXPECT_FALSE(journal.needs_repair());
+
+  auto reopened = qcore::storage::recovery_journal::open(path);
+  ASSERT_TRUE(reopened.has_value()) << reopened.error().to_string();
+  EXPECT_FALSE(reopened.value().truncated());
+  ASSERT_EQ(reopened.value().pending().size(), 2U);
+  EXPECT_EQ(reopened.value().pending()[0].op, "op-1");
+  EXPECT_EQ(reopened.value().pending()[0].detail, "good");
+  EXPECT_EQ(reopened.value().pending()[1].op, "op-3");
+  EXPECT_EQ(reopened.value().pending()[1].detail, "after-failure");
+}
+
+TEST_F(LockJournalTest, JournalBadCrcQuarantinesAndRecovers) {
+  // STO-04: bad CRC quarantines the corrupt file aside and reports
+  // kStorageJournalCorrupt, allowing the next open() to recover cleanly.
+  const auto path = dir_ / "journal.log";
+  {
+    auto opened = qcore::storage::recovery_journal::open(path);
+    ASSERT_TRUE(opened.has_value());
+    auto journal = std::move(opened).take_value();
+    ASSERT_TRUE(journal.begin("op", "important-detail").has_value());
+  }
+  {
+    std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
+    f.seekp(12);
+    f.put('X');
+  }
+  auto first_open = qcore::storage::recovery_journal::open(path);
+  ASSERT_FALSE(first_open.has_value());
+  EXPECT_EQ(first_open.error().code,
+            qcore::storage::errors::kStorageJournalCorrupt);
+
+  bool quarantine_found = false;
+  for (const auto& entry : std::filesystem::directory_iterator(dir_)) {
+    if (entry.path().filename().u8string().find(u8".corrupt") !=
+        std::u8string::npos) {
+      quarantine_found = true;
+    }
+  }
+  EXPECT_TRUE(quarantine_found);
+
+  // Subsequent open recovers cleanly with a fresh journal.
+  auto recovered = qcore::storage::recovery_journal::open(path);
+  ASSERT_TRUE(recovered.has_value()) << recovered.error().to_string();
+  EXPECT_TRUE(recovered.value().pending().empty());
+  auto journal = std::move(recovered).take_value();
+  ASSERT_TRUE(journal.begin("fresh-op", "ok").has_value());
 }
 
 TEST_F(LockJournalTest, LegacyV1JournalRecoversAndUpgrades) {
@@ -139,7 +238,6 @@ TEST_F(LockJournalTest, LegacyV1JournalRecoversAndUpgrades) {
   ASSERT_EQ(journal.pending().size(), 1U);
   EXPECT_EQ(journal.pending()[0].op, "old-op");
   EXPECT_EQ(journal.pending()[0].detail, "legacy detail");
-  // open() rewrote the file to v2: appends stay single-version.
   ASSERT_TRUE(journal.begin("new-op", "y").has_value());
   std::ifstream in(path, std::ios::binary);
   const std::string text{std::istreambuf_iterator<char>(in),
@@ -151,10 +249,6 @@ TEST_F(LockJournalTest, LegacyV1JournalRecoversAndUpgrades) {
 }
 
 TEST_F(LockJournalTest, LegacyV1FixturePreservesEveryPendingOp) {
-  // Semantic-preservation fixture: every v1 record shape — begins with
-  // escaped details (pipe, backslash, newline), a completion, and
-  // several pending ops. After the v1->v2 upgrade the pending set must
-  // be identical, detail bytes included.
   const auto path = dir_ / "journal.log";
   {
     std::ofstream out(path, std::ios::binary);
@@ -180,7 +274,6 @@ TEST_F(LockJournalTest, LegacyV1FixturePreservesEveryPendingOp) {
   EXPECT_EQ(expected[2].detail, "e\nf");
   EXPECT_EQ(expected[3].op, "op-plain");
   EXPECT_EQ(expected[3].detail, "plain detail");
-  // Close + reopen (now v2 on disk): pending set must be identical.
   auto reopened = qcore::storage::recovery_journal::open(path);
   ASSERT_TRUE(reopened.has_value());
   ASSERT_EQ(reopened.value().pending().size(), expected.size());
@@ -206,12 +299,6 @@ TEST_F(LockJournalTest, MixedFormatVersionsAreCorrupt) {
             qcore::storage::errors::kStorageJournalCorrupt);
 }
 
-// Pins the handle-access question behind journal durability: on
-// Windows, open_append grants FILE_APPEND_DATA only, while
-// FlushFileBuffers is documented to require GENERIC_WRITE. Journal
-// tests read back in-process, where OS cache hides a failed flush —
-// this test asserts the flush itself succeeds on the append handle,
-// so the behavior is proven on Windows CI rather than inferred.
 TEST_F(LockJournalTest, FlushOnAppendHandleSucceeds) {
   auto& backend = qcore::storage::detail::default_io_backend();
   const auto path = dir_ / "append-flush.bin";
@@ -238,7 +325,7 @@ TEST_F(LockJournalTest, BitFlipInDetailFailsCrc) {
   }
   {
     std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
-    f.seekp(12);  // inside the detail
+    f.seekp(12);
     f.put('X');
   }
   auto reopened = qcore::storage::recovery_journal::open(path);
@@ -273,7 +360,6 @@ TEST_F(LockJournalTest, CompletionWithoutBeginIsCorrupt) {
     ASSERT_TRUE(journal.complete("real-op").has_value());
   }
   {
-    // Drop the begin line, keep the (CRC-valid) completion line.
     std::ifstream in(path, std::ios::binary);
     std::string text{std::istreambuf_iterator<char>(in),
                      std::istreambuf_iterator<char>()};

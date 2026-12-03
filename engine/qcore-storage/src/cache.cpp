@@ -3,9 +3,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <sstream>
+#include <system_error>
 
 #include "qcore/error.hpp"
 #include "qcore/json/json.hpp"
@@ -89,12 +92,21 @@ qcore::result<parsed_entry> parse_entry(std::span<const std::uint8_t> bytes) {
     return corrupt("cache entry header invalid");
   }
   const std::uint16_t key_len = read_u16(bytes.data() + 5);
-  const std::size_t header_size = 7 + key_len + 8 + 32;
+  if (key_len == 0U || key_len > kMaxKeyBytes) {
+    return corrupt("cache entry key length invalid");
+  }
+  const std::size_t header_size =
+      std::size_t{7} + static_cast<std::size_t>(key_len) + std::size_t{8} +
+      std::size_t{32};
   if (bytes.size() < header_size) {
     return corrupt("cache entry truncated");
   }
   const std::uint64_t payload_len = read_u64(bytes.data() + 7 + key_len);
-  if (bytes.size() != header_size + payload_len) {
+  // Overflow-safe check (STO-10): subtract header_size from bytes.size()
+  // instead of computing header_size + payload_len.
+  const std::size_t remaining = bytes.size() - header_size;
+  if (payload_len > static_cast<std::uint64_t>(remaining) ||
+      static_cast<std::size_t>(payload_len) != remaining) {
     return corrupt("cache entry length mismatch");
   }
   parsed_entry out;
@@ -111,6 +123,17 @@ qcore::result<parsed_entry> parse_entry(std::span<const std::uint8_t> bytes) {
     return corrupt("cache entry hash mismatch");
   }
   return qcore::result<parsed_entry>::ok(std::move(out));
+}
+
+bool remove_entry_file(const std::filesystem::path& path,
+                       std::error_code& out_ec) {
+  out_ec.clear();
+  (void)std::filesystem::remove(path, out_ec);
+  if (!out_ec) {
+    return true;
+  }
+  std::error_code exists_ec;
+  return !std::filesystem::exists(path, exists_ec) && !exists_ec;
 }
 
 }  // namespace
@@ -130,8 +153,6 @@ std::int64_t cache::today() const {
 std::filesystem::path cache::entry_path(const std::string& key) const {
   auto digest = qcore::security::sha256(
       {reinterpret_cast<const std::uint8_t*>(key.data()), key.size()});
-  // sha256 over a key cannot fail in practice; fall back to a fixed name
-  // only if the crypto provider is unavailable (surfaces on put/get).
   const std::string name =
       digest.has_value() ? to_hex(digest.value()) : std::string("unavailable");
   return directory_ / (name + ".bin");
@@ -164,11 +185,15 @@ qcore::result<cache> cache::open(const std::filesystem::path& directory,
     if (parsed.has_value() && parsed.value().is_object()) {
       const qcore::json::value* entries = parsed.value().find("entries");
       if (entries != nullptr && entries->is_object()) {
+        constexpr double kMaxSafeDay = 9007199254740991.0;
         for (const auto& member : entries->as_object()) {
           if (member.second.is_number()) {
-            saved_days.emplace_back(
-                member.first,
-                static_cast<std::int64_t>(member.second.as_number()));
+            const double d = member.second.as_number();
+            if (std::isfinite(d) && std::trunc(d) == d && d >= 0.0 &&
+                d <= kMaxSafeDay) {
+              saved_days.emplace_back(member.first,
+                                      static_cast<std::int64_t>(d));
+            }
           }
         }
       }
@@ -189,7 +214,27 @@ qcore::result<cache> cache::open(const std::filesystem::path& directory,
     }
     auto entry = parse_entry(bytes.value());
     if (!entry.has_value()) {
+      if (entry.error().code == errors::kStorageCorrupt) {
+        (void)std::filesystem::remove(file.path(), ec);
+      }
+      continue;
+    }
+    // Reject spoofed/misnamed .bin files whose filename does not match the
+    // canonical sha256(key).bin path, preventing duplicate key accounting
+    // (STO-10).
+    if (file.path().filename() !=
+        opened.entry_path(entry.value().key).filename()) {
       (void)std::filesystem::remove(file.path(), ec);
+      continue;
+    }
+    bool duplicate = false;
+    for (const auto& existing : opened.entries_) {
+      if (existing.first == entry.value().key) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (duplicate) {
       continue;
     }
     std::int64_t day = opened.today();
@@ -199,7 +244,14 @@ qcore::result<cache> cache::open(const std::filesystem::path& directory,
         break;
       }
     }
-    opened.total_bytes_ += entry.value().payload.size();
+    const std::uint64_t payload_bytes =
+        static_cast<std::uint64_t>(entry.value().payload.size());
+    if (opened.total_bytes_ >
+        std::numeric_limits<std::uint64_t>::max() - payload_bytes) {
+      return qcore::result<cache>::err(cache_error(
+          errors::kStorageCorrupt, "cache total size overflow"));
+    }
+    opened.total_bytes_ += payload_bytes;
     opened.entries_.emplace_back(
         entry.value().key,
         entry_info{entry.value().payload.size(), day});
@@ -222,9 +274,6 @@ qcore::result<void> cache::save_index() {
       directory_ / "index.json",
       {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
   if (!written.has_value()) {
-    // Counted, not hidden: persistent index-write failure degrades
-    // LRU recency across restarts (acceptable for a cache), and the
-    // counter makes that degradation observable instead of silent.
     ++index_write_failures_;
   }
   return written;
@@ -250,8 +299,15 @@ qcore::result<void> cache::evict_to_quota(const std::string& protected_key) {
       break;
     }
     std::error_code ec;
-    (void)std::filesystem::remove(entry_path(victim->first), ec);
-    total_bytes_ -= victim->second.size;
+    if (!remove_entry_file(entry_path(victim->first), ec)) {
+      return qcore::result<void>::err(cache_error(
+          errors::kStorageIoFailed,
+          "failed to remove evicted cache entry: " + ec.message()));
+    }
+    const std::uint64_t victim_bytes =
+        static_cast<std::uint64_t>(victim->second.size);
+    total_bytes_ = total_bytes_ >= victim_bytes ? total_bytes_ - victim_bytes
+                                                : 0U;
     entries_.erase(victim);
   }
   return qcore::result<void>::ok();
@@ -266,6 +322,11 @@ qcore::result<void> cache::put(const std::string& key,
   if (data.size() > options_.quota_bytes) {
     return qcore::result<void>::err(cache_error(
         errors::kStorageDiskFull, "cache entry exceeds quota"));
+  }
+  if (data.size() > std::numeric_limits<std::size_t>::max() -
+                        kEntryFixedHeader - key.size()) {
+    return qcore::result<void>::err(cache_error(
+        qcore::errors::kInvalidArgument, "cache entry size overflow"));
   }
   auto digest = qcore::security::sha256(data);
   if (!digest.has_value()) {
@@ -288,7 +349,10 @@ qcore::result<void> cache::put(const std::string& key,
   bool replaced = false;
   for (auto& entry : entries_) {
     if (entry.first == key) {
-      total_bytes_ -= entry.second.size;
+      const std::uint64_t old_bytes =
+          static_cast<std::uint64_t>(entry.second.size);
+      total_bytes_ =
+          total_bytes_ >= old_bytes ? total_bytes_ - old_bytes : 0U;
       entry.second = entry_info{data.size(), today()};
       replaced = true;
       break;
@@ -297,7 +361,12 @@ qcore::result<void> cache::put(const std::string& key,
   if (!replaced) {
     entries_.emplace_back(key, entry_info{data.size(), today()});
   }
-  total_bytes_ += data.size();
+  const std::uint64_t new_bytes = static_cast<std::uint64_t>(data.size());
+  if (total_bytes_ > std::numeric_limits<std::uint64_t>::max() - new_bytes) {
+    total_bytes_ = std::numeric_limits<std::uint64_t>::max();
+  } else {
+    total_bytes_ += new_bytes;
+  }
   auto evicted = evict_to_quota(key);
   if (!evicted.has_value()) {
     return evicted;
@@ -323,7 +392,9 @@ qcore::result<std::vector<std::uint8_t>> cache::get(const std::string& key) {
   }
   auto entry = parse_entry(bytes.value());
   if (!entry.has_value()) {
-    (void)erase(key);
+    if (entry.error().code == errors::kStorageCorrupt) {
+      (void)erase(key);
+    }
     return qcore::result<std::vector<std::uint8_t>>::err(entry.error());
   }
   if (entry.value().key != key) {
@@ -342,9 +413,6 @@ qcore::result<std::vector<std::uint8_t>> cache::get(const std::string& key) {
     }
   }
   if (day_changed) {
-    // Persist recency so eviction survives restarts. Best effort: the
-    // payload was already read successfully, so a failed index write
-    // must not turn a hit into an error.
     (void)save_index();
   }
   return qcore::result<std::vector<std::uint8_t>>::ok(
@@ -355,8 +423,16 @@ qcore::result<void> cache::erase(const std::string& key) {
   for (auto it = entries_.begin(); it != entries_.end(); ++it) {
     if (it->first == key) {
       std::error_code ec;
-      (void)std::filesystem::remove(entry_path(key), ec);
-      total_bytes_ -= it->second.size;
+      if (!remove_entry_file(entry_path(key), ec)) {
+        return qcore::result<void>::err(cache_error(
+            errors::kStorageIoFailed,
+            "failed to remove cache entry: " + ec.message()));
+      }
+      const std::uint64_t removed_bytes =
+          static_cast<std::uint64_t>(it->second.size);
+      total_bytes_ = total_bytes_ >= removed_bytes
+                         ? total_bytes_ - removed_bytes
+                         : 0U;
       entries_.erase(it);
       return save_index();
     }
@@ -365,13 +441,30 @@ qcore::result<void> cache::erase(const std::string& key) {
 }
 
 qcore::result<void> cache::clear() {
-  std::error_code ec;
-  for (const auto& entry : entries_) {
-    (void)std::filesystem::remove(entry_path(entry.first), ec);
+  std::error_code first_ec;
+  for (auto it = entries_.begin(); it != entries_.end();) {
+    std::error_code ec;
+    if (remove_entry_file(entry_path(it->first), ec)) {
+      const std::uint64_t removed_bytes =
+          static_cast<std::uint64_t>(it->second.size);
+      total_bytes_ = total_bytes_ >= removed_bytes
+                         ? total_bytes_ - removed_bytes
+                         : 0U;
+      it = entries_.erase(it);
+    } else {
+      if (!first_ec) {
+        first_ec = ec;
+      }
+      ++it;
+    }
   }
-  entries_.clear();
-  total_bytes_ = 0;
-  return save_index();
+  auto saved = save_index();
+  if (first_ec) {
+    return qcore::result<void>::err(cache_error(
+        errors::kStorageIoFailed,
+        "failed to remove one or more cache entries: " + first_ec.message()));
+  }
+  return saved;
 }
 
 }  // namespace qcore::storage

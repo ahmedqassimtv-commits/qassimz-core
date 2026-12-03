@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <span>
 #include <string>
 #include <vector>
@@ -113,10 +114,57 @@ TEST_F(CacheTest, GetRefreshesAccessDay) {
   EXPECT_TRUE(c2.get("c").has_value());
 }
 
+TEST_F(CacheTest, CacheSizeOverflowAndEvictionAccounting) {
+  // STO-10: (1) Crafted payload_len that would wrap header_size + payload_len
+  // back to bytes.size() must be rejected as corrupt, never accepted.
+  {
+    std::vector<std::uint8_t> bad;
+    bad.insert(bad.end(), {'Q', 'C', 'A', 'C'});
+    bad.push_back(1);
+    bad.push_back(1);
+    bad.push_back(0);
+    bad.push_back('k');
+    // header_size = 7 + 1 + 8 + 32 = 48. Total file size = 48.
+    // Set payload_len = UINT64_MAX - 48 + 48 + 1 (overflow wraparound test)
+    // and also UINT64_MAX - 0 (wraps header_size + payload_len to header_size - 1).
+    const std::uint64_t wrapped_len = std::numeric_limits<std::uint64_t>::max();
+    for (int i = 0; i < 8; ++i) {
+      bad.push_back(
+          static_cast<std::uint8_t>((wrapped_len >> (8 * i)) & 0xFFU));
+    }
+    bad.insert(bad.end(), 32, 0U);
+    std::ofstream out(dir_ / "crafted.bin", std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bad.data()),
+              static_cast<std::streamsize>(bad.size()));
+  }
+  auto reopened = open_cache(cache_options{10, 100});
+  EXPECT_EQ(reopened.entry_count(), 0U);
+  EXPECT_EQ(reopened.total_bytes(), 0U);
+  EXPECT_FALSE(std::filesystem::exists(dir_ / "crafted.bin"));
+
+  // (2) Misnamed duplicate .bin file must not inflate total_bytes_ or
+  // entry_count() across reopen.
+  ASSERT_TRUE(reopened.put("real", bytes_of("12345")).has_value());
+  for (const auto& file : std::filesystem::directory_iterator(dir_)) {
+    if (file.path().extension() == ".bin") {
+      std::filesystem::copy_file(file.path(), dir_ / "spoofed-duplicate.bin");
+      break;
+    }
+  }
+  auto checked = open_cache(cache_options{10, 101});
+  EXPECT_EQ(checked.entry_count(), 1U);
+  EXPECT_EQ(checked.total_bytes(), 5U);
+  EXPECT_FALSE(std::filesystem::exists(dir_ / "spoofed-duplicate.bin"));
+
+  // (3) Eviction accounting stays exact after overwrite + eviction.
+  ASSERT_TRUE(checked.put("second", bytes_of("abcdef")).has_value());  // evicts "real"
+  EXPECT_EQ(checked.entry_count(), 1U);
+  EXPECT_EQ(checked.total_bytes(), 6U);
+}
+
 TEST_F(CacheTest, CorruptEntryErasedAndReported) {
   auto c = open_cache();
   ASSERT_TRUE(c.put("victim", bytes_of("good-data")).has_value());
-  // Flip a payload byte on disk.
   for (const auto& file : std::filesystem::directory_iterator(dir_)) {
     if (file.path().extension() == ".bin") {
       std::fstream f(file.path(),

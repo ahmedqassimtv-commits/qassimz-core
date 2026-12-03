@@ -11,14 +11,57 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <limits>
+#include <system_error>
 #include <utility>
 
-#include "qcore/storage/atomic_file.hpp"
-
+#include "database_internal.hpp"
 #include "io_backend.hpp"
+#include "qcore/logging.hpp"
+#include "qcore/storage/atomic_file.hpp"
 #include "qcore/storage/errors.hpp"
 
 namespace qcore::storage {
+
+namespace detail {
+
+qcore::result<int> checked_int_size(std::size_t size, const char* what) {
+  if (size > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    return qcore::result<int>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument,
+        std::string(what) + " size exceeds INT_MAX", "storage.database"));
+  }
+  return qcore::result<int>::ok(static_cast<int>(size));
+}
+
+struct database_impl {
+  database_impl() = default;
+  database_impl(const database_impl&) = delete;
+  database_impl& operator=(const database_impl&) = delete;
+  database_impl(database_impl&&) = delete;
+  database_impl& operator=(database_impl&&) = delete;
+
+  sqlite3* db = nullptr;
+  std::filesystem::path path;
+  std::uint32_t schema_version = 0;
+  bool transaction_active = false;
+
+  ~database_impl() {
+    if (db != nullptr) {
+      const int rc = sqlite3_close_v2(db);
+      if (rc != SQLITE_OK) {
+        qcore::logging::logger::instance().log(
+            qcore::logging::level::warning,
+            "sqlite3_close_v2 returned " + std::to_string(rc),
+            "storage.database");
+      }
+      db = nullptr;
+    }
+  }
+};
+
+}  // namespace detail
+
 namespace {
 
 constexpr const char* kCategory = "storage.database";
@@ -71,10 +114,14 @@ bool tail_is_blank(const char* tail) {
 }
 
 qcore::result<sqlite3_stmt*> prepare_one(sqlite3* db, std::string_view sql) {
+  auto len = detail::checked_int_size(sql.size(), "SQL");
+  if (!len.has_value()) {
+    return qcore::result<sqlite3_stmt*>::err(len.error());
+  }
   sqlite3_stmt* stmt = nullptr;
   const char* tail = nullptr;
-  const int rc = sqlite3_prepare_v2(db, sql.data(),
-                                    static_cast<int>(sql.size()), &stmt, &tail);
+  const int rc =
+      sqlite3_prepare_v2(db, sql.data(), len.value(), &stmt, &tail);
   if (rc != SQLITE_OK) {
     return qcore::result<sqlite3_stmt*>::err(
         db_error(db, map_sqlite_code(rc), "prepare failed"));
@@ -106,6 +153,16 @@ qcore::result<void> run_to_done(sqlite3* db, sqlite3_stmt* stmt,
   return qcore::result<void>::ok();
 }
 
+qcore::result<void> exec_raw(sqlite3* db, std::string_view sql) {
+  auto stmt = prepare_one(db, sql);
+  if (!stmt.has_value()) {
+    return qcore::result<void>::err(stmt.error());
+  }
+  auto ran = run_to_done(db, stmt.value(), "exec failed");
+  sqlite3_finalize(stmt.value());
+  return ran;
+}
+
 qcore::result<std::string> query_single_text(sqlite3* db, std::string_view sql,
                                              const char* what) {
   auto stmt = prepare_one(db, sql);
@@ -116,7 +173,8 @@ qcore::result<std::string> query_single_text(sqlite3* db, std::string_view sql,
   const int rc = sqlite3_step(raw);
   if (rc != SQLITE_ROW) {
     sqlite3_finalize(raw);
-    return qcore::result<std::string>::err(db_error(db, map_sqlite_code(rc), what));
+    return qcore::result<std::string>::err(
+        db_error(db, map_sqlite_code(rc), what));
   }
   const unsigned char* text = sqlite3_column_text(raw, 0);
   std::string value =
@@ -136,7 +194,8 @@ qcore::result<std::int64_t> query_single_int(sqlite3* db, std::string_view sql,
   const int rc = sqlite3_step(raw);
   if (rc != SQLITE_ROW) {
     sqlite3_finalize(raw);
-    return qcore::result<std::int64_t>::err(db_error(db, map_sqlite_code(rc), what));
+    return qcore::result<std::int64_t>::err(
+        db_error(db, map_sqlite_code(rc), what));
   }
   const std::int64_t value = sqlite3_column_int64(raw, 0);
   sqlite3_finalize(raw);
@@ -149,10 +208,9 @@ qcore::result<void> verify_quick_check(sqlite3* db, int failure_code) {
     return qcore::result<void>::err(result.error());
   }
   if (result.value() != "ok") {
-    return qcore::result<void>::err(qcore::make_error(failure_code,
-                             "quick_check reported corruption: " +
-                                 result.value(),
-                             kCategory));
+    return qcore::result<void>::err(qcore::make_error(
+        failure_code, "quick_check reported corruption: " + result.value(),
+        kCategory));
   }
   return qcore::result<void>::ok();
 }
@@ -173,25 +231,6 @@ std::string utc_timestamp_now() {
 
 }  // namespace
 
-struct database::impl {
-  impl() = default;
-  impl(const impl&) = delete;
-  impl& operator=(const impl&) = delete;
-  impl(impl&&) = delete;
-  impl& operator=(impl&&) = delete;
-
-  sqlite3* db = nullptr;
-  std::filesystem::path path;
-  std::uint32_t schema_version = 0;
-  bool transaction_active = false;
-
-  ~impl() {
-    if (db != nullptr) {
-      sqlite3_close(db);
-    }
-  }
-};
-
 struct statement::impl {
   impl() = default;
   impl(const impl&) = delete;
@@ -199,12 +238,14 @@ struct statement::impl {
   impl(impl&&) = delete;
   impl& operator=(impl&&) = delete;
 
+  // Declared before stmt so owner outlives stmt during destruction (STO-12).
+  std::shared_ptr<detail::database_impl> owner;
   sqlite3_stmt* stmt = nullptr;
-  sqlite3* db = nullptr;
 
   ~impl() {
     if (stmt != nullptr) {
       sqlite3_finalize(stmt);
+      stmt = nullptr;
     }
   }
 };
@@ -213,15 +254,16 @@ database::database(database&& other) noexcept = default;
 database& database::operator=(database&& other) noexcept = default;
 database::~database() = default;
 
+statement::statement() noexcept = default;
 statement::statement(statement&& other) noexcept = default;
 statement& statement::operator=(statement&& other) noexcept = default;
 statement::~statement() = default;
 
 transaction::transaction(transaction&& other) noexcept
-    : owner_(other.owner_),
+    : owner_(std::move(other.owner_)),
       active_(other.active_),
       rollback_failed_(other.rollback_failed_) {
-  other.owner_ = nullptr;
+  other.owner_.reset();
   other.active_ = false;
 }
 
@@ -230,10 +272,10 @@ transaction& transaction::operator=(transaction&& other) noexcept {
     if (active_) {
       rollback_noexcept();
     }
-    owner_ = other.owner_;
+    owner_ = std::move(other.owner_);
     active_ = other.active_;
     rollback_failed_ = rollback_failed_ || other.rollback_failed_;
-    other.owner_ = nullptr;
+    other.owner_.reset();
     other.active_ = false;
   }
   return *this;
@@ -246,22 +288,19 @@ transaction::~transaction() {
 }
 
 // Rollback without allocating: used from noexcept contexts (destructor,
-// move assignment). Executes the constant ROLLBACK; text through
-// sqlite3_exec directly — no std::string, no result/error construction,
-// no allocation. Wrapped in try/catch so nothing can escape; a failure
-// is recorded in rollback_failed_ instead of thrown. The fallible
-// rollback() remains the API for callers that need the error.
+// move assignment). Locks weak_ptr<database_impl> (STO-12) so destroying
+// database before transaction never dereferences a dangling pointer.
 void transaction::rollback_noexcept() noexcept {
   active_ = false;
   try {
-    if (owner_ == nullptr || owner_->impl_ == nullptr ||
-        owner_->impl_->db == nullptr) {
+    auto impl = owner_.lock();
+    if (!impl || impl->db == nullptr) {
       rollback_failed_ = true;
       return;
     }
-    owner_->impl_->transaction_active = false;
-    const int rc = sqlite3_exec(owner_->impl_->db, "ROLLBACK;", nullptr,
-                                nullptr, nullptr);
+    impl->transaction_active = false;
+    const int rc =
+        sqlite3_exec(impl->db, "ROLLBACK;", nullptr, nullptr, nullptr);
     if (rc != SQLITE_OK) {
       rollback_failed_ = true;
     }
@@ -271,25 +310,29 @@ void transaction::rollback_noexcept() noexcept {
 }
 
 qcore::result<void> transaction::commit() {
-  if (!active_ || owner_ == nullptr || owner_->impl_ == nullptr) {
-    return qcore::result<void>::err(qcore::make_error(qcore::errors::kInvalidArgument,
-                             "commit on inactive transaction", kCategory));
+  auto impl = owner_.lock();
+  if (!active_ || !impl || impl->db == nullptr) {
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument, "commit on inactive transaction",
+        kCategory));
   }
-  auto result = owner_->exec("COMMIT");
+  auto result = exec_raw(impl->db, "COMMIT");
   if (result.has_value()) {
     active_ = false;
-    owner_->impl_->transaction_active = false;
+    impl->transaction_active = false;
   }
   return result;
 }
 
 qcore::result<void> transaction::rollback() {
-  if (!active_ || owner_ == nullptr || owner_->impl_ == nullptr) {
+  auto impl = owner_.lock();
+  if (!active_ || !impl || impl->db == nullptr) {
+    active_ = false;
     return qcore::result<void>::ok();
   }
-  auto result = owner_->exec("ROLLBACK");
+  auto result = exec_raw(impl->db, "ROLLBACK");
   active_ = false;
-  owner_->impl_->transaction_active = false;
+  impl->transaction_active = false;
   return result;
 }
 
@@ -313,19 +356,19 @@ qcore::result<database> database::open(
                              static_cast<int>(kProbeFlags), nullptr);
     if (rc != SQLITE_OK) {
       auto error = db_error(probe, map_sqlite_code(rc), "open failed");
-      sqlite3_close(probe);
+      sqlite3_close_v2(probe);
       return qcore::result<database>::err(error);
     }
     auto version = query_single_int(probe, "PRAGMA user_version",
                                     "read user_version");
     if (!version.has_value()) {
-      sqlite3_close(probe);
+      sqlite3_close_v2(probe);
       return qcore::result<database>::err(version.error());
     }
     if (version.value() < 0 ||
         static_cast<std::uint32_t>(version.value()) >
             max_supported_schema_version) {
-      sqlite3_close(probe);
+      sqlite3_close_v2(probe);
       return qcore::result<database>::err(qcore::make_error(
           errors::kStorageSchemaTooNew,
           "database schema version " + std::to_string(version.value()) +
@@ -334,13 +377,13 @@ qcore::result<database> database::open(
           kCategory));
     }
     auto check = verify_quick_check(probe, errors::kStorageCorruptionDetected);
-    sqlite3_close(probe);
+    sqlite3_close_v2(probe);
     if (!check.has_value()) {
       return qcore::result<database>::err(check.error());
     }
   }
 
-  auto impl = std::make_unique<database::impl>();
+  auto impl = std::make_shared<detail::database_impl>();
   impl->path = path;
   constexpr unsigned kOpenFlags =
       static_cast<unsigned>(SQLITE_OPEN_READWRITE) |
@@ -349,7 +392,8 @@ qcore::result<database> database::open(
   const int rc = sqlite3_open_v2(utf8_path.c_str(), &impl->db,
                                  static_cast<int>(kOpenFlags), nullptr);
   if (rc != SQLITE_OK) {
-    return qcore::result<database>::err(db_error(impl->db, map_sqlite_code(rc), "open failed"));
+    return qcore::result<database>::err(
+        db_error(impl->db, map_sqlite_code(rc), "open failed"));
   }
   sqlite3* db = impl->db;
 
@@ -360,10 +404,10 @@ qcore::result<database> database::open(
     return qcore::result<database>::err(journal.error());
   }
   if (journal.value() != "wal") {
-    return qcore::result<database>::err(qcore::make_error(errors::kStorageDatabaseError,
-                             "journal_mode did not become WAL (got " +
-                                 journal.value() + ")",
-                             kCategory));
+    return qcore::result<database>::err(qcore::make_error(
+        errors::kStorageDatabaseError,
+        "journal_mode did not become WAL (got " + journal.value() + ")",
+        kCategory));
   }
   struct int_pragma {
     const char* set_sql;
@@ -392,11 +436,11 @@ qcore::result<database> database::open(
       return qcore::result<database>::err(read.error());
     }
     if (read.value() != pragma.expected) {
-      return qcore::result<database>::err(qcore::make_error(errors::kStorageDatabaseError,
-                               std::string(pragma.name) +
-                                   " did not take effect (got " +
-                                   std::to_string(read.value()) + ")",
-                               kCategory));
+      return qcore::result<database>::err(qcore::make_error(
+          errors::kStorageDatabaseError,
+          std::string(pragma.name) + " did not take effect (got " +
+              std::to_string(read.value()) + ")",
+          kCategory));
     }
   }
 
@@ -419,22 +463,16 @@ qcore::result<database> database::open(
 
 qcore::result<void> database::exec(std::string_view sql) {
   if (impl_ == nullptr || impl_->db == nullptr) {
-    return qcore::result<void>::err(qcore::make_error(qcore::errors::kInvalidArgument, "database not open",
-                             kCategory));
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument, "database not open", kCategory));
   }
-  auto stmt = prepare_one(impl_->db, sql);
-  if (!stmt.has_value()) {
-    return qcore::result<void>::err(stmt.error());
-  }
-  auto ran = run_to_done(impl_->db, stmt.value(), "exec failed");
-  sqlite3_finalize(stmt.value());
-  return ran;
+  return exec_raw(impl_->db, sql);
 }
 
 qcore::result<statement> database::prepare(std::string_view sql) {
   if (impl_ == nullptr || impl_->db == nullptr) {
-    return qcore::result<statement>::err(qcore::make_error(qcore::errors::kInvalidArgument, "database not open",
-                             kCategory));
+    return qcore::result<statement>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument, "database not open", kCategory));
   }
   auto stmt = prepare_one(impl_->db, sql);
   if (!stmt.has_value()) {
@@ -442,26 +480,27 @@ qcore::result<statement> database::prepare(std::string_view sql) {
   }
   statement result;
   result.impl_ = std::make_unique<statement::impl>();
+  result.impl_->owner = impl_;
   result.impl_->stmt = stmt.value();
-  result.impl_->db = impl_->db;
   return qcore::result<statement>::ok(std::move(result));
 }
 
 qcore::result<transaction> database::begin_transaction() {
   if (impl_ == nullptr || impl_->db == nullptr) {
-    return qcore::result<transaction>::err(qcore::make_error(qcore::errors::kInvalidArgument, "database not open",
-                             kCategory));
+    return qcore::result<transaction>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument, "database not open", kCategory));
   }
   if (impl_->transaction_active) {
-    return qcore::result<transaction>::err(qcore::make_error(errors::kStorageDatabaseError,
-                             "nested transactions are rejected", kCategory));
+    return qcore::result<transaction>::err(qcore::make_error(
+        errors::kStorageDatabaseError, "nested transactions are rejected",
+        kCategory));
   }
   auto began = exec("BEGIN IMMEDIATE");
   if (!began.has_value()) {
     return qcore::result<transaction>::err(began.error());
   }
   impl_->transaction_active = true;
-  transaction result(this);
+  transaction result(impl_);
   result.active_ = true;
   return qcore::result<transaction>::ok(std::move(result));
 }
@@ -486,61 +525,98 @@ std::uint32_t database::schema_version() const {
 
 namespace {
 
-qcore::result<void> write_verified_backup(sqlite3* db,
-                                          const std::filesystem::path& db_path,
-                                          std::uint32_t from_version) {
-  // Fold the WAL into the main file so the byte copy is complete.
+qcore::result<void> run_wal_checkpoint_truncate(sqlite3* db) {
+  // PRAGMA wal_checkpoint(TRUNCATE) returns (busy, log, checkpointed).
+  // Read column 0 (`busy`) explicitly: if busy != 0, WAL frames were NOT
+  // fully folded into the main file, so copying the main file would yield
+  // a stale or inconsistent backup (STO-11).
   auto checkpoint = prepare_one(db, "PRAGMA wal_checkpoint(TRUNCATE)");
   if (!checkpoint.has_value()) {
-    return qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
-                             "wal_checkpoint failed: " +
-                                 checkpoint.error().message,
-                             kCategory));
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageBackupFailed,
+        "wal_checkpoint failed: " + checkpoint.error().message, kCategory));
   }
-  auto ran = run_to_done(db, checkpoint.value(), "wal_checkpoint");
-  sqlite3_finalize(checkpoint.value());
-  if (!ran.has_value()) {
-    return qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
-                             "wal_checkpoint failed: " + ran.error().message,
-                             kCategory));
+  sqlite3_stmt* raw = checkpoint.value();
+  const int rc = sqlite3_step(raw);
+  if (rc != SQLITE_ROW) {
+    auto err = db_error(db, errors::kStorageBackupFailed,
+                        "wal_checkpoint did not return status row");
+    sqlite3_finalize(raw);
+    return qcore::result<void>::err(err);
+  }
+  const int busy = sqlite3_column_int(raw, 0);
+  int tail_rc = sqlite3_step(raw);
+  while (tail_rc == SQLITE_ROW) {
+    tail_rc = sqlite3_step(raw);
+  }
+  sqlite3_finalize(raw);
+  if (tail_rc != SQLITE_DONE) {
+    return qcore::result<void>::err(
+        db_error(db, errors::kStorageBackupFailed, "wal_checkpoint failed"));
+  }
+  if (busy != 0) {
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageBackupFailed,
+        "wal_checkpoint(TRUNCATE) reported busy=1; backup aborted", kCategory));
+  }
+  return qcore::result<void>::ok();
+}
+
+qcore::result<void> write_verified_backup(
+    sqlite3* db, const std::filesystem::path& db_path,
+    std::uint32_t from_version, detail::io_backend& backend,
+    const atomic_write_options& backup_options) {
+  auto checkpointed = run_wal_checkpoint_truncate(db);
+  if (!checkpointed.has_value()) {
+    return checkpointed;
   }
 
   std::ifstream input(db_path, std::ios::binary);
   if (!input) {
-    return qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
-                             "cannot read database file for backup",
-                             kCategory));
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageBackupFailed, "cannot read database file for backup",
+        kCategory));
   }
 
   // Build the backup path from the original filename itself: operator+=
   // appends an ASCII-only suffix to the native filename, so a non-ASCII
-  // (e.g. Arabic) database name is preserved exactly — no narrow-string
-  // conversion of the filename ever happens.
+  // (e.g. Arabic) database name is preserved exactly.
   const std::string suffix_base = ".pre-migration-v" +
                                   std::to_string(from_version) + "-" +
                                   utc_timestamp_now();
   std::filesystem::path backup_path = db_path;
   backup_path += suffix_base + ".bak";
-  for (int suffix = 2; std::filesystem::exists(backup_path); ++suffix) {
+  // Use non-throwing std::filesystem::exists(..., ec) so filesystem errors
+  // return kStorageBackupFailed instead of throwing (STO-14).
+  std::error_code ec;
+  bool exists = std::filesystem::exists(backup_path, ec);
+  if (ec) {
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageBackupFailed,
+        "backup path check failed: " + ec.message(), kCategory));
+  }
+  for (int suffix = 2; exists; ++suffix) {
     backup_path = db_path;
     backup_path += suffix_base + "-" + std::to_string(suffix) + ".bak";
+    exists = std::filesystem::exists(backup_path, ec);
+    if (ec) {
+      return qcore::result<void>::err(qcore::make_error(
+          errors::kStorageBackupFailed,
+          "backup path check failed: " + ec.message(), kCategory));
+    }
   }
 
   // Copy in 1 MiB chunks into a same-directory temp file, then rename
-  // atomically with the io_backend replace mechanism atomic_file uses
-  // (same bounded retry budget: 10 attempts, 25ms x2 backoff capped at
-  // 200ms, retrying sharing violations and access-denied).
-  auto& backend = detail::default_io_backend();
+  // atomically via atomic_file's shared replace_with_retry helper (STO-15).
   static std::atomic<std::uint64_t> temp_counter{0};
   std::filesystem::path temp_path = backup_path;
   temp_path += ".qtmp-" + std::to_string(backend.process_id()) + "-" +
                std::to_string(temp_counter.fetch_add(1));
   auto created = backend.create_new(temp_path);
   if (!created.has_value()) {
-    return qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
-                             "backup temp create failed: " +
-                                 created.error().message,
-                             kCategory));
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageBackupFailed,
+        "backup temp create failed: " + created.error().message, kCategory));
   }
   auto handle = std::move(created).take_value();
   constexpr std::size_t kChunkSize = std::size_t{1024} * 1024;
@@ -580,33 +656,17 @@ qcore::result<void> write_verified_backup(sqlite3* db,
   }
   if (copy_failed) {
     (void)backend.remove(temp_path);
-    return qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
-                             "backup copy failed: " + copy_error, kCategory));
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageBackupFailed, "backup copy failed: " + copy_error,
+        kCategory));
   }
-  qcore::result<void> replaced =
-      qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
-                                "backup rename not attempted", kCategory));
-  int backoff_ms = 25;
-  for (int attempt = 0; attempt < 10; ++attempt) {
-    replaced = backend.replace(temp_path, backup_path);
-    if (replaced.has_value()) {
-      break;
-    }
-    const int code = replaced.error().code;
-    const bool retryable = code == errors::kStorageSharingViolation ||
-                           code == errors::kStorageAccessDenied;
-    if (!retryable || attempt == 9) {
-      break;
-    }
-    backend.sleep_ms(backoff_ms);
-    backoff_ms = backoff_ms * 2 > 200 ? 200 : backoff_ms * 2;
-  }
+  auto replaced = detail::replace_with_retry(backend, temp_path, backup_path,
+                                             backup_options);
   if (!replaced.has_value()) {
     (void)backend.remove(temp_path);
-    return qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
-                             "backup write failed: " +
-                                 replaced.error().message,
-                             kCategory));
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageBackupFailed,
+        "backup write failed: " + replaced.error().message, kCategory));
   }
 
   // Verify the backup before the migration is allowed to start.
@@ -620,32 +680,32 @@ qcore::result<void> write_verified_backup(sqlite3* db,
   if (rc != SQLITE_OK) {
     auto error = db_error(verify, errors::kStorageBackupFailed,
                           "backup verification open failed");
-    sqlite3_close(verify);
+    sqlite3_close_v2(verify);
     return qcore::result<void>::err(error);
   }
   auto check = verify_quick_check(verify, errors::kStorageBackupFailed);
-  sqlite3_close(verify);
+  sqlite3_close_v2(verify);
   if (!check.has_value()) {
-    return qcore::result<void>::err(qcore::make_error(errors::kStorageBackupFailed,
-                             "backup failed verification: " +
-                                 check.error().message,
-                             kCategory));
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageBackupFailed,
+        "backup failed verification: " + check.error().message, kCategory));
   }
   return qcore::result<void>::ok();
 }
 
 }  // namespace
 
-qcore::result<void> database::migrate(
-    const std::vector<migration>& migrations) {
-  if (impl_ == nullptr || impl_->db == nullptr) {
-    return qcore::result<void>::err(qcore::make_error(qcore::errors::kInvalidArgument, "database not open",
-                             kCategory));
+qcore::result<void> migrate_with_backend(
+    database& db, const std::vector<migration>& migrations,
+    detail::io_backend& backend, const atomic_write_options& backup_options) {
+  if (db.impl_ == nullptr || db.impl_->db == nullptr) {
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument, "database not open", kCategory));
   }
-  if (impl_->transaction_active) {
-    return qcore::result<void>::err(qcore::make_error(errors::kStorageDatabaseError,
-                             "migrate inside a transaction is rejected",
-                             kCategory));
+  if (db.impl_->transaction_active) {
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageDatabaseError,
+        "migrate inside a transaction is rejected", kCategory));
   }
   std::uint32_t previous = 0;
   for (const migration& step : migrations) {
@@ -657,36 +717,37 @@ qcore::result<void> database::migrate(
     }
     previous = step.to_version;
   }
-  const std::uint32_t supported_max =
-      migrations.empty() ? impl_->schema_version : migrations.back().to_version;
-  if (impl_->schema_version > supported_max) {
-    return qcore::result<void>::err(qcore::make_error(errors::kStorageSchemaTooNew,
-                             "database schema version " +
-                                 std::to_string(impl_->schema_version) +
-                                 " exceeds supported " +
-                                 std::to_string(supported_max),
-                             kCategory));
+  const std::uint32_t supported_max = migrations.empty()
+                                          ? db.impl_->schema_version
+                                          : migrations.back().to_version;
+  if (db.impl_->schema_version > supported_max) {
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageSchemaTooNew,
+        "database schema version " + std::to_string(db.impl_->schema_version) +
+            " exceeds supported " + std::to_string(supported_max),
+        kCategory));
   }
 
   for (const migration& step : migrations) {
-    if (step.to_version <= impl_->schema_version) {
+    if (step.to_version <= db.impl_->schema_version) {
       continue;
     }
-    auto backup = write_verified_backup(impl_->db, impl_->path,
-                                        impl_->schema_version);
+    auto backup =
+        write_verified_backup(db.impl_->db, db.impl_->path,
+                              db.impl_->schema_version, backend, backup_options);
     if (!backup.has_value()) {
       return qcore::result<void>::err(backup.error());
     }
-    auto txn = begin_transaction();
+    auto txn = db.begin_transaction();
     if (!txn.has_value()) {
-      return qcore::result<void>::err(qcore::make_error(errors::kStorageMigrationFailed,
-                               "cannot begin migration transaction: " +
-                                   txn.error().message,
-                               kCategory));
+      return qcore::result<void>::err(qcore::make_error(
+          errors::kStorageMigrationFailed,
+          "cannot begin migration transaction: " + txn.error().message,
+          kCategory));
     }
     transaction active = std::move(txn).take_value();
     for (const std::string& sql : step.statements) {
-      auto ran = exec(sql);
+      auto ran = db.exec(sql);
       if (!ran.has_value()) {
         (void)active.rollback();
         return qcore::result<void>::err(qcore::make_error(
@@ -697,105 +758,123 @@ qcore::result<void> database::migrate(
       }
     }
     std::array<char, 48> version_sql{};
-    // PRAGMA does not accept bound parameters, so this snprintf is the
-    // single allowed exception to the no-text-built-SQL rule. The value
-    // is an unsigned integer from the validated, strictly ascending
-    // migration list — never caller-controlled text.
     std::snprintf(version_sql.data(), version_sql.size(),
                   "PRAGMA user_version = %u", step.to_version);
-    auto versioned = exec(version_sql.data());
+    auto versioned = db.exec(version_sql.data());
     if (!versioned.has_value()) {
       (void)active.rollback();
-      return qcore::result<void>::err(qcore::make_error(errors::kStorageMigrationFailed,
-                               "cannot set user_version: " +
-                                   versioned.error().message,
-                               kCategory));
+      return qcore::result<void>::err(qcore::make_error(
+          errors::kStorageMigrationFailed,
+          "cannot set user_version: " + versioned.error().message, kCategory));
     }
     auto committed = active.commit();
     if (!committed.has_value()) {
       (void)active.rollback();
-      return qcore::result<void>::err(qcore::make_error(errors::kStorageMigrationFailed,
-                               "migration commit failed: " +
-                                   committed.error().message,
-                               kCategory));
+      return qcore::result<void>::err(qcore::make_error(
+          errors::kStorageMigrationFailed,
+          "migration commit failed: " + committed.error().message, kCategory));
     }
-    impl_->schema_version = step.to_version;
+    db.impl_->schema_version = step.to_version;
   }
   return qcore::result<void>::ok();
 }
 
+namespace detail {
+
+qcore::result<void> migrate_with_backend(
+    database& db, const std::vector<migration>& migrations,
+    io_backend& backend, const atomic_write_options& backup_options) {
+  return qcore::storage::migrate_with_backend(db, migrations, backend,
+                                              backup_options);
+}
+
+}  // namespace detail
+
+qcore::result<void> database::migrate(
+    const std::vector<migration>& migrations,
+    const atomic_write_options& backup_options) {
+  return qcore::storage::migrate_with_backend(
+      *this, migrations, detail::default_io_backend(), backup_options);
+}
+
 qcore::result<void> statement::bind_int64(int index, std::int64_t value) {
-  if (impl_ == nullptr || impl_->stmt == nullptr) {
+  if (impl_ == nullptr || impl_->stmt == nullptr || !impl_->owner) {
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kInvalidArgument, "statement not prepared", kCategory));
   }
   const int rc = sqlite3_bind_int64(impl_->stmt, index, value);
   if (rc != SQLITE_OK) {
     return qcore::result<void>::err(
-        db_error(impl_->db, map_sqlite_code(rc), "bind_int64 failed"));
+        db_error(impl_->owner->db, map_sqlite_code(rc), "bind_int64 failed"));
   }
   return qcore::result<void>::ok();
 }
 
 qcore::result<void> statement::bind_double(int index, double value) {
-  if (impl_ == nullptr || impl_->stmt == nullptr) {
+  if (impl_ == nullptr || impl_->stmt == nullptr || !impl_->owner) {
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kInvalidArgument, "statement not prepared", kCategory));
   }
   const int rc = sqlite3_bind_double(impl_->stmt, index, value);
   if (rc != SQLITE_OK) {
     return qcore::result<void>::err(
-        db_error(impl_->db, map_sqlite_code(rc), "bind_double failed"));
+        db_error(impl_->owner->db, map_sqlite_code(rc), "bind_double failed"));
   }
   return qcore::result<void>::ok();
 }
 
 qcore::result<void> statement::bind_text(int index, std::string_view value) {
-  if (impl_ == nullptr || impl_->stmt == nullptr) {
+  if (impl_ == nullptr || impl_->stmt == nullptr || !impl_->owner) {
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kInvalidArgument, "statement not prepared", kCategory));
   }
+  auto len = detail::checked_int_size(value.size(), "bind_text");
+  if (!len.has_value()) {
+    return qcore::result<void>::err(len.error());
+  }
   const int rc = sqlite3_bind_text(
-      impl_->stmt, index, value.data(), static_cast<int>(value.size()),
-      transient_destructor());
+      impl_->stmt, index, value.data(), len.value(), transient_destructor());
   if (rc != SQLITE_OK) {
     return qcore::result<void>::err(
-        db_error(impl_->db, map_sqlite_code(rc), "bind_text failed"));
+        db_error(impl_->owner->db, map_sqlite_code(rc), "bind_text failed"));
   }
   return qcore::result<void>::ok();
 }
 
 qcore::result<void> statement::bind_blob(int index,
                                          std::span<const std::byte> value) {
-  if (impl_ == nullptr || impl_->stmt == nullptr) {
+  if (impl_ == nullptr || impl_->stmt == nullptr || !impl_->owner) {
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kInvalidArgument, "statement not prepared", kCategory));
   }
+  auto len = detail::checked_int_size(value.size(), "bind_blob");
+  if (!len.has_value()) {
+    return qcore::result<void>::err(len.error());
+  }
   const int rc = sqlite3_bind_blob(
-      impl_->stmt, index, value.data(), static_cast<int>(value.size()),
-      transient_destructor());
+      impl_->stmt, index, value.data(), len.value(), transient_destructor());
   if (rc != SQLITE_OK) {
     return qcore::result<void>::err(
-        db_error(impl_->db, map_sqlite_code(rc), "bind_blob failed"));
+        db_error(impl_->owner->db, map_sqlite_code(rc), "bind_blob failed"));
   }
   return qcore::result<void>::ok();
 }
 
 qcore::result<void> statement::bind_null(int index) {
-  if (impl_ == nullptr || impl_->stmt == nullptr) {
+  if (impl_ == nullptr || impl_->stmt == nullptr || !impl_->owner) {
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kInvalidArgument, "statement not prepared", kCategory));
   }
   const int rc = sqlite3_bind_null(impl_->stmt, index);
   if (rc != SQLITE_OK) {
     return qcore::result<void>::err(
-        db_error(impl_->db, map_sqlite_code(rc), "bind_null failed"));
+        db_error(impl_->owner->db, map_sqlite_code(rc), "bind_null failed"));
   }
   return qcore::result<void>::ok();
 }
 
 qcore::result<bool> statement::step() {
-  if (impl_ == nullptr || impl_->stmt == nullptr) {
+  if (impl_ == nullptr || impl_->stmt == nullptr || !impl_->owner) {
     return qcore::result<bool>::err(qcore::make_error(
         qcore::errors::kInvalidArgument, "statement not prepared", kCategory));
   }
@@ -807,11 +886,11 @@ qcore::result<bool> statement::step() {
     return qcore::result<bool>::ok(false);
   }
   return qcore::result<bool>::err(
-      db_error(impl_->db, map_sqlite_code(rc), "step failed"));
+      db_error(impl_->owner->db, map_sqlite_code(rc), "step failed"));
 }
 
 qcore::result<void> statement::reset() {
-  if (impl_ == nullptr || impl_->stmt == nullptr) {
+  if (impl_ == nullptr || impl_->stmt == nullptr || !impl_->owner) {
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kInvalidArgument, "statement not prepared", kCategory));
   }
@@ -819,7 +898,7 @@ qcore::result<void> statement::reset() {
   const int rc = sqlite3_clear_bindings(impl_->stmt);
   if (rc != SQLITE_OK) {
     return qcore::result<void>::err(
-        db_error(impl_->db, map_sqlite_code(rc), "reset failed"));
+        db_error(impl_->owner->db, map_sqlite_code(rc), "reset failed"));
   }
   return qcore::result<void>::ok();
 }
@@ -850,10 +929,10 @@ std::string_view statement::column_text(int index) const {
     return {};
   }
   const unsigned char* text = sqlite3_column_text(impl_->stmt, index);
-  if (text == nullptr) {
+  const int bytes = sqlite3_column_bytes(impl_->stmt, index);
+  if (text == nullptr || bytes <= 0) {
     return {};
   }
-  const int bytes = sqlite3_column_bytes(impl_->stmt, index);
   return std::string_view(reinterpret_cast<const char*>(text),
                           static_cast<std::size_t>(bytes));
 }

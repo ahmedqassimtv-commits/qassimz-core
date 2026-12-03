@@ -1,8 +1,11 @@
 // qcore::storage::recovery_journal implementation (Phase 05 PR 3).
 #include "qcore/storage/recovery_journal.hpp"
 
+#include <atomic>
+#include <cstdint>
 #include <fstream>
 #include <sstream>
+#include <system_error>
 
 #include "io_backend.hpp"
 #include "qcore/error.hpp"
@@ -76,9 +79,7 @@ bool valid_op_name(const std::string& op) {
   return true;
 }
 
-// CRC-32 (IEEE) over the record prefix, stored as 8 hex digits. A bit
-// flip inside a complete line is detected at parse time instead of
-// reaching recovery as truth.
+// CRC-32 (IEEE) over the record prefix, stored as 8 hex digits.
 std::uint32_t crc32(const std::string& text) {
   std::uint32_t crc = 0xFFFFFFFFU;
   for (const unsigned char byte : text) {
@@ -102,7 +103,8 @@ std::string crc_hex(const std::string& text) {
 
 std::string make_line(const std::string& kind, const std::string& op,
                       const std::string& detail) {
-  const std::string prefix = "v2|" + kind + "|" + op + "|" + escape_detail(detail);
+  const std::string prefix =
+      "v2|" + kind + "|" + op + "|" + escape_detail(detail);
   return prefix + "|" + crc_hex(prefix) + "\n";
 }
 
@@ -110,9 +112,6 @@ struct parsed_journal {
   std::vector<journal_pending_op> pending;
   bool torn_tail = false;
   std::size_t valid_bytes = 0;
-  // True when every record used the legacy v1 format (no CRC). open()
-  // rewrites such a file to v2 before returning, so appends never mix
-  // format versions in one file.
   bool legacy_v1 = false;
 };
 
@@ -124,8 +123,6 @@ qcore::result<parsed_journal> parse_journal_text(const std::string& text) {
   while (pos < text.size()) {
     const std::size_t newline = text.find('\n', pos);
     if (newline == std::string::npos) {
-      // No terminator: a crash interrupted this append. Tolerate only a
-      // non-empty tail as torn; everything before it is already parsed.
       parsed.torn_tail = true;
       break;
     }
@@ -138,12 +135,6 @@ qcore::result<parsed_journal> parse_journal_text(const std::string& text) {
     if (line.empty()) {
       continue;
     }
-    // Formats:
-    //   v2|B|<op>|<escaped detail>|<crc32hex>  or  v2|C|<op>||<crc>
-    //   v1|B|<op>|<escaped detail>            or  v1|C|<op>|  (legacy,
-    //   no CRC — accepted read-only so a journal written before an
-    //   upgrade still recovers; open() rewrites it to v2. A file mixing
-    //   v1 and v2 records is corrupt: no writer produces one.)
     std::string body;
     if (line.rfind("v1|", 0) == 0) {
       if (saw_v2) {
@@ -225,17 +216,41 @@ std::string serialize_pending(const std::vector<journal_pending_op>& pending) {
   return out;
 }
 
+// Moves a corrupt journal file aside into a non-colliding `.corrupt` file
+// (STO-04) so forensic evidence is preserved while a subsequent open() can
+// recover cleanly.
+void quarantine_corrupt_journal(detail::io_backend& backend,
+                                const std::filesystem::path& path) {
+  static std::atomic<std::uint64_t> counter{0};
+  std::error_code ec;
+  std::filesystem::path target = path;
+  target += ".corrupt";
+  if (std::filesystem::exists(target, ec)) {
+    const std::uint64_t seq = counter.fetch_add(1, std::memory_order_relaxed);
+    target = path;
+    target += ".corrupt-" + std::to_string(backend.process_id()) + "-" +
+              std::to_string(seq);
+  }
+  (void)backend.replace(path, target);
+}
+
 }  // namespace
 
 recovery_journal::recovery_journal(std::filesystem::path path,
                                    std::vector<journal_pending_op> pending,
-                                   bool torn_tail)
+                                   bool torn_tail,
+                                   detail::io_backend* backend)
     : path_(std::move(path)),
       pending_(std::move(pending)),
-      torn_tail_(torn_tail) {}
+      torn_tail_(torn_tail),
+      backend_(backend) {}
 
-qcore::result<recovery_journal> recovery_journal::open(
-    const std::filesystem::path& path) {
+detail::io_backend& recovery_journal::backend() const noexcept {
+  return backend_ != nullptr ? *backend_ : detail::default_io_backend();
+}
+
+qcore::result<recovery_journal> open_journal_with_backend(
+    detail::io_backend& backend, const std::filesystem::path& path) {
   std::string text;
   std::error_code ec;
   if (std::filesystem::exists(path, ec)) {
@@ -247,36 +262,35 @@ qcore::result<recovery_journal> recovery_journal::open(
     std::ostringstream buffer;
     buffer << in.rdbuf();
     text = buffer.str();
+  } else if (ec) {
+    return qcore::result<recovery_journal>::err(journal_error(
+        errors::kStorageIoFailed,
+        "cannot stat journal file: " + ec.message()));
   } else {
-    // Create the file so later appends have a target; parent must exist.
-    auto created = detail::default_io_backend().open_append(path);
+    auto created = backend.open_append(path);
     if (!created.has_value()) {
       return qcore::result<recovery_journal>::err(created.error());
     }
     auto handle = std::move(created).take_value();
-    (void)detail::default_io_backend().close(handle);
+    (void)backend.close(handle);
   }
   auto parsed = parse_journal_text(text);
   if (!parsed.has_value()) {
+    if (parsed.error().code == errors::kStorageJournalCorrupt) {
+      quarantine_corrupt_journal(backend, path);
+    }
     return qcore::result<recovery_journal>::err(parsed.error());
   }
   auto value = std::move(parsed).take_value();
   if (value.torn_tail) {
-    // Cut the torn bytes now: a later append would otherwise glue onto
-    // them, silently swallowing the new record and polluting the torn
-    // record's detail while the journal reports itself healthy.
-    // The handle must be read/write, not append: SetEndOfFile on a
-    // FILE_APPEND_DATA-only handle fails with ERROR_ACCESS_DENIED
-    // (run #88 — same handle-access family as the LockFileEx failure).
-    auto& backend = detail::default_io_backend();
+    // Cut the torn bytes now so a later append cannot glue onto them,
+    // while keeping value.torn_tail == true so the caller is notified via
+    // truncated()/torn_tail() (STO-04).
     auto opened = backend.open_read_write(path);
     if (!opened.has_value()) {
       return qcore::result<recovery_journal>::err(opened.error());
     }
     auto handle = std::move(opened).take_value();
-    // Truncate and flush are separate failure points with separate
-    // errors: without the flush, a crash could resurrect the pre-cut
-    // size and the torn bytes with it — the same bug, after a crash.
     auto truncated = backend.truncate(handle, value.valid_bytes);
     if (!truncated.has_value()) {
       (void)backend.close(handle);
@@ -287,38 +301,64 @@ qcore::result<recovery_journal> recovery_journal::open(
     if (!flushed.has_value()) {
       return qcore::result<recovery_journal>::err(flushed.error());
     }
-    value.torn_tail = false;
   }
   if (value.legacy_v1) {
-    // Upgrade in place: rewrite pending ops in v2 (atomic) so the file
-    // is single-version before any append. Failing here fails open()
-    // closed rather than appending v2 records to a v1 file.
     const std::string upgraded_text = serialize_pending(value.pending);
-    auto written = write_file_atomic(
-        path, {reinterpret_cast<const std::uint8_t*>(upgraded_text.data()),
-               upgraded_text.size()});
+    auto written = detail::write_file_atomic_with_backend(
+        backend, path,
+        {reinterpret_cast<const std::uint8_t*>(upgraded_text.data()),
+         upgraded_text.size()},
+        {});
     if (!written.has_value()) {
       return qcore::result<recovery_journal>::err(written.error());
     }
   }
   return qcore::result<recovery_journal>::ok(
-      recovery_journal(path, std::move(value.pending), value.torn_tail));
+      recovery_journal(path, std::move(value.pending), value.torn_tail,
+                       &backend));
+}
+
+namespace detail {
+
+qcore::result<recovery_journal> open_journal_with_backend(
+    io_backend& backend, const std::filesystem::path& path) {
+  return qcore::storage::open_journal_with_backend(backend, path);
+}
+
+}  // namespace detail
+
+qcore::result<recovery_journal> recovery_journal::open(
+    const std::filesystem::path& path) {
+  return qcore::storage::open_journal_with_backend(detail::default_io_backend(),
+                                                   path);
 }
 
 qcore::result<void> recovery_journal::append_line(const std::string& line) {
-  auto& backend = detail::default_io_backend();
-  auto opened = backend.open_append(path_);
+  if (needs_repair_) {
+    // A prior append failed mid-write and may have left partial bytes on
+    // disk. Atomically rewrite from authoritative in-memory pending_ before
+    // appending so the next record cannot glue onto a torn line (STO-01).
+    auto repaired = compact();
+    if (!repaired.has_value()) {
+      return repaired;
+    }
+  }
+  auto& io = backend();
+  auto opened = io.open_append(path_);
   if (!opened.has_value()) {
     return qcore::result<void>::err(opened.error());
   }
   auto handle = std::move(opened).take_value();
-  auto written = backend.write_all(
+  auto written = io.write_all(
       handle, {reinterpret_cast<const std::uint8_t*>(line.data()),
                line.size()});
   if (written.has_value()) {
-    written = backend.flush(handle);
+    written = io.flush(handle);
   }
-  (void)backend.close(handle);
+  (void)io.close(handle);
+  if (!written.has_value()) {
+    needs_repair_ = true;
+  }
   return written;
 }
 
@@ -364,13 +404,14 @@ qcore::result<void> recovery_journal::complete(const std::string& op) {
 
 qcore::result<void> recovery_journal::compact() {
   const std::string text = serialize_pending(pending_);
-  auto written = write_file_atomic(
-      path_, {reinterpret_cast<const std::uint8_t*>(text.data()),
-              text.size()});
+  auto written = detail::write_file_atomic_with_backend(
+      backend(), path_,
+      {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, {});
   if (!written.has_value()) {
     return written;
   }
   torn_tail_ = false;
+  needs_repair_ = false;
   return qcore::result<void>::ok();
 }
 

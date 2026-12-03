@@ -2,11 +2,15 @@
 // schema versioning, and secret-field handling.
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 
 #include "qcore/error.hpp"
+#include "qcore/security/errors.hpp"
 #include "qcore/storage/errors.hpp"
 #include "qcore/storage/settings_store.hpp"
 
@@ -51,10 +55,10 @@ TEST_F(SettingsTest, RoundTripTypedValues) {
     auto loaded = qcore::storage::settings_store::load(path_);
     ASSERT_TRUE(loaded.has_value());
     auto store = std::move(loaded).take_value();
-    store.set_string("theme", "red");
-    store.set_bool("fullscreen", true);
-    store.set_integer("volume", 7);
-    store.set_number("scale", 1.5);
+    ASSERT_TRUE(store.set_string("theme", "red").has_value());
+    ASSERT_TRUE(store.set_bool("fullscreen", true).has_value());
+    ASSERT_TRUE(store.set_integer("volume", 7).has_value());
+    ASSERT_TRUE(store.set_number("scale", 1.5).has_value());
     ASSERT_TRUE(store.save().has_value());
   }
   auto reloaded = qcore::storage::settings_store::load(path_);
@@ -63,8 +67,85 @@ TEST_F(SettingsTest, RoundTripTypedValues) {
   EXPECT_TRUE(reloaded.value().find_bool("fullscreen").value_or(false));
   EXPECT_EQ(reloaded.value().find_number("volume").value_or(0), 7.0);
   EXPECT_EQ(reloaded.value().find_number("scale").value_or(0), 1.5);
-  // schema_version is serialized first.
   EXPECT_EQ(read_raw(path_).substr(0, 20), "{\"schema_version\":1,");
+}
+
+#if !defined(_WIN32)
+TEST_F(SettingsTest, SettingsReadRejectsSymlink) {
+  // STO-03: reading settings must reject symlinks / reparse points.
+  const auto outside = dir_ / "outside.json";
+  write_raw(outside, "{\"schema_version\":1,\"theme\":\"hijacked\"}");
+  std::filesystem::create_symlink(outside, path_);
+
+  auto loaded = qcore::storage::settings_store::load(path_);
+  ASSERT_FALSE(loaded.has_value());
+  EXPECT_EQ(loaded.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
+}
+#endif
+
+TEST_F(SettingsTest, SettingsRejectsReservedAndOutOfRange) {
+  // STO-09: reject invalid schema_version (0, negative, huge), reserved
+  // keys ("schema_version", ""), non-finite doubles, and out-of-range ints.
+  write_raw(path_, "{\"schema_version\":0}");
+  auto zero_ver = qcore::storage::settings_store::load(path_);
+  ASSERT_FALSE(zero_ver.has_value());
+  EXPECT_EQ(zero_ver.error().code,
+            qcore::storage::errors::kStorageSettingsInvalid);
+
+  write_raw(path_, "{\"schema_version\":-5}");
+  auto neg_ver = qcore::storage::settings_store::load(path_);
+  ASSERT_FALSE(neg_ver.has_value());
+  EXPECT_EQ(neg_ver.error().code,
+            qcore::storage::errors::kStorageSettingsInvalid);
+
+  write_raw(path_, "{\"schema_version\":99999999999999999999}");
+  auto huge_ver = qcore::storage::settings_store::load(path_);
+  ASSERT_FALSE(huge_ver.has_value());
+  EXPECT_EQ(huge_ver.error().code,
+            qcore::storage::errors::kStorageSettingsInvalid);
+
+  std::filesystem::remove(path_);
+  auto loaded = qcore::storage::settings_store::load(path_);
+  ASSERT_TRUE(loaded.has_value());
+  auto store = std::move(loaded).take_value();
+
+  EXPECT_EQ(store.set_string("schema_version", "99").error().code,
+            qcore::errors::kInvalidArgument);
+  EXPECT_EQ(store.set_integer("schema_version", 99).error().code,
+            qcore::errors::kInvalidArgument);
+  EXPECT_EQ(store.set_string("", "empty-key").error().code,
+            qcore::errors::kInvalidArgument);
+  EXPECT_EQ(
+      store.set_number("nan", std::numeric_limits<double>::quiet_NaN())
+          .error()
+          .code,
+      qcore::errors::kInvalidArgument);
+  EXPECT_EQ(
+      store.set_number("inf", std::numeric_limits<double>::infinity())
+          .error()
+          .code,
+      qcore::errors::kInvalidArgument);
+  EXPECT_EQ(
+      store.set_integer("too_big", std::numeric_limits<std::int64_t>::max())
+          .error()
+          .code,
+      qcore::errors::kInvalidArgument);
+  EXPECT_EQ(
+      store.set_integer("too_small", std::numeric_limits<std::int64_t>::min())
+          .error()
+          .code,
+      qcore::errors::kInvalidArgument);
+
+  // Valid save followed by update must create .bak before replacing.
+  ASSERT_TRUE(store.set_string("theme", "first").has_value());
+  ASSERT_TRUE(store.save().has_value());
+  ASSERT_TRUE(store.set_string("theme", "second").has_value());
+  ASSERT_TRUE(store.save().has_value());
+  const auto bak = std::filesystem::path(path_.string() + ".bak");
+  ASSERT_TRUE(std::filesystem::exists(bak));
+  EXPECT_NE(read_raw(bak).find("\"first\""), std::string::npos);
+  EXPECT_NE(read_raw(path_).find("\"second\""), std::string::npos);
 }
 
 TEST_F(SettingsTest, WrongTypeFallsBack) {
@@ -79,9 +160,9 @@ TEST_F(SettingsTest, CorruptMainRecoversFromBackup) {
     auto loaded = qcore::storage::settings_store::load(path_);
     ASSERT_TRUE(loaded.has_value());
     auto store = std::move(loaded).take_value();
-    store.set_string("theme", "blue");
+    ASSERT_TRUE(store.set_string("theme", "blue").has_value());
     ASSERT_TRUE(store.save().has_value());
-    store.set_string("theme", "red");
+    ASSERT_TRUE(store.set_string("theme", "red").has_value());
     ASSERT_TRUE(store.save().has_value());  // .bak now holds "blue"
   }
   write_raw(path_, "{corrupt");
@@ -109,8 +190,6 @@ TEST_F(SettingsTest, NewerSchemaRejected) {
 }
 
 TEST_F(SettingsTest, NewerSchemaWithUnknownFieldsLeftUntouched) {
-  // An older build must refuse a newer file outright — never read it,
-  // ignore unknown fields, and save over them (silent data loss).
   const std::string original =
       "{\"schema_version\":99,\"future_field\":{\"nested\":\"x\"},"
       "\"theme\":\"dark\"}";
@@ -141,7 +220,6 @@ TEST_F(SettingsTest, SecretFieldRoundTripOrUnsupported) {
 #if defined(_WIN32)
   ASSERT_TRUE(set.has_value()) << set.error().to_string();
   ASSERT_TRUE(store.save().has_value());
-  // The plaintext secret must never appear in the file.
   EXPECT_EQ(read_raw(path_).find(secret_text), std::string::npos);
   auto reloaded = qcore::storage::settings_store::load(path_);
   ASSERT_TRUE(reloaded.has_value());
@@ -151,7 +229,6 @@ TEST_F(SettingsTest, SecretFieldRoundTripOrUnsupported) {
                         got.value().bytes().end()),
             secret_text);
 #else
-  // DPAPI is Windows-only: the stub must refuse, never store plaintext.
   ASSERT_FALSE(set.has_value());
   EXPECT_EQ(set.error().code, qcore::errors::kUnsupported);
 #endif
@@ -170,12 +247,13 @@ TEST_F(SettingsTest, ArabicValuesRoundTrip) {
     auto loaded = qcore::storage::settings_store::load(path_);
     ASSERT_TRUE(loaded.has_value());
     auto store = std::move(loaded).take_value();
-    store.set_string("greeting", "أهلًا بالعالم");
+    ASSERT_TRUE(store.set_string("greeting", "أهلًا بالعالم").has_value());
     ASSERT_TRUE(store.save().has_value());
   }
   auto reloaded = qcore::storage::settings_store::load(path_);
   ASSERT_TRUE(reloaded.has_value());
-  EXPECT_EQ(reloaded.value().find_string("greeting").value_or(""), "أهلًا بالعالم");
+  EXPECT_EQ(reloaded.value().find_string("greeting").value_or(""),
+            "أهلًا بالعالم");
 }
 
 }  // namespace

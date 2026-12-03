@@ -3,19 +3,16 @@
 // decision D5: plaintext JSON + DPAPI envelopes for secret-typed fields).
 //
 // File format: a JSON object whose first key is "schema_version"
-// (integer). Secret fields are stored as {"$qsec": "<hex DPAPI envelope>"}
-// objects — never as plaintext. save() first copies the current good file
-// to "<path>.bak" (atomically), then atomically replaces the main file.
-// load() falls back to the backup when the main file is corrupt and
+// (positive integer). "schema_version" is reserved and cannot be written
+// via set_*() (STO-09). Secret fields are stored as
+// {"$qsec": "<hex DPAPI envelope>"} objects — never as plaintext.
+// save() first copies the current good file to "<path>.bak" (atomically),
+// then atomically replaces the main file. load() opens files without
+// following symlinks/reparse points and enforces parent containment
+// (STO-03), falls back to the backup when the main file is corrupt and
 // reports recovered_from_backup(); when both are corrupt it fails with
 // kStorageSettingsInvalid (fail-closed — the caller decides reset).
 // A schema_version newer than supported fails with kStorageSchemaTooNew.
-// Decision (2026-12-03): the document keeps the file's schema_version on
-// save — no silent upgrade; a future migration is an explicit step that
-// bumps the version. Secret fields store the DPAPI envelope verbatim
-// (hex), whose own QSEC header carries envelope version + entropy_id, so
-// scope/entropy rotation stays distinguishable without a second version
-// byte in the settings layer.
 //
 // Pure C++20 public header.
 #pragma once
@@ -35,6 +32,7 @@ class settings_store {
  public:
   // Loads settings from `path`. A missing file yields an empty document
   // at `supported_schema` (first-run defaults), not an error.
+  // `supported_schema` must be >= 1.
   static qcore::result<settings_store> load(const std::filesystem::path& path,
                                             int supported_schema = 1);
 
@@ -57,10 +55,12 @@ class settings_store {
   std::optional<bool> find_bool(const std::string& key) const;
   std::optional<double> find_number(const std::string& key) const;
 
-  void set_string(const std::string& key, std::string value);
-  void set_bool(const std::string& key, bool value);
-  void set_number(const std::string& key, double value);
-  void set_integer(const std::string& key, std::int64_t value);
+  // Rejects empty keys, reserved keys ("schema_version"), non-finite
+  // numbers, and integers outside exact JSON double range ±(2^53 - 1).
+  qcore::result<void> set_string(const std::string& key, std::string value);
+  qcore::result<void> set_bool(const std::string& key, bool value);
+  qcore::result<void> set_number(const std::string& key, double value);
+  qcore::result<void> set_integer(const std::string& key, std::int64_t value);
 
   // Stores `secret` DPAPI-protected (Windows; kUnsupported elsewhere).
   qcore::result<void> set_secret(
