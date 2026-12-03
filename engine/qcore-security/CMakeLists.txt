@@ -3,12 +3,18 @@
 # Public headers (include/qcore/security/) are pure C++20: no windows.h, no
 # DWORD/HANDLE, no vendor headers. Win32 details live in src/.
 add_library(qcore-security STATIC
+  src/credential_store.cpp
   src/crypto.cpp
+  src/dpapi_envelope.cpp
   src/ipc_identity.cpp
   src/path_containment.cpp
   src/secret_buffer.cpp
+  $<$<BOOL:${WIN32}>:src/credential_store_win32.cpp>
+  $<$<NOT:$<BOOL:${WIN32}>>:src/credential_store_stub.cpp>
   $<$<BOOL:${WIN32}>:src/crypto_win32.cpp>
   $<$<NOT:$<BOOL:${WIN32}>>:src/crypto_portable.cpp>
+  $<$<BOOL:${WIN32}>:src/dpapi_win32.cpp>
+  $<$<NOT:$<BOOL:${WIN32}>>:src/dpapi_stub.cpp>
   $<$<BOOL:${WIN32}>:src/process_hardening_win32.cpp>
   $<$<NOT:$<BOOL:${WIN32}>>:src/process_hardening_stub.cpp>
   $<$<BOOL:${WIN32}>:src/ipc_identity_win32.cpp>
@@ -28,9 +34,10 @@ target_link_libraries(qcore-security PUBLIC
 )
 
 if(WIN32)
-  # Advapi32: OpenProcessToken, GetTokenInformation, SetEntriesInAclW,
-  # SetSecurityInfo, EqualSid. Bcrypt: CNG SHA-256.
-  target_link_libraries(qcore-security PRIVATE Advapi32 Bcrypt)
+  # Advapi32: ACLs, token SIDs, CredWriteW/ReadW/DeleteW.
+  # Bcrypt: CNG SHA-256.
+  # Crypt32: CryptProtectData/CryptUnprotectData (DPAPI).
+  target_link_libraries(qcore-security PRIVATE Advapi32 Bcrypt Crypt32)
 endif()
 
 # --- Tests ------------------------------------------------------------------
@@ -39,6 +46,7 @@ if(QASSIMZ_BUILD_TESTS)
 
   add_executable(qcore-security-tests
     tests/test_security_crypto.cpp
+    tests/test_security_dpapi_cred.cpp
     tests/test_security_hardening.cpp
     tests/test_security_ipc_identity.cpp
   )
