@@ -8,6 +8,7 @@ add_library(qcore-storage STATIC
   src/settings_store.cpp
   src/cache.cpp
   src/database.cpp
+  src/rollback_store.cpp
   $<$<BOOL:${WIN32}>:src/io_backend_win32.cpp>
   $<$<NOT:$<BOOL:${WIN32}>>:src/io_backend_posix.cpp>
 )
