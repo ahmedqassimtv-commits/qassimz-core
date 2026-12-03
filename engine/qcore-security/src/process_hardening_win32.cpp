@@ -796,7 +796,7 @@ bool owner_sid_is_trusted(const void* owner_sid, const void* user_sid,
       admins_sid == nullptr) {
     return false;
   }
-  const auto* owner = static_cast<PSID>(const_cast<void*>(owner_sid));
+  PSID owner = static_cast<PSID>(const_cast<void*>(owner_sid));
   return ::EqualSid(owner, static_cast<PSID>(const_cast<void*>(user_sid))) !=
              FALSE ||
          ::EqualSid(owner, static_cast<PSID>(const_cast<void*>(system_sid))) !=

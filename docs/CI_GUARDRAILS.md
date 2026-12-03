@@ -375,11 +375,13 @@ CMake أو `.github/` أو الاختبارات، وبموافقة صريحة م
 `grep -rn NOLINT engine/ apps/` returns exactly these lines —
 any new `NOLINT` must update this list in the same change:
 
-Production (4, each line-scoped and justified in
+Production (5, each line-scoped and justified in
 `docs/BASE_AUDIT.md`):
 
 - `engine/qcore-base/include/qcore/config.hpp:31` —
   `NOLINTNEXTLINE(bugprone-exception-escape)`
+- `engine/qcore-base/include/qcore/result.hpp:34` —
+  `NOLINT(bugprone-exception-escape)`
 - `engine/qcore-diagnostics/src/diagnostics.cpp:825` —
   `NOLINTNEXTLINE(clang-analyzer-core.NullDereference)`
 - `engine/qcore-host/src/window.cpp:315` —

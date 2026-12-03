@@ -171,6 +171,8 @@ jobs:
           key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
           restore-keys: |
             vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Install autotools (libsodium via vcpkg)
+        run: sudo apt-get update && sudo apt-get install -y autoconf autoconf-archive automake libtool ninja-build
       - name: Configure (${{ matrix.preset }})
         env:
           VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite

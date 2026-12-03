@@ -313,6 +313,7 @@ TEST_F(RollbackStoreTest, ConcurrentThreadsAndTwoInstancesLoseNoUpdatesSec05Sec0
 
     std::atomic<bool> start{false};
     std::vector<std::thread> threads;
+    threads.reserve(4);
     for (int i = 0; i < 4; ++i) {
       threads.emplace_back([&, i]() {
         while (!start.load(std::memory_order_acquire)) {

@@ -31,7 +31,7 @@
 namespace qcore {
 
 template <typename T, typename E = error>
-class result {
+class result {  // NOLINT(bugprone-exception-escape) -- MSVC STL false positive, see docs/BASE_AUDIT.md #5
  public:
   static result ok(T value) { return result(std::move(value)); }
   static result err(E error) { return result(std::move(error)); }
