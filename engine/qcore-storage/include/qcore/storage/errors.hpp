@@ -13,5 +13,6 @@ inline constexpr int kStorageSettingsInvalid = 3005;
 inline constexpr int kStorageSchemaTooNew = 3006;
 inline constexpr int kStorageNotFound = 3007;
 inline constexpr int kStorageCorrupt = 3008;
+inline constexpr int kStorageAccessDenied = 3009;
 
 }  // namespace qcore::storage::errors

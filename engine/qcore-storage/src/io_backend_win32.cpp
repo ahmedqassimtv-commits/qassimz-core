@@ -28,9 +28,13 @@ qcore::error win32_error(const char* what, DWORD err) {
   int code = errors::kStorageIoFailed;
   if (err == ERROR_DISK_FULL || err == ERROR_HANDLE_DISK_FULL) {
     code = errors::kStorageDiskFull;
-  } else if (err == ERROR_SHARING_VIOLATION || err == ERROR_ACCESS_DENIED ||
-             err == ERROR_LOCK_VIOLATION) {
+  } else if (err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION) {
+    // Only 32/33 are retryable sharing conflicts. ERROR_ACCESS_DENIED (5)
+    // is a real denial (ACL, wrong handle access) and must fail fast —
+    // mapping it to sharing would turn programmatic errors into retries.
     code = errors::kStorageSharingViolation;
+  } else if (err == ERROR_ACCESS_DENIED) {
+    code = errors::kStorageAccessDenied;
   }
   return qcore::error{code,
                       std::string(what) + " failed (Win32 error " +
@@ -72,6 +76,20 @@ class win32_backend final : public io_backend {
         qcore::security::unique_file_handle(file));
   }
 
+  qcore::result<qcore::security::unique_file_handle> open_lock_file(
+      const std::filesystem::path& path) override {
+    const HANDLE file = ::CreateFileW(
+        path.c_str(), GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          win32_error("CreateFileW lock file", ::GetLastError()));
+    }
+    return qcore::result<qcore::security::unique_file_handle>::ok(
+        qcore::security::unique_file_handle(file));
+  }
+
   qcore::result<void> try_lock(
       const qcore::security::unique_file_handle& handle) override {
     OVERLAPPED overlapped{};
@@ -84,7 +102,12 @@ class win32_backend final : public io_backend {
             errors::kStorageAlreadyRunning,
             "another instance holds the lock", "storage.io_win32"});
       }
-      return qcore::result<void>::err(win32_error("LockFileEx", err));
+      // Lock-context access denial is a real failure, not a Defender
+      // sharing retry — report it as I/O failure, not sharing violation.
+      return qcore::result<void>::err(qcore::error{
+          errors::kStorageIoFailed,
+          "LockFileEx failed (Win32 error " + std::to_string(err) + ")",
+          "storage.io_win32"});
     }
     return qcore::result<void>::ok();
   }
@@ -96,6 +119,20 @@ class win32_backend final : public io_backend {
                        &overlapped) == FALSE) {
       return qcore::result<void>::err(
           win32_error("UnlockFileEx", ::GetLastError()));
+    }
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> truncate(
+      const qcore::security::unique_file_handle& handle,
+      std::uint64_t size) override {
+    LARGE_INTEGER distance{};
+    distance.QuadPart = static_cast<LONGLONG>(size);
+    if (::SetFilePointerEx(handle_of(handle), distance, nullptr,
+                           FILE_BEGIN) == FALSE ||
+        ::SetEndOfFile(handle_of(handle)) == FALSE) {
+      return qcore::result<void>::err(
+          win32_error("SetEndOfFile", ::GetLastError()));
     }
     return qcore::result<void>::ok();
   }

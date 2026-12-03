@@ -49,6 +49,11 @@ class fake_io_backend final : public detail::io_backend {
     return real().open_append(path);
   }
 
+  qcore::result<qcore::security::unique_file_handle> open_lock_file(
+      const std::filesystem::path& path) override {
+    return real().open_lock_file(path);
+  }
+
   qcore::result<void> try_lock(
       const qcore::security::unique_file_handle& handle) override {
     if (lock_contended) {
@@ -62,6 +67,12 @@ class fake_io_backend final : public detail::io_backend {
   qcore::result<void> unlock(
       const qcore::security::unique_file_handle& handle) override {
     return real().unlock(handle);
+  }
+
+  qcore::result<void> truncate(
+      const qcore::security::unique_file_handle& handle,
+      std::uint64_t size) override {
+    return real().truncate(handle, size);
   }
 
   qcore::result<void> write_all(

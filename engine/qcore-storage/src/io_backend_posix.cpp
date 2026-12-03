@@ -64,6 +64,17 @@ class posix_backend final : public io_backend {
         qcore::security::unique_file_handle(encode_fd(fd)));
   }
 
+  qcore::result<qcore::security::unique_file_handle> open_lock_file(
+      const std::filesystem::path& path) override {
+    const int fd = ::open(path.c_str(), O_CREAT | O_RDWR, 0600);
+    if (fd < 0) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          posix_error("open lock file", errno));
+    }
+    return qcore::result<qcore::security::unique_file_handle>::ok(
+        qcore::security::unique_file_handle(encode_fd(fd)));
+  }
+
   qcore::result<void> try_lock(
       const qcore::security::unique_file_handle& handle) override {
     if (::flock(fd_of(handle), LOCK_EX | LOCK_NB) != 0) {
@@ -81,6 +92,15 @@ class posix_backend final : public io_backend {
       const qcore::security::unique_file_handle& handle) override {
     if (::flock(fd_of(handle), LOCK_UN) != 0) {
       return qcore::result<void>::err(posix_error("flock unlock", errno));
+    }
+    return qcore::result<void>::ok();
+  }
+
+  qcore::result<void> truncate(
+      const qcore::security::unique_file_handle& handle,
+      std::uint64_t size) override {
+    if (::ftruncate(fd_of(handle), static_cast<off_t>(size)) != 0) {
+      return qcore::result<void>::err(posix_error("ftruncate", errno));
     }
     return qcore::result<void>::ok();
   }

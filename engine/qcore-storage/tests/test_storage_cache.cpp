@@ -38,10 +38,13 @@ class CacheTest : public ::testing::Test {
   }
   void TearDown() override { std::filesystem::remove_all(dir_); }
 
-  cache open_cache(std::uint64_t quota = 1024, std::int64_t day = 100) {
-    cache_options options;
-    options.quota_bytes = quota;
-    options.current_day = day;
+  cache open_cache(cache_options options = {}) {
+    if (options.quota_bytes == 256ULL * 1024ULL * 1024ULL) {
+      options.quota_bytes = 1024;
+    }
+    if (options.current_day < 0) {
+      options.current_day = 100;
+    }
     auto opened = cache::open(dir_, options);
     EXPECT_TRUE(opened.has_value()) << opened.error().to_string();
     return std::move(opened).take_value();
@@ -79,18 +82,18 @@ TEST_F(CacheTest, OverwriteReplacesAndReaccounts) {
 }
 
 TEST_F(CacheTest, EntryLargerThanQuotaRejected) {
-  auto c = open_cache(4);
+  auto c = open_cache(cache_options{4, 100});
   auto result = c.put("big", bytes_of("12345"));
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().code, qcore::storage::errors::kStorageDiskFull);
 }
 
 TEST_F(CacheTest, LruEvictionByDay) {
-  auto c = open_cache(10, 100);
+  auto c = open_cache(cache_options{10, 100});
   ASSERT_TRUE(c.put("old", bytes_of("aaaa")).has_value());    // day 100
-  auto c2 = open_cache(10, 101);
+  auto c2 = open_cache(cache_options{10, 101});
   ASSERT_TRUE(c2.put("mid", bytes_of("bbbb")).has_value());   // day 101
-  auto c3 = open_cache(10, 102);
+  auto c3 = open_cache(cache_options{10, 102});
   ASSERT_TRUE(c3.put("new", bytes_of("cccc")).has_value());   // day 102, evicts "old"
   EXPECT_EQ(c3.entry_count(), 2U);
   EXPECT_FALSE(c3.get("old").has_value());
@@ -99,10 +102,10 @@ TEST_F(CacheTest, LruEvictionByDay) {
 }
 
 TEST_F(CacheTest, GetRefreshesAccessDay) {
-  auto c = open_cache(10, 100);
+  auto c = open_cache(cache_options{10, 100});
   ASSERT_TRUE(c.put("a", bytes_of("aaaa")).has_value());
   ASSERT_TRUE(c.put("b", bytes_of("bbbb")).has_value());
-  auto c2 = open_cache(10, 105);
+  auto c2 = open_cache(cache_options{10, 105});
   ASSERT_TRUE(c2.get("a").has_value());  // a refreshed to day 105
   ASSERT_TRUE(c2.put("c", bytes_of("cccc")).has_value());  // evicts b (day 100)
   EXPECT_TRUE(c2.get("a").has_value());

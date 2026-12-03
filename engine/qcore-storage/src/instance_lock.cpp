@@ -34,7 +34,7 @@ void instance_lock::release() noexcept {
 qcore::result<instance_lock> instance_lock::acquire(
     const std::filesystem::path& lock_file) {
   auto& backend = detail::default_io_backend();
-  auto opened = backend.open_append(lock_file);
+  auto opened = backend.open_lock_file(lock_file);
   if (!opened.has_value()) {
     return qcore::result<instance_lock>::err(opened.error());
   }
@@ -46,8 +46,11 @@ qcore::result<instance_lock> instance_lock::acquire(
     return qcore::result<instance_lock>::err(locked.error());
   }
   // Diagnostic holder record (best effort — the lock is already held).
+  // The lock handle is not append-mode, so truncate first: a shorter new
+  // record must not leave residue from a previous holder's longer line.
   const std::string record =
       "pid=" + std::to_string(backend.process_id()) + "\n";
+  (void)backend.truncate(handle, 0);
   (void)backend.write_all(
       handle, {reinterpret_cast<const std::uint8_t*>(record.data()),
                record.size()});
