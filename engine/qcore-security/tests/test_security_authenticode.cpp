@@ -132,12 +132,13 @@ struct auth_temp_dir {
 // Finds a guaranteed embedded-Authenticode-signed Windows system binary
 // (ntoskrnl.exe is always embedded-signed for early boot verification).
 std::optional<std::filesystem::path> find_embedded_signed_system_binary() {
-  wchar_t sys_dir[MAX_PATH];
-  const UINT len = ::GetSystemDirectoryW(sys_dir, MAX_PATH);
-  if (len == 0 || len >= MAX_PATH) {
+  std::array<wchar_t, MAX_PATH> sys_dir{};
+  const UINT len = ::GetSystemDirectoryW(sys_dir.data(),
+                                         static_cast<UINT>(sys_dir.size()));
+  if (len == 0 || len >= sys_dir.size()) {
     return std::nullopt;
   }
-  const std::filesystem::path root(std::wstring(sys_dir, len));
+  const std::filesystem::path root(std::wstring(sys_dir.data(), len));
   const std::array<const wchar_t*, 3> candidates = {
       L"ntoskrnl.exe",
       L"ci.dll",
@@ -177,7 +178,8 @@ TEST(SecurityAuthenticodeWin32Test,
 
   // Wrong pinned thumbprint -> kSecurityThumbprintMismatch.
   authenticode_verify_options wrong_pin_opts = ok_opts;
-  wrong_pin_opts.pinned_sha256_thumbprint[0] ^= 0xFFU;
+  wrong_pin_opts.pinned_sha256_thumbprint[0] = static_cast<std::uint8_t>(
+      wrong_pin_opts.pinned_sha256_thumbprint[0] ^ 0xFFU);
   const auto wrong_pin =
       verify_authenticode_file(sys_bin.value(), wrong_pin_opts);
   ASSERT_FALSE(wrong_pin.has_value());

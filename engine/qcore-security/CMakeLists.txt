@@ -67,6 +67,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_security_dpapi_cred.cpp
     tests/test_security_hardening.cpp
     tests/test_security_ipc_identity.cpp
+    tests/test_security_secret_leak.cpp
     tests/test_security_signature.cpp
   )
   # Test-only seam (signature_test_seam.hpp) accesses src/signature_internal.hpp
@@ -76,6 +77,7 @@ if(QASSIMZ_BUILD_TESTS)
   )
   target_link_libraries(qcore-security-tests PRIVATE
     qcore-security
+    qcore-diagnostics
     GTest::gtest
     GTest::gtest_main
   )
@@ -112,5 +114,26 @@ if(QASSIMZ_BUILD_TESTS)
       COMMAND qcore-security-dll-probe)
     add_test(NAME security-dll-hardening-probe-app-dir
       COMMAND qcore-security-dll-probe --app-dir)
+
+    # Amendment 4: crash-dump secret-leak canary probe (built in all presets;
+    # CTest excluded under ASan because ASan's vectored handler intercepts the
+    # deliberate AV before the crash filter runs, matching
+    # diagnostics-arabic-crash-path).
+    add_executable(qcore-security-secret-canary
+      tests/secret_leak_crash_probe.cpp
+    )
+    target_link_libraries(qcore-security-secret-canary PRIVATE
+      qcore-security
+      qcore-diagnostics
+    )
+    qassimz_configure_test_target(qcore-security-secret-canary)
+    qassimz_harden_executable(qcore-security-secret-canary SYSTEM32_ONLY)
+    if(NOT QASSIMZ_ENABLE_ASAN)
+      add_test(NAME security-secret-leak-dump-canary
+        COMMAND ${CMAKE_COMMAND}
+          "-DEXE=$<TARGET_FILE:qcore-security-secret-canary>"
+          "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/secret-canary-crash"
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_secret_leak_dump.cmake)
+    endif()
   endif()
 endif()
