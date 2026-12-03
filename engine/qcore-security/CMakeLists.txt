@@ -6,6 +6,9 @@ add_library(qcore-security STATIC
   src/crypto.cpp
   src/ipc_identity.cpp
   src/path_containment.cpp
+  src/secret_buffer.cpp
+  $<$<BOOL:${WIN32}>:src/crypto_win32.cpp>
+  $<$<NOT:$<BOOL:${WIN32}>>:src/crypto_portable.cpp>
   $<$<BOOL:${WIN32}>:src/process_hardening_win32.cpp>
   $<$<NOT:$<BOOL:${WIN32}>>:src/process_hardening_stub.cpp>
   $<$<BOOL:${WIN32}>:src/ipc_identity_win32.cpp>
@@ -26,8 +29,8 @@ target_link_libraries(qcore-security PUBLIC
 
 if(WIN32)
   # Advapi32: OpenProcessToken, GetTokenInformation, SetEntriesInAclW,
-  # SetSecurityInfo, EqualSid.
-  target_link_libraries(qcore-security PRIVATE Advapi32)
+  # SetSecurityInfo, EqualSid. Bcrypt: CNG SHA-256.
+  target_link_libraries(qcore-security PRIVATE Advapi32 Bcrypt)
 endif()
 
 # --- Tests ------------------------------------------------------------------
@@ -35,6 +38,7 @@ if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
 
   add_executable(qcore-security-tests
+    tests/test_security_crypto.cpp
     tests/test_security_hardening.cpp
     tests/test_security_ipc_identity.cpp
   )
