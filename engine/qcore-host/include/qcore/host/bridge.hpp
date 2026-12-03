@@ -77,14 +77,16 @@
 
 #include "qcore/error.hpp"
 #include "qcore/host/security.hpp"
+#include "qcore/json/json.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/result.hpp"
 
 namespace qcore::host {
 
-// Forward declaration: the validators below take json_value by reference
-// (defined further down this header); the reference needs only the name.
-class json_value;
+// The JSON value type lives in qcore-json (Phase 05 PR 3 extraction);
+// the bridge keeps its historical name as an alias so the protocol API
+// is unchanged.
+using json_value = qcore::json::value;
 
 // Payload validators (§6.2 step 6, Wave 2 item 3) — pure predicates over
 // an already-envelope-validated payload (always an object by step 4).
@@ -115,63 +117,9 @@ inline constexpr std::uint32_t kProtocolVersion = 1;
 // afterwards (bugprone-implicit-widening-of-multiplication-result).
 inline constexpr std::size_t kMaxMessageBytes = 64ULL * 1024ULL;  // 64 KiB (§6.2 step 2)
 inline constexpr std::size_t kMaxMessageIdLength = 64;      // (§6.2 step 4)
-inline constexpr std::size_t kMaxJsonDepth = 32;            // (§5.3)
+inline constexpr std::size_t kMaxJsonDepth = qcore::json::kMaxJsonDepth;  // (§5.3)
 
-// Minimal JSON value: objects/strings/numbers/booleans/null only.
-class json_value {
- public:
-// Fixed uint8_t base (performance-enum-size): the five kinds fit in one
-// byte; the default `int` base would waste three bytes per stored value.
-  enum class kind : std::uint8_t { null, boolean, number, string, object };
-
-  // Insertion-ordered object: lookup is linear (protocol objects are tiny),
-  // and order is preserved so serialization is deterministic.
-  // Named `object_type` (not `object`): the static factory below is named
-  // `object()`, and a type alias and a static function cannot share a name
-  // in the same class scope.
-  using object_type = std::vector<std::pair<std::string, json_value>>;
-
-  json_value();  // null
-
-  static json_value boolean(bool value);
-  static json_value number(double value);
-  static json_value integer(std::int64_t value);
-  static json_value unsigned_integer(std::uint64_t value);
-  static json_value string(std::string value);
-  static json_value object(object_type value);
-
-  // Named `kind_of()` (not `kind()`): the nested enum is named `kind`, and
-  // a member function cannot share its name.
-  kind kind_of() const { return kind_; }
-  bool is_null() const { return kind_ == kind::null; }
-  bool is_boolean() const { return kind_ == kind::boolean; }
-  bool is_number() const { return kind_ == kind::number; }
-  bool is_string() const { return kind_ == kind::string; }
-  bool is_object() const { return kind_ == kind::object; }
-
-  // Accessors assert the kind in debug builds (like qcore::result::value()).
-  bool as_boolean() const;
-  double as_number() const;
-  const std::string& as_string() const;
-  const object_type& as_object() const;
-
-  // Finds `key` in an object value; nullptr when absent or not an object.
-  const json_value* find(std::string_view key) const;
-
-  // Serializes to compact JSON (no whitespace). Object field order is
-  // insertion order; strings are escaped per JSON; integral numbers print
-  // without a fraction.
-  std::string to_string() const;
-
- private:
-  kind kind_ = kind::null;
-  bool boolean_ = false;
-  double number_ = 0.0;
-  std::string string_;
-  object_type object_;
-};
-
-// Strict JSON parser (bridge.cpp): duplicate keys rejected, trailing data
+// Strict JSON parser (qcore-json): duplicate keys rejected, trailing data
 // rejected, depth capped at kMaxJsonDepth, arrays rejected. On failure the
 // error message starts with "bad_json: ".
 qcore::result<json_value> parse_json(const std::string& text);
