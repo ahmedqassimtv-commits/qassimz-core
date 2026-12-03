@@ -36,7 +36,27 @@ enable_testing()
 # /analyze job on a loaded runner. One mechanism for every test
 # target. This is headroom, not a hang fix: the analyze job prints
 # real --gtest_list_tests times so a genuine hang stays visible.
-set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT 30)
+# Run #111 proved the global variable alone is NOT sufficient evidence:
+# the /analyze job still hit the 5s default on qcore-base-tests despite
+# the global being set (run #112's configure log prints it as 30; the
+# GoogleTest module does not apply it as the per-call default). The
+# value therefore lives in ONE project variable, every
+# gtest_discover_tests call site passes it explicitly (no literal
+# numbers at call sites), configure fails if the two ever disagree,
+# and both values are printed so the log — not the file — is the proof.
+set(QASSIMZ_GTEST_DISCOVERY_TIMEOUT 60 CACHE STRING
+  "Per-executable gtest discovery timeout in seconds")
+set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT
+  ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+if(NOT "${CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT}" STREQUAL
+    "${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}")
+  message(FATAL_ERROR
+    "gtest discovery timeout mismatch: global=${CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT} project=${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}")
+endif()
+message(STATUS
+  "QASSIMZ_GTEST_DISCOVERY_TIMEOUT=${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}")
+message(STATUS
+  "CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT=${CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT}")
 
 add_subdirectory(engine/qcore-base)
 add_subdirectory(engine/qcore-logging)

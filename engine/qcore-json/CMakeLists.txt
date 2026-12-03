@@ -30,7 +30,7 @@ if(QASSIMZ_BUILD_TESTS)
   qassimz_configure_test_target(qcore-json-tests)
 
   include(GoogleTest)
-  gtest_discover_tests(qcore-json-tests)
+  gtest_discover_tests(qcore-json-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
 
   if(MSVC)
     add_test(NAME qcore-json-tests-pdb-file-exists

@@ -41,7 +41,7 @@ if(QASSIMZ_BUILD_TESTS)
   qassimz_configure_test_target(qcore-diagnostics-tests)
 
   include(GoogleTest)
-  gtest_discover_tests(qcore-diagnostics-tests)
+  gtest_discover_tests(qcore-diagnostics-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
 endif()
 
 # --- Crash-test harness -----------------------------------------------------
