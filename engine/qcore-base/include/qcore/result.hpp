@@ -3,8 +3,9 @@
 // C++20 has no std::expected (that is C++23), so this is a hand-rolled
 // equivalent: a value (std::optional<T>) plus an error (E, default
 // qcore::error). Copyable when T is copyable, movable otherwise. No
-// exceptions anywhere: value() asserts in debug builds when there is no
-// value and never throws.
+// exceptions anywhere: value() on an error result is a programmer
+// error and aborts via QCORE_VERIFY in every build (BASE-02) — it
+// never throws and never silently reads an empty optional.
 //
 // E must be default-constructible (qcore::error is). Callables passed to
 // and_then / transform / or_else are invoked with a const reference to the
@@ -19,13 +20,13 @@
 // the result is left in a valid but moved-from state and must be discarded.
 #pragma once
 
-#include <cassert>
 #include <functional>
 #include <optional>
 #include <type_traits>
 #include <utility>
 
 #include "qcore/error.hpp"
+#include "qcore/verify.hpp"
 
 namespace qcore {
 
@@ -38,11 +39,11 @@ class result {
   bool has_value() const { return value_.has_value(); }
 
   const T& value() const& {
-    assert(value_.has_value());
+    QCORE_VERIFY(value_.has_value());
     return *value_;
   }
   const T& value() const&& {
-    assert(value_.has_value());
+    QCORE_VERIFY(value_.has_value());
     return *value_;
   }
   // Move the held value out as an rvalue reference (rvalue-qualified
@@ -50,7 +51,7 @@ class result {
   // factory return result<std::unique_ptr<T>>: the caller writes
   // `std::unique_ptr<T> owned = std::move(result).value();`.
   T&& value() && {
-    assert(value_.has_value());
+    QCORE_VERIFY(value_.has_value());
     return std::move(*value_);
   }
   // Move the held value out by value (rvalue-qualified only). ADDITIVE —
@@ -59,16 +60,16 @@ class result {
   // is then discarded. A take_value() call on an error result asserts in
   // debug builds, exactly like value() does.
   T take_value() && {
-    assert(value_.has_value());
+    QCORE_VERIFY(value_.has_value());
     return std::move(*value_);
   }
 
   const E& error() const& {
-    assert(!value_.has_value());
+    QCORE_VERIFY(!value_.has_value());
     return error_;
   }
   const E& error() const&& {
-    assert(!value_.has_value());
+    QCORE_VERIFY(!value_.has_value());
     return error_;
   }
 
@@ -140,15 +141,15 @@ class result<void, E> {
 
   bool has_value() const { return has_value_; }
 
-  void value() const& { assert(has_value_); }
-  void value() const&& { assert(has_value_); }
+  void value() const& { QCORE_VERIFY(has_value_); }
+  void value() const&& { QCORE_VERIFY(has_value_); }
 
   const E& error() const& {
-    assert(!has_value_);
+    QCORE_VERIFY(!has_value_);
     return error_;
   }
   const E& error() const&& {
-    assert(!has_value_);
+    QCORE_VERIFY(!has_value_);
     return error_;
   }
 

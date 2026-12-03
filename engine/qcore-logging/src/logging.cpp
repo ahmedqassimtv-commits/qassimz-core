@@ -306,20 +306,43 @@ std::optional<std::string> logger::file_error() const {
   return file_error_;
 }
 
+// LOG-01: one record is one physical line in every sink. CR and LF
+// in caller-controlled text (message, source, field key/value) are
+// escaped as the two-character sequences \\r and \\n, and backslash
+// itself is doubled so the escaping stays unambiguous. format_line
+// is the single choke point: console, debugger, file, and the ring
+// buffer all consume its output.
+std::string escape_line_breaks(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (const char c : text) {
+    if (c == '\\') {
+      out += "\\\\";
+    } else if (c == '\r') {
+      out += "\\r";
+    } else if (c == '\n') {
+      out += "\\n";
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
 std::string logger::format_line(const record& rec) {
   std::string line;
   line += rec.timestamp_text;
   line += " [";
   line += level_name_upper(rec.severity);
   line += "] [";
-  line += rec.source;
+  line += escape_line_breaks(rec.source);
   line += "] ";
-  line += rec.message;
+  line += escape_line_breaks(rec.message);
   for (const field& f : rec.fields) {
     line += ' ';
-    line += f.key;
+    line += escape_line_breaks(f.key);
     line += '=';
-    line += f.value;
+    line += escape_line_breaks(f.value);
   }
   return line;
 }

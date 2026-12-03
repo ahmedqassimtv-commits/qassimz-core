@@ -19,6 +19,7 @@
 
 #include "crash_format.hpp"
 #include "qcore/build_info.hpp"
+#include "qcore/path_text.hpp"
 #include "qcore/version.hpp"
 
 #if defined(_WIN32)
@@ -45,6 +46,67 @@ namespace qcore::diagnostics {
 namespace {
 
 // --- Portable helpers -------------------------------------------------------
+
+}  // namespace
+
+namespace detail {
+
+std::size_t prune_old_dumps(const std::filesystem::path& directory,
+                            std::string_view prefix,
+                            std::size_t max_files) {
+  if (max_files == 0) {
+    return 0;
+  }
+  std::error_code ec;
+  struct dump_entry {
+    std::filesystem::path path;
+    std::filesystem::file_time_type modified;
+    std::string name;
+  };
+  std::vector<dump_entry> dumps;
+  const std::string wanted_prefix = std::string(prefix) + "-";
+  for (std::filesystem::directory_iterator it(directory, ec), end;
+       !ec && it != end; it.increment(ec)) {
+    if (!it->is_regular_file(ec) || ec) {
+      continue;
+    }
+    const std::string name = qcore::path_to_utf8(it->path().filename());
+    if (!name.starts_with(wanted_prefix) || !name.ends_with(".dmp")) {
+      continue;
+    }
+    const std::filesystem::file_time_type modified =
+        it->last_write_time(ec);
+    if (ec) {
+      continue;
+    }
+    dumps.push_back(dump_entry{it->path(), modified, name});
+  }
+  if (dumps.size() <= max_files) {
+    return 0;
+  }
+  std::sort(dumps.begin(), dumps.end(),
+            [](const dump_entry& a, const dump_entry& b) {
+              if (a.modified != b.modified) {
+                return a.modified > b.modified;
+              }
+              return a.name > b.name;
+            });
+  std::size_t removed = 0;
+  for (std::size_t i = max_files; i < dumps.size(); ++i) {
+    std::error_code remove_ec;
+    if (std::filesystem::remove(dumps[i].path, remove_ec)) {
+      ++removed;
+    }
+    std::filesystem::path report = dumps[i].path;
+    report.replace_extension(".json");
+    static_cast<void>(std::filesystem::remove(report, remove_ec));
+  }
+  return removed;
+}
+
+}  // namespace detail
+
+namespace {
 
 std::string format_hex_address(std::uintptr_t address) {
   char buffer[24];
@@ -105,7 +167,17 @@ void append_json_string(std::string& out, std::string_view value) {
 // install()/uninstall() are the only writers, and installing while any
 // backend instance is active is an error.
 LPTOP_LEVEL_EXCEPTION_FILTER g_previous_filter = nullptr;
-bool g_installed = false;
+// DIAG-03: the installed flag is the publication point between
+// install()/uninstall() and the crash filter. install() fills the
+// path/text buffers first, registers the filter, then stores true
+// with release semantics; the filter loads with acquire semantics
+// and only reads the buffers after observing true. uninstall()
+// restores the previous filter first, then stores false — and never
+// zeroes the path buffers, so a filter invocation already in flight
+// keeps reading intact paths (a live unhandled-exception filter
+// ends the process, so no later install can overwrite the buffers
+// under it).
+std::atomic<bool> g_installed{false};
 std::once_flag g_symbol_init_flag;
 
 // Re-entrancy guard: the first filter entry proceeds; any second
@@ -344,6 +416,12 @@ void write_report_file(const char* data, std::size_t length) {
 LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
   try {
     if (exception_pointers == nullptr) {
+      return EXCEPTION_CONTINUE_SEARCH;
+    }
+    // DIAG-03: publish check — a crash in the install window (filter
+    // registered, flag not yet stored) falls through to the default
+    // handling instead of reading half-published state.
+    if (!g_installed.load(std::memory_order_acquire)) {
       return EXCEPTION_CONTINUE_SEARCH;
     }
     // Re-entrancy guard FIRST: a second entry (concurrent crash, or a
@@ -629,7 +707,7 @@ qcore::result<void> write_crash_report(const std::filesystem::path& path,
 qcore::result<void> wer_crash_backend::install(
     const crash_handler_options& options) {
 #if defined(_WIN32)
-  if (g_installed) {
+  if (g_installed.load(std::memory_order_acquire)) {
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kInvalidArgument,
         "crash handler is already installed", "diagnostics"));
@@ -644,14 +722,20 @@ qcore::result<void> wer_crash_backend::install(
   if (ec) {
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kIoError,
-        "cannot create dump directory: " + options.dump_directory.string(),
+        "cannot create dump directory: " +
+            qcore::path_to_utf8(options.dump_directory),
         "diagnostics"));
   }
+  // DIAG-01: bound the dump directory before this process can add
+  // to it (install time may allocate and touch the filesystem; the
+  // crash filter never does).
+  static_cast<void>(detail::prune_old_dumps(
+      options.dump_directory, options.dump_prefix, options.max_dump_files));
   if (!std::filesystem::is_directory(options.dump_directory, ec) || ec) {
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kInvalidArgument,
         "dump_directory is not a directory: " +
-            options.dump_directory.string(),
+            qcore::path_to_utf8(options.dump_directory),
         "diagnostics"));
   }
   // Bake the final wide crash paths now (install time may allocate;
@@ -663,7 +747,7 @@ qcore::result<void> wer_crash_backend::install(
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kInvalidArgument,
         "crash file path exceeds 1024 wide characters: " +
-            options.dump_directory.string(),
+            qcore::path_to_utf8(options.dump_directory),
         "diagnostics"));
   }
   // Fresh guard for this installation (a previous install/uninstall
@@ -687,7 +771,7 @@ qcore::result<void> wer_crash_backend::install(
   ULONG stack_guarantee_bytes = 32768UL;
   static_cast<void>(SetThreadStackGuarantee(&stack_guarantee_bytes));
   g_previous_filter = SetUnhandledExceptionFilter(&unhandled_exception_filter);
-  g_installed = true;
+  g_installed.store(true, std::memory_order_release);
   return qcore::result<void>::ok();
 #else
   (void)options;
@@ -699,15 +783,16 @@ qcore::result<void> wer_crash_backend::install(
 
 void wer_crash_backend::uninstall_impl() {
 #if defined(_WIN32)
-  if (!g_installed) {
+  if (!g_installed.load(std::memory_order_acquire)) {
     return;
   }
   SetUnhandledExceptionFilter(g_previous_filter);
   g_previous_filter = nullptr;
-  g_installed = false;
+  g_installed.store(false, std::memory_order_release);
   g_guard.reset();
-  g_dump_path.fill(L'\0');
-  g_report_path.fill(L'\0');
+  // DIAG-03: g_dump_path/g_report_path are intentionally NOT zeroed
+  // here — see the g_installed comment. The next install overwrites
+  // them before publishing again.
 #endif
 }
 

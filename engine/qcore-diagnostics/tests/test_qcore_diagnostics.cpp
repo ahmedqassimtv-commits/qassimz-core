@@ -4,6 +4,7 @@
 // deliberate crash is exercised only by the separate qcore-crash-test
 // executable (run by the dedicated CI job with verify_crash.ps1).
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -15,6 +16,7 @@
 #include "crash_format.hpp"
 #include "gtest/gtest.h"
 #include "qcore/diagnostics.hpp"
+#include "qcore/path_text.hpp"
 
 namespace {
 
@@ -560,5 +562,80 @@ TEST(FixedCrashWriter, TimestampFormatsManually) {
                                                            5});
   EXPECT_EQ(std::string_view(out), "2026-12-02T03:04:05Z");
 }
+
+// DIAG-01 (defect sweep Commit 3): pruning keeps the newest
+// max_dump_files dump/report pairs and removes the oldest pairs.
+TEST(DumpRetention, PrunesOldest) {
+  const std::filesystem::path dir =
+      std::filesystem::temp_directory_path() / "qcore-diag-retention";
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  ASSERT_TRUE(std::filesystem::create_directories(dir, ec));
+  const auto base_time = std::filesystem::file_time_type::clock::now() -
+                         std::chrono::hours(10);
+  for (int i = 1; i <= 5; ++i) {
+    const std::string stem = "qcore-crash-" + std::to_string(i * 100);
+    for (const char* ext : {".dmp", ".json"}) {
+      const std::filesystem::path file = dir / (stem + ext);
+      std::ofstream out(file);
+      out << "x";
+      out.close();
+      std::filesystem::last_write_time(
+          file, base_time + std::chrono::hours(i), ec);
+      ASSERT_FALSE(ec) << ec.message();
+    }
+  }
+  // An unrelated file and a different prefix must survive pruning.
+  std::ofstream(dir / "keep.txt") << "x";
+  std::ofstream(dir / "other-1.dmp") << "x";
+
+  const std::size_t removed =
+      qcore::diagnostics::detail::prune_old_dumps(dir, "qcore-crash", 3);
+  EXPECT_EQ(removed, 2U);
+  EXPECT_FALSE(std::filesystem::exists(dir / "qcore-crash-100.dmp"));
+  EXPECT_FALSE(std::filesystem::exists(dir / "qcore-crash-100.json"));
+  EXPECT_FALSE(std::filesystem::exists(dir / "qcore-crash-200.dmp"));
+  EXPECT_FALSE(std::filesystem::exists(dir / "qcore-crash-200.json"));
+  EXPECT_TRUE(std::filesystem::exists(dir / "qcore-crash-300.dmp"));
+  EXPECT_TRUE(std::filesystem::exists(dir / "qcore-crash-500.json"));
+  EXPECT_TRUE(std::filesystem::exists(dir / "keep.txt"));
+  EXPECT_TRUE(std::filesystem::exists(dir / "other-1.dmp"));
+  // Under the cap now: a second prune removes nothing.
+  EXPECT_EQ(qcore::diagnostics::detail::prune_old_dumps(dir, "qcore-crash", 3),
+            0U);
+  // max_files == 0 disables pruning entirely.
+  EXPECT_EQ(qcore::diagnostics::detail::prune_old_dumps(dir, "qcore-crash", 0),
+            0U);
+  std::filesystem::remove_all(dir, ec);
+}
+
+#ifdef _WIN32
+// DIAG-02 (defect sweep Commit 3): install error paths format the
+// dump directory into the error message. With an Arabic folder name
+// the old path.string() threw std::system_error (ANSI code page);
+// path_to_utf8 must not throw, and the message carries the path.
+TEST(CrashHandler, ArabicDumpDirectoryErrorDoesNotThrow) {
+  const std::filesystem::path dir =
+      std::filesystem::temp_directory_path() / "qcore-diag-arabic";
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  ASSERT_TRUE(std::filesystem::create_directories(dir, ec));
+  // A regular FILE where the dump directory should be: install hits
+  // the "not a directory" error, which formats the path.
+  const std::filesystem::path not_a_dir =
+      dir / std::filesystem::path(u8"\u0645\u062c\u0644\u062f");
+  std::ofstream(not_a_dir) << "x";
+  qcore::diagnostics::crash_handler_options options;
+  options.dump_directory = not_a_dir;
+  qcore::result<void> installed = qcore::result<void>::ok();
+  EXPECT_NO_THROW(installed = qcore::diagnostics::install_crash_handler(
+                      options));
+  ASSERT_FALSE(installed.has_value());
+  EXPECT_NE(installed.error().message.find(
+                qcore::path_to_utf8(not_a_dir.filename())),
+            std::string::npos);
+  std::filesystem::remove_all(dir, ec);
+}
+#endif
 
 }  // namespace
