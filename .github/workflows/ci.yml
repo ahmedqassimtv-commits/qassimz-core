@@ -98,7 +98,9 @@ jobs:
           restore-keys: |
             vcpkg-${{ runner.os }}-ba33ef1a-
       - name: Configure (${{ matrix.preset }})
-        run: cmake --preset ${{ matrix.preset }}
+        run: |
+          cmake --version
+          cmake --preset ${{ matrix.preset }}
       - name: Build (${{ matrix.preset }})
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
@@ -208,7 +210,9 @@ jobs:
             vcpkg-${{ runner.os }}-ba33ef1a-
       - name: Configure with clang-tidy
         if: steps.detect.outputs.mode != 'skip' && steps.detect.outputs.mode != 'changed'
-        run: cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe"
+        run: |
+          cmake --version
+          cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe"
       - name: Build with clang-tidy
         if: steps.detect.outputs.mode != 'skip' && steps.detect.outputs.mode != 'changed'
         # -k 0: keep checking every translation unit and report ALL
@@ -245,7 +249,9 @@ jobs:
       # builds first) is unaffected.
       - name: Configure for changed-files tidy
         if: steps.detect.outputs.mode == 'changed'
-        run: cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+        run: |
+          cmake --version
+          cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
       - name: Run clang-tidy on changed files
         if: steps.detect.outputs.mode == 'changed'
         uses: ./.github/actions/clang-tidy-changed
@@ -288,7 +294,9 @@ jobs:
           restore-keys: |
             vcpkg-${{ runner.os }}-ba33ef1a-
       - name: Configure with /analyze
-        run: cmake --preset windows-msvc-analyze
+        run: |
+          cmake --version
+          cmake --preset windows-msvc-analyze
       - name: Build with /analyze
         run: cmake --build --preset windows-msvc-analyze
       - name: Test (analyzed build)
@@ -359,7 +367,9 @@ jobs:
           restore-keys: |
             vcpkg-${{ runner.os }}-ba33ef1a-
       - name: Configure (windows-msvc-release)
-        run: cmake --preset windows-msvc-release
+        run: |
+          cmake --version
+          cmake --preset windows-msvc-release
       - name: Build (windows-msvc-release)
         run: cmake --build --preset windows-msvc-release
       - name: Run crash test (expect 0xC0000005)
