@@ -33,13 +33,17 @@ endif()
 # Applies the project-wide compiler settings to one target.
 function(qassimz_configure_target target)
   if(MSVC)
-    # /W4: high warnings. /permissive-: standards-conforming mode.
+    # /W4: high warnings, /WX: warnings are errors (defect sweep
+    # Commit 0, CI-05). The baseline tree compiles warning-free at /W4
+    # (run #119: zero "warning C" lines in the /analyze job, which
+    # compiles the full tree with /W4 + /analyze), so /WX only locks
+    # that state in. /permissive-: standards-conforming mode.
     # /EHsc: normal C++ exceptions (SPEC absolute rule 8).
     # /Zc:__cplusplus: MSVC reports __cplusplus as 199711L by default;
     # this flag makes it report the real standard (202002L for C++20),
     # which qcore::cxx_standard() and its test rely on (run #2 proved
     # the failure without it: 199711 vs 202002).
-    target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
+    target_compile_options(${target} PRIVATE /W4 /WX /permissive- /EHsc /Zc:__cplusplus)
     # NOMINMAX + WIN32_LEAN_AND_MEAN for every Windows target (Phase 2,
     # run #7 fix): windows.h defines min/max macros that break
     # std::min/std::max (logging.cpp:184, error C2589 on every job).
