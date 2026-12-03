@@ -27,6 +27,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <wincred.h>
 #endif
 
 namespace {
@@ -87,6 +88,34 @@ TEST(SecurityDpapiEnvelopeTest, RejectsMalformedAndTruncatedEnvelopes) {
   bad_reserved[6] = 1U;
   EXPECT_EQ(dpapi_unprotect(bad_reserved).error().code,
             qcore::security::errors::kSecurityEnvelopeInvalid);
+}
+
+// SEC-08 (defect sweep Commit 5c): CryptUnprotectData failures are
+// classified — user mismatch and unavailable master key are access
+// denied with distinct messages; NTE_BAD_DATA is corruption/tamper.
+TEST(SecurityDpapiEnvelopeTest, DpapiCorruptVsMismatchError) {
+  using qcore::security::detail::classify_dpapi_unprotect_error;
+  using qcore::security::detail::dpapi_unprotect_failure;
+  EXPECT_EQ(classify_dpapi_unprotect_error(5U),
+            dpapi_unprotect_failure::user_mismatch);
+  EXPECT_EQ(classify_dpapi_unprotect_error(0x8009000BU),
+            dpapi_unprotect_failure::key_unavailable);
+  EXPECT_EQ(classify_dpapi_unprotect_error(0x80090016U),
+            dpapi_unprotect_failure::key_unavailable);
+  EXPECT_EQ(classify_dpapi_unprotect_error(0x80092004U),
+            dpapi_unprotect_failure::key_unavailable);
+  EXPECT_EQ(classify_dpapi_unprotect_error(0x80090005U),
+            dpapi_unprotect_failure::corrupt_or_tampered);
+  EXPECT_EQ(classify_dpapi_unprotect_error(87U),
+            dpapi_unprotect_failure::other);
+  EXPECT_EQ(classify_dpapi_unprotect_error(0U),
+            dpapi_unprotect_failure::other);
+}
+
+// SEC-09: the adopted blob-size limit is pinned at the CredWriteW
+// hard limit (CRED_MAX_CREDENTIAL_BLOB_SIZE == 512).
+TEST(SecurityCredentialStoreTest, MaxSecretBytesPinnedAtCredWriteLimit) {
+  EXPECT_EQ(qcore::security::kMaxCredentialSecretBytes, 512U);
 }
 
 TEST(SecurityCredentialStoreTest, TargetNameValidationEnforcesPrefixAndSafety) {
@@ -173,6 +202,55 @@ TEST(SecurityDpapiTest, RoundTripAndCorruptionDetection) {
   ASSERT_FALSE(truncated_res.has_value());
   EXPECT_EQ(truncated_res.error().code,
             qcore::security::errors::kSecurityDpapiFailed);
+  // SEC-08: tampering is reported as corruption, distinctly worded.
+  EXPECT_NE(tampered_res.error().message.find("corrupt or tampered"),
+            std::string::npos);
+}
+
+// SEC-08: empty plaintext round-trips (protect succeeds, unprotect
+// returns an empty secret_buffer).
+TEST(SecurityDpapiTest, EmptyPlaintextRoundTrips) {
+  const auto protected_res =
+      dpapi_protect(std::span<const std::uint8_t>{}, kDpapiDefaultEntropyId);
+  ASSERT_TRUE(protected_res.has_value()) << protected_res.error().to_string();
+  const auto unprotected_res = dpapi_unprotect(protected_res.value());
+  ASSERT_TRUE(unprotected_res.has_value())
+      << unprotected_res.error().to_string();
+  EXPECT_EQ(unprotected_res.value().size(), 0U);
+}
+
+// SEC-09: the adopted Persist value and the 512-byte boundary are
+// pinned behaviorally — 512 bytes store fine, 513 are rejected
+// locally, and the stored credential persists LOCAL_MACHINE.
+TEST(SecurityCredentialStoreTest, PersistAndSizeLimitPinned) {
+  const std::string purpose =
+      "test-persist-" + std::to_string(::GetCurrentProcessId());
+  const std::vector<std::uint8_t> max_secret(
+      qcore::security::kMaxCredentialSecretBytes, 0xA5U);
+  auto max_buffer = secret_buffer::from_bytes(max_secret);
+  ASSERT_TRUE(max_buffer.has_value());
+  const auto stored =
+      credential_store(purpose, std::move(max_buffer).take_value());
+  ASSERT_TRUE(stored.has_value()) << stored.error().to_string();
+
+  const auto target = build_credential_target_name(purpose);
+  ASSERT_TRUE(target.has_value());
+  std::wstring wide_target(target.value().begin(), target.value().end());
+  PCREDENTIALW raw_cred = nullptr;
+  ASSERT_NE(::CredReadW(wide_target.c_str(), CRED_TYPE_GENERIC, 0, &raw_cred),
+            FALSE);
+  EXPECT_EQ(raw_cred->Persist, static_cast<DWORD>(CRED_PERSIST_LOCAL_MACHINE));
+  ::CredFree(raw_cred);
+
+  std::vector<std::uint8_t> over_secret(
+      qcore::security::kMaxCredentialSecretBytes + 1U, 0x5AU);
+  auto over_buffer = secret_buffer::from_bytes(over_secret);
+  ASSERT_TRUE(over_buffer.has_value());
+  const auto over = credential_store(purpose, std::move(over_buffer).take_value());
+  ASSERT_FALSE(over.has_value());
+  EXPECT_EQ(over.error().code, qcore::errors::kInvalidArgument);
+
+  EXPECT_TRUE(credential_erase(purpose).has_value());
 }
 
 TEST(SecurityCredentialStoreTest, StoreLoadEraseRoundTripAndArabicTarget) {

@@ -83,28 +83,38 @@ qcore::result<sha256_digest> sha256(std::span<const std::uint8_t> data) {
         ntstatus_error("BCryptGetProperty(OBJECT_LENGTH) failed", status));
   }
 
-  std::vector<std::uint8_t> hash_object(static_cast<std::size_t>(hash_obj_size));
+  // SEC-11: the CNG hash-object buffer holds live hash state; wipe
+  // it after BCryptDestroyHash. Declared BEFORE the hash guard so
+  // destruction order destroys the hash first, then wipes the buffer.
+  struct hash_object_guard {
+    std::vector<std::uint8_t> bytes;
+    ~hash_object_guard() noexcept {
+      if (!bytes.empty()) {
+        secure_zero(bytes.data(), bytes.size());
+      }
+    }
+  };
+  hash_object_guard hash_object;
+  hash_object.bytes.resize(static_cast<std::size_t>(hash_obj_size));
   hash_handle_guard hash;
-  status = ::BCryptCreateHash(alg.handle, &hash.handle, hash_object.data(),
+  status = ::BCryptCreateHash(alg.handle, &hash.handle, hash_object.bytes.data(),
                               hash_obj_size, nullptr, 0, 0);
   if (!BCRYPT_SUCCESS(status)) {
     return qcore::result<sha256_digest>::err(
         ntstatus_error("BCryptCreateHash failed", status));
   }
 
-  // Feed in bounded chunks so ULONG never overflows on >4 GiB buffers and
-  // BCryptHashData receives a mutable PUCHAR copy when needed without
-  // const_cast (CI_GUARDRAILS §6.2).
+  // Feed in bounded chunks so ULONG never overflows on >4 GiB buffers.
+  // SEC-11: no per-chunk copy — BCryptHashData's pbInput is documented
+  // input-only and is never written through, so the const_cast to
+  // PUCHAR is safe and the old 64 KiB copy+wipe was pure overhead.
   constexpr std::size_t kChunkBytes = 65536;
-  std::vector<std::uint8_t> chunk;
   std::size_t offset = 0;
   while (offset < data.size()) {
     const std::size_t step = std::min(kChunkBytes, data.size() - offset);
-    chunk.assign(data.begin() + static_cast<std::ptrdiff_t>(offset),
-                 data.begin() + static_cast<std::ptrdiff_t>(offset + step));
-    status = ::BCryptHashData(hash.handle, chunk.data(),
-                              static_cast<ULONG>(step), 0);
-    secure_zero(chunk.data(), chunk.size());
+    status = ::BCryptHashData(
+        hash.handle, const_cast<PUCHAR>(data.data() + offset),
+        static_cast<ULONG>(step), 0);
     if (!BCRYPT_SUCCESS(status)) {
       return qcore::result<sha256_digest>::err(
           ntstatus_error("BCryptHashData failed", status));

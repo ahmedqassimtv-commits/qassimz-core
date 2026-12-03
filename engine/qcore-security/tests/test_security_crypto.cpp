@@ -138,4 +138,35 @@ TEST(SecuritySha256Test, OneMiBPatternIsDeterministicAndSensitive) {
   EXPECT_FALSE(constant_time_equal(digest.value(), flipped_digest.value()));
 }
 
+// SEC-11 (defect sweep Commit 5c): SHA-256 correctness across the
+// 64 KiB chunk boundary (the Win32 BCrypt path feeds 65536-byte
+// chunks; the portable path must agree bit-for-bit). Expected values
+// computed independently (hashlib) over data[i] = i % 251.
+TEST(SecuritySha256Test, MatchesAcrossChunkBoundaries) {
+  struct Case {
+    std::size_t size;
+    const char* expected_hex;
+  };
+  const Case cases[] = {
+      {65535U,
+       "dda402a2c028f0cbbdbc5c6ebae965eed9c75f71236e7022b0386d3455d5ae2f"},
+      {65536U,
+       "4b640d85ab3ba30fd02c9fc9db4a8928f416322ad27022ea58a65aaee68a4df2"},
+      {65537U,
+       "237356e18b503616912abb8ffaed3a72591e397d4ac294c4637917d48a3f529d"},
+      {200000U,
+       "e24bc62381f1224fbbb74688663f8f9743b9680b193edd666835e97b06e730eb"},
+  };
+  for (const Case& c : cases) {
+    std::vector<std::uint8_t> data(c.size);
+    for (std::size_t i = 0; i < data.size(); ++i) {
+      data[i] = static_cast<std::uint8_t>(i % 251U);
+    }
+    const auto digest = sha256(data);
+    ASSERT_TRUE(digest.has_value()) << digest.error().to_string();
+    EXPECT_EQ(hex_encode(digest.value()), c.expected_hex)
+        << "size=" << c.size;
+  }
+}
+
 }  // namespace

@@ -13,7 +13,10 @@
 
 namespace qcore::security {
 
-// Windows CRED_MAX_CREDENTIAL_BLOB_SIZE (512 bytes for CRED_TYPE_GENERIC).
+// Hard CredWriteW limit for CredentialBlobSize:
+// CRED_MAX_CREDENTIAL_BLOB_SIZE == 512 bytes (wincred.h). Mirrored here so
+// an oversize secret fails locally with kInvalidArgument instead of an
+// opaque ERROR_INVALID_PARAMETER from CredWriteW (SEC-09).
 inline constexpr std::size_t kMaxCredentialSecretBytes = 512;
 
 // Validates `purpose` (UTF-8, non-empty, <= 128 bytes, no NUL/control chars,
@@ -23,6 +26,9 @@ qcore::result<std::string> build_credential_target_name(
 
 // Stores `secret` under CRED_TYPE_GENERIC / CRED_PERSIST_LOCAL_MACHINE with
 // target "QASSIMZ/<purpose>". Arabic UTF-8 purposes are supported via Wide API.
+// Persist is LOCAL_MACHINE by reviewed decision (SEC-09): the credential
+// stays on this machine for this user; CRED_PERSIST_ENTERPRISE would roam
+// the secret with the user profile, widening exposure for no product need.
 qcore::result<void> credential_store(std::string_view purpose,
                                      const secret_buffer& secret);
 

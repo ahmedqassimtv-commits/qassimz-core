@@ -131,6 +131,44 @@ TEST(SecurityIpcIdentityTest, DecidePipeClientEnforcesCheckPriority) {
             qcore::security::errors::kSecurityPeerTokenUnreadable);
 }
 
+// SEC-07 (defect sweep Commit 5c): unreadable-token failures are no
+// longer flattened — each reason produces its own message (with the
+// Win32 code) while the error code stays kSecurityPeerTokenUnreadable
+// and every case still fails closed.
+TEST(SecurityIpcIdentityTest, IpcIdentityErrorGranularity) {
+  using qcore::security::token_unreadable_reason;
+  struct Case {
+    token_unreadable_reason reason;
+    const char* needle;
+  };
+  const Case cases[] = {
+      {token_unreadable_reason::impersonation_failed, "impersonation failed"},
+      {token_unreadable_reason::token_open_failed, "could not be opened"},
+      {token_unreadable_reason::sid_read_failed, "SID could not be read"},
+      {token_unreadable_reason::pid_changed, "PID changed"},
+  };
+  std::vector<std::string> messages;
+  for (const Case& c : cases) {
+    pipe_client_identity identity{4242U, false, false};
+    identity.unreadable_reason = c.reason;
+    identity.token_win32_error = 5U;
+    const auto res = decide_pipe_client(identity, 4242U);
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error().code,
+              qcore::security::errors::kSecurityPeerTokenUnreadable);
+    EXPECT_NE(res.error().message.find(c.needle), std::string::npos)
+        << res.error().message;
+    EXPECT_NE(res.error().message.find("win32=5"), std::string::npos);
+    messages.push_back(res.error().message);
+  }
+  // All four messages are distinct.
+  for (std::size_t i = 0; i < messages.size(); ++i) {
+    for (std::size_t j = i + 1; j < messages.size(); ++j) {
+      EXPECT_NE(messages[i], messages[j]);
+    }
+  }
+}
+
 #ifdef _WIN32
 
 TEST(SecurityIpcIdentityTest, InspectPipeClientRejectsNullAndInvalidHandle) {

@@ -93,7 +93,12 @@ qcore::result<std::vector<std::uint8_t>> dpapi_protect(
 
   DATA_BLOB in_blob{};
   in_blob.cbData = static_cast<DWORD>(plain_copy.bytes.size());
-  in_blob.pbData = plain_copy.bytes.empty() ? nullptr : plain_copy.bytes.data();
+  // SEC-08: empty plaintext is valid. CryptProtectData rejects a
+  // null pbData even for cbData == 0 on some Windows builds, so hand
+  // it a valid dummy byte address with a zero length.
+  std::uint8_t empty_dummy = 0;
+  in_blob.pbData =
+      plain_copy.bytes.empty() ? &empty_dummy : plain_copy.bytes.data();
 
   DATA_BLOB entropy_blob{};
   entropy_blob.cbData = static_cast<DWORD>(entropy_copy.bytes.size());
@@ -161,8 +166,32 @@ qcore::result<secret_buffer> dpapi_unprotect(
                                        CRYPTPROTECT_UI_FORBIDDEN,
                                        &out_guard.blob);
   if (ok == FALSE) {
-    return qcore::result<secret_buffer>::err(
-        dpapi_win32_error("CryptUnprotectData failed", ::GetLastError()));
+    // SEC-08: distinguish user mismatch / unavailable master key
+    // from corruption instead of flattening every failure into one
+    // kSecurityDpapiFailed.
+    const DWORD win32_code = ::GetLastError();
+    switch (detail::classify_dpapi_unprotect_error(win32_code)) {
+      case detail::dpapi_unprotect_failure::user_mismatch:
+        return qcore::result<secret_buffer>::err(qcore::make_error(
+            errors::kSecurityAccessDenied,
+            "DPAPI blob belongs to another user (access denied) (win32=" +
+                std::to_string(win32_code) + ")",
+            "qcore.security"));
+      case detail::dpapi_unprotect_failure::key_unavailable:
+        return qcore::result<secret_buffer>::err(qcore::make_error(
+            errors::kSecurityAccessDenied,
+            "DPAPI master key unavailable in this user profile (win32=" +
+                std::to_string(win32_code) + ")",
+            "qcore.security"));
+      case detail::dpapi_unprotect_failure::corrupt_or_tampered:
+        return qcore::result<secret_buffer>::err(dpapi_win32_error(
+            "CryptUnprotectData failed: envelope data is corrupt or "
+            "tampered",
+            win32_code));
+      case detail::dpapi_unprotect_failure::other:
+        return qcore::result<secret_buffer>::err(
+            dpapi_win32_error("CryptUnprotectData failed", win32_code));
+    }
   }
 
   const std::span<const std::uint8_t> plain_span =
