@@ -59,6 +59,12 @@ class cache {
 
   std::uint64_t total_bytes() const noexcept { return total_bytes_; }
   std::size_t entry_count() const noexcept { return entries_.size(); }
+  // Failed index.json writes since open. Non-zero means LRU recency
+  // may be stale across restarts (eviction degrades toward arbitrary
+  // order) — observable degradation, acceptable for a cache.
+  std::uint64_t index_write_failures() const noexcept {
+    return index_write_failures_;
+  }
 
  private:
   struct entry_info {
@@ -77,6 +83,7 @@ class cache {
   cache_options options_;
   std::vector<std::pair<std::string, entry_info>> entries_;
   std::uint64_t total_bytes_ = 0;
+  std::uint64_t index_write_failures_ = 0;
 };
 
 }  // namespace qcore::storage

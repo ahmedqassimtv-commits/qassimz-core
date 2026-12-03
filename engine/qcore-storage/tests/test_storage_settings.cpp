@@ -108,6 +108,20 @@ TEST_F(SettingsTest, NewerSchemaRejected) {
             qcore::storage::errors::kStorageSchemaTooNew);
 }
 
+TEST_F(SettingsTest, NewerSchemaWithUnknownFieldsLeftUntouched) {
+  // An older build must refuse a newer file outright — never read it,
+  // ignore unknown fields, and save over them (silent data loss).
+  const std::string original =
+      "{\"schema_version\":99,\"future_field\":{\"nested\":\"x\"},"
+      "\"theme\":\"dark\"}";
+  write_raw(path_, original);
+  auto loaded = qcore::storage::settings_store::load(path_, 1);
+  ASSERT_FALSE(loaded.has_value());
+  EXPECT_EQ(loaded.error().code,
+            qcore::storage::errors::kStorageSchemaTooNew);
+  EXPECT_EQ(read_raw(path_), original);
+}
+
 TEST_F(SettingsTest, NonObjectRootRejected) {
   write_raw(path_, "\"just a string\"");
   auto loaded = qcore::storage::settings_store::load(path_);

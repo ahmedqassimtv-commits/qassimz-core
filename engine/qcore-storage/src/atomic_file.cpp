@@ -86,8 +86,17 @@ qcore::result<void> write_file_atomic_with_backend(
     if (replaced.has_value()) {
       return replaced;
     }
-    if (replaced.error().code != errors::kStorageSharingViolation ||
-        attempt == options.max_replace_attempts) {
+    // Retry policy lives here, with the budget: on replace, both
+    // sharing violations (32/33) and ERROR_ACCESS_DENIED (5) are
+    // retryable — Defender/AV holds surface as 5 on MoveFileExW when
+    // the target is held without FILE_SHARE_DELETE. The backend only
+    // reports the raw outcome; on exhaustion the original error (with
+    // its Win32 code) is returned, so a genuine ACL failure stays
+    // visible instead of being masked by retries.
+    const bool retryable =
+        replaced.error().code == errors::kStorageSharingViolation ||
+        replaced.error().code == errors::kStorageAccessDenied;
+    if (!retryable || attempt == options.max_replace_attempts) {
       cleanup_temp();
       return replaced;
     }

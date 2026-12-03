@@ -218,9 +218,16 @@ qcore::result<void> cache::save_index() {
   root.emplace_back("entries", qcore::json::value::object(std::move(entries)));
   const std::string text =
       qcore::json::value::object(std::move(root)).to_string();
-  return write_file_atomic(
+  auto written = write_file_atomic(
       directory_ / "index.json",
       {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+  if (!written.has_value()) {
+    // Counted, not hidden: persistent index-write failure degrades
+    // LRU recency across restarts (acceptable for a cache), and the
+    // counter makes that degradation observable instead of silent.
+    ++index_write_failures_;
+  }
+  return written;
 }
 
 qcore::result<void> cache::evict_to_quota(const std::string& protected_key) {

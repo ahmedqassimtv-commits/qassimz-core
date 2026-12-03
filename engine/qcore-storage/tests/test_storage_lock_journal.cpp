@@ -150,6 +150,46 @@ TEST_F(LockJournalTest, LegacyV1JournalRecoversAndUpgrades) {
   EXPECT_EQ(again.value().pending().size(), 2U);
 }
 
+TEST_F(LockJournalTest, LegacyV1FixturePreservesEveryPendingOp) {
+  // Semantic-preservation fixture: every v1 record shape — begins with
+  // escaped details (pipe, backslash, newline), a completion, and
+  // several pending ops. After the v1->v2 upgrade the pending set must
+  // be identical, detail bytes included.
+  const auto path = dir_ / "journal.log";
+  {
+    std::ofstream out(path, std::ios::binary);
+    out << "v1|B|op-pipe|a\\|b\n";
+    out << "v1|B|op-backslash|c\\\\d\n";
+    out << "v1|B|op-newline|e\\nf\n";
+    out << "v1|B|op-done|x\n";
+    out << "v1|C|op-done|\n";
+    out << "v1|B|op-plain|plain detail\n";
+  }
+  std::vector<qcore::storage::journal_pending_op> expected;
+  {
+    auto opened = qcore::storage::recovery_journal::open(path);
+    ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+    expected = opened.value().pending();
+  }
+  ASSERT_EQ(expected.size(), 4U);
+  EXPECT_EQ(expected[0].op, "op-pipe");
+  EXPECT_EQ(expected[0].detail, "a|b");
+  EXPECT_EQ(expected[1].op, "op-backslash");
+  EXPECT_EQ(expected[1].detail, "c\\d");
+  EXPECT_EQ(expected[2].op, "op-newline");
+  EXPECT_EQ(expected[2].detail, "e\nf");
+  EXPECT_EQ(expected[3].op, "op-plain");
+  EXPECT_EQ(expected[3].detail, "plain detail");
+  // Close + reopen (now v2 on disk): pending set must be identical.
+  auto reopened = qcore::storage::recovery_journal::open(path);
+  ASSERT_TRUE(reopened.has_value());
+  ASSERT_EQ(reopened.value().pending().size(), expected.size());
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    EXPECT_EQ(reopened.value().pending()[i].op, expected[i].op);
+    EXPECT_EQ(reopened.value().pending()[i].detail, expected[i].detail);
+  }
+}
+
 TEST_F(LockJournalTest, MixedFormatVersionsAreCorrupt) {
   const auto path = dir_ / "journal.log";
   {

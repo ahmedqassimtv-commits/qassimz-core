@@ -126,6 +126,33 @@ TEST_F(AtomicFileTest, SharingViolationsRetryWithBackoffThenSucceed) {
   EXPECT_EQ(read_file(target), "payload");
 }
 
+TEST_F(AtomicFileTest, AccessDeniedOnReplaceRetriesThenSucceeds) {
+  // Defender surfaces AV holds as ERROR_ACCESS_DENIED (5) on
+  // MoveFileExW, not 32 — the retry predicate in atomic_file must
+  // treat kStorageAccessDenied from replace as retryable.
+  const auto target = dir_ / "settings.json";
+  fake_.replace_failure_code =
+      qcore::storage::errors::kStorageAccessDenied;
+  fake_.replace_failures_before_success = 2;
+  auto result = write_file_atomic_with_backend(fake_, target, bytes_of("v1"), {});
+  ASSERT_TRUE(result.has_value()) << result.error().to_string();
+  EXPECT_EQ(fake_.replace_attempts, 3);
+  EXPECT_EQ(read_file(target), "v1");
+}
+
+TEST_F(AtomicFileTest, AccessDeniedExhaustedReturnsOriginalError) {
+  const auto target = dir_ / "settings.json";
+  fake_.replace_failure_code =
+      qcore::storage::errors::kStorageAccessDenied;
+  fake_.replace_failures_before_success = 100;
+  auto result = write_file_atomic_with_backend(fake_, target, bytes_of("v1"), {});
+  ASSERT_FALSE(result.has_value());
+  // The original access-denied error surfaces — a genuine ACL failure
+  // must not be masked as a generic sharing exhaustion.
+  EXPECT_EQ(result.error().code,
+            qcore::storage::errors::kStorageAccessDenied);
+}
+
 TEST_F(AtomicFileTest, SharingViolationsExhaustedKeepsOriginal) {
   const auto target = dir_ / "data.bin";
   ASSERT_TRUE(write_file_atomic_with_backend(fake_, target, bytes_of("old"),

@@ -31,6 +31,9 @@ class fake_io_backend final : public detail::io_backend {
   int sharing_violations_before_success = 0;
   // replace() always fails with this code when >= 0 (after sharing script).
   int replace_failure_code = -1;
+  // replace() fails with replace_failure_code this many times, then
+  // succeeds; -1 (default) = always fail when replace_failure_code >= 0.
+  int replace_failures_before_success = -1;
   // try_lock() reports contention when true.
   bool lock_contended = false;
   // remove() fails for this exact path when set.
@@ -117,7 +120,12 @@ class fake_io_backend final : public detail::io_backend {
           errors::kStorageSharingViolation, "injected sharing violation",
           "storage.test_fake"});
     }
-    if (replace_failure_code >= 0) {
+    if (replace_failure_code >= 0 &&
+        (replace_failures_before_success < 0 ||
+         replace_failures_before_success > 0)) {
+      if (replace_failures_before_success > 0) {
+        --replace_failures_before_success;
+      }
       return qcore::result<void>::err(qcore::error{
           replace_failure_code, "injected replace failure",
           "storage.test_fake"});
