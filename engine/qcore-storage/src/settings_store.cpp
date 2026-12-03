@@ -160,7 +160,7 @@ qcore::result<std::string> read_text_file(const std::filesystem::path& path) {
   }
   std::string text;
   text.reserve(static_cast<std::size_t>(file_size.QuadPart));
-  std::array<char, 16384> chunk{};
+  std::vector<char> chunk(16384);  // heap: 16 KiB on the stack trips C6262 under /analyze
   while (true) {
     DWORD bytes_read = 0;
     if (::ReadFile(raw, chunk.data(), static_cast<DWORD>(chunk.size()),
@@ -228,7 +228,7 @@ qcore::result<std::string> read_text_file(const std::filesystem::path& path) {
   }
   std::string text;
   text.reserve(static_cast<std::size_t>(st.st_size));
-  std::array<char, 16384> chunk{};
+  std::vector<char> chunk(16384);  // heap: 16 KiB on the stack trips C6262 under /analyze
   while (true) {
     const ssize_t n = ::read(fd, chunk.data(), chunk.size());
     if (n < 0) {
