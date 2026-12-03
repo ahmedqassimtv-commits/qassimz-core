@@ -1,0 +1,264 @@
+// Atomic file write tests (Phase 05 PR 3): happy path, deterministic
+// fault injection through the I/O seam (partial write, disk full, sharing
+// violations), orphan temp cleanup, and Arabic-path round trips.
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "io_backend.hpp"
+#include "io_backend_fake.hpp"
+#include "qcore/error.hpp"
+#include "qcore/storage/atomic_file.hpp"
+#include "qcore/storage/errors.hpp"
+
+namespace {
+
+using qcore::storage::atomic_write_options;
+using qcore::storage::detail::cleanup_orphan_temps_with_backend;
+using qcore::storage::detail::write_file_atomic_with_backend;
+using qcore::storage::tests::fake_io_backend;
+
+std::span<const std::uint8_t> bytes_of(const std::string& text) {
+  return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+}
+
+std::string read_file(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+std::vector<std::filesystem::path> temp_files_in(
+    const std::filesystem::path& dir) {
+  std::vector<std::filesystem::path> out;
+  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+    if (entry.path().filename().string().find(".qtmp-") !=
+        std::string::npos) {
+      out.push_back(entry.path());
+    }
+  }
+  return out;
+}
+
+class AtomicFileTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    dir_ = std::filesystem::temp_directory_path() /
+           ("qassimz-storage-test-" +
+            std::to_string(::testing::UnitTest::GetInstance()
+                               ->current_test_info()
+                               ->line()));
+    std::filesystem::create_directories(dir_);
+  }
+  void TearDown() override { std::filesystem::remove_all(dir_); }
+
+  std::filesystem::path dir_;
+  fake_io_backend fake_;
+};
+
+TEST_F(AtomicFileTest, WritesNewFile) {
+  const auto target = dir_ / "settings.json";
+  auto result = write_file_atomic_with_backend(fake_, target,
+                                               bytes_of("{\"a\":1}"), {});
+  ASSERT_TRUE(result.has_value()) << result.error().to_string();
+  EXPECT_EQ(read_file(target), "{\"a\":1}");
+  EXPECT_TRUE(temp_files_in(dir_).empty());
+}
+
+TEST_F(AtomicFileTest, ReplacesExistingFile) {
+  const auto target = dir_ / "data.bin";
+  ASSERT_TRUE(write_file_atomic_with_backend(fake_, target, bytes_of("old"),
+                                             {})
+                  .has_value());
+  auto result =
+      write_file_atomic_with_backend(fake_, target, bytes_of("new-content"),
+                                     {});
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(read_file(target), "new-content");
+  EXPECT_TRUE(temp_files_in(dir_).empty());
+}
+
+TEST_F(AtomicFileTest, PartialWriteFailureKeepsOriginalAndCleansTemp) {
+  const auto target = dir_ / "data.bin";
+  ASSERT_TRUE(write_file_atomic_with_backend(fake_, target, bytes_of("old"),
+                                             {})
+                  .has_value());
+  fake_.fail_write_after_bytes = 2;
+  fake_.write_failure_code = qcore::storage::errors::kStorageDiskFull;
+  auto result = write_file_atomic_with_backend(
+      fake_, target, bytes_of("much longer new content"), {});
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code, qcore::storage::errors::kStorageDiskFull);
+  EXPECT_EQ(read_file(target), "old");
+  EXPECT_TRUE(temp_files_in(dir_).empty());
+}
+
+TEST_F(AtomicFileTest, FlushFailureKeepsOriginal) {
+  const auto target = dir_ / "data.bin";
+  ASSERT_TRUE(write_file_atomic_with_backend(fake_, target, bytes_of("old"),
+                                             {})
+                  .has_value());
+  fake_.flush_failure_code = qcore::storage::errors::kStorageIoFailed;
+  auto result =
+      write_file_atomic_with_backend(fake_, target, bytes_of("new"), {});
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(read_file(target), "old");
+  EXPECT_TRUE(temp_files_in(dir_).empty());
+}
+
+TEST_F(AtomicFileTest, SharingViolationsRetryWithBackoffThenSucceed) {
+  const auto target = dir_ / "data.bin";
+  fake_.sharing_violations_before_success = 3;
+  atomic_write_options options;
+  options.max_replace_attempts = 5;
+  options.first_backoff_ms = 10;
+  options.max_backoff_ms = 40;
+  auto result =
+      write_file_atomic_with_backend(fake_, target, bytes_of("payload"),
+                                     options);
+  ASSERT_TRUE(result.has_value()) << result.error().to_string();
+  EXPECT_EQ(fake_.replace_attempts, 4);
+  EXPECT_EQ(fake_.sleeps_ms, (std::vector<int>{10, 20, 40}));
+  EXPECT_EQ(read_file(target), "payload");
+}
+
+TEST_F(AtomicFileTest, AccessDeniedOnReplaceRetriesThenSucceeds) {
+  // Defender surfaces AV holds as ERROR_ACCESS_DENIED (5) on
+  // MoveFileExW, not 32 — the retry predicate in atomic_file must
+  // treat kStorageAccessDenied from replace as retryable.
+  const auto target = dir_ / "settings.json";
+  fake_.replace_failure_code =
+      qcore::storage::errors::kStorageAccessDenied;
+  fake_.replace_failures_before_success = 2;
+  auto result = write_file_atomic_with_backend(fake_, target, bytes_of("v1"), {});
+  ASSERT_TRUE(result.has_value()) << result.error().to_string();
+  EXPECT_EQ(fake_.replace_attempts, 3);
+  EXPECT_EQ(read_file(target), "v1");
+}
+
+TEST_F(AtomicFileTest, AccessDeniedExhaustedReturnsOriginalError) {
+  const auto target = dir_ / "settings.json";
+  fake_.replace_failure_code =
+      qcore::storage::errors::kStorageAccessDenied;
+  fake_.replace_failures_before_success = 100;
+  auto result = write_file_atomic_with_backend(fake_, target, bytes_of("v1"), {});
+  ASSERT_FALSE(result.has_value());
+  // The original access-denied error surfaces — a genuine ACL failure
+  // must not be masked as a generic sharing exhaustion.
+  EXPECT_EQ(result.error().code,
+            qcore::storage::errors::kStorageAccessDenied);
+  // Access-denied gets the SAME full budget as sharing violations:
+  // Defender holds surface as 5, and the causes cannot be
+  // discriminated, so the normal Defender case must not be starved.
+  // 10 attempts, backoff 25,50,100,200x6 = 1375 ms, no sleep after
+  // the final attempt.
+  EXPECT_EQ(fake_.replace_attempts, 10);
+  EXPECT_EQ(fake_.sleeps_ms,
+            (std::vector<int>{25, 50, 100, 200, 200, 200, 200, 200, 200}));
+}
+
+TEST_F(AtomicFileTest, SharingViolationsExhaustedKeepsOriginal) {
+  const auto target = dir_ / "data.bin";
+  ASSERT_TRUE(write_file_atomic_with_backend(fake_, target, bytes_of("old"),
+                                             {})
+                  .has_value());
+  fake_.sharing_violations_before_success = 100;
+  fake_.replace_attempts = 0;
+  atomic_write_options options;
+  options.max_replace_attempts = 3;
+  auto result =
+      write_file_atomic_with_backend(fake_, target, bytes_of("new"), options);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code,
+            qcore::storage::errors::kStorageSharingViolation);
+  EXPECT_EQ(fake_.replace_attempts, 3);
+  EXPECT_EQ(read_file(target), "old");
+  EXPECT_TRUE(temp_files_in(dir_).empty());
+}
+
+TEST_F(AtomicFileTest, NonSharingReplaceFailureDoesNotRetry) {
+  const auto target = dir_ / "data.bin";
+  fake_.replace_failure_code = qcore::storage::errors::kStorageIoFailed;
+  auto result =
+      write_file_atomic_with_backend(fake_, target, bytes_of("x"), {});
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(fake_.replace_attempts, 1);
+  EXPECT_TRUE(fake_.sleeps_ms.empty());
+}
+
+TEST_F(AtomicFileTest, MissingParentDirectoryRejected) {
+  const auto target = dir_ / "nope" / "data.bin";
+  auto result =
+      write_file_atomic_with_backend(fake_, target, bytes_of("x"), {});
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code, qcore::errors::kInvalidArgument);
+}
+
+TEST_F(AtomicFileTest, InvalidOptionsRejected) {
+  atomic_write_options options;
+  options.max_replace_attempts = 0;
+  auto result = write_file_atomic_with_backend(fake_, dir_ / "x.bin",
+                                               bytes_of("x"), options);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code, qcore::errors::kInvalidArgument);
+}
+
+TEST_F(AtomicFileTest, CleanupRemovesOnlyOwnTemps) {
+  const auto keep = dir_ / "keep.txt";
+  const auto orphan = dir_ / "data.bin.qtmp-4242-7";
+  const auto lookalike = dir_ / "qtmp-notes.txt";
+  for (const auto& p : {keep, orphan, lookalike}) {
+    std::ofstream(p) << "x";
+  }
+  auto result = cleanup_orphan_temps_with_backend(fake_, dir_);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_TRUE(std::filesystem::exists(keep));
+  EXPECT_FALSE(std::filesystem::exists(orphan));
+  EXPECT_TRUE(std::filesystem::exists(lookalike));
+}
+
+TEST_F(AtomicFileTest, CleanupContinuesPastOneFailure) {
+  const auto orphan_a = dir_ / "a.bin.qtmp-1-1";
+  const auto orphan_b = dir_ / "b.bin.qtmp-1-2";
+  for (const auto& p : {orphan_a, orphan_b}) {
+    std::ofstream(p) << "x";
+  }
+  fake_.fail_remove_for = orphan_a;
+  auto result = cleanup_orphan_temps_with_backend(fake_, dir_);
+  EXPECT_FALSE(result.has_value());  // first failure reported...
+  EXPECT_TRUE(std::filesystem::exists(orphan_a));
+  EXPECT_FALSE(std::filesystem::exists(orphan_b));  // ...but the sweep continued
+}
+
+TEST_F(AtomicFileTest, CleanupMissingDirectoryIsNotAnError) {
+  auto result = cleanup_orphan_temps_with_backend(fake_, dir_ / "missing");
+  EXPECT_TRUE(result.has_value());
+}
+
+TEST_F(AtomicFileTest, ArabicPathRoundTrip) {
+  const std::filesystem::path arabic_dir =
+      dir_ / std::filesystem::path(
+                 std::u8string(u8"مجلد-الإعدادات"));
+  std::filesystem::create_directories(arabic_dir);
+  const auto target = arabic_dir / std::filesystem::path(
+                                       std::u8string(u8"الإعدادات.json"));
+  auto result = write_file_atomic_with_backend(
+      fake_, target, bytes_of("{\"lang\":\"ar\"}"), {});
+  ASSERT_TRUE(result.has_value()) << result.error().to_string();
+  EXPECT_EQ(read_file(target), "{\"lang\":\"ar\"}");
+  EXPECT_TRUE(temp_files_in(arabic_dir).empty());
+}
+
+TEST_F(AtomicFileTest, EmptyPayloadWritesEmptyFile) {
+  const auto target = dir_ / "empty.bin";
+  auto result = write_file_atomic_with_backend(
+      fake_, target, std::span<const std::uint8_t>{}, {});
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(read_file(target), "");
+}
+
+}  // namespace

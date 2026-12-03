@@ -39,6 +39,7 @@ target_link_libraries(qcore-host PUBLIC
   qcore-base
   qcore-logging
   qcore-diagnostics
+  qcore-json
 )
 
 # Phase 05 security primitives (PRIVATE: host.cpp / window.cpp route data-dir
