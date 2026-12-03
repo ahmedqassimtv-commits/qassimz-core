@@ -7,6 +7,7 @@
 
 namespace qcore::ipc {
 
+#ifdef QASSIMZ_TESTING
 deterministic_token_source::deterministic_token_source(session_token token)
     : token_(token) {}
 
@@ -21,6 +22,7 @@ session_token deterministic_token_source::default_token() {
 qcore::result<session_token> deterministic_token_source::next_token() {
   return qcore::result<session_token>::ok(token_);
 }
+#endif  // QASSIMZ_TESTING
 
 bool tokens_equal(const session_token& a, const session_token& b) noexcept {
   return qcore::security::constant_time_equal(a, b);

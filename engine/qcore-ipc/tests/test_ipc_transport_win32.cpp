@@ -1246,6 +1246,86 @@ TEST_F(IpcTransportTest, ArabicPipeNameEchoRoundTrip) {
   EXPECT_FALSE(worker->is_running());
 }
 
+// IPC-04 (defect sweep Commit 7): the not-found backoff sequence is
+// pinned (25/50/100/200 ms, capped), and a client connect to a pipe
+// that never appears still ends in kIpcTimeout at the deadline.
+TEST_F(IpcTransportTest, ClientConnectBackoffOnNotFound) {
+  using std::chrono::milliseconds;
+  EXPECT_EQ(qcore::ipc::detail::client_not_found_backoff(0), milliseconds(25));
+  EXPECT_EQ(qcore::ipc::detail::client_not_found_backoff(1), milliseconds(50));
+  EXPECT_EQ(qcore::ipc::detail::client_not_found_backoff(2), milliseconds(100));
+  EXPECT_EQ(qcore::ipc::detail::client_not_found_backoff(3), milliseconds(200));
+  EXPECT_EQ(qcore::ipc::detail::client_not_found_backoff(9), milliseconds(200));
+
+  const std::string pipe = unique_pipe_name();
+  auto tokens = std::make_shared<deterministic_token_source>();
+  auto client_channel = make_channel(role::host, tokens, capture_responses(),
+                                     nullptr);
+  ASSERT_NE(client_channel, nullptr);
+  auto transport = make_transport(pipe, false, client_channel.get(),
+                                  std::nullopt, self_pid(),
+                                  milliseconds(400));
+  ASSERT_NE(transport, nullptr);
+  const auto started = std::chrono::steady_clock::now();
+  const auto connected = transport->connect();
+  const auto elapsed = std::chrono::duration_cast<milliseconds>(
+      std::chrono::steady_clock::now() - started);
+  ASSERT_FALSE(connected.has_value());
+  EXPECT_EQ(connected.error().code, qcore::ipc::errors::kIpcTimeout);
+  EXPECT_GE(elapsed, milliseconds(400));
+  EXPECT_LT(elapsed, milliseconds(5000));
+}
+
+// IPC-08: the client CreateFileW flags pin identification-level
+// impersonation (server may identify, never impersonate).
+TEST_F(IpcTransportTest, ClientCreateFileFlagsPinSqos) {
+  const DWORD flags = qcore::ipc::detail::client_create_file_flags();
+  EXPECT_NE(flags & FILE_FLAG_OVERLAPPED, 0U);
+  EXPECT_NE(flags & SECURITY_SQOS_PRESENT, 0U);
+  // The impersonation-level field (bits 16-17) is exactly
+  // IDENTIFICATION — not IMPERSONATION (0x20000) or DELEGATION
+  // (0x30000), whose bit patterns overlap the level field.
+  EXPECT_EQ(flags & 0x00030000U,
+            static_cast<DWORD>(SECURITY_IDENTIFICATION));
+}
+
+// IPC-06: the job's limit flags read back hardened — kill-on-close
+// and die-on-unhandled-exception set, breakaway never permitted.
+TEST_F(IpcTransportTest, JobLimitFlagsHardened) {
+  auto job_made = job_object::create();
+  ASSERT_TRUE(job_made.has_value()) << job_made.error().to_string();
+  auto job = std::move(job_made).take_value();
+  const auto flags = job->limit_flags();
+  ASSERT_TRUE(flags.has_value()) << flags.error().to_string();
+  EXPECT_NE(flags.value() & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0U);
+  EXPECT_NE(flags.value() & JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, 0U);
+  EXPECT_EQ(flags.value() & JOB_OBJECT_LIMIT_BREAKAWAY_OK, 0U);
+  EXPECT_EQ(flags.value() & JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, 0U);
+}
+
+// IPC-07: assignment goes through the process handle. A worker
+// launched into the job dies when the job closes (assignment via
+// info.hProcess inside launch), and a null handle is rejected.
+TEST_F(IpcTransportTest, JobAssignUsesProcessHandle) {
+  const std::string pipe = unique_pipe_name();
+  const session_token token = deterministic_token_source::default_token();
+  auto job_made = job_object::create();
+  ASSERT_TRUE(job_made.has_value()) << job_made.error().to_string();
+  auto job = std::move(job_made).take_value();
+
+  const auto null_assign = job->assign_process_handle(nullptr);
+  ASSERT_FALSE(null_assign.has_value());
+  EXPECT_EQ(null_assign.error().code, qcore::errors::kInvalidArgument);
+
+  auto worker = launch_worker(pipe, token, job.get());
+  ASSERT_NE(worker, nullptr) << launch_error_;
+  EXPECT_TRUE(worker->is_running());
+  job->close();
+  const auto exit = worker->wait_for_exit(std::chrono::milliseconds(5000));
+  ASSERT_TRUE(exit.has_value()) << exit.error().to_string();
+  EXPECT_FALSE(worker->is_running());
+}
+
 }  // namespace
 
 #endif  // _WIN32

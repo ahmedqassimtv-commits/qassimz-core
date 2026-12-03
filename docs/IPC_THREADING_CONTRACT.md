@@ -101,3 +101,15 @@ phase needs them, are a **new design** (mailboxes, wakeups,
 ownership rules) — not a silent extension of this contract. Any
 such change updates this document and the header preconditions in
 the same PR.
+
+
+## Breaking changes
+
+### IPC-05 (defect sweep Commit 7): deterministic token is test-only
+
+`qcore::ipc::deterministic_token_source` and its `default_token()`
+(the fixed byte sequence 0x00..0x1F) are now compiled only under
+`QASSIMZ_TESTING`. Production builds no longer expose a fixed,
+publicly known session token. Production code must use
+`cng_token_source` (BCryptGenRandom). Test targets are unaffected:
+`qassimz_configure_test_target` defines `QASSIMZ_TESTING`.

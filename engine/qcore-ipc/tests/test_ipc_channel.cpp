@@ -474,6 +474,54 @@ TEST(ChannelEvent, Delivery) {
 // not authorized for that event type must be rejected before delivery
 // — the subscriber is never invoked — and the channel stays up (the
 // rejection drops the event, it does not tear the session down).
+// IPC-03 (defect sweep Commit 7): a peer that connects and stays
+// silent must not hold the channel in connecting/handshaking
+// forever — at the handshake deadline the channel closes.
+TEST(ChannelHandshake, HandshakeTimeoutClosesChannel) {
+  // Initiator side: handshake sent, peer never answers.
+  {
+    auto host = make_endpoint(role::worker);
+    ASSERT_TRUE(host->chan->on_transport_connected().has_value());
+    ASSERT_TRUE(host->chan->begin_handshake().has_value());
+    EXPECT_EQ(host->chan->state(), channel_state::handshaking);
+    // Just before the deadline: still handshaking.
+    host->clock->advance(std::chrono::milliseconds{4999});
+    host->chan->tick();
+    EXPECT_EQ(host->chan->state(), channel_state::handshaking);
+    // At/past the deadline: closed.
+    host->clock->advance(std::chrono::milliseconds{2});
+    host->chan->tick();
+    EXPECT_EQ(host->chan->state(), channel_state::closed);
+  }
+  // Responder side: connected, peer never even sends a handshake.
+  {
+    auto worker = make_endpoint(role::host);
+    ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+    EXPECT_EQ(worker->chan->state(), channel_state::connecting);
+    worker->clock->advance(std::chrono::milliseconds{5001});
+    worker->chan->tick();
+    EXPECT_EQ(worker->chan->state(), channel_state::closed);
+  }
+  // A handshake completed inside the deadline is unaffected, and
+  // the deadline does not fire after connection.
+  {
+    auto host = make_endpoint(role::worker);
+    auto worker = make_endpoint(role::host);
+    ASSERT_TRUE(host->chan->on_transport_connected().has_value());
+    ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+    ASSERT_TRUE(host->chan->begin_handshake().has_value());
+    ASSERT_TRUE(worker->chan->begin_handshake().has_value());
+    host->clock->advance(std::chrono::milliseconds{4999});
+    worker->clock->advance(std::chrono::milliseconds{4999});
+    pump(*host, *worker);
+    EXPECT_EQ(host->chan->state(), channel_state::connected);
+    EXPECT_EQ(worker->chan->state(), channel_state::connected);
+    host->clock->advance(std::chrono::milliseconds{60000});
+    host->chan->tick();
+    EXPECT_NE(host->chan->state(), channel_state::closed);
+  }
+}
+
 TEST(ChannelEvent, UnauthorizedEventRejected) {
   auto host = make_host();
   auto worker = make_worker();

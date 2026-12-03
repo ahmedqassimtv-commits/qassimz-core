@@ -7,7 +7,9 @@
 // TU is not built and nothing may construct or use them.
 //
 // Job Objects: a job_object created by create() carries
-// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, so every process assigned to it
+// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_
+// UNHANDLED_EXCEPTION (IPC-06; breakaway is never permitted), so
+// every process assigned to it
 // dies automatically when the last job handle closes — including when
 // the host process itself dies (no orphaned workers). The graceful
 // path is separate: the host asks the worker to shut down (the demo
@@ -47,6 +49,20 @@ class job_object {
   job_object& operator=(job_object&&) = delete;
 
   qcore::result<void> assign(std::uint32_t pid);
+
+  // IPC-07: assigns an already-open process handle (opaque void*
+  // matching Win32 HANDLE) directly, without reopening by PID.
+  // child_process::launch uses this with PROCESS_INFORMATION's
+  // hProcess, so assignment never depends on a PID lookup racing
+  // process exit/reuse. The caller keeps ownership of the handle.
+  qcore::result<void> assign_process_handle(void* native_process_handle);
+
+  // IPC-06: the job's current BasicLimitInformation.LimitFlags,
+  // read back via QueryInformationJobObject (JobObjectExtendedLimit
+  // Information). Lets callers/tests verify the hardened flag set:
+  // KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION, breakaway never
+  // permitted.
+  qcore::result<std::uint32_t> limit_flags() const;
 
   // Closes the job handle. When the last handle closes, Windows kills
   // every assigned process (KILL_ON_JOB_CLOSE). Idempotent.

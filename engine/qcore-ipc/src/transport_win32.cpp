@@ -17,6 +17,7 @@
 // happens on the pump thread, so no locks are needed.
 #include "qcore/ipc/transport.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -430,11 +431,16 @@ qcore::result<void> named_pipe_transport::impl::connect_client() {
   // instead of failing at once.
   const auto deadline =
       std::chrono::steady_clock::now() + options.connect_timeout;
+  std::uint32_t not_found_attempts = 0;
   while (true) {
     if (::WaitNamedPipeW(name.value().c_str(), 200) == TRUE) {
+      // IPC-08: declare identification-level impersonation — the
+      // server may read our identity (PID/SID checks) but can never
+      // impersonate us to access resources.
       pipe = ::CreateFileW(name.value().c_str(),
                            GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                           OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+                           OPEN_EXISTING, detail::client_create_file_flags(),
+                           nullptr);
       if (pipe != INVALID_HANDLE_VALUE) {
         break;
       }
@@ -449,6 +455,22 @@ qcore::result<void> named_pipe_transport::impl::connect_client() {
       if (error != ERROR_SEM_TIMEOUT && error != ERROR_FILE_NOT_FOUND) {
         return qcore::result<void>::err(
             transport_error("WaitNamedPipe failed", error));
+      }
+      if (error == ERROR_FILE_NOT_FOUND) {
+        // IPC-04: WaitNamedPipe returns immediately for a pipe that
+        // does not exist yet — without a pause this loop busy-spins
+        // until the deadline. Back off briefly (bounded by the
+        // remaining deadline) so a late-appearing pipe is still
+        // found without burning a core.
+        const auto now = std::chrono::steady_clock::now();
+        if (now < deadline) {
+          const auto remaining =
+              std::chrono::duration_cast<std::chrono::milliseconds>(
+                  deadline - now);
+          const std::chrono::milliseconds backoff =
+              detail::client_not_found_backoff(not_found_attempts++);
+          ::Sleep(static_cast<DWORD>(std::min(backoff, remaining).count()));
+        }
       }
     }
     if (std::chrono::steady_clock::now() >= deadline) {

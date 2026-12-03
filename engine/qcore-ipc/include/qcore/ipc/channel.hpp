@@ -85,6 +85,10 @@ class system_clock_source : public clock_source {
 };
 
 struct timeout_policy {
+  // IPC-03: a peer that connects but never completes the handshake
+  // is declared dead after this deadline (kIpcTimeout + channel
+  // close) instead of hanging in connecting/handshaking forever.
+  std::chrono::milliseconds handshake_timeout{5000};
   std::chrono::milliseconds request_timeout{5000};
   std::chrono::milliseconds heartbeat_interval{1000};
   std::uint32_t heartbeat_miss_threshold{3};
@@ -386,6 +390,9 @@ class channel {
   // budget is only reset once a connection survived
   // timeouts.reconnect_stability_period.
   std::optional<std::chrono::steady_clock::time_point> connected_since_;
+  // IPC-03: armed on transport connect, disarmed when the handshake
+  // completes (or the connection ends).
+  std::optional<std::chrono::steady_clock::time_point> handshake_deadline_;
   bool reconnect_due_ = false;
   std::chrono::steady_clock::time_point next_retry_time_{};
 };

@@ -98,6 +98,7 @@ implementation deltas at every security-relevant PR).
    from the VS toolset PATH; shipped Debug/Release binaries always carry the
    flag.
 5. **Worker privilege level (pre-Phase 06):** Phase 04 workers currently run
-   under the same user token with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` only
-   (lifetime isolation, not AppContainer/restricted-token sandboxing); deeper
+   under the same user token with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` |
+   `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` (breakaway never permitted;
+   lifetime isolation, not AppContainer/restricted-token sandboxing); deeper
    worker sandboxing belongs to the Phase 06 worker contract.

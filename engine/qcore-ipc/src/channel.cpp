@@ -112,6 +112,10 @@ qcore::result<void> validate_channel_options(const channel_options& options) {
     return limits_ok;
   }
   const timeout_policy& timeouts = options.timeouts;
+  if (timeouts.handshake_timeout.count() <= 0) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "handshake_timeout must be > 0"));
+  }
   if (timeouts.request_timeout.count() <= 0) {
     return qcore::result<void>::err(ipc_error(
         qcore::errors::kInvalidArgument, "request_timeout must be > 0"));
@@ -224,6 +228,8 @@ qcore::result<void> channel::on_transport_connected() {
   // from the previous stream must never pollute the new one.
   decoder_.reset();
   connected_since_.reset();
+  // IPC-03: arm the handshake deadline for this connection.
+  handshake_deadline_ = clock_->now() + options_.timeouts.handshake_timeout;
   state_ = channel_state::connecting;
   return qcore::result<void>::ok();
 }
@@ -267,6 +273,7 @@ void channel::on_transport_disconnected() noexcept {
           (now - connected_since_.value() >=
            options_.timeouts.reconnect_stability_period);
       connected_since_.reset();
+      handshake_deadline_.reset();
       if (stable) {
         reconnect_attempts_ = 0;
         consecutive_failures_ = 0;
@@ -510,6 +517,23 @@ qcore::result<void> channel::on_bytes_received(const std::uint8_t* data,
 void channel::tick() noexcept {
   try {
     const auto now = clock_->now();
+    // IPC-03: a peer that connects and then stays silent (or never
+    // answers our handshake) must not hold the channel in
+    // connecting/handshaking forever: at the deadline the pending
+    // work fails with kIpcTimeout and the channel closes.
+    if ((state_ == channel_state::connecting ||
+         state_ == channel_state::handshaking) &&
+        handshake_deadline_.has_value() && now >= handshake_deadline_.value()) {
+      detail::log_best_effort_noexcept([this] {
+        if (logger_ != nullptr) {
+          logger_->warning("ipc: handshake timed out", kLogSource);
+        }
+      });
+      handshake_deadline_.reset();
+      fail_pending(ipc_error(errors::kIpcTimeout, "handshake timed out"));
+      close();
+      return;
+    }
     if (state_ == channel_state::connected) {
       // 1. Request timeout sweep: expired pendings fail with kIpcTimeout.
       std::vector<std::uint64_t> expired;
@@ -851,6 +875,7 @@ qcore::result<void> channel::process_handshake(const envelope& message) {
   // on_transport_disconnected). Record when this connection became
   // healthy instead.
   connected_since_ = now;
+  handshake_deadline_.reset();
   reconnect_due_ = false;
   heartbeat_misses_ = 0;
   last_peer_activity_ = now;
