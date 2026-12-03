@@ -263,3 +263,7 @@ phase:
 - **Host does not use `qcore-storage` yet**: wiring storage into the host
   is Phase 06; storage startup failures must surface to the user there,
   never continue with recovery silently skipped.
+- **Production Ed25519 signing key ceremony (`SEC-05`, deferred):**
+  `kProductionPinnedPublicKey` in `engine/qcore-security/src/signature.cpp`
+  remains all-zero (fail-closed -> `kSecurityNotConfigured`) until the owner
+  completes the offline key ceremony and wires the updater consumer in Phase 06.

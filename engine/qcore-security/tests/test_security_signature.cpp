@@ -1,8 +1,11 @@
-// qcore::security Ed25519 signature & rollback guard tests (Phase 05 PR 2).
+// qcore::security Ed25519 signature & rollback guard tests (Phase 05 PR 2,
+// hardened in Commit 5a: SEC-05, SEC-06).
 // Runs on both Linux and Windows using libsodium via signature_test_seam.hpp.
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -48,10 +51,11 @@ TEST(SecuritySignatureTest, ProductionPinnedKeyFailsClosedUntilKeyCeremony) {
             qcore::security::errors::kSecurityNotConfigured);
 
   bool applied = false;
-  const auto committed = verify_and_commit_pinned_payload(req, guard, [&applied] {
-    applied = true;
-    return qcore::result<void>::ok();
-  });
+  const auto committed =
+      verify_and_commit_pinned_payload(req, guard, [&applied] {
+        applied = true;
+        return qcore::result<void>::ok();
+      });
   ASSERT_FALSE(committed.has_value());
   EXPECT_EQ(committed.error().code,
             qcore::security::errors::kSecurityNotConfigured);
@@ -182,6 +186,62 @@ TEST(SecuritySignatureTest, RollbackAndCrashBeforeApplyOrderingEnforced) {
   ASSERT_FALSE(replay_older.has_value());
   EXPECT_EQ(replay_older.error().code,
             qcore::security::errors::kSecurityRollbackRejected);
+}
+
+TEST(SecuritySignatureTest, ConcurrentVerifyAndCommitAcceptsVersionExactlyOnce) {
+  // SEC-06: verify + record_seen must be atomic under the guard's mutex so
+  // concurrent callers presenting the same valid signed version cannot both
+  // pass and invoke apply_fn.
+  test_keypair keys;
+  ASSERT_TRUE(generate_test_keypair(keys));
+  const std::vector<std::uint8_t> payload{'c', 'o', 'n', 'c', 'u', 'r'};
+  in_memory_rollback_guard guard;
+
+  constexpr int kRounds = 16;
+  constexpr int kThreads = 8;
+  for (int round = 1; round <= kRounds; ++round) {
+    const auto version = static_cast<std::uint64_t>(round);
+    auto sig_res = sign_test_payload(keys, "manifest", version, payload);
+    ASSERT_TRUE(sig_res.has_value());
+    const ed25519_signature sig = std::move(sig_res).take_value();
+
+    std::atomic<bool> start{false};
+    std::atomic<int> successes{0};
+    std::atomic<int> apply_calls{0};
+    std::atomic<int> rollback_rejects{0};
+
+    std::vector<std::thread> threads;
+    threads.reserve(static_cast<std::size_t>(kThreads));
+    for (int t = 0; t < kThreads; ++t) {
+      threads.emplace_back([&]() {
+        while (!start.load(std::memory_order_acquire)) {
+          std::this_thread::yield();
+        }
+        const signed_payload_request req{"manifest", payload, sig, version};
+        const auto res = verify_and_commit_with_test_key(
+            req, keys.public_key, guard, [&apply_calls] {
+              apply_calls.fetch_add(1, std::memory_order_relaxed);
+              return qcore::result<void>::ok();
+            });
+        if (res.has_value()) {
+          successes.fetch_add(1, std::memory_order_relaxed);
+        } else if (res.error().code ==
+                   qcore::security::errors::kSecurityRollbackRejected) {
+          rollback_rejects.fetch_add(1, std::memory_order_relaxed);
+        }
+      });
+    }
+    start.store(true, std::memory_order_release);
+    for (auto& th : threads) {
+      th.join();
+    }
+    EXPECT_EQ(successes.load(), 1);
+    EXPECT_EQ(apply_calls.load(), 1);
+    EXPECT_EQ(rollback_rejects.load(), kThreads - 1);
+    const auto seen = guard.highest_seen("manifest");
+    ASSERT_TRUE(seen.has_value());
+    EXPECT_EQ(seen.value(), version);
+  }
 }
 
 }  // namespace
