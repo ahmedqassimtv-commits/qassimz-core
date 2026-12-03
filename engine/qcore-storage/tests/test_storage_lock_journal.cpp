@@ -10,6 +10,8 @@
 #include "qcore/storage/instance_lock.hpp"
 #include "qcore/storage/recovery_journal.hpp"
 
+#include "io_backend.hpp"
+
 namespace {
 
 class LockJournalTest : public ::testing::Test {
@@ -162,6 +164,28 @@ TEST_F(LockJournalTest, MixedFormatVersionsAreCorrupt) {
   ASSERT_FALSE(opened.has_value());
   EXPECT_EQ(opened.error().code,
             qcore::storage::errors::kStorageJournalCorrupt);
+}
+
+// Pins the handle-access question behind journal durability: on
+// Windows, open_append grants FILE_APPEND_DATA only, while
+// FlushFileBuffers is documented to require GENERIC_WRITE. Journal
+// tests read back in-process, where OS cache hides a failed flush —
+// this test asserts the flush itself succeeds on the append handle,
+// so the behavior is proven on Windows CI rather than inferred.
+TEST_F(LockJournalTest, FlushOnAppendHandleSucceeds) {
+  auto& backend = qcore::storage::detail::default_io_backend();
+  const auto path = dir_ / "append-flush.bin";
+  auto opened = backend.open_append(path);
+  ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+  auto handle = std::move(opened).take_value();
+  const std::string payload = "durable?";
+  auto written = backend.write_all(
+      handle, {reinterpret_cast<const std::uint8_t*>(payload.data()),
+               payload.size()});
+  ASSERT_TRUE(written.has_value()) << written.error().to_string();
+  auto flushed = backend.flush(handle);
+  ASSERT_TRUE(flushed.has_value()) << flushed.error().to_string();
+  ASSERT_TRUE(backend.close(handle).has_value());
 }
 
 TEST_F(LockJournalTest, BitFlipInDetailFailsCrc) {
