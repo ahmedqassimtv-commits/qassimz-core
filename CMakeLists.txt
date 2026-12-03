@@ -31,6 +31,13 @@ include(cmake/QassimzCompiler.cmake)
 
 enable_testing()
 
+# gtest_discover_tests runs each test exe at build time to list its
+# tests; the 5s default discovery timeout killed main run #98's
+# /analyze job on a loaded runner. One mechanism for every test
+# target. This is headroom, not a hang fix: the analyze job prints
+# real --gtest_list_tests times so a genuine hang stays visible.
+set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT 30)
+
 add_subdirectory(engine/qcore-base)
 add_subdirectory(engine/qcore-logging)
 add_subdirectory(engine/qcore-security)

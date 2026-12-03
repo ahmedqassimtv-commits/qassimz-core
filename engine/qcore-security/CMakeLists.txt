@@ -94,12 +94,7 @@ if(QASSIMZ_BUILD_TESTS)
   qassimz_configure_test_target(qcore-security-tests)
 
   include(GoogleTest)
-  # Discovery runs the test exe at build time; the default 5s timeout
-  # killed run #98's /analyze job on a loaded runner. 30s is headroom,
-  # not a fix for a hang — the analyze job times --gtest_list_tests so
-  # a real hang stays visible in the log instead of hiding behind the
-  # larger timeout.
-  gtest_discover_tests(qcore-security-tests DISCOVERY_TIMEOUT 30)
+  gtest_discover_tests(qcore-security-tests)
 
   if(MSVC)
     add_test(NAME qcore-security-tests-pdb-file-exists
