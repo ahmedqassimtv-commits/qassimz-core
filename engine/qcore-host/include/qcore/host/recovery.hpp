@@ -104,7 +104,7 @@ struct recovery_options {
   // Healthy time required after on_recovered() before the failure
   // window clears (the stability gate). 0 = legacy behaviour: the
   // window clears immediately inside on_recovered(). Negative values
-  // are rejected (validate_recovery_options / the constructor).
+  // are rejected (validate_recovery_options / recovery::create).
   std::int32_t stability_seconds = 30;
   // Monotonic clock (steady_clock semantics — see the header note).
   std::function<std::chrono::steady_clock::time_point()> clock = [] {
@@ -116,19 +116,24 @@ struct recovery_options {
 };
 
 // Validates recovery_options without constructing: stability_seconds
-// must be >= 0. Returns err() (kInvalidArgument) otherwise. The
-// recovery constructor enforces the same rule by throwing
-// std::invalid_argument, so an invalid options value can never
-// silently drive the state machine.
+// must be >= 0. Returns err() (kInvalidArgument) otherwise.
+// recovery::create() enforces the same rule by returning the
+// error (HOST-10), so an invalid options value can never silently
+// drive the state machine.
 qcore::result<void> validate_recovery_options(
     const recovery_options& options);
 
 class recovery {
  public:
   recovery();
-  // Throws std::invalid_argument when validate_recovery_options()
-  // rejects `options` (negative stability_seconds).
+  // HOST-10: the constructor never throws. Invalid options fall
+  // back to the defaults; use create() for the checked path.
   explicit recovery(recovery_options options);
+
+  // HOST-10 (Breaking Change): checked construction — invalid
+  // options return err(kInvalidArgument) instead of the
+  // constructor throwing std::invalid_argument.
+  static qcore::result<recovery> create(recovery_options options);
 
   recovery_state state() const { return state_; }
 

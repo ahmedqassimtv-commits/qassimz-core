@@ -6,6 +6,7 @@ add_library(qcore-host STATIC
   src/host.cpp
   src/window.cpp
   src/webview.cpp
+  src/webview_options.cpp
   src/lifecycle.cpp
   src/security.cpp
   src/bridge.cpp

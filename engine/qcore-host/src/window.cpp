@@ -425,6 +425,10 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
                                  LPARAM l_param) {
   if (message == WM_NCCREATE) {
     const auto* create = lparam_to_ptr<CREATESTRUCTW>(l_param);
+    // HOST-06: a null lParam must not crash the window procedure.
+    if (create == nullptr) {
+      return DefWindowProcW(hwnd, message, w_param, l_param);
+    }
     auto* self = static_cast<window*>(create->lpCreateParams);
     if (self == nullptr) {
       return DefWindowProcW(hwnd, message, w_param, l_param);
@@ -450,6 +454,9 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
       // public getters — a free function cannot read the private
       // options_.
       auto* info = lparam_to_ptr<MINMAXINFO>(l_param);
+      if (info == nullptr) {
+        return 0;
+      }
       const unsigned int dpi = GetDpiForWindow(hwnd);
       const DWORD style =
           static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
@@ -466,6 +473,9 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
       // The manifest declares Per-Monitor V2, so the system hands us the
       // suggested rect for the new DPI — adopt it verbatim.
       const auto* suggested = lparam_to_ptr<RECT>(l_param);
+      if (suggested == nullptr) {
+        return 0;
+      }
       const int width = suggested->right - suggested->left;
       const int height = suggested->bottom - suggested->top;
       if (SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, width,

@@ -141,6 +141,10 @@ class host {
   // Starts the safe-shutdown sequence (called by the bridge on host.shutdown).
   qcore::result<void> request_shutdown();
 
+  // Current lifecycle state (HOST-09: tests and diagnostics read
+  // the state machine without owning it).
+  lifecycle_state current_state() const { return lifecycle_.state(); }
+
   // App-layer extensibility (Wave 2, item 4) — the two methods through
   // which a future app customizes the host WITHOUT modifying qcore-host.
   // Both are UI-thread-only (the bridge registry and the WebView2

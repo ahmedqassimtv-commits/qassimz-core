@@ -84,6 +84,7 @@ qcore::result<void> void_error(std::string message, int code) {
       code, std::move(message), std::string(detail::kWebViewCategory)));
 }
 
+
 // UTF-8 <-> UTF-16 conversions (WebView2 is UTF-16; the public interface
 // is UTF-8) go through the shared detail/utf8.hpp helper (Wave 3,
 // item 5) — the local copies that used to live here are gone. A
@@ -184,6 +185,13 @@ class webview_adapter : public webview {
   webview_adapter& operator=(webview_adapter&&) = delete;
 
   qcore::result<void> create(void* parent_window) override {
+    // HOST-03: options first — an empty user-data folder fails
+    // closed before any WebView2 call.
+    const qcore::result<void> options_valid =
+        validate_webview_options(options_);
+    if (!options_valid.has_value()) {
+      return options_valid;
+    }
     if (parent_window == nullptr) {
       return void_error("create: parent window is null",
                         qcore::errors::kInvalidArgument);
@@ -234,19 +242,10 @@ class webview_adapter : public webview {
           kErrorWebView2RuntimeTooOld);
     }
 
-    if (options_.user_data_folder.empty()) {
-      // §7 rule 13 wants an isolated per-app folder; the host always sets
-      // one. Passing nullptr here would silently fall back to the shared
-      // Edge profile, so warn loudly instead of failing the start.
-      log_msg(qcore::logging::level::warning,
-              "user data folder is empty; using the WebView2 default profile");
-    }
     started_ = true;
 
     const std::wstring user_data_folder =
-        options_.user_data_folder.empty()
-            ? std::wstring{}
-            : options_.user_data_folder.wstring();
+        options_.user_data_folder.wstring();
     // NOTE (Wave 3, item 5): .wstring() is the native wide form — no
     // conversion takes place here, so there is nothing lossy to route
     // through detail/utf8.hpp. The lossy direction would be the
@@ -257,7 +256,7 @@ class webview_adapter : public webview {
     // settles; closed_ guards the close-before-completion case).
     const HRESULT hr = ::CreateCoreWebView2EnvironmentWithOptions(
         nullptr,
-        user_data_folder.empty() ? nullptr : user_data_folder.c_str(),
+        user_data_folder.c_str(),
         nullptr,  // no environment options: no --remote-debugging-port,
                   // ever (§7 rule 15)
         Microsoft::WRL::Callback<
@@ -390,7 +389,8 @@ class webview_adapter : public webview {
     // callback to the same predicate for NavigationStarting; this is the
     // programmatic-navigation half of it, e.g. chrome://crash in Debug).
     if (!is_navigation_allowed(options_.security, url)) {
-      return void_error("navigation denied: " + url,
+      // HOST-05: error text carries the origin only.
+      return void_error("navigation denied: " + url_origin_for_log(url),
                         qcore::errors::kInvalidArgument);
     }
     if (core_ == nullptr) {
@@ -805,6 +805,25 @@ class webview_adapter : public webview {
         !step.has_value()) {
       return step;
     }
+    // HOST-02: frame (iframe) navigations get the same policy as
+    // top-level navigations — FrameNavigationStarting is hooked to
+    // the same decision path, so a frame cannot navigate anywhere
+    // the top-level page could not.
+    if (const qcore::result<void> step = checked(
+            core_->add_FrameNavigationStarting(
+                Microsoft::WRL::Callback<
+                    ICoreWebView2FrameNavigationStartingEventHandler>(
+                    [this](ICoreWebView2* /*sender*/,
+                           ICoreWebView2FrameNavigationStartingEventArgs* args)
+                        -> HRESULT {
+                      return on_frame_navigation_starting(args);
+                    })
+                    .Get(),
+                &frame_navigation_starting_token_),
+            "add_FrameNavigationStarting");
+        !step.has_value()) {
+      return step;
+    }
     if (const qcore::result<void> step = checked(
             core_->add_NewWindowRequested(
                 Microsoft::WRL::Callback<
@@ -974,17 +993,7 @@ class webview_adapter : public webview {
         return S_OK;
       }
       const std::string url = cotaskmem_to_utf8(uri);
-      bool allowed = false;
-      if (navigation_callback_ != nullptr) {
-        try {
-          allowed = navigation_callback_(url);
-        } catch (...) {
-          log_msg(qcore::logging::level::error,
-                  "navigation callback threw; denying navigation");
-          allowed = false;
-        }
-      }
-      if (!allowed) {
+      if (!navigation_allowed(url)) {
         const HRESULT cancel_hr = args->put_Cancel(TRUE);
         if (FAILED(cancel_hr)) {
           log_msg(qcore::logging::level::error,
@@ -992,14 +1001,76 @@ class webview_adapter : public webview {
                       detail::hresult_to_error(cancel_hr, "put_Cancel")
                           .to_string());
         }
+        // HOST-05: log the origin only — never path/query/fragment.
         log_msg(qcore::logging::level::warning,
-                "navigation cancelled: " + url);
+                "navigation cancelled: " + url_origin_for_log(url));
       }
       return S_OK;
     } catch (...) {
       detail::log_best_effort_noexcept([] {
         log_msg(qcore::logging::level::error,
                 "unexpected exception in NavigationStarting handler");
+      });
+      return S_OK;
+    }
+  }
+
+  // Shared navigation decision for top-level and frame
+  // navigations (HOST-02): the host's callback decides; a missing
+  // or throwing callback denies (fail closed).
+  bool navigation_allowed(const std::string& url) noexcept {
+    if (navigation_callback_ == nullptr) {
+      return false;
+    }
+    try {
+      return navigation_callback_(url);
+    } catch (...) {
+      log_msg(qcore::logging::level::error,
+              "navigation callback threw; denying navigation");
+      return false;
+    }
+  }
+
+  // HOST-02: FrameNavigationStarting — identical policy and
+  // fail-closed behavior to NavigationStarting above.
+  HRESULT on_frame_navigation_starting(
+      ICoreWebView2FrameNavigationStartingEventArgs* args) noexcept {
+    try {
+      if (closed_ || args == nullptr) {
+        return S_OK;
+      }
+      wil::unique_cotaskmem_string uri;
+      const HRESULT uri_hr = args->get_Uri(&uri);
+      if (FAILED(uri_hr)) {
+        log_msg(qcore::logging::level::error,
+                "FrameNavigationStarting: could not read the URI; "
+                "cancelling");
+        const HRESULT cancel_hr = args->put_Cancel(TRUE);
+        if (FAILED(cancel_hr)) {
+          log_msg(qcore::logging::level::error,
+                  "FrameNavigationStarting: put_Cancel failed: " +
+                      detail::hresult_to_error(cancel_hr, "put_Cancel")
+                          .to_string());
+        }
+        return S_OK;
+      }
+      const std::string url = cotaskmem_to_utf8(uri);
+      if (!navigation_allowed(url)) {
+        const HRESULT cancel_hr = args->put_Cancel(TRUE);
+        if (FAILED(cancel_hr)) {
+          log_msg(qcore::logging::level::error,
+                  "FrameNavigationStarting: put_Cancel failed: " +
+                      detail::hresult_to_error(cancel_hr, "put_Cancel")
+                          .to_string());
+        }
+        log_msg(qcore::logging::level::warning,
+                "frame navigation cancelled: " + url_origin_for_log(url));
+      }
+      return S_OK;
+    } catch (...) {
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "unexpected exception in FrameNavigationStarting handler");
       });
       return S_OK;
     }
@@ -1167,8 +1238,10 @@ class webview_adapter : public webview {
       }
       const std::string origin = cotaskmem_to_utf8(source);
       if (!is_message_origin_allowed(options_.security, origin)) {
+        // HOST-05: log the origin only (Source can carry a path).
         log_msg(qcore::logging::level::warning,
-                "dropped WebMessage from disallowed origin: " + origin);
+                "dropped WebMessage from disallowed origin: " +
+                    url_origin_for_log(origin));
         return S_OK;
       }
       wil::unique_cotaskmem_string json;
@@ -1319,6 +1392,10 @@ class webview_adapter : public webview {
         if (navigation_starting_token_.value != 0) {
           core_->remove_NavigationStarting(navigation_starting_token_);
         }
+        if (frame_navigation_starting_token_.value != 0) {
+          core_->remove_FrameNavigationStarting(
+              frame_navigation_starting_token_);
+        }
         if (new_window_token_.value != 0) {
           core_->remove_NewWindowRequested(new_window_token_);
         }
@@ -1384,6 +1461,7 @@ class webview_adapter : public webview {
   std::function<bool(const std::string&)> navigation_callback_;
 
   EventRegistrationToken navigation_starting_token_{};
+  EventRegistrationToken frame_navigation_starting_token_{};
   EventRegistrationToken new_window_token_{};
   EventRegistrationToken permission_token_{};
   EventRegistrationToken context_menu_token_{};
@@ -1401,6 +1479,7 @@ class webview_adapter : public webview {
 };
 
 }  // namespace
+
 
 // Resolves the ui/ folder from the executable path (GetModuleFileNameW),
 // never from the current working directory (amendment 3). A 32 KiB buffer

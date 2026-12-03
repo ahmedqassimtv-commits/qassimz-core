@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,6 +26,21 @@ std::string count_text(std::uint32_t value) {
 
 qcore::result<void> validate_recovery_options(
     const recovery_options& options) {
+  // HOST-06: a zero budget or zero window silently disables the
+  // recovery policy (max_failures 0 shows the fallback on the
+  // first failure; window_seconds 0 prunes every failure
+  // instantly so the budget never exhausts). Both are
+  // misconfigurations, rejected here.
+  if (options.max_failures == 0U) {
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument, "max_failures must be >= 1",
+        "qcore.host.recovery"));
+  }
+  if (options.window_seconds == 0U) {
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument, "window_seconds must be >= 1",
+        "qcore.host.recovery"));
+  }
   if (options.stability_seconds < 0) {
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kInvalidArgument,
@@ -40,10 +54,19 @@ recovery::recovery() : recovery(recovery_options{}) {}
 
 recovery::recovery(recovery_options options)
     : options_(std::move(options)) {
-  const qcore::result<void> valid = validate_recovery_options(options_);
-  if (!valid.has_value()) {
-    throw std::invalid_argument(valid.error().message);
+  // HOST-10: no exceptions from the constructor — invalid options
+  // fall back to the defaults (create() is the checked path).
+  if (!validate_recovery_options(options_).has_value()) {
+    options_ = recovery_options{};
   }
+}
+
+qcore::result<recovery> recovery::create(recovery_options options) {
+  const qcore::result<void> valid = validate_recovery_options(options);
+  if (!valid.has_value()) {
+    return qcore::result<recovery>::err(valid.error());
+  }
+  return qcore::result<recovery>::ok(recovery(std::move(options)));
 }
 
 recovery_action recovery::on_process_failed(process_failure_kind kind) {
