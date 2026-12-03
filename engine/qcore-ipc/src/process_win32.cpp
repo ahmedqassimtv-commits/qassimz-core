@@ -107,7 +107,14 @@ qcore::result<std::unique_ptr<job_object>> job_object::create() {
         transport_error("CreateJobObject failed", ::GetLastError()));
   }
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
-  info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  // IPC-06: lifetime isolation (KILL_ON_JOB_CLOSE) plus
+  // DIE_ON_UNHANDLED_EXCEPTION so a crashed worker terminates
+  // instead of hanging in Windows Error Reporting. Breakaway
+  // (JOB_OBJECT_LIMIT_BREAKAWAY_OK / SILENT_BREAKAWAY_OK) is
+  // deliberately never set: children cannot leave the job.
+  info.BasicLimitInformation.LimitFlags =
+      JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+      JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
   if (::SetInformationJobObject(raw, JobObjectExtendedLimitInformation,
                                 &info, sizeof(info)) == FALSE) {
     const DWORD error = ::GetLastError();
@@ -123,6 +130,23 @@ qcore::result<std::unique_ptr<job_object>> job_object::create() {
 
 job_object::~job_object() { close(); }
 
+qcore::result<void> job_object::assign_process_handle(
+    void* native_process_handle) {
+  if (native_process_handle == nullptr ||
+      native_process_handle == INVALID_HANDLE_VALUE) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument,
+        "native_process_handle must be a valid process handle"));
+  }
+  const BOOL assigned =
+      ::AssignProcessToJobObject(impl_->job, native_process_handle);
+  if (assigned == FALSE) {
+    return qcore::result<void>::err(
+        transport_error("AssignProcessToJobObject failed", ::GetLastError()));
+  }
+  return qcore::result<void>::ok();
+}
+
 qcore::result<void> job_object::assign(std::uint32_t pid) {
   HANDLE process = ::OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE,
                                  FALSE, pid);
@@ -130,14 +154,22 @@ qcore::result<void> job_object::assign(std::uint32_t pid) {
     return qcore::result<void>::err(
         transport_error("OpenProcess failed", ::GetLastError()));
   }
-  const BOOL assigned = ::AssignProcessToJobObject(impl_->job, process);
-  const DWORD error = ::GetLastError();
+  auto assigned = assign_process_handle(process);
   ::CloseHandle(process);
-  if (assigned == FALSE) {
-    return qcore::result<void>::err(
-        transport_error("AssignProcessToJobObject failed", error));
+  return assigned;
+}
+
+qcore::result<std::uint32_t> job_object::limit_flags() const {
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+  DWORD returned = 0;
+  if (::QueryInformationJobObject(impl_->job,
+                                  JobObjectExtendedLimitInformation, &info,
+                                  sizeof(info), &returned) == FALSE) {
+    return qcore::result<std::uint32_t>::err(
+        transport_error("QueryInformationJobObject failed", ::GetLastError()));
   }
-  return qcore::result<void>::ok();
+  return qcore::result<std::uint32_t>::ok(
+      static_cast<std::uint32_t>(info.BasicLimitInformation.LimitFlags));
 }
 
 void job_object::close() noexcept {
@@ -204,7 +236,9 @@ qcore::result<std::unique_ptr<child_process>> child_process::launch(
         transport_error("CreateProcess failed", ::GetLastError()));
   }
   if (job != nullptr) {
-    const auto assigned = job->assign(info.dwProcessId);
+    // IPC-07: assign via the PROCESS_INFORMATION handle directly —
+    // no PID reopen between CreateProcessW and assignment.
+    const auto assigned = job->assign_process_handle(info.hProcess);
     if (!assigned.has_value()) {
       ::TerminateProcess(info.hProcess, 1);
       ::CloseHandle(info.hThread);

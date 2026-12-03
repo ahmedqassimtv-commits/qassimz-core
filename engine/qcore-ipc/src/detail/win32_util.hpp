@@ -144,4 +144,22 @@ inline DWORD to_wait_ms(std::chrono::milliseconds timeout) noexcept {
   return static_cast<DWORD>(timeout.count());
 }
 
+// IPC-04: short backoff between client connect retries when the
+// pipe does not exist yet (WaitNamedPipeW returns at once with
+// ERROR_FILE_NOT_FOUND, so an unpaused loop busy-spins). Doubles
+// from 25 ms, capped at 200 ms.
+inline std::chrono::milliseconds client_not_found_backoff(
+    std::uint32_t attempt) noexcept {
+  const std::uint32_t shift = attempt < 3U ? attempt : 3U;
+  return std::chrono::milliseconds(25LL << shift);
+}
+
+// IPC-08: client CreateFileW flags. SECURITY_SQOS_PRESENT +
+// SECURITY_IDENTIFICATION: the server may identify this client
+// (PID/SID checks) but cannot impersonate it for resource access.
+inline DWORD client_create_file_flags() noexcept {
+  return FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT |
+         SECURITY_IDENTIFICATION;
+}
+
 }  // namespace qcore::ipc::detail

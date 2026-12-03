@@ -36,8 +36,15 @@ class token_source {
   virtual qcore::result<session_token> next_token() = 0;
 };
 
+#ifdef QASSIMZ_TESTING
 // Test/seeded source: always returns the token given at construction.
 // The default token is the byte sequence 0x00..0x1F.
+//
+// IPC-05 (BREAKING CHANGE): this class exists ONLY in test builds.
+// A fixed, publicly known session token must never be reachable
+// from production code, so the class and default_token() are gated
+// behind QASSIMZ_TESTING (defined for test targets only).
+// Production code uses cng_token_source (BCryptGenRandom).
 class deterministic_token_source : public token_source {
  public:
   explicit deterministic_token_source(session_token token = default_token());
@@ -47,6 +54,7 @@ class deterministic_token_source : public token_source {
  private:
   session_token token_;
 };
+#endif  // QASSIMZ_TESTING
 
 // Constant-time equality (no early exit): token bytes must never leak
 // through timing.
