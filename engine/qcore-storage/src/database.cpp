@@ -543,7 +543,8 @@ qcore::result<void> write_verified_backup(sqlite3* db,
                              kCategory));
   }
   auto handle = std::move(created).take_value();
-  std::vector<std::uint8_t> chunk(1024 * 1024);
+  constexpr std::size_t kChunkSize = std::size_t{1024} * 1024;
+  std::vector<std::uint8_t> chunk(kChunkSize);
   bool copy_failed = false;
   std::string copy_error;
   while (input) {
