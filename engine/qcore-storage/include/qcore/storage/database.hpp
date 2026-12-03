@@ -54,6 +54,11 @@ class transaction {
   transaction& operator=(transaction&& other) noexcept;
   ~transaction();
 
+  // True when a no-throw rollback (destructor / move assignment) failed
+  // to execute. The failure is recorded instead of thrown so those paths
+  // stay genuinely no-throw; callers that need the error use rollback().
+  bool rollback_failed() const noexcept { return rollback_failed_; }
+
   qcore::result<void> commit();
   // Rolls back explicitly; safe to call on an inactive transaction.
   qcore::result<void> rollback();
@@ -68,6 +73,7 @@ class transaction {
 
   database* owner_ = nullptr;
   bool active_ = false;
+  bool rollback_failed_ = false;
 };
 
 // One prepared statement. Bind indices are 1-based (SQLite convention).

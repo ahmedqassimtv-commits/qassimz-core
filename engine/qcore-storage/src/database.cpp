@@ -215,7 +215,9 @@ statement& statement::operator=(statement&& other) noexcept = default;
 statement::~statement() = default;
 
 transaction::transaction(transaction&& other) noexcept
-    : owner_(other.owner_), active_(other.active_) {
+    : owner_(other.owner_),
+      active_(other.active_),
+      rollback_failed_(other.rollback_failed_) {
   other.owner_ = nullptr;
   other.active_ = false;
 }
@@ -227,6 +229,7 @@ transaction& transaction::operator=(transaction&& other) noexcept {
     }
     owner_ = other.owner_;
     active_ = other.active_;
+    rollback_failed_ = rollback_failed_ || other.rollback_failed_;
     other.owner_ = nullptr;
     other.active_ = false;
   }
@@ -240,17 +243,28 @@ transaction::~transaction() {
 }
 
 // Rollback without allocating: used from noexcept contexts (destructor,
-// move assignment). Errors are intentionally swallowed here; the
-// fallible rollback() remains the API for callers that need the error.
+// move assignment). Executes the constant ROLLBACK; text through
+// sqlite3_exec directly — no std::string, no result/error construction,
+// no allocation. Wrapped in try/catch so nothing can escape; a failure
+// is recorded in rollback_failed_ instead of thrown. The fallible
+// rollback() remains the API for callers that need the error.
 void transaction::rollback_noexcept() noexcept {
   active_ = false;
-  if (owner_ == nullptr || owner_->impl_ == nullptr ||
-      owner_->impl_->db == nullptr) {
-    return;
+  try {
+    if (owner_ == nullptr || owner_->impl_ == nullptr ||
+        owner_->impl_->db == nullptr) {
+      rollback_failed_ = true;
+      return;
+    }
+    owner_->impl_->transaction_active = false;
+    const int rc = sqlite3_exec(owner_->impl_->db, "ROLLBACK;", nullptr,
+                                nullptr, nullptr);
+    if (rc != SQLITE_OK) {
+      rollback_failed_ = true;
+    }
+  } catch (...) {
+    rollback_failed_ = true;
   }
-  owner_->impl_->transaction_active = false;
-  (void)sqlite3_exec(owner_->impl_->db, "ROLLBACK", nullptr, nullptr,
-                     nullptr);
 }
 
 qcore::result<void> transaction::commit() {
