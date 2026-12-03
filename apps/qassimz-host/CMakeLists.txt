@@ -10,6 +10,7 @@ add_executable(qassimz-host WIN32
 target_link_libraries(qassimz-host PRIVATE
   qcore-host
   qcore-security
+  qcore-storage
 )
 
 qassimz_configure_target(qassimz-host)
@@ -48,3 +49,24 @@ add_custom_command(TARGET qassimz-host POST_BUILD
     $<TARGET_FILE_DIR:qassimz-host>/ui
   COMMENT "Copying proof UI next to qassimz-host.exe"
 )
+
+# APP-04/APP-05 (defect sweep Commit 10): host path resolution +
+# single-instance lock tests. The logic under test is portable
+# (host_paths.hpp + qcore-storage's lock), so the suite runs on
+# Linux as well as Windows.
+if(QASSIMZ_BUILD_TESTS)
+  find_package(GTest CONFIG REQUIRED)
+  add_executable(qassimz-host-tests
+    tests/test_host_paths.cpp
+  )
+  target_include_directories(qassimz-host-tests PRIVATE src)
+  target_link_libraries(qassimz-host-tests PRIVATE
+    qcore-storage
+    GTest::gtest
+    GTest::gtest_main
+  )
+  qassimz_configure_test_target(qassimz-host-tests)
+  include(GoogleTest)
+  gtest_discover_tests(qassimz-host-tests
+    DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+endif()
