@@ -7,6 +7,8 @@ add_library(qcore-storage STATIC
   src/recovery_journal.cpp
   src/settings_store.cpp
   src/cache.cpp
+  src/database.cpp
+  src/rollback_store.cpp
   $<$<BOOL:${WIN32}>:src/io_backend_win32.cpp>
   $<$<NOT:$<BOOL:${WIN32}>>:src/io_backend_posix.cpp>
 )
@@ -25,6 +27,11 @@ target_link_libraries(qcore-storage PUBLIC
   qcore-json
 )
 
+# SQLite (D6: core features only — vcpkg.json disables default features, so
+# no FTS5/RTREE). Linked PRIVATE: sqlite3 types never reach public headers.
+find_package(unofficial-sqlite3 CONFIG REQUIRED)
+target_link_libraries(qcore-storage PRIVATE unofficial::sqlite3::sqlite3)
+
 # --- Tests ------------------------------------------------------------------
 if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
@@ -34,6 +41,8 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_storage_lock_journal.cpp
     tests/test_storage_settings.cpp
     tests/test_storage_cache.cpp
+    tests/test_storage_database.cpp
+    tests/test_storage_rollback_store.cpp
   )
   # Tests drive the internal I/O seam (src/io_backend.hpp) through the fake
   # in tests/io_backend_fake.hpp — no test hooks in production headers.
