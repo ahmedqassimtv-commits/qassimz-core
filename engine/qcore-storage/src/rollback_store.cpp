@@ -422,6 +422,7 @@ class scoped_store_file_lock {
       (void)backend.close(handle_);
     } catch (...) {
       // Best-effort release in noexcept destructor/move.
+      (void)0;
     }
   }
 
