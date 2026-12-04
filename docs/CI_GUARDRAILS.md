@@ -380,7 +380,7 @@ Production (6, each line-scoped and justified in
 
 - `engine/qcore-base/include/qcore/config.hpp:31` —
   `NOLINTNEXTLINE(bugprone-exception-escape)`
-- `engine/qcore-base/include/qcore/result.hpp:34` —
+- `engine/qcore-base/include/qcore/result.hpp:48` —
   `NOLINT(bugprone-exception-escape)`
 - `engine/qcore-storage/src/rollback_store.cpp:294` —
   `NOLINT(bugprone-exception-escape)`
