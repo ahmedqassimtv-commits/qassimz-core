@@ -33,6 +33,8 @@
 #endif
 #include <windows.h>
 #include <wincrypt.h>
+#include <wintrust.h>
+#include <softpub.h>
 #endif
 
 namespace {

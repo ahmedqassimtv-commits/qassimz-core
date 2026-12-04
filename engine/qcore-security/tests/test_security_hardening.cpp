@@ -664,7 +664,7 @@ TEST(SecurityHardeningTest, SecureDirChecksOwnerSid) {
     unique_file_handle token(raw_token);
     TOKEN_PRIVILEGES privileges{};
     privileges.PrivilegeCount = 1;
-    if (::LookupPrivilegeValueW(nullptr, SE_RESTORE_NAME,
+    if (::LookupPrivilegeValueW(nullptr, L"SeRestorePrivilege",
                                 &privileges.Privileges[0].Luid) != FALSE) {
       privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
       static_cast<void>(::AdjustTokenPrivileges(
