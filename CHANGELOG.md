@@ -26,6 +26,15 @@
   atomic-write behavior under real Defender and DPAPI behavior
   under standard users, including the second-user fail-closed
   check (Issue #26).
+- **Phase 06 Step 1 — storage live in the host:** `qcore-host`
+  opens and owns the storage stack at startup
+  (`storage_runtime`: instance lock, recovery journal, settings,
+  SQLite with journal-wrapped migrations, cache). Unrecoverable
+  storage failures exit with the original error shown to the
+  user; recoverable ones run in an explicit degraded mode
+  surfaced via the `host.storage_status` bridge event. The
+  single-instance lock moved from the app into the storage
+  runtime (second-instance behavior unchanged).
 
 ### Changed
 
