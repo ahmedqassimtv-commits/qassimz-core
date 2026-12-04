@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Added
+
+- **Phase 05 — Security & Storage (closed 2026-12-03):** new
+  `qcore-security` library (process/DLL hardening, handle-based
+  path containment, IPC peer identity, DPAPI CurrentUser
+  envelopes, Credential Manager store, Ed25519 signature
+  verification with rollback guard, Authenticode publisher
+  pinning) and new `qcore-storage` library (atomic file writes
+  with Defender-lock retry, single-instance lock, recovery
+  journal, schema-versioned settings with DPAPI-protected secret
+  fields, verified cache, SQLite wrapper with transactional
+  migrations and fail-closed downgrade rejection, persistent
+  rollback/revocation store). Crash dumps are scanned by a
+  secret-leak canary test.
+- **SEC-05 key ceremony (2026-12-04):** production Ed25519
+  signing and revocation public keys pinned
+  (`kProductionPinnedPublicKeys` accepted-key list plus a
+  separate offline revocation key); revoked keys are rejected
+  with `kSecurityKeyRevoked`. Runtime revocation wiring remains
+  deferred (Issues #33, #34, #35).
+- **Manual smoke binary `qassimz-smoke`** (not shipped): verifies
+  atomic-write behavior under real Defender and DPAPI behavior
+  under standard users, including the second-user fail-closed
+  check (Issue #26).
+
 ### Changed
 
 - **HOST-01 (qcore-host bridge):** error responses to the web now
