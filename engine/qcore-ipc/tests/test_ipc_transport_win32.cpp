@@ -1345,7 +1345,7 @@ TEST_F(IpcTransportTest, UserOnlyDaclHelperBuildsCurrentUserDacl) {
   ASSERT_NE(::GetAce(dacl, 0, &ace_ptr), FALSE);
   const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(ace_ptr);
   EXPECT_EQ(ace->Mask, static_cast<DWORD>(GENERIC_ALL));
-  EXPECT_NE(::EqualSid(const_cast<PSID>(reinterpret_cast<const SID*>(
+  EXPECT_NE(::EqualSid(const_cast<SID*>(reinterpret_cast<const SID*>(
                            &ace->SidStart)),
                        security.sid_storage.data()),
             FALSE);
