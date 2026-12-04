@@ -30,8 +30,13 @@ using qcore::security::testing::test_keypair;
 using qcore::security::testing::verify_and_commit_with_test_key;
 using qcore::security::testing::verify_payload_with_test_key;
 
-TEST(SecuritySignatureTest, ProductionPinnedKeyFailsClosedUntilKeyCeremony) {
-  ASSERT_FALSE(is_production_signing_key_configured());
+TEST(SecuritySignatureTest, ProductionPinnedKeysAreConfigured) {
+  // SEC-05 ceremony completed 2026-12-04: both public keys are
+  // pinned. The arrays are fixed 32-byte types, so length is a
+  // compile-time property; here we check configuration state and
+  // that foreign (test-key) signatures are rejected.
+  EXPECT_TRUE(is_production_signing_key_configured());
+  EXPECT_TRUE(qcore::security::is_revocation_key_configured());
 
   test_keypair keys;
   ASSERT_TRUE(generate_test_keypair(keys));
@@ -43,12 +48,12 @@ TEST(SecuritySignatureTest, ProductionPinnedKeyFailsClosedUntilKeyCeremony) {
   in_memory_rollback_guard guard;
   const signed_payload_request req{"manifest", payload, sig, 1ULL};
 
-  // Production API MUST fail closed with kSecurityNotConfigured and never
-  // accept a test-key signature.
+  // The pinned production key does not match the test key, so the
+  // production API rejects the signature and never applies it.
   const auto verified = verify_pinned_payload(req, guard);
   ASSERT_FALSE(verified.has_value());
   EXPECT_EQ(verified.error().code,
-            qcore::security::errors::kSecurityNotConfigured);
+            qcore::security::errors::kSecuritySignatureInvalid);
 
   bool applied = false;
   const auto committed =
@@ -58,7 +63,7 @@ TEST(SecuritySignatureTest, ProductionPinnedKeyFailsClosedUntilKeyCeremony) {
       });
   ASSERT_FALSE(committed.has_value());
   EXPECT_EQ(committed.error().code,
-            qcore::security::errors::kSecurityNotConfigured);
+            qcore::security::errors::kSecuritySignatureInvalid);
   EXPECT_FALSE(applied);
 }
 
@@ -355,14 +360,12 @@ TEST(SecuritySignatureTest, PinnedPathRejectsTestKeySignature) {
   const auto sig = std::move(sig_res).take_value();
   const signed_payload_request req{"manifest", payload, sig, 1ULL};
   in_memory_rollback_guard guard;
-  // Fail-closed either way: NotConfigured before the ceremony,
-  // SignatureInvalid after it. Never accepted.
+  // The production key is pinned, so a test-key signature is a
+  // plain signature mismatch. Never accepted.
   const auto res = verify_pinned_payload(req, guard);
   ASSERT_FALSE(res.has_value());
-  EXPECT_TRUE(res.error().code ==
-                  qcore::security::errors::kSecurityNotConfigured ||
-              res.error().code ==
-                  qcore::security::errors::kSecuritySignatureInvalid);
+  EXPECT_EQ(res.error().code,
+            qcore::security::errors::kSecuritySignatureInvalid);
 }
 
 }  // namespace

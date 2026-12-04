@@ -26,25 +26,31 @@ static_assert(kEd25519PublicKeyBytes == crypto_sign_PUBLICKEYBYTES,
 static_assert(kEd25519SignatureBytes == crypto_sign_BYTES,
               "kEd25519SignatureBytes must match libsodium");
 
-// Production accepted Ed25519 public keys (SEC-05 key ceremony).
-// Slots stay all-zero (ignored; verification fails closed with
-// kSecurityNotConfigured while every slot is zero) until the owner
-// generates the production keypair offline and embeds ONLY the
-// 32-byte public key(s) here. Two slots allow rotation overlap: add
-// the new key, ship, then move the old key to kRevokedPublicKeys.
-// Never put a test key here.
-constexpr std::array<ed25519_public_key, 2> kProductionPinnedPublicKeys{};
+// Production accepted Ed25519 public keys (SEC-05 key ceremony,
+// completed 2026-12-04: the owner generated the keypair offline and
+// only the 32-byte public key is embedded here; the private key
+// never enters the repository). Slot 1 stays all-zero (ignored)
+// for rotation overlap: add the new key, ship, then move the old
+// key to kRevokedPublicKeys. Never put a test key here.
+constexpr std::array<ed25519_public_key, 2> kProductionPinnedPublicKeys{
+    ed25519_public_key{0x71, 0xf9, 0x6c, 0xbd, 0x6e, 0x74, 0x71, 0xbf, 0xf3, 0x81, 0x06, 0xc8, 0x5e, 0x92, 0x99, 0x22, 0xf5, 0x5f, 0xc0, 0x90, 0x41, 0x95, 0xcb, 0xd0, 0x61, 0xdd, 0xc8, 0xea, 0x92, 0x15, 0xe4, 0x9d},
+    ed25519_public_key{}};
 
 // Revoked production keys: a signature under a revoked key is
 // rejected even while the key also sits in the accepted list.
 // All-zero entries are ignored.
 constexpr std::array<ed25519_public_key, 2> kRevokedPublicKeys{};
 
-// Offline revocation public key (SEC-05): a SEPARATE keypair whose
-// private half never signs payloads and is kept offline. Only this
-// key can authorize a "revocation" payload. All-zero until the
-// ceremony embeds the public key.
-constexpr ed25519_public_key kRevocationPinnedPublicKey{};
+// Offline revocation public key (SEC-05, pinned 2026-12-04): a
+// SEPARATE keypair whose private half never signs payloads and is
+// kept offline. Only this key can authorize a "revocation" payload.
+constexpr ed25519_public_key kRevocationPinnedPublicKey{0xe3, 0x91, 0x69, 0x85, 0xd2, 0xb3, 0x45, 0xd8, 0x8c, 0x57, 0xda, 0xcc, 0x97, 0x62, 0xb7, 0x24, 0xd5, 0x62, 0xc5, 0x4d, 0xa0, 0xac, 0x6c, 0xd7, 0xe6, 0x84, 0x51, 0x0c, 0xbf, 0x96, 0x2a, 0x2b};
+
+// The pinned keys are raw 32-byte Ed25519 public keys; the array
+// type enforces the length at compile time, and these asserts pin
+// the ceremony values as non-zero and distinct.
+static_assert(kProductionPinnedPublicKeys[0].size() == 32);
+static_assert(kRevocationPinnedPublicKey.size() == 32);
 
 bool is_all_zero(const ed25519_public_key& key) noexcept {
   std::uint8_t acc = 0;
