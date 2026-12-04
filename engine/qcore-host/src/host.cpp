@@ -252,6 +252,13 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
         qcore::errors::kInternal, "out of memory creating the host"));
   }
   instance->options_ = options;
+  // The create() caller is the UI thread: it owns the window created
+  // below, the WebView2 STA, and run()'s message loop. Capture its id
+  // so run() can reject a wrong-thread call and request_shutdown() can
+  // marshal cross-thread requests back here.
+  instance->owner_thread_id_.store(
+      static_cast<std::uint32_t>(GetCurrentThreadId()),
+      std::memory_order_release);
   // Step 4: window-state file. The window is created below, so the path
   // must be resolved BEFORE window::create — and it must be resolved
   // here, not in the user-data-folder derivation further down (that runs
@@ -338,6 +345,11 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
     return qcore::result<std::unique_ptr<host>>::err(host_error(
         qcore::errors::kInternal, "window::create returned null"));
   }
+
+  // Publish the HWND snapshot for cross-thread shutdown marshaling
+  // (see request_shutdown()). Set once; never cleared.
+  instance->window_handle_.store(instance->window_->native_handle(),
+                                 std::memory_order_release);
 
   // Close requested (close button / Alt+F4 / WM_CLOSE): start the safe
   // shutdown. The result is logged, not propagated — the callback is void.
@@ -983,6 +995,19 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
 }
 
 int host::run() {
+  // The window and the WebView2 STA belong to the create() thread's
+  // message queue; a loop pumped on any other thread would never see
+  // their messages (or the WM_QUIT that ends it) and would block
+  // forever. Fail loudly instead — the lifecycle is untouched, so the
+  // owner thread can still run() correctly afterwards.
+  const std::uint32_t owner = owner_thread_id_.load(std::memory_order_acquire);
+  if (owner != 0 &&
+      static_cast<std::uint32_t>(GetCurrentThreadId()) != owner) {
+    log_host(qcore::logging::level::error,
+             "host::run called from a thread other than the create() "
+             "thread; the message loop must run on the UI thread");
+    return kExitStartupFailure;
+  }
   int exit_code = kExitStartupFailure;
   bool should_run_loop = false;
   if (window_ == nullptr) {
@@ -1094,6 +1119,31 @@ void host::on_end_session() {
 }
 
 qcore::result<void> host::request_shutdown() {
+  // Cross-thread marshal: PostQuitMessage below only reaches the
+  // calling thread's queue, and the running-path teardown destroys the
+  // HWND and closes COM objects — all of it must happen on the UI
+  // thread that pumps run()'s loop. Off that thread, post WM_CLOSE to
+  // the window instead: the close-requested callback re-enters this
+  // function on the UI thread and runs the full sequence there. A
+  // failed post means the window is already gone (teardown ran), so
+  // the request is satisfied either way.
+  const std::uint32_t owner = owner_thread_id_.load(std::memory_order_acquire);
+  if (owner != 0 &&
+      static_cast<std::uint32_t>(GetCurrentThreadId()) != owner) {
+    const lifecycle_state state = lifecycle_.state();
+    if (state == lifecycle_state::created ||
+        state == lifecycle_state::starting ||
+        state == lifecycle_state::running) {
+      void* const handle = window_handle_.load(std::memory_order_acquire);
+      if (handle == nullptr ||
+          PostMessageW(static_cast<HWND>(handle), WM_CLOSE, 0, 0) == 0) {
+        log_host(qcore::logging::level::warning,
+                 "cross-thread shutdown request could not be posted to "
+                 "the window; treating teardown as already done");
+      }
+    }
+    return qcore::result<void>::ok();
+  }
   // Idempotent: the close button, Alt+F4, and host.shutdown can all fire.
   // HOST-09: a shutdown requested while `starting` is honored, not
   // swallowed: the lifecycle moves to `failed` (startup aborted by

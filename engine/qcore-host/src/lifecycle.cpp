@@ -17,8 +17,9 @@
 namespace qcore::host {
 
 qcore::result<void> lifecycle::transition(lifecycle_state next) {
+  const lifecycle_state current = state();
   bool legal = false;
-  switch (state_) {
+  switch (current) {
     case lifecycle_state::created:
       legal = (next == lifecycle_state::starting);
       break;
@@ -45,12 +46,12 @@ qcore::result<void> lifecycle::transition(lifecycle_state next) {
     return qcore::result<void>::err(qcore::error{
         qcore::errors::kInvalidArgument,
         std::string("illegal lifecycle transition from '") +
-            std::string(lifecycle_state_name(state_)) + "' to '" +
+            std::string(lifecycle_state_name(current)) + "' to '" +
             std::string(lifecycle_state_name(next)) + "'",
         "host.lifecycle"});
   }
 
-  state_ = next;
+  state_.store(next, std::memory_order_release);
   return qcore::result<void>::ok();
 }
 
