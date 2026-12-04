@@ -1244,13 +1244,21 @@ qcore::result<void> host::request_shutdown() {
   // log alone.
   detail::teardown_watchdog watchdog(
       options_.teardown_watchdog_deadline, [](const char* step) {
-        log_host(qcore::logging::level::fatal,
-                 "teardown watchdog fired: teardown did not finish "
-                 "within the deadline; terminating the process",
-                 {{"step", std::string(step)}});
-        const qcore::result<void> flushed =
-            qcore::logging::logger::instance().flush();
-        (void)flushed;  // best effort: termination follows regardless
+        // The log + flush are bounded: the stuck UI thread may hold
+        // the logger mutex, and a hung flush must never delay
+        // termination. run_bounded gives them 2s on a helper thread;
+        // TerminateProcess follows unconditionally.
+        detail::run_bounded(
+            [step] {
+              log_host(qcore::logging::level::fatal,
+                       "teardown watchdog fired: teardown did not finish "
+                       "within the deadline; terminating the process",
+                       {{"step", std::string(step)}});
+              const qcore::result<void> flushed =
+                  qcore::logging::logger::instance().flush();
+              (void)flushed;  // best effort: termination follows
+            },
+            std::chrono::milliseconds(2000));
         TerminateProcess(GetCurrentProcess(),
                          static_cast<UINT>(kExitTeardownFailure));
       });
