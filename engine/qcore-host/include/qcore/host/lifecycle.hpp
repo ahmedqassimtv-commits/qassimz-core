@@ -1,7 +1,10 @@
 // qcore::host::lifecycle — lifecycle state machine (Phase 3, Step 2).
 //
-// Pure logic, headless-testable. No Windows types, no threads: the host
-// runs on a single UI thread (§2.2 of the plan), so no locking is needed.
+// Pure logic, headless-testable. No Windows types. Transitions happen
+// on the single UI thread (§2.2 of the plan), but state() may be read
+// from any thread (tests and diagnostics poll it while run() pumps on
+// the UI thread), so the stored state is atomic: single-writer
+// transitions, lock-free cross-thread reads, no data race.
 //
 // The transition table (§5.2) is a FROZEN contract — the only legal moves:
 //   created      -> starting
@@ -13,6 +16,7 @@
 // category "host.lifecycle"). `failed` is terminal except to `stopped`.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <string_view>
 
@@ -54,15 +58,31 @@ inline constexpr std::string_view lifecycle_state_name(
 class lifecycle {
  public:
   lifecycle() = default;
+  // Movable (tests build a machine in a given state and move it out):
+  // a move transfers the current state snapshot; the source keeps its
+  // state. Copying is deleted — two machines must never alias one
+  // state history.
+  lifecycle(lifecycle&& other) noexcept
+      : state_(other.state_.load(std::memory_order_acquire)) {}
+  lifecycle& operator=(lifecycle&& other) noexcept {
+    state_.store(other.state_.load(std::memory_order_acquire),
+                 std::memory_order_release);
+    return *this;
+  }
+  lifecycle(const lifecycle&) = delete;
+  lifecycle& operator=(const lifecycle&) = delete;
+  ~lifecycle() = default;
 
-  lifecycle_state state() const { return state_; }
+  lifecycle_state state() const {
+    return state_.load(std::memory_order_acquire);
+  }
 
   // Moves to `next` when the transition table allows it; otherwise returns
   // err() and the state is unchanged.
   qcore::result<void> transition(lifecycle_state next);
 
  private:
-  lifecycle_state state_ = lifecycle_state::created;
+  std::atomic<lifecycle_state> state_{lifecycle_state::created};
 };
 
 }  // namespace qcore::host
