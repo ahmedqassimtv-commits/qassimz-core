@@ -187,7 +187,7 @@ class webview_adapter : public webview {
   qcore::result<void> create(void* parent_window) override {
     // HOST-03: options first — an empty user-data folder fails
     // closed before any WebView2 call.
-    const qcore::result<void> options_valid =
+    qcore::result<void> options_valid =
         validate_webview_options(options_);
     if (!options_valid.has_value()) {
       return options_valid;
