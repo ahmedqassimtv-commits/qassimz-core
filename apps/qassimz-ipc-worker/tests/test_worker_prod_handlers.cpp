@@ -12,6 +12,13 @@
 #include "qcore/ipc/protocol.hpp"
 #include "qcore/ipc/router.hpp"
 
+// The production gating under test IS compile-time: without
+// QASSIMZ_TESTING the analyzer can see every expectation below is
+// a constant, which is exactly the property being pinned.
+// C6326 (constant compared with constant) is therefore expected
+// here and suppressed for this test only.
+#pragma warning(push)
+#pragma warning(disable : 6326)
 TEST(WorkerDemoHandlers, ProductionBuildRejectsDemoHandlers) {
   qcore::ipc::router router;
   bool shutdown_requested = false;
@@ -35,3 +42,4 @@ TEST(WorkerDemoHandlers, ProductionBuildRejectsDemoHandlers) {
   EXPECT_EQ(code, "unknown_type");
   EXPECT_FALSE(shutdown_requested);
 }
+#pragma warning(pop)

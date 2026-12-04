@@ -384,6 +384,10 @@ Production (6, each line-scoped and justified in
   `NOLINT(bugprone-exception-escape)`
 - `engine/qcore-storage/src/rollback_store.cpp:294` —
   `NOLINT(bugprone-exception-escape)`
+- MSVC /analyze: `apps/qassimz-ipc-worker/tests/test_worker_prod_handlers.cpp`
+  disables C6326 around its single test — the production gating
+  it pins is compile-time, so constant expectations are the
+  property under test (run #134).
 - `engine/qcore-diagnostics/src/diagnostics.cpp:825` —
   `NOLINTNEXTLINE(clang-analyzer-core.NullDereference)`
 - `engine/qcore-host/src/window.cpp:315` —
