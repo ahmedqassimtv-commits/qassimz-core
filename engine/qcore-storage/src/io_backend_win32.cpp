@@ -298,7 +298,8 @@ class win32_backend final : public io_backend {
     std::error_code ec;
     const auto status = std::filesystem::status(directory, ec);
     if (ec) {
-      if (ec == std::errc::no_such_file_or_directory) {
+      if (ec == std::errc::no_such_file_or_directory ||
+          ec == std::errc::not_a_directory) {
         return missing_directory_result();
       }
       return qcore::result<std::vector<std::filesystem::path>>::err(
