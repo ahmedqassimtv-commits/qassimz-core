@@ -88,6 +88,11 @@ qcore::result<sha256_digest> sha256(std::span<const std::uint8_t> data) {
   // destruction order destroys the hash first, then wipes the buffer.
   struct hash_object_guard {
     std::vector<std::uint8_t> bytes;
+    hash_object_guard() = default;
+    hash_object_guard(const hash_object_guard&) = delete;
+    hash_object_guard& operator=(const hash_object_guard&) = delete;
+    hash_object_guard(hash_object_guard&&) = delete;
+    hash_object_guard& operator=(hash_object_guard&&) = delete;
     ~hash_object_guard() noexcept {
       if (!bytes.empty()) {
         secure_zero(bytes.data(), bytes.size());

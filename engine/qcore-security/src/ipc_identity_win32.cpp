@@ -101,6 +101,11 @@ qcore::result<pipe_client_identity> inspect_pipe_client(
     return qcore::result<pipe_client_identity>::ok(identity);
   }
   struct revert_guard {
+    revert_guard() = default;
+    revert_guard(const revert_guard&) = delete;
+    revert_guard& operator=(const revert_guard&) = delete;
+    revert_guard(revert_guard&&) = delete;
+    revert_guard& operator=(revert_guard&&) = delete;
     ~revert_guard() noexcept { static_cast<void>(::RevertToSelf()); }
   } revert;
 
