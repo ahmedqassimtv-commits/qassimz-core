@@ -16,6 +16,7 @@
 // numbers.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
@@ -136,9 +137,19 @@ class host {
   host& operator=(host&&) = delete;
   ~host();
 
-  // Runs the whole application (message loop). Returns the process exit code.
+  // Runs the whole application (message loop). Returns the process exit
+  // code. Must be called on the thread that called create(): the window
+  // and the WebView2 STA belong to that thread's message queue, so a
+  // loop pumped anywhere else would never see their messages. run()
+  // fails loudly (kExitStartupFailure) on the wrong thread instead of
+  // blocking forever.
   int run();
-  // Starts the safe-shutdown sequence (called by the bridge on host.shutdown).
+  // Starts the safe-shutdown sequence (called by the bridge on
+  // host.shutdown). Safe to call from any thread: off the UI thread the
+  // request is marshaled to the window (WM_CLOSE), so the teardown and
+  // the WM_QUIT always happen on the UI thread that pumps run()'s loop
+  // — PostQuitMessage only reaches the calling thread's queue, so a
+  // direct cross-thread call would leave run() blocked forever.
   qcore::result<void> request_shutdown();
 
   // Current lifecycle state (HOST-09: tests and diagnostics read
@@ -200,6 +211,20 @@ class host {
   // it exactly once and clears the flag. The destructor deliberately does
   // not CoUninitialize (see host.cpp).
   bool com_initialized_ = false;
+  // Win32 thread id of the create() caller — the UI thread that owns
+  // the window, the WebView2 STA, and run()'s message loop. Captured
+  // in create(); read by run() (same-thread check) and by
+  // request_shutdown() (cross-thread marshal decision). Atomic because
+  // request_shutdown() may read it from any thread. Zero until create()
+  // captures it; the host is not published before then.
+  std::atomic<std::uint32_t> owner_thread_id_{0};
+  // Snapshot of the window's HWND (as void*, like window::native_handle)
+  // for cross-thread request_shutdown() marshaling. Set once in
+  // create() and never cleared: after teardown destroys the window a
+  // stale handle simply makes PostMessageW fail, which the marshal
+  // treats as "teardown already ran". Atomic so the cross-thread read
+  // never races the UI thread's window_ reset.
+  std::atomic<void*> window_handle_{nullptr};
 };
 
 }  // namespace qcore::host
