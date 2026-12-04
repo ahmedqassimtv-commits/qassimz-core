@@ -30,4 +30,28 @@ qcore::result<void> verify_and_commit_with_key(
     const ed25519_public_key& public_key, rollback_guard& guard,
     const std::function<qcore::result<void>()>& apply_fn);
 
+// SEC-05 key-list verification: the signature must verify under at
+// least one accepted key that is not revoked. All-zero entries in
+// either list are ignored (unfilled ceremony slots). Fails closed
+// with kSecurityNotConfigured when no usable accepted key remains.
+qcore::result<void> verify_payload_with_keys(
+    const signed_payload_request& request,
+    std::span<const ed25519_public_key> accepted_keys,
+    std::span<const ed25519_public_key> revoked_keys,
+    const rollback_guard& guard);
+
+qcore::result<void> verify_and_commit_with_keys(
+    const signed_payload_request& request,
+    std::span<const ed25519_public_key> accepted_keys,
+    std::span<const ed25519_public_key> revoked_keys,
+    rollback_guard& guard,
+    const std::function<qcore::result<void>()>& apply_fn);
+
+// SEC-05 revocation verification: payload_type must be "revocation"
+// and the signature must verify under the revocation key alone — a
+// signing-key signature on a revocation payload is rejected.
+qcore::result<void> verify_revocation_with_key(
+    const signed_payload_request& request,
+    const ed25519_public_key& revocation_key, const rollback_guard& guard);
+
 }  // namespace qcore::security::detail

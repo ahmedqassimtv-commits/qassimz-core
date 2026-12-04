@@ -5,6 +5,7 @@
 #include <sodium.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -25,11 +26,25 @@ static_assert(kEd25519PublicKeyBytes == crypto_sign_PUBLICKEYBYTES,
 static_assert(kEd25519SignatureBytes == crypto_sign_BYTES,
               "kEd25519SignatureBytes must match libsodium");
 
-// Production pinned Ed25519 public key (key-ceremony placeholder).
-// Remains all-zero (fail-closed -> kSecurityNotConfigured) until the owner
-// generates the production keypair offline and embeds ONLY the 32-byte public
-// key here. Never replace this with a test key.
-constexpr ed25519_public_key kProductionPinnedPublicKey{};
+// Production accepted Ed25519 public keys (SEC-05 key ceremony).
+// Slots stay all-zero (ignored; verification fails closed with
+// kSecurityNotConfigured while every slot is zero) until the owner
+// generates the production keypair offline and embeds ONLY the
+// 32-byte public key(s) here. Two slots allow rotation overlap: add
+// the new key, ship, then move the old key to kRevokedPublicKeys.
+// Never put a test key here.
+constexpr std::array<ed25519_public_key, 2> kProductionPinnedPublicKeys{};
+
+// Revoked production keys: a signature under a revoked key is
+// rejected even while the key also sits in the accepted list.
+// All-zero entries are ignored.
+constexpr std::array<ed25519_public_key, 2> kRevokedPublicKeys{};
+
+// Offline revocation public key (SEC-05): a SEPARATE keypair whose
+// private half never signs payloads and is kept offline. Only this
+// key can authorize a "revocation" payload. All-zero until the
+// ceremony embeds the public key.
+constexpr ed25519_public_key kRevocationPinnedPublicKey{};
 
 bool is_all_zero(const ed25519_public_key& key) noexcept {
   std::uint8_t acc = 0;
@@ -37,6 +52,16 @@ bool is_all_zero(const ed25519_public_key& key) noexcept {
     acc |= byte;
   }
   return acc == 0U;
+}
+
+bool key_is_revoked(const ed25519_public_key& key,
+                    std::span<const ed25519_public_key> revoked) noexcept {
+  for (const ed25519_public_key& entry : revoked) {
+    if (!is_all_zero(entry) && entry == key) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool ensure_sodium_initialized() noexcept {
@@ -109,6 +134,39 @@ qcore::result<void> verify_signature_only(
         "Ed25519 signature verification failed"));
   }
   return qcore::result<void>::ok();
+}
+
+// Multi-key form (SEC-05): structural checks run once; the crypto
+// check tries each usable accepted key. A structural error (bad
+// payload_type/version/signature size) is reported as-is; if every
+// usable key rejects the signature, the result is
+// kSecuritySignatureInvalid.
+qcore::result<void> verify_signature_with_keys(
+    const signed_payload_request& request,
+    std::span<const ed25519_public_key> accepted_keys,
+    std::span<const ed25519_public_key> revoked_keys) {
+  bool any_usable = false;
+  for (const ed25519_public_key& key : accepted_keys) {
+    if (is_all_zero(key) || key_is_revoked(key, revoked_keys)) {
+      continue;
+    }
+    any_usable = true;
+    auto result = verify_signature_only(request, key);
+    if (result.has_value()) {
+      return result;
+    }
+    if (result.error().code != errors::kSecuritySignatureInvalid) {
+      return result;  // structural error: same for every key
+    }
+  }
+  if (!any_usable) {
+    return qcore::result<void>::err(sig_error(
+        errors::kSecurityNotConfigured,
+        "no usable Ed25519 public key is configured (fail-closed)"));
+  }
+  return qcore::result<void>::err(sig_error(
+      errors::kSecuritySignatureInvalid,
+      "Ed25519 signature verification failed"));
 }
 
 }  // namespace
@@ -230,10 +288,85 @@ qcore::result<void> verify_and_commit_with_key(
   return apply_fn();
 }
 
+qcore::result<void> verify_payload_with_keys(
+    const signed_payload_request& request,
+    std::span<const ed25519_public_key> accepted_keys,
+    std::span<const ed25519_public_key> revoked_keys,
+    const rollback_guard& guard) {
+  auto sig_ok = verify_signature_with_keys(request, accepted_keys, revoked_keys);
+  if (!sig_ok.has_value()) {
+    return sig_ok;
+  }
+  const auto seen = guard.highest_seen(request.payload_type);
+  if (!seen.has_value()) {
+    return qcore::result<void>::err(seen.error());
+  }
+  if (request.version <= seen.value()) {
+    return qcore::result<void>::err(sig_error(
+        errors::kSecurityRollbackRejected,
+        "signed payload version rejected by rollback guard"));
+  }
+  return qcore::result<void>::ok();
+}
+
+qcore::result<void> verify_and_commit_with_keys(
+    const signed_payload_request& request,
+    std::span<const ed25519_public_key> accepted_keys,
+    std::span<const ed25519_public_key> revoked_keys,
+    rollback_guard& guard,
+    const std::function<qcore::result<void>()>& apply_fn) {
+  if (!apply_fn) {
+    return qcore::result<void>::err(sig_error(
+        qcore::errors::kInvalidArgument, "apply_fn must not be empty"));
+  }
+  auto sig_ok = verify_signature_with_keys(request, accepted_keys, revoked_keys);
+  if (!sig_ok.has_value()) {
+    return sig_ok;
+  }
+  auto recorded = guard.record_seen(request.payload_type, request.version);
+  if (!recorded.has_value()) {
+    return recorded;
+  }
+  return apply_fn();
+}
+
+qcore::result<void> verify_revocation_with_key(
+    const signed_payload_request& request,
+    const ed25519_public_key& revocation_key, const rollback_guard& guard) {
+  if (request.payload_type != "revocation") {
+    return qcore::result<void>::err(sig_error(
+        qcore::errors::kInvalidArgument,
+        "revocation payloads must use payload_type \"revocation\""));
+  }
+  auto sig_ok = verify_signature_only(request, revocation_key);
+  if (!sig_ok.has_value()) {
+    return sig_ok;
+  }
+  const auto seen = guard.highest_seen(request.payload_type);
+  if (!seen.has_value()) {
+    return qcore::result<void>::err(seen.error());
+  }
+  if (request.version <= seen.value()) {
+    return qcore::result<void>::err(sig_error(
+        errors::kSecurityRollbackRejected,
+        "revocation version rejected by rollback guard"));
+  }
+  return qcore::result<void>::ok();
+}
+
 }  // namespace detail
 
 bool is_production_signing_key_configured() noexcept {
-  return !is_all_zero(kProductionPinnedPublicKey);
+  for (const ed25519_public_key& key : kProductionPinnedPublicKeys) {
+    if (!is_all_zero(key) && !key_is_revoked(key, kRevokedPublicKeys)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool is_revocation_key_configured() noexcept {
+  return !is_all_zero(kRevocationPinnedPublicKey);
 }
 
 qcore::result<void> verify_pinned_payload(const signed_payload_request& request,
@@ -243,8 +376,8 @@ qcore::result<void> verify_pinned_payload(const signed_payload_request& request,
         errors::kSecurityNotConfigured,
         "production Ed25519 pinned public key is not configured"));
   }
-  return detail::verify_payload_with_key(request, kProductionPinnedPublicKey,
-                                         guard);
+  return detail::verify_payload_with_keys(
+      request, kProductionPinnedPublicKeys, kRevokedPublicKeys, guard);
 }
 
 qcore::result<void> verify_and_commit_pinned_payload(
@@ -255,8 +388,20 @@ qcore::result<void> verify_and_commit_pinned_payload(
         errors::kSecurityNotConfigured,
         "production Ed25519 pinned public key is not configured"));
   }
-  return detail::verify_and_commit_with_key(request, kProductionPinnedPublicKey,
-                                            guard, apply_fn);
+  return detail::verify_and_commit_with_keys(
+      request, kProductionPinnedPublicKeys, kRevokedPublicKeys, guard,
+      apply_fn);
+}
+
+qcore::result<void> verify_revocation_payload(
+    const signed_payload_request& request, const rollback_guard& guard) {
+  if (!is_revocation_key_configured()) {
+    return qcore::result<void>::err(sig_error(
+        errors::kSecurityNotConfigured,
+        "revocation Ed25519 public key is not configured"));
+  }
+  return detail::verify_revocation_with_key(request, kRevocationPinnedPublicKey,
+                                            guard);
 }
 
 }  // namespace qcore::security

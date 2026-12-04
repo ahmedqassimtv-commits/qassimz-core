@@ -5,9 +5,13 @@
 //   * Public header is pure C++20: no <sodium.h>, no vendor types.
 //   * Signed transcript binds BOTH the domain prefix ("QASSIMZ/<type>/v1\0")
 //     AND the 8-byte little-endian version before the payload bytes.
-//   * Production pinned public key lives in src/signature.cpp as an all-zero
-//     sentinel until the owner's offline key ceremony; verify_pinned_payload()
-//     fails closed with kSecurityNotConfigured and never accepts test keys.
+//   * Production pinned public keys live in src/signature.cpp as an
+//     accepted-key list (SEC-05): all-zero sentinel slots until the
+//     owner's offline key ceremony; verify_pinned_payload() fails
+//     closed with kSecurityNotConfigured and never accepts test keys.
+//     Rotation adds the new key to the list (overlap), then moves
+//     the old key to the revoked list. A separate offline revocation
+//     key authorizes revocation payloads; signing keys cannot.
 //   * Amendment 5: verify_and_commit_pinned_payload() atomically checks and
 //     persists highest_seen via rollback_guard::record_seen() BEFORE invoking
 //     apply_fn(), preventing TOCTOU replay across concurrent callers.
@@ -86,6 +90,20 @@ struct signed_payload_request {
 // Returns true once a non-zero production Ed25519 public key has been embedded
 // in src/signature.cpp via the offline key ceremony.
 bool is_production_signing_key_configured() noexcept;
+
+// Returns true once the offline revocation public key (SEC-05) has
+// been embedded in src/signature.cpp via the key ceremony.
+bool is_revocation_key_configured() noexcept;
+
+// Verifies a revocation payload (payload_type must be "revocation")
+// against the pinned revocation key only — never against a signing
+// key. Pure verification (does not mutate `guard`). Fails closed
+// with kSecurityNotConfigured until the revocation key is embedded.
+// The caller applies the revocation (moving the named key into the
+// revoked list at the next release, or refusing it immediately in
+// its own key store) only after this succeeds.
+qcore::result<void> verify_revocation_payload(
+    const signed_payload_request& request, const rollback_guard& guard);
 
 // Verifies signature against the pinned production Ed25519 public key and
 // checks `request.version > guard.highest_seen(request.payload_type)`.

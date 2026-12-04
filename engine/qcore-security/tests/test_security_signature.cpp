@@ -244,4 +244,124 @@ TEST(SecuritySignatureTest, ConcurrentVerifyAndCommitAcceptsVersionExactlyOnce) 
   }
 }
 
+// SEC-05 key-list behavior (Issue #25): rotation overlap, revoked
+// keys, and the separate offline revocation key.
+TEST(SecuritySignatureTest, SecondAcceptedKeyVerifies) {
+  test_keypair first;
+  test_keypair second;
+  ASSERT_TRUE(generate_test_keypair(first));
+  ASSERT_TRUE(generate_test_keypair(second));
+  const std::vector<std::uint8_t> payload = {'p', 'a', 'y'};
+  auto sig_res = sign_test_payload(second, "manifest", 1ULL, payload);
+  ASSERT_TRUE(sig_res.has_value());
+  const auto sig = std::move(sig_res).take_value();
+  const signed_payload_request req{"manifest", payload, sig, 1ULL};
+  in_memory_rollback_guard guard;
+  const std::array<qcore::security::ed25519_public_key, 2> accepted{
+      first.public_key, second.public_key};
+  const std::array<qcore::security::ed25519_public_key, 0> revoked{};
+  EXPECT_TRUE(qcore::security::detail::verify_payload_with_keys(
+                  req, accepted, revoked, guard)
+                  .has_value());
+}
+
+TEST(SecuritySignatureTest, UnpinnedKeySignatureRejectedByKeyList) {
+  test_keypair pinned;
+  test_keypair attacker;
+  ASSERT_TRUE(generate_test_keypair(pinned));
+  ASSERT_TRUE(generate_test_keypair(attacker));
+  const std::vector<std::uint8_t> payload = {'p', 'a', 'y'};
+  auto sig_res = sign_test_payload(attacker, "manifest", 1ULL, payload);
+  ASSERT_TRUE(sig_res.has_value());
+  const auto sig = std::move(sig_res).take_value();
+  const signed_payload_request req{"manifest", payload, sig, 1ULL};
+  in_memory_rollback_guard guard;
+  const std::array<qcore::security::ed25519_public_key, 1> accepted{
+      pinned.public_key};
+  const std::array<qcore::security::ed25519_public_key, 0> revoked{};
+  const auto res = qcore::security::detail::verify_payload_with_keys(
+      req, accepted, revoked, guard);
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.error().code,
+            qcore::security::errors::kSecuritySignatureInvalid);
+}
+
+TEST(SecuritySignatureTest, RevokedKeyRejectedEvenWhenAccepted) {
+  test_keypair keys;
+  ASSERT_TRUE(generate_test_keypair(keys));
+  const std::vector<std::uint8_t> payload = {'p', 'a', 'y'};
+  auto sig_res = sign_test_payload(keys, "manifest", 1ULL, payload);
+  ASSERT_TRUE(sig_res.has_value());
+  const auto sig = std::move(sig_res).take_value();
+  const signed_payload_request req{"manifest", payload, sig, 1ULL};
+  in_memory_rollback_guard guard;
+  const std::array<qcore::security::ed25519_public_key, 1> accepted{
+      keys.public_key};
+  const std::array<qcore::security::ed25519_public_key, 1> revoked{
+      keys.public_key};
+  const auto res = qcore::security::detail::verify_payload_with_keys(
+      req, accepted, revoked, guard);
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.error().code,
+            qcore::security::errors::kSecurityNotConfigured);
+}
+
+TEST(SecuritySignatureTest, RevocationVerifiesOnlyUnderRevocationKey) {
+  test_keypair signing;
+  test_keypair revocation;
+  ASSERT_TRUE(generate_test_keypair(signing));
+  ASSERT_TRUE(generate_test_keypair(revocation));
+  const std::vector<std::uint8_t> payload = {'r', 'e', 'v'};
+
+  // A signing-key signature on a revocation payload is rejected.
+  auto bad_sig_res = sign_test_payload(signing, "revocation", 1ULL, payload);
+  ASSERT_TRUE(bad_sig_res.has_value());
+  const auto bad_sig = std::move(bad_sig_res).take_value();
+  const signed_payload_request bad_req{"revocation", payload, bad_sig, 1ULL};
+  in_memory_rollback_guard guard;
+  const auto bad = qcore::security::detail::verify_revocation_with_key(
+      bad_req, revocation.public_key, guard);
+  ASSERT_FALSE(bad.has_value());
+  EXPECT_EQ(bad.error().code,
+            qcore::security::errors::kSecuritySignatureInvalid);
+
+  // The revocation key's own signature verifies.
+  auto good_sig_res =
+      sign_test_payload(revocation, "revocation", 1ULL, payload);
+  ASSERT_TRUE(good_sig_res.has_value());
+  const auto good_sig = std::move(good_sig_res).take_value();
+  const signed_payload_request good_req{"revocation", payload, good_sig,
+                                        1ULL};
+  EXPECT_TRUE(qcore::security::detail::verify_revocation_with_key(
+                  good_req, revocation.public_key, guard)
+                  .has_value());
+
+  // A non-revocation payload type is refused by the revocation path.
+  const signed_payload_request wrong_type{"manifest", payload, good_sig,
+                                          1ULL};
+  const auto wrong = qcore::security::detail::verify_revocation_with_key(
+      wrong_type, revocation.public_key, guard);
+  ASSERT_FALSE(wrong.has_value());
+  EXPECT_EQ(wrong.error().code, qcore::errors::kInvalidArgument);
+}
+
+TEST(SecuritySignatureTest, PinnedPathRejectsTestKeySignature) {
+  test_keypair keys;
+  ASSERT_TRUE(generate_test_keypair(keys));
+  const std::vector<std::uint8_t> payload = {'p', 'a', 'y'};
+  auto sig_res = sign_test_payload(keys, "manifest", 1ULL, payload);
+  ASSERT_TRUE(sig_res.has_value());
+  const auto sig = std::move(sig_res).take_value();
+  const signed_payload_request req{"manifest", payload, sig, 1ULL};
+  in_memory_rollback_guard guard;
+  // Fail-closed either way: NotConfigured before the ceremony,
+  // SignatureInvalid after it. Never accepted.
+  const auto res = verify_pinned_payload(req, guard);
+  ASSERT_FALSE(res.has_value());
+  EXPECT_TRUE(res.error().code ==
+                  qcore::security::errors::kSecurityNotConfigured ||
+              res.error().code ==
+                  qcore::security::errors::kSecuritySignatureInvalid);
+}
+
 }  // namespace
