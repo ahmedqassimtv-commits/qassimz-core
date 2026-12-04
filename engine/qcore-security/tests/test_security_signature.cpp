@@ -302,8 +302,7 @@ TEST(SecuritySignatureTest, RevokedKeyRejectedEvenWhenAccepted) {
   const auto res = qcore::security::detail::verify_payload_with_keys(
       req, accepted, revoked, guard);
   ASSERT_FALSE(res.has_value());
-  EXPECT_EQ(res.error().code,
-            qcore::security::errors::kSecurityNotConfigured);
+  EXPECT_EQ(res.error().code, qcore::security::errors::kSecurityKeyRevoked);
 }
 
 TEST(SecuritySignatureTest, RevocationVerifiesOnlyUnderRevocationKey) {

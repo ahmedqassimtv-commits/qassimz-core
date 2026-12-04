@@ -146,8 +146,13 @@ qcore::result<void> verify_signature_with_keys(
     std::span<const ed25519_public_key> accepted_keys,
     std::span<const ed25519_public_key> revoked_keys) {
   bool any_usable = false;
+  bool any_revoked = false;
   for (const ed25519_public_key& key : accepted_keys) {
-    if (is_all_zero(key) || key_is_revoked(key, revoked_keys)) {
+    if (is_all_zero(key)) {
+      continue;
+    }
+    if (key_is_revoked(key, revoked_keys)) {
+      any_revoked = true;
       continue;
     }
     any_usable = true;
@@ -160,6 +165,11 @@ qcore::result<void> verify_signature_with_keys(
     }
   }
   if (!any_usable) {
+    if (any_revoked) {
+      return qcore::result<void>::err(sig_error(
+          errors::kSecurityKeyRevoked,
+          "every accepted signing key has been revoked"));
+    }
     return qcore::result<void>::err(sig_error(
         errors::kSecurityNotConfigured,
         "no usable Ed25519 public key is configured (fail-closed)"));
@@ -371,11 +381,9 @@ bool is_revocation_key_configured() noexcept {
 
 qcore::result<void> verify_pinned_payload(const signed_payload_request& request,
                                           const rollback_guard& guard) {
-  if (!is_production_signing_key_configured()) {
-    return qcore::result<void>::err(sig_error(
-        errors::kSecurityNotConfigured,
-        "production Ed25519 pinned public key is not configured"));
-  }
+  // No configured-check pre-gate: verify_signature_with_keys
+  // distinguishes "never configured" (kSecurityNotConfigured) from
+  // "configured but every key revoked" (kSecurityKeyRevoked).
   return detail::verify_payload_with_keys(
       request, kProductionPinnedPublicKeys, kRevokedPublicKeys, guard);
 }
@@ -383,11 +391,6 @@ qcore::result<void> verify_pinned_payload(const signed_payload_request& request,
 qcore::result<void> verify_and_commit_pinned_payload(
     const signed_payload_request& request, rollback_guard& guard,
     const std::function<qcore::result<void>()>& apply_fn) {
-  if (!is_production_signing_key_configured()) {
-    return qcore::result<void>::err(sig_error(
-        errors::kSecurityNotConfigured,
-        "production Ed25519 pinned public key is not configured"));
-  }
   return detail::verify_and_commit_with_keys(
       request, kProductionPinnedPublicKeys, kRevokedPublicKeys, guard,
       apply_fn);

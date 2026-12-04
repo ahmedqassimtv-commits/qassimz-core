@@ -145,26 +145,48 @@ all-zero and verification fails closed with
 `kSecurityNotConfigured` — test keys are never accepted by the
 pinned path.
 
-**Rotation.** Add the new signing public key to the accepted list
-and ship a release (overlap: both keys verify). Once clients have
-the new release, move the old key to the revoked list and ship
-again. A revoked key's signatures are rejected even while it also
-sits in the accepted list.
+### Implemented now (in code, tested)
 
-**Compromise / revocation.** If a signing private key is suspected
-compromised, the owner signs a `revocation` payload (naming the
-compromised key) with the revocation key and ships it through the
-normal update channel; clients verify it against the revocation
-key only, then refuse the named key. Revocation versions are
-monotonic under the rollback guard, so an old revocation cannot be
-replayed to un-revoke. Clients that stay offline keep trusting the
-old key only until the revocation-check cap: **30 days offline,
-then fail-closed** (Phase 05 decision D2) — after the cap, signed
-payloads are refused until a fresh revocation check succeeds.
+- Accepted-key list with two slots for rotation overlap; a
+  signature verifies under any usable accepted key.
+- Revoked-key list: a revoked key's signatures are rejected even
+  while it also sits in the accepted list. When every accepted
+  key is revoked, verification reports `kSecurityKeyRevoked`
+  (distinct from `kSecurityNotConfigured`).
+- `verify_revocation_payload`: a `revocation` payload verifies
+  only under the revocation key, with monotonic revocation
+  versions under the rollback guard (an old revocation cannot be
+  replayed to un-revoke).
+- Rotation procedure: add the new key to the accepted list, ship;
+  then move the old key to the revoked list, ship again. Each step
+  is a normal release — no runtime key distribution exists yet
+  (see Deferred).
+
+### Deferred (tracked as separate Issues; NOT in code today)
+
+- **Runtime revocation invocation.** Nothing in the running app
+  calls `verify_revocation_payload` yet: there is no revocation
+  fetch/apply path in the update flow. The verification primitive
+  exists and is tested; wiring it into the updater is deferred.
+- **Key rejection without a new build.** Today a key stops being
+  trusted only when a release ships with it moved to the revoked
+  list. Runtime distribution of revocation records (fetch, store,
+  enforce) is deferred, so a compromised key remains trusted by
+  already-shipped builds until they update.
+- **30-day offline cap (Phase 05 decision D2).** The policy —
+  clients offline for more than 30 days fail closed on signed
+  payloads until a fresh revocation check succeeds — is decided
+  but not implemented: no last-check timestamp is stored or
+  enforced today.
+
+**Compromise response today.** Ship a release that moves the
+compromised key to the revoked list (and adds its replacement).
+The revocation-key path above becomes the fast path only when the
+deferred runtime wiring lands.
 
 **Loss.** If the signing private key and both backups are lost,
 signing stops until rotation: generate a new keypair, pin it via
 an app update signed through the platform's normal code-signing
-path, and revoke the lost key with the revocation key. Loss of
-the revocation private key removes the fast revocation path;
+path, and revoke the lost key in the same release. Loss of the
+revocation private key removes the future fast revocation path;
 rotation through a normal release remains available.
