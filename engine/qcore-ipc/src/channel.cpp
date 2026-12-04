@@ -551,7 +551,7 @@ bool channel::admit_inbound_frame() noexcept {
     rate_bucket_tokens_ = static_cast<double>(rate);
   }
   const double elapsed_seconds =
-      std::chrono::duration<double>(now - rate_bucket_last_.value()).count();
+      std::chrono::duration<double>(now - *rate_bucket_last_).count();
   if (elapsed_seconds > 0.0) {
     rate_bucket_tokens_ =
         std::min(static_cast<double>(rate),
