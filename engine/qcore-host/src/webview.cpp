@@ -1025,8 +1025,10 @@ class webview_adapter : public webview {
     try {
       return navigation_callback_(url);
     } catch (...) {
-      log_msg(qcore::logging::level::error,
-              "navigation callback threw; denying navigation");
+      detail::log_best_effort_noexcept([] {
+        log_msg(qcore::logging::level::error,
+                "navigation callback threw; denying navigation");
+      });
       return false;
     }
   }
