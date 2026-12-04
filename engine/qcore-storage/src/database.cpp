@@ -50,10 +50,14 @@ struct database_impl {
     if (db != nullptr) {
       const int rc = sqlite3_close_v2(db);
       if (rc != SQLITE_OK) {
-        qcore::logging::logger::instance().log(
-            qcore::logging::level::warning,
-            "sqlite3_close_v2 returned " + std::to_string(rc),
-            "storage.database");
+        try {
+          qcore::logging::logger::instance().log(
+              qcore::logging::level::warning,
+              "sqlite3_close_v2 returned " + std::to_string(rc),
+              "storage.database");
+        } catch (...) {
+          (void)0;
+        }
       }
       db = nullptr;
     }
