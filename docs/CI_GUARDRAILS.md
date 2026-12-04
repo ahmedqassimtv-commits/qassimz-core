@@ -382,6 +382,8 @@ Production (6, each line-scoped and justified in
   `NOLINTNEXTLINE(bugprone-exception-escape)`
 - `engine/qcore-base/include/qcore/result.hpp:34` —
   `NOLINT(bugprone-exception-escape)`
+- `engine/qcore-storage/src/rollback_store.cpp:294` —
+  `NOLINT(bugprone-exception-escape)`
 - `engine/qcore-diagnostics/src/diagnostics.cpp:825` —
   `NOLINTNEXTLINE(clang-analyzer-core.NullDereference)`
 - `engine/qcore-host/src/window.cpp:315` —

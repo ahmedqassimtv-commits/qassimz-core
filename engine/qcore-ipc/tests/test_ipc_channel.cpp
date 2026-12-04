@@ -674,7 +674,7 @@ TEST(ChannelReconnect, TokenRotatedOnReconnect) {
   auto worker_source = std::make_shared<rotating_source>();
   host_source->current = deterministic_token_source::default_token();
   worker_source->current = deterministic_token_source::default_token();
-  auto make = [](role peer, std::shared_ptr<rotating_source> source) {
+  auto make = [](role peer, const std::shared_ptr<rotating_source>& source) {
     auto ep = std::make_unique<endpoint>();
     ep->authorizer = std::make_shared<default_authorizer>();
     endpoint* raw = ep.get();
