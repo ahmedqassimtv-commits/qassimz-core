@@ -1,4 +1,4 @@
-# BASE-01 audit — four units and the four production NOLINTs
+# BASE-01 audit — four units and the production NOLINT inventory
 
 Date: 2026-12-03 (defect sweep, Commit 3). Scope: complete the read
 of the four units the defect sweep flagged as partially reviewed
@@ -7,7 +7,7 @@ verify every production `NOLINT` in the tree. Documentation only —
 no code change came out of this audit beyond the Commit 3 fixes
 themselves (DIAG-01/02/03, BASE-02/03, LOG-01, JSON-01).
 
-## Production NOLINT inventory (5, all verified justified)
+## Production NOLINT inventory (6, all verified justified)
 
 | # | Location | Check | Verdict |
 |---|----------|-------|---------|
@@ -16,6 +16,7 @@ themselves (DIAG-01/02/03, BASE-02/03, LOG-01, JSON-01).
 | 3 | `engine/qcore-host/src/window.cpp:315` | `performance-no-int-to-ptr`, `bugprone-int-to-pointer-cast` | Justified ABI requirement. `LPARAM`/`LONG_PTR` are integer-typed by the Win32 ABI; the cast is funnelled through one helper (`lparam_to_ptr<T>`) and the target types are fixed by the message contract (`WM_NCCREATE`, `GWLP_USERDATA`, `WM_GETMINMAXINFO`, `WM_DPICHANGED`). Correctly scoped to a single line. |
 | 4 | `engine/qcore-diagnostics/src/diagnostics.cpp` (`test::deliberate_null_crash`) | `clang-analyzer-core.NullDereference` | Justified by construction: the null-pointer write is the entire purpose of the crash-test helper, additionally bracketed by an MSVC `#pragma warning` push/pop. |
 | 5 | `engine/qcore-base/include/qcore/result.hpp:34` | `bugprone-exception-escape` | Justified false positive (same MSVC STL case as #1). The implicitly defaulted copy assignment of `result<T,E>` is flagged through `unordered_map` internals on the MSVC STL; with `std::allocator` the path cannot throw, and `result` never throws across a `noexcept` boundary. A user-declared assignment operator would change the type's special-member surface for no behavioural gain. |
+| 6 | `engine/qcore-storage/src/rollback_store.cpp:292` | `bugprone-exception-escape` | Justified false positive. `parsed_store_state` moves a `std::map` with `std::allocator`, whose move is nonthrowing by the standard; MSVC STL allocation internals trigger the diagnostic. |
 
 No other production `NOLINT` exists in `engine/` or `apps/`
 (test files excluded). Each suppression carries its justification
@@ -48,7 +49,7 @@ family beyond the one line.
 
 ## Outcome
 
-BASE-01 is closed as *verified*: the four units are read, the four
+BASE-01 is closed as *verified*: the four units are read, the six
 production NOLINTs are justified and correctly scoped, and the
 defects the read surfaced are the ones this commit fixes. The
 "zero NOLINT" wording alignment is done (DOC-01, Commit 11):

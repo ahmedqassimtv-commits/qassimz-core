@@ -375,7 +375,7 @@ CMake أو `.github/` أو الاختبارات، وبموافقة صريحة م
 `grep -rn NOLINT engine/ apps/` returns exactly these lines —
 any new `NOLINT` must update this list in the same change:
 
-Production (5, each line-scoped and justified in
+Production (6, each line-scoped and justified in
 `docs/BASE_AUDIT.md`):
 
 - `engine/qcore-base/include/qcore/config.hpp:31` —
@@ -390,6 +390,8 @@ Production (5, each line-scoped and justified in
   suppression itself)
 - `engine/qcore-host/include/qcore/host/bridge.hpp:146` —
   `NOLINTNEXTLINE(bugprone-exception-escape)`
+- `engine/qcore-storage/src/rollback_store.cpp:292` —
+  `NOLINT(bugprone-exception-escape)`
 
 Tests (3, intentional moved-from-state probes):
 

@@ -289,6 +289,8 @@ qcore::result<read_store_result> read_store_file_bounded_no_reparse(
 #endif
 }
 
+// NOLINTNEXTLINE(bugprone-exception-escape) -- std::map/std::allocator move
+// is nonthrowing by the standard; MSVC STL internals trigger a false positive.
 struct parsed_store_state {
   std::map<std::string, std::uint64_t, std::less<>> versions;
   std::int64_t last_revocation_check = 0;
