@@ -84,4 +84,44 @@ TEST(TeardownWatchdog, FinishIsIdempotentAndDestructorJoins) {
   EXPECT_FALSE(fired.load(std::memory_order_acquire));
 }
 
+TEST(TeardownWatchdog, NeverFiresAfterFinishReturns) {
+  // Race regression (PR #29 review): finish() completing teardown in
+  // the same instant the deadline expires must not fire the action.
+  // Invariant across many tight iterations: the action never STARTS
+  // after finish() has returned.
+  for (int iteration = 0; iteration < 200; ++iteration) {
+    std::atomic<bool> finish_returned{false};
+    std::atomic<bool> fired_after_finish{false};
+    teardown_watchdog watchdog(1ms, [&](const char*) {
+      if (finish_returned.load(std::memory_order_acquire)) {
+        fired_after_finish.store(true, std::memory_order_release);
+      }
+    });
+    watchdog.start();
+    watchdog.set_step("webview_close");
+    watchdog.finish();
+    finish_returned.store(true, std::memory_order_release);
+    EXPECT_FALSE(fired_after_finish.load(std::memory_order_acquire))
+        << "iteration " << iteration;
+  }
+}
+
+TEST(RunBounded, ReturnsFalseWhenWorkBlocksPastDeadline) {
+  const auto start = std::chrono::steady_clock::now();
+  const bool completed = qcore::host::detail::run_bounded(
+      [] { std::this_thread::sleep_for(10s); }, 100ms);
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  EXPECT_FALSE(completed);
+  // Bounded: returns near the deadline, not after the 10s of work.
+  EXPECT_LT(elapsed, 2s);
+}
+
+TEST(RunBounded, ReturnsTrueWhenWorkCompletesInTime) {
+  std::atomic<bool> ran{false};
+  const bool completed = qcore::host::detail::run_bounded(
+      [&ran] { ran.store(true, std::memory_order_release); }, 5s);
+  EXPECT_TRUE(completed);
+  EXPECT_TRUE(ran.load(std::memory_order_acquire));
+}
+
 }  // namespace

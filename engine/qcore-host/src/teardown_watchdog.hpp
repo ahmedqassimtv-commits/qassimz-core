@@ -54,18 +54,25 @@ class teardown_watchdog {
     // destroyed by the teardown it watches.
     thread_ = std::thread([state = state_, deadline = deadline_,
                            on_timeout = on_timeout_] {
-      bool finished = false;
       {
         std::unique_lock lock(state->mutex);
-        finished = state->cv.wait_for(lock, deadline, [&state] {
+        const bool finished = state->cv.wait_for(lock, deadline, [&state] {
           return state->done.load(std::memory_order_acquire);
         });
-      }
-      if (!finished) {
-        state->fired.store(true, std::memory_order_release);
-        if (on_timeout) {
-          on_timeout(state->step.load(std::memory_order_acquire));
+        if (finished) {
+          return;
         }
+        // Re-check under the mutex before firing: finish() may have
+        // completed the teardown in the same instant the deadline
+        // expired. Firing then would kill a process whose teardown
+        // already finished cleanly.
+        if (state->done.load(std::memory_order_acquire)) {
+          return;
+        }
+        state->fired.store(true, std::memory_order_release);
+      }
+      if (on_timeout) {
+        on_timeout(state->step.load(std::memory_order_acquire));
       }
     });
   }
@@ -81,9 +88,14 @@ class teardown_watchdog {
   // promptly: the thread wakes on the notification, never on the
   // deadline. Idempotent.
   void finish() {
-    state_->done.store(true, std::memory_order_release);
     {
+      // Store under the mutex so the watchdog thread's re-check
+      // (also under the mutex) observes a consistent done value:
+      // either finish() wins and the thread never fires, or the
+      // thread already committed to firing and join() below waits
+      // for it.
       std::lock_guard lock(state_->mutex);
+      state_->done.store(true, std::memory_order_release);
     }
     state_->cv.notify_all();
     if (thread_.joinable()) {
@@ -109,5 +121,43 @@ class teardown_watchdog {
   action on_timeout_;
   std::thread thread_;
 };
+
+// Runs `fn` on a helper thread and waits at most `deadline` for it.
+// Returns true when fn completed in time. On timeout the helper is
+// detached (its captures must outlive it — callers use this only on
+// paths that terminate the process immediately after, so a detached
+// helper never outlives its captures in practice) and false is
+// returned. Used by the watchdog's production action so a hung log
+// or flush (e.g. the stuck UI thread holding the logger mutex) can
+// never delay process termination past the bound.
+inline bool run_bounded(std::function<void()> fn,
+                        std::chrono::milliseconds deadline) {
+  struct completion {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+  };
+  auto state = std::make_shared<completion>();
+  std::thread helper([state, fn = std::move(fn)] {
+    fn();
+    {
+      std::lock_guard lock(state->mutex);
+      state->done = true;
+    }
+    state->cv.notify_all();
+  });
+  bool completed = false;
+  {
+    std::unique_lock lock(state->mutex);
+    completed = state->cv.wait_for(lock, deadline,
+                                   [&state] { return state->done; });
+  }
+  if (completed) {
+    helper.join();
+  } else {
+    helper.detach();
+  }
+  return completed;
+}
 
 }  // namespace qcore::host::detail
