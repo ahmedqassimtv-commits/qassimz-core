@@ -261,20 +261,52 @@ class win32_backend final : public io_backend {
   qcore::result<std::vector<std::filesystem::path>> list_files(
       const std::filesystem::path& directory) override {
     std::vector<std::filesystem::path> out;
+    const auto missing_directory_result =
+        [&]() -> qcore::result<std::vector<std::filesystem::path>> {
+      std::filesystem::path ancestor = directory.parent_path();
+      while (!ancestor.empty()) {
+        std::error_code parent_ec;
+        const auto parent_status =
+            std::filesystem::status(ancestor, parent_ec);
+        if (parent_ec == std::errc::no_such_file_or_directory ||
+            parent_ec == std::errc::not_a_directory ||
+            (!parent_ec && !std::filesystem::exists(parent_status))) {
+          const auto parent = ancestor.parent_path();
+          if (parent == ancestor) {
+            break;
+          }
+          ancestor = parent;
+          continue;
+        }
+        if (parent_ec) {
+          return qcore::result<std::vector<std::filesystem::path>>::err(
+              qcore::error{errors::kStorageIoFailed,
+                           "list_files parent stat failed: " +
+                               parent_ec.message(),
+                           kCategory});
+        }
+        if (!std::filesystem::is_directory(parent_status)) {
+          return qcore::result<std::vector<std::filesystem::path>>::err(
+              qcore::error{errors::kStorageIoFailed,
+                           "list_files parent is not a directory", kCategory});
+        }
+        break;
+      }
+      return qcore::result<std::vector<std::filesystem::path>>::ok(
+          std::move(out));
+    };
     std::error_code ec;
     const auto status = std::filesystem::status(directory, ec);
     if (ec) {
       if (ec == std::errc::no_such_file_or_directory) {
-        return qcore::result<std::vector<std::filesystem::path>>::ok(
-            std::move(out));
+        return missing_directory_result();
       }
       return qcore::result<std::vector<std::filesystem::path>>::err(
           qcore::error{errors::kStorageIoFailed,
                        "list_files stat failed: " + ec.message(), kCategory});
     }
     if (!std::filesystem::exists(status)) {
-      return qcore::result<std::vector<std::filesystem::path>>::ok(
-          std::move(out));
+      return missing_directory_result();
     }
     if (!std::filesystem::is_directory(status)) {
       return qcore::result<std::vector<std::filesystem::path>>::err(

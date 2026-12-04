@@ -46,6 +46,7 @@
 #include "qcore/result.hpp"
 
 #ifdef _WIN32
+#include <atomic>
 #include <thread>
 
 #include <windows.h>
@@ -345,7 +346,8 @@ class IpcTransportTest : public ::testing::Test {
   // the caller joins the listener thread BEFORE asserting, so a
   // failure here can never strand that thread).
   bool rogue_write(const std::string& pipe_name,
-                   const std::vector<std::uint8_t>& bytes) {
+                   const std::vector<std::uint8_t>& bytes,
+                   const std::atomic<bool>& listener_done) {
     const auto name = qcore::ipc::detail::utf8_to_wide(pipe_name);
     if (!name.has_value()) {
       return false;
@@ -366,7 +368,10 @@ class IpcTransportTest : public ::testing::Test {
       }
       HANDLE rogue = ::CreateFileW(name.value().c_str(),
                                    GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                                   OPEN_EXISTING, 0, nullptr);
+                                   OPEN_EXISTING,
+                                   SECURITY_SQOS_PRESENT |
+                                       SECURITY_IDENTIFICATION,
+                                   nullptr);
       if (rogue == INVALID_HANDLE_VALUE) {
         if (::GetLastError() == ERROR_PIPE_BUSY) {
           ::Sleep(5);
@@ -378,8 +383,14 @@ class IpcTransportTest : public ::testing::Test {
       const BOOL ok = ::WriteFile(rogue, bytes.data(),
                                   static_cast<DWORD>(bytes.size()), &written,
                                   nullptr);
+      const auto listener_deadline =
+          std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      while (!listener_done.load() &&
+             std::chrono::steady_clock::now() < listener_deadline) {
+        ::Sleep(1);
+      }
       ::CloseHandle(rogue);
-      return ok == TRUE &&
+      return listener_done.load() && ok == TRUE &&
              written == static_cast<DWORD>(bytes.size());
     }
     return false;
@@ -787,13 +798,16 @@ TEST_F(IpcTransportTest, MalformedMessageClosesChannel) {
       static_cast<std::uint32_t>(::GetCurrentProcessId()));
   ASSERT_NE(host_transport, nullptr);
 
+  std::atomic<bool> listener_done{false};
   std::thread listener([&] {
     const auto connected = host_transport->connect();
     (void)connected;  // the rogue client has no handshake to answer
+    listener_done.store(true);
   });
   const bool written = rogue_write(
       pipe, std::vector<std::uint8_t>{0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01,
-                                      0x02, 0x03});
+                                      0x02, 0x03},
+      listener_done);
   listener.join();
   ASSERT_TRUE(written);
   ASSERT_TRUE(pump_until(
@@ -818,12 +832,15 @@ TEST_F(IpcTransportTest, OversizedMessageRejected) {
       static_cast<std::uint32_t>(::GetCurrentProcessId()));
   ASSERT_NE(host_transport, nullptr);
 
+  std::atomic<bool> listener_done{false};
   std::thread listener([&] {
     const auto connected = host_transport->connect();
     (void)connected;
+    listener_done.store(true);
   });
   const bool written = rogue_write(
-      pipe, std::vector<std::uint8_t>{0xFF, 0xFF, 0xFF, 0xFF});
+      pipe, std::vector<std::uint8_t>{0xFF, 0xFF, 0xFF, 0xFF},
+      listener_done);
   listener.join();
   ASSERT_TRUE(written);
   ASSERT_TRUE(pump_until(

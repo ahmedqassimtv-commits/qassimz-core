@@ -199,7 +199,8 @@ TEST(SecurityIpcIdentityTest, InspectPipeClientVerifiesConnectedSameUserPipe) {
   std::thread connector([&pipe_name, &client_pipe] {
     HANDLE raw_client = ::CreateFileW(
         pipe_name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-        OPEN_EXISTING, 0, nullptr);
+        OPEN_EXISTING,
+        SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
     client_pipe.reset(raw_client);
   });
 
