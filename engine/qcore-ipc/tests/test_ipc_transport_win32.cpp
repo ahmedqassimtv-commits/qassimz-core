@@ -1360,9 +1360,10 @@ TEST_F(IpcTransportTest, UserOnlyDaclHelperBuildsCurrentUserDacl) {
   EXPECT_EQ(dacl->AceCount, 1U);
   LPVOID ace_ptr = nullptr;
   ASSERT_NE(::GetAce(dacl, 0, &ace_ptr), FALSE);
-  ASSERT_NE(ace_ptr, nullptr);
+  if (ace_ptr == nullptr) {
+    FAIL() << "GetAce succeeded but returned a null ACE pointer";
+  }
   const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(ace_ptr);
-  ASSERT_NE(ace, nullptr);
   EXPECT_EQ(ace->Mask, static_cast<DWORD>(GENERIC_ALL));
   const auto* ace_sid = reinterpret_cast<const SID*>(&ace->SidStart);
   EXPECT_NE(::EqualSid(const_cast<SID*>(ace_sid), security.sid_storage.data()),

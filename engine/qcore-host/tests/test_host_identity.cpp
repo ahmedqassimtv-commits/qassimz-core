@@ -146,6 +146,11 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
     std::atomic<qcore::host::host*> published{nullptr};
     std::atomic<bool> create_failed{false};
     std::atomic<int> exit_code{-1};
+    // The host outlives the runner thread: run() returns on the
+    // runner, the unique_ptr moves into `retired`, and the test
+    // thread adopts it after join() — reading the lifecycle state
+    // through the raw pointer after join would be use-after-free.
+    std::unique_ptr<qcore::host::host> retired;
     std::thread runner([&] {
       qcore::host::host_options options;
       options.app_id = "QASSIMZ.TestHost";
@@ -163,7 +168,12 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
       auto host_instance = std::move(created).take_value();
       published.store(host_instance.get(), std::memory_order_release);
       exit_code.store(host_instance->run(), std::memory_order_release);
+      retired = std::move(host_instance);
     });
+    // No ASSERT before join(): a fatal assertion would return with
+    // `runner` still joinable and std::terminate the test process.
+    // Record the first failure, always join, then assert.
+    std::string failure;
     const auto publish_deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(20);
     while (published.load(std::memory_order_acquire) == nullptr &&
@@ -171,39 +181,48 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
            std::chrono::steady_clock::now() < publish_deadline) {
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    ASSERT_FALSE(create_failed.load(std::memory_order_acquire))
-        << "host::create failed on the runner thread";
     qcore::host::host* const host_instance =
         published.load(std::memory_order_acquire);
-    ASSERT_NE(host_instance, nullptr)
-        << "host was not published within 20s";
-    // Request shutdown as soon as the lifecycle leaves `created`
-    // (starting or running): either path must end the loop.
-    const auto startup_deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(20);
-    while (host_instance->current_state() ==
-               qcore::host::lifecycle_state::created &&
-           std::chrono::steady_clock::now() < startup_deadline) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (create_failed.load(std::memory_order_acquire)) {
+      failure = "host::create failed on the runner thread";
+    } else if (host_instance == nullptr) {
+      failure = "host was not published within 20s";
+    } else {
+      // Request shutdown as soon as the lifecycle leaves `created`
+      // (starting or running): either path must end the loop.
+      const auto startup_deadline =
+          std::chrono::steady_clock::now() + std::chrono::seconds(20);
+      while (host_instance->current_state() ==
+                 qcore::host::lifecycle_state::created &&
+             std::chrono::steady_clock::now() < startup_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      if (host_instance->current_state() ==
+          qcore::host::lifecycle_state::created) {
+        failure = "lifecycle never left `created` within 20s";
+      } else if (!host_instance->request_shutdown().has_value()) {
+        failure = "request_shutdown failed";
+      } else {
+        const auto exit_deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (exit_code.load(std::memory_order_acquire) == -1 &&
+               std::chrono::steady_clock::now() < exit_deadline) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        if (exit_code.load(std::memory_order_acquire) == -1) {
+          failure =
+              "run() did not return within 30s of request_shutdown; state=" +
+              std::string(qcore::host::lifecycle_state_name(
+                  host_instance->current_state()));
+        }
+      }
     }
-    ASSERT_NE(host_instance->current_state(),
-              qcore::host::lifecycle_state::created)
-        << "lifecycle never left `created` within 20s";
-    ASSERT_TRUE(host_instance->request_shutdown().has_value());
-    const auto exit_deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (exit_code.load(std::memory_order_acquire) == -1 &&
-           std::chrono::steady_clock::now() < exit_deadline) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    ASSERT_NE(exit_code.load(std::memory_order_acquire), -1)
-        << "run() did not return within 30s of request_shutdown; state="
-        << qcore::host::lifecycle_state_name(
-               host_instance->current_state());
     runner.join();
+    ASSERT_TRUE(failure.empty()) << failure;
+    ASSERT_NE(retired, nullptr);
     EXPECT_EQ(exit_code.load(std::memory_order_acquire),
               qcore::host::kExitClean);
-    const auto state = host_instance->current_state();
+    const auto state = retired->current_state();
     EXPECT_TRUE(state == qcore::host::lifecycle_state::failed ||
                 state == qcore::host::lifecycle_state::stopped);
   }
