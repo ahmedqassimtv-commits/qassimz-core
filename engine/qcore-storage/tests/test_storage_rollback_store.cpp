@@ -361,10 +361,12 @@ TEST_F(RollbackStoreTest, ConcurrentThreadsAndTwoInstancesLoseNoUpdatesSec05Sec0
   EXPECT_EQ(verify->highest_seen("beta").value(), 7U);
 }
 
-TEST_F(RollbackStoreTest, ProductionKeyFailsClosedWithPersistentGuardSec05) {
-  // SEC-05: production pinned key remains all-zero and fails closed even when
-  // paired with persistent_rollback_guard.
-  ASSERT_FALSE(qcore::security::is_production_signing_key_configured());
+TEST_F(RollbackStoreTest, ProductionKeyRejectsBadSignatureWithPersistentGuardSec05) {
+  // SEC-05 ceremony completed 2026-12-04: the production key is
+  // pinned, so an all-zero signature is a plain signature mismatch
+  // even when paired with persistent_rollback_guard, and nothing
+  // is applied or recorded.
+  ASSERT_TRUE(qcore::security::is_production_signing_key_configured());
   auto opened = persistent_rollback_guard::open(path_);
   ASSERT_TRUE(opened.has_value());
   auto guard = std::move(opened).take_value();
@@ -376,7 +378,7 @@ TEST_F(RollbackStoreTest, ProductionKeyFailsClosedWithPersistentGuardSec05) {
 
   const auto verified = qcore::security::verify_pinned_payload(req, *guard);
   ASSERT_FALSE(verified.has_value());
-  EXPECT_EQ(verified.error().code, security_errors::kSecurityNotConfigured);
+  EXPECT_EQ(verified.error().code, security_errors::kSecuritySignatureInvalid);
 
   bool applied = false;
   const auto committed = qcore::security::verify_and_commit_pinned_payload(
@@ -385,7 +387,7 @@ TEST_F(RollbackStoreTest, ProductionKeyFailsClosedWithPersistentGuardSec05) {
         return qcore::result<void>::ok();
       });
   ASSERT_FALSE(committed.has_value());
-  EXPECT_EQ(committed.error().code, security_errors::kSecurityNotConfigured);
+  EXPECT_EQ(committed.error().code, security_errors::kSecuritySignatureInvalid);
   EXPECT_FALSE(applied);
   EXPECT_EQ(guard->highest_seen("manifest").value(), 0U);
 }
