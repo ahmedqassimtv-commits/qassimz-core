@@ -89,5 +89,4 @@ evidence record live in `docs/CI_GUARDRAILS.md` §7.
 
 ## License
 
-Private project. No license is granted for use, copying, or
-distribution of this code; all rights reserved.
+Proprietary. All rights reserved. No license is granted for use, copying or distribution of this code.
