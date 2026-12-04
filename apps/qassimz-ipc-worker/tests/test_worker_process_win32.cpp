@@ -225,6 +225,19 @@ TEST(WorkerProcess, WorkerShutdownDrainDeliversBye) {
     ASSERT_TRUE(host->pump_until_connected());
     const auto sent = host->chan->send_request("demo.shutdown", {});
     ASSERT_TRUE(sent.has_value());
+    // Flush the request onto the pipe: send_request only queues it
+    // in the channel; without host pumps the worker never sees the
+    // shutdown (run #132: wait_for_exit timed out with the worker
+    // still waiting for a request that never left this process).
+    const auto flush_deadline =
+        std::chrono::steady_clock::now() + 5000ms;
+    while (host->chan->has_outbound() &&
+           std::chrono::steady_clock::now() < flush_deadline) {
+      static_cast<void>(host->transport->pump());
+      ::Sleep(1);
+    }
+    ASSERT_FALSE(host->chan->has_outbound())
+        << "shutdown request never flushed to the worker";
     // The worker must give up at its 2 s drain deadline (exit 2)
     // rather than hang in the drain loop.
     const auto started = std::chrono::steady_clock::now();
