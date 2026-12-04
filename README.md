@@ -4,7 +4,8 @@ Native C++20 desktop platform for the QASSIMZ software system: a shared
 engine (Guardian, isolated workers, secure updates) plus a Win32 + WebView2
 host that reuses the existing React/TypeScript interfaces.
 
-> Phases 01–05 are closed (Phase 05: Security & Storage). The
+> Phases 01–05 are closed (Phase 05: Security & Storage, closed
+> 2026-12-03; production signing keys pinned 2026-12-04). The
 > full audit this work is based on is `docs/QASSIMZ_MASTER_AUDIT.md`.
 
 ## Current state
@@ -20,13 +21,20 @@ host that reuses the existing React/TypeScript interfaces.
   `qcore-security` (DLL hardening, Authenticode/Ed25519, DPAPI,
   credential store, IPC identity), `qcore-storage` (atomic files,
   SQLite database, settings, rollback store, instance lock).
-  Apps: `qassimz-host`, `qassimz-ipc-worker`.
+  Apps: `qassimz-host`, `qassimz-ipc-worker`, plus
+  `qassimz-smoke` (manual verification binary, not shipped).
 - Phase status: Phases 01–05 are closed. Phase 04 delivered IPC &
-  process isolation; Phase 05 delivered Security & Storage
-  (merged; main CI green). The v0.2.1 amendment waves
-  (`docs/V0_2_1.md`) are complete and merged; project version is
-  0.2.1. Next: Phase 06 — host integration (IPC + worker into
-  qcore-host), not yet started.
+  process isolation; Phase 05 delivered Security & Storage —
+  process/DLL hardening, DPAPI envelopes, Ed25519 verification
+  with rollback protection, atomic storage, and SQLite with
+  transactional migrations. The production Ed25519 signing and
+  revocation public keys are pinned (offline key ceremony
+  completed 2026-12-04), and real-machine verification under
+  standard Windows users (Defender-lock atomic writes, DPAPI
+  cross-user fail-closed) is done. Main CI is green (9/9 jobs).
+  The v0.2.1 amendment waves (`docs/V0_2_1.md`) are complete and
+  merged; project version is 0.2.1. Next: Phase 06 — host
+  integration (IPC + worker into qcore-host), not yet started.
 
 ## Prerequisites (Windows)
 
@@ -78,3 +86,8 @@ evidence record live in `docs/CI_GUARDRAILS.md` §7.
 - No push, release, tag, or merge without the owner's explicit approval.
 - Python apps in `qassimz-monorepo` stay untouched until replacements are
   proven and the migration phase starts.
+
+## License
+
+Private project. No license is granted for use, copying, or
+distribution of this code; all rights reserved.

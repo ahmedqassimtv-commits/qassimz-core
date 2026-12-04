@@ -1,7 +1,11 @@
 # Phase 05 — SECURITY & STORAGE
 
-Status: **PR 4 (PR #21) closes Phase 05 upon merge; PR 1–PR 3 merged**.
-The phase is complete when PR #21 merges. Design + threat model approved in full by
+Status: **CLOSED** — PR #21 merged 2026-12-03 (main run #119 green),
+closing the phase. Post-close completion on main: the SEC-05 key
+ceremony is done and the production signing and revocation public
+keys are pinned (PR #37, 2026-12-04; Issue #25 closed), and the
+second-user DPAPI check plus standard-user smoke are done
+(Issue #26 closed 2026-12-05; see §9). Design + threat model approved in full by
 Instinct (2026-12-03) with six binding amendments (§8) and owner-locked
 decisions D1–D8 (§6). Closed baseline: `v0.2.1` on `main`
 (`bbd85f496786555668f26bcb3c4d1391941525c5`, CI run #78 7/7 green, tag
@@ -80,8 +84,9 @@ Public headers (`include/qcore/security/`):
 - `credential_store.hpp` (PR 2) — Windows Credential Manager (`QASSIMZ/<purpose>`)
   with OS-buffer zeroing before `CredFree`.
 - `signature.hpp` (PR 2) — Ed25519 via libsodium with domain separation
-  (`"QASSIMZ/<type>/v1\0"`), fail-closed unconfigured production key sentinel
-  until offline key ceremony, test key isolated under `QASSIMZ_TESTING`, and
+  (`"QASSIMZ/<type>/v1\0"`), production accepted-key list with a separate
+  offline revocation key (ceremony completed 2026-12-04, keys pinned in
+  PR #37), test key isolated under `QASSIMZ_TESTING`, and
   rollback guard interface (`record_seen` persisted before payload apply).
 - `authenticode.hpp` (PR 2) — `WinVerifyTrust` via open `hFile` (no TOCTOU),
   publisher thumbprint pinning, cache-only revocation capped at 30 days
@@ -131,7 +136,7 @@ Dependency direction: `qcore-storage` → `qcore-security` → `qcore-logging` �
 | PR 1 | `phase05/pr1-hardening` | Threat model, `qcore-security` process hardening, `/DEPENDENTLOADFLAG`, DACLs, no-reparse + handle canonical path, `ipc_identity` + constant-time token compare | **Merged (PR #15)** |
 | PR 2 | `phase05/pr2-crypto` | `secret_buffer`, SHA-256, DPAPI envelope, Credential Manager, Ed25519 + rollback guard, Authenticode, `.dmp` secret-leak canary | **Merged (PR #16, main run #84 7/7, 506/506)** |
 | PR 3 | `phase05/pr3-storage` | `qcore-json` shared target, `qcore-storage` atomic file + `io_backend` seam, `instance_lock`, `recovery_journal`, `settings_store` (incl. DPAPI secret fields), `cache` | **Merged (PR #17, main run #95 7/7, 573/573)** |
-| PR 4 | `phase05/pr4-sqlite` | SQLite wrapper, transactional migrations + pre-backup + fail-closed downgrade, persistent rollback/revocation store, Phase 05 close-out | **Closes the phase on merge (PR #21)** |
+| PR 4 | `phase05/pr4-sqlite` | SQLite wrapper, transactional migrations + pre-backup + fail-closed downgrade, persistent rollback/revocation store, Phase 05 close-out | **Merged (PR #21, main run #119 7/7, 594/594) — closed the phase** |
 
 ---
 
@@ -228,30 +233,42 @@ Standing organizational pins:
 - `SecureZeroMemory` on OS buffers before `LocalFree`/`CredFree`.
 - `WinVerifyTrust` tested against a signed Windows system binary (no Root CA
   assumption on CI runners).
-- Ed25519 production pinned key stays fail-closed (`kSecurityNotConfigured`)
-  until the owner's offline key ceremony; test keypair is isolated under
-  `QASSIMZ_TESTING` and never accepted by production `verify_pinned`.
+- Ed25519 production keys: the owner's offline key ceremony completed
+  2026-12-04 and the production signing key is pinned in the accepted-key
+  list (`kProductionPinnedPublicKeys`), with a separate offline revocation
+  key pinned alongside it (PR #37; Issue #25 closed). Test keypair remains
+  isolated under `QASSIMZ_TESTING` and is never accepted by production
+  `verify_pinned`. `kSecurityNotConfigured` now applies only if every
+  accepted slot were zero again.
 
 ---
 
 ## 9. Phase 05 close-out
 
-Phase 05 closes when PR #21 merges: PRs #15–#20 are merged, and PR #21
-is the closing PR, gated on a 7/7 green CI run (`clang-tidy
-mode=full count=0`, `/analyze` zero warnings, crash-test PASS) before
-merge.
+Phase 05 closed when PR #21 merged on 2026-12-03 (main run #119
+green: `clang-tidy mode=full count=0`, `/analyze` zero warnings,
+crash-test PASS). Current main runs the 9-job workflow (9/9 green
+on the latest close-out merges). Two items that were open at close
+have since completed on main: the SEC-05 key ceremony with pinned
+production keys (PR #37; Issue #25 closed) and the second-user
+DPAPI check (Issue #26 closed).
 
 Known open gaps, recorded as open — none of these is closed by this
 phase:
 
-- **Non-admin smoke on the owner's machine**: DPAPI envelope round-trip,
-  Credential Manager, and the app-dir DLL probe have executed only on CI
-  runners; a run under the owner's non-admin account on his own PC is
-  still outstanding.
+- **Non-admin smoke on the owner's machine — partially done**: the
+  standard-user smoke (20 atomic settings writes under real
+  Defender, DPAPI envelope round-trip) and the second-standard-user
+  DPAPI check (another user's envelope fails closed, DPAPI error
+  2005) were run on the owner's PC and closed in Issue #26.
+  Plainly: Credential Manager and the app-dir DLL probe under a
+  non-admin account were **not** covered by that check and remain
+  CI-only evidence.
 - **Self-hosted runner**: the plan exists
-  (`qassimz-self-hosted-runner-plan.md`); until it runs, the real
-  Defender lock on `MoveFileExW` and real `sleep_ms` timing remain
-  declared coverage gaps, not CI claims.
+  (`qassimz-self-hosted-runner-plan.md`); until it runs, real
+  `sleep_ms` timing remains a declared coverage gap, not a CI
+  claim. (The real Defender lock on `MoveFileExW` was exercised by
+  the Issue #26 manual smoke.)
 - **Real `sleep_ms` timing**: retry backoff timing is verified by attempt
   counts and fake-clock sums only; wall-clock timing on a real machine
   is unverified.
@@ -263,7 +280,10 @@ phase:
 - **Host does not use `qcore-storage` yet**: wiring storage into the host
   is Phase 06; storage startup failures must surface to the user there,
   never continue with recovery silently skipped.
-- **Production Ed25519 signing key ceremony (`SEC-05`, deferred):**
-  `kProductionPinnedPublicKey` in `engine/qcore-security/src/signature.cpp`
-  remains all-zero (fail-closed -> `kSecurityNotConfigured`) until the owner
-  completes the offline key ceremony and wires the updater consumer in Phase 06.
+- **SEC-05 runtime revocation pieces (deferred follow-ups, kept open
+  on purpose)**: the ceremony is done and the keys are pinned, but
+  three runtime pieces are not implemented and stay tracked as open
+  Issues — **#33** wire `verify_revocation_payload` into the runtime
+  update flow, **#34** runtime key rejection without a new build,
+  **#35** enforce the 30-day offline revocation-check cap (D2).
+  This phase does not close them.
