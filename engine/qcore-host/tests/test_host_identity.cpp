@@ -22,6 +22,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <atomic>
@@ -142,16 +143,25 @@ TEST(WebViewOptions, WebViewRejectsEmptyUserDataFolder) {
 // lifecycle state named, never by burning the CI job's time limit
 // (run #130 hung here for 6h in all four Windows jobs).
 TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
-  for (int cycle = 0; cycle < 2; ++cycle) {
+  // Per-cycle shared state on the heap: the runner thread captures a
+  // shared_ptr copy, so on a timeout the test can DETACH the runner
+  // instead of joining it unboundedly (run #142: the 30s exit bound
+  // expired, then join() waited until the 180s ctest timeout killed
+  // the binary). Every wait below is bounded; worst case per cycle
+  // is 20s (publish) + 20s (startup) + 30s (exit) = 70s, two cycles
+  // 140s < the 180s ctest timeout, even when everything fails.
+  struct cycle_state {
     std::atomic<qcore::host::host*> published{nullptr};
     std::atomic<bool> create_failed{false};
     std::atomic<int> exit_code{-1};
-    // The host outlives the runner thread: run() returns on the
-    // runner, the unique_ptr moves into `retired`, and the test
-    // thread adopts it after join() — reading the lifecycle state
-    // through the raw pointer after join would be use-after-free.
+    std::atomic<bool> finished{false};
+    // Written by the runner before `finished` is stored; read by the
+    // test only after observing `finished` (acquire), so no lock.
     std::unique_ptr<qcore::host::host> retired;
-    std::thread runner([&] {
+  };
+  for (int cycle = 0; cycle < 2; ++cycle) {
+    auto state = std::make_shared<cycle_state>();
+    std::thread runner([state, cycle] {
       qcore::host::host_options options;
       options.app_id = "QASSIMZ.TestHost";
       // Per-cycle profile: sequential cycles must not contend for one
@@ -162,28 +172,33 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
           ("qassimz-testhost-cycle-" + std::to_string(cycle));
       auto created = qcore::host::host::create(options);
       if (!created.has_value()) {
-        create_failed.store(true, std::memory_order_release);
+        state->create_failed.store(true, std::memory_order_release);
+        state->finished.store(true, std::memory_order_release);
         return;
       }
       auto host_instance = std::move(created).take_value();
-      published.store(host_instance.get(), std::memory_order_release);
-      exit_code.store(host_instance->run(), std::memory_order_release);
-      retired = std::move(host_instance);
+      state->published.store(host_instance.get(),
+                             std::memory_order_release);
+      state->exit_code.store(host_instance->run(),
+                             std::memory_order_release);
+      state->retired = std::move(host_instance);
+      state->finished.store(true, std::memory_order_release);
     });
-    // No ASSERT before join(): a fatal assertion would return with
-    // `runner` still joinable and std::terminate the test process.
-    // Record the first failure, always join, then assert.
+    // No ASSERT before the thread is joined or detached: a fatal
+    // assertion would return with `runner` still joinable and
+    // std::terminate the test process. Record the first failure,
+    // always join-or-detach, then assert.
     std::string failure;
     const auto publish_deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(20);
-    while (published.load(std::memory_order_acquire) == nullptr &&
-           !create_failed.load(std::memory_order_acquire) &&
+    while (state->published.load(std::memory_order_acquire) == nullptr &&
+           !state->create_failed.load(std::memory_order_acquire) &&
            std::chrono::steady_clock::now() < publish_deadline) {
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     qcore::host::host* const host_instance =
-        published.load(std::memory_order_acquire);
-    if (create_failed.load(std::memory_order_acquire)) {
+        state->published.load(std::memory_order_acquire);
+    if (state->create_failed.load(std::memory_order_acquire)) {
       failure = "host::create failed on the runner thread";
     } else if (host_instance == nullptr) {
       failure = "host was not published within 20s";
@@ -205,11 +220,11 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
       } else {
         const auto exit_deadline =
             std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        while (exit_code.load(std::memory_order_acquire) == -1 &&
+        while (state->exit_code.load(std::memory_order_acquire) == -1 &&
                std::chrono::steady_clock::now() < exit_deadline) {
           std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        if (exit_code.load(std::memory_order_acquire) == -1) {
+        if (state->exit_code.load(std::memory_order_acquire) == -1) {
           failure =
               "run() did not return within 30s of request_shutdown; state=" +
               std::string(qcore::host::lifecycle_state_name(
@@ -217,14 +232,25 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
         }
       }
     }
-    runner.join();
+    if (state->finished.load(std::memory_order_acquire)) {
+      runner.join();
+    } else {
+      // Bounded failure path: never join a runner whose run() may
+      // never return. The shared state (and the host it will retire)
+      // stays alive through the runner's shared_ptr copy; the test
+      // stops touching the host pointer from here on.
+      if (failure.empty()) {
+        failure = "runner thread did not finish within the bounded waits";
+      }
+      runner.detach();
+    }
     ASSERT_TRUE(failure.empty()) << failure;
-    ASSERT_NE(retired, nullptr);
-    EXPECT_EQ(exit_code.load(std::memory_order_acquire),
+    ASSERT_NE(state->retired, nullptr);
+    EXPECT_EQ(state->exit_code.load(std::memory_order_acquire),
               qcore::host::kExitClean);
-    const auto state = retired->current_state();
-    EXPECT_TRUE(state == qcore::host::lifecycle_state::failed ||
-                state == qcore::host::lifecycle_state::stopped);
+    const auto final_state = state->retired->current_state();
+    EXPECT_TRUE(final_state == qcore::host::lifecycle_state::failed ||
+                final_state == qcore::host::lifecycle_state::stopped);
   }
 }
 #endif

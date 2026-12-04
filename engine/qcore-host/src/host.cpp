@@ -590,6 +590,24 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
       }
     }
     if (self->lifecycle_.state() == lifecycle_state::starting) {
+      // Shutdown latch: a shutdown requested during startup wins over
+      // readiness. Abort startup (starting->failed, HOST-09) and post
+      // WM_QUIT instead of moving to `running` — the queued WM_CLOSE
+      // may still be waiting behind startup work, and entering
+      // `running` would route the shutdown through the full WebView2
+      // teardown instead of the bounded startup-abort path (#142).
+      if (self->shutdown_requested_.load(std::memory_order_acquire)) {
+        const qcore::result<void> to_failed =
+            self->lifecycle_.transition(lifecycle_state::failed);
+        if (!to_failed.has_value()) {
+          log_host(qcore::logging::level::error,
+                   "on_ready: lifecycle transition to failed failed",
+                   {{"error", to_failed.error().message}});
+        }
+        self->exit_code_ = kExitClean;
+        PostQuitMessage(self->exit_code_);
+        return;
+      }
       const qcore::result<void> to_running =
           self->lifecycle_.transition(lifecycle_state::running);
       if (!to_running.has_value()) {
@@ -1042,6 +1060,20 @@ int host::run() {
     }
   }
   if (should_run_loop) {
+    // Shutdown latch at loop entry: a shutdown requested before the
+    // loop started (its WM_CLOSE may still be queued behind startup
+    // work, or its post may have failed) is honored here, on the UI
+    // thread, through the same request_shutdown() paths — starting
+    // aborts to failed + WM_QUIT, running tears down. The loop below
+    // then returns on the queued WM_QUIT immediately.
+    if (shutdown_requested_.load(std::memory_order_acquire)) {
+      const qcore::result<void> shutdown = request_shutdown();
+      if (!shutdown.has_value()) {
+        log_host(qcore::logging::level::error,
+                 "shutdown requested before loop entry failed",
+                 {{"error", shutdown.error().message}});
+      }
+    }
     // The loop returns the wParam of the posted WM_QUIT, which
     // request_shutdown() / on_startup_failed() set to the pending exit
     // code. A WM_QUIT posted before the loop started (startup failure)
@@ -1134,16 +1166,37 @@ qcore::result<void> host::request_shutdown() {
     if (state == lifecycle_state::created ||
         state == lifecycle_state::starting ||
         state == lifecycle_state::running) {
+      // Latch BEFORE posting: from here on the request is recorded
+      // even if the WM_CLOSE is delayed behind startup work or the
+      // post fails — on_ready and run() honor the latch on the UI
+      // thread (run #142: the posted WM_CLOSE waited out the whole
+      // WebView2 startup while the host moved to `running`).
+      shutdown_requested_.store(true, std::memory_order_release);
       void* const handle = window_handle_.load(std::memory_order_acquire);
       if (handle == nullptr ||
           PostMessageW(static_cast<HWND>(handle), WM_CLOSE, 0, 0) == 0) {
+        // The window post failed. Do NOT treat that as "teardown
+        // already ran" — the window may still exist and the post
+        // may have failed transiently. Fall back to posting WM_QUIT
+        // straight to the UI thread's queue: run()'s loop exits and
+        // run() performs the teardown-side cleanup (webview reset,
+        // COM release) on the right thread.
         log_host(qcore::logging::level::warning,
                  "cross-thread shutdown request could not be posted to "
-                 "the window; treating teardown as already done");
+                 "the window; posting WM_QUIT to the UI thread instead");
+        if (PostThreadMessageW(owner, WM_QUIT,
+                               static_cast<WPARAM>(kExitClean), 0) == 0) {
+          log_host(qcore::logging::level::error,
+                   "cross-thread shutdown fallback post also failed; "
+                   "the shutdown latch remains set for on_ready/run()");
+        }
       }
     }
     return qcore::result<void>::ok();
   }
+  // UI-thread path: latch first, so a re-entrant on_ready or a second
+  // request observes the same recorded intent.
+  shutdown_requested_.store(true, std::memory_order_release);
   // Idempotent: the close button, Alt+F4, and host.shutdown can all fire.
   // HOST-09: a shutdown requested while `starting` is honored, not
   // swallowed: the lifecycle moves to `failed` (startup aborted by

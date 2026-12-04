@@ -221,10 +221,22 @@ class host {
   // Snapshot of the window's HWND (as void*, like window::native_handle)
   // for cross-thread request_shutdown() marshaling. Set once in
   // create() and never cleared: after teardown destroys the window a
-  // stale handle simply makes PostMessageW fail, which the marshal
-  // treats as "teardown already ran". Atomic so the cross-thread read
-  // never races the UI thread's window_ reset.
+  // stale handle makes PostMessageW fail, and the marshal then falls
+  // back to PostThreadMessageW(WM_QUIT) with the shutdown latch set.
+  // Atomic so the cross-thread read never races the UI thread's
+  // window_ reset.
   std::atomic<void*> window_handle_{nullptr};
+  // Shutdown latch: set by request_shutdown() BEFORE it marshals the
+  // request to the UI thread (and by the UI-thread path itself), so a
+  // shutdown requested during startup can never be lost between the
+  // post and its dispatch. on_ready checks it before moving to
+  // `running` (a latched shutdown during `starting` aborts startup
+  // instead), and run() checks it at loop entry. Run #142 showed the
+  // failure mode this closes: the posted WM_CLOSE waited behind
+  // WebView2 startup work while on_ready moved the host to `running`,
+  // and the eventual teardown blocked unboundedly. Set once; never
+  // cleared (shutdown is terminal).
+  std::atomic<bool> shutdown_requested_{false};
 };
 
 }  // namespace qcore::host
