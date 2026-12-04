@@ -121,7 +121,7 @@ jobs:
         run: |
           foreach ($exe in @(
             "out/build/windows-msvc-release/apps/qassimz-host/qassimz-host.exe",
-            "out/build/windows-msvc-release/apps/qassimz-ipc-worker/qassimz-ipc-worker.exe")) {
+            "out/build/windows-msvc-release/bin/qassimz-ipc-worker.exe")) {
             $headers = & dumpbin /headers $exe | Out-String
             if ($headers -notmatch 'Control Flow Guard|Guard CF') {
               throw "CFG markers missing in $exe"
