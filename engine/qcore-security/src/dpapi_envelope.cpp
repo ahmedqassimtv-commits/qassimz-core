@@ -57,6 +57,7 @@ dpapi_unprotect_failure classify_dpapi_unprotect_error(
     case 0x80090016U:  // NTE_BAD_KEYSET
     case 0x80092004U:  // CRYPT_E_NOT_FOUND
       return dpapi_unprotect_failure::key_unavailable;
+    case 13U:          // ERROR_INVALID_DATA
     case 0x80090005U:  // NTE_BAD_DATA
       return dpapi_unprotect_failure::corrupt_or_tampered;
     default:

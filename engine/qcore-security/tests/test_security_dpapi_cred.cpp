@@ -104,6 +104,8 @@ TEST(SecurityDpapiEnvelopeTest, DpapiCorruptVsMismatchError) {
             dpapi_unprotect_failure::key_unavailable);
   EXPECT_EQ(classify_dpapi_unprotect_error(0x80092004U),
             dpapi_unprotect_failure::key_unavailable);
+  EXPECT_EQ(classify_dpapi_unprotect_error(13U),
+            dpapi_unprotect_failure::corrupt_or_tampered);
   EXPECT_EQ(classify_dpapi_unprotect_error(0x80090005U),
             dpapi_unprotect_failure::corrupt_or_tampered);
   EXPECT_EQ(classify_dpapi_unprotect_error(87U),

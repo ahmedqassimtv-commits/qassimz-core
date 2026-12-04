@@ -20,6 +20,8 @@ target_link_libraries(qassimz-ipc-worker-tests PRIVATE
 qassimz_configure_test_target(qassimz-ipc-worker-tests)
 if(WIN32)
   add_dependencies(qassimz-ipc-worker-tests qassimz-ipc-worker)
+  set_target_properties(qassimz-ipc-worker-tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
   target_include_directories(qassimz-ipc-worker-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/engine/qcore-ipc/src)
 endif()

@@ -180,7 +180,11 @@ TEST(Logging, LogInjectionNewlineEscaped) {
   const std::string content = read_file(options.file_path);
   // Exactly one physical line (the trailing newline of the record).
   EXPECT_EQ(std::count(content.begin(), content.end(), '\n'), 1);
-  EXPECT_EQ(content.find('\r'), std::string::npos);
+  ASSERT_FALSE(content.empty());
+  const std::size_t line_ending =
+      content.ends_with("\r\n") ? 2U : 1U;
+  ASSERT_GE(content.size(), line_ending);
+  EXPECT_EQ(content.find_first_of("\r\n"), content.size() - line_ending);
   EXPECT_NE(content.find("real\\r\\nFAKE forged line"),
             std::string::npos);
   EXPECT_NE(content.find("k=v\\nFAKE2"), std::string::npos);

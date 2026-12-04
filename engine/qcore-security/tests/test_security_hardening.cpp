@@ -450,16 +450,12 @@ TEST(SecurityHardeningTest,
   EXPECT_EQ(secure_junction.error().code,
             qcore::security::errors::kSecurityReparsePointRejected);
 
-  // Opening a regular file *through* the parent junction succeeds on the leaf,
-  // then handle-based GetFinalPathNameByHandleW detects that the real file
-  // resides outside `root` (amendment 3).
+  // Opening a regular file through a parent junction is rejected before the
+  // open, so the path cannot be redirected outside `root`.
   auto leaf_open = open_file_no_reparse(junction / L"secret.txt");
-  ASSERT_TRUE(leaf_open.has_value()) << leaf_open.error().to_string();
-  const unique_file_handle leaf_handle = std::move(leaf_open).take_value();
-
-  const auto within = is_handle_within_root(root, leaf_handle);
-  ASSERT_TRUE(within.has_value()) << within.error().to_string();
-  EXPECT_FALSE(within.value());
+  ASSERT_FALSE(leaf_open.has_value());
+  EXPECT_EQ(leaf_open.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
 }
 
 TEST(SecurityHardeningTest, FinalPathOfHandleHandlesShortNameAlias) {

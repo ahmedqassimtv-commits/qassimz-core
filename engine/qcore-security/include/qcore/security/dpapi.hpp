@@ -64,7 +64,8 @@ namespace detail {
 //  - key_unavailable: the master key is not available in this
 //    profile (NTE_BAD_KEY_STATE / NTE_BAD_KEYSET / CRYPT_E_NOT_FOUND)
 //    -> kSecurityAccessDenied with a distinct message
-//  - corrupt_or_tampered: NTE_BAD_DATA -> kSecurityDpapiFailed
+//  - corrupt_or_tampered: ERROR_INVALID_DATA / NTE_BAD_DATA ->
+//    kSecurityDpapiFailed
 //  - other: anything else -> kSecurityDpapiFailed
 enum class dpapi_unprotect_failure : std::uint8_t {
   user_mismatch = 0,

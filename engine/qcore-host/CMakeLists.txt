@@ -97,6 +97,13 @@ if(QASSIMZ_BUILD_TESTS)
   )
   qassimz_configure_test_target(qcore-host-tests)
 
+  add_custom_command(TARGET qcore-host-tests POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/apps/qassimz-host/ui
+      $<TARGET_FILE_DIR:qcore-host-tests>/ui
+    COMMENT "Copying proof UI next to qcore-host-tests"
+  )
+
   include(GoogleTest)
   gtest_discover_tests(qcore-host-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
 
