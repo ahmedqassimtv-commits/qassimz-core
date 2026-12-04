@@ -133,27 +133,76 @@ TEST(WebViewOptions, WebViewRejectsEmptyUserDataFolder) {
 // startup terminates run() promptly with a clean exit, and the
 // teardown order (webview reset before CoUninitialize) leaves COM
 // usable — a second create/run cycle in the same process works.
+//
+// Threading contract under test: create() and run() share the UI
+// (runner) thread — the window and the WebView2 STA belong to its
+// message queue — while request_shutdown() arrives from the test
+// thread and must be marshaled back. Every wait is bounded and
+// checked: a hung shutdown fails this test in seconds with the
+// lifecycle state named, never by burning the CI job's time limit
+// (run #130 hung here for 6h in all four Windows jobs).
 TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
   for (int cycle = 0; cycle < 2; ++cycle) {
-    qcore::host::host_options options;
-    options.app_id = "QASSIMZ.TestHost";
-    auto created = qcore::host::host::create(options);
-    ASSERT_TRUE(created.has_value()) << created.error().message;
-    auto host_instance = std::move(created).take_value();
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<bool> create_failed{false};
     std::atomic<int> exit_code{-1};
-    std::thread runner([&] { exit_code = host_instance->run(); });
+    std::thread runner([&] {
+      qcore::host::host_options options;
+      options.app_id = "QASSIMZ.TestHost";
+      // Per-cycle profile: sequential cycles must not contend for one
+      // WebView2 user-data folder while the previous cycle's browser
+      // processes wind down.
+      options.webview.user_data_folder =
+          std::filesystem::temp_directory_path() /
+          ("qassimz-testhost-cycle-" + std::to_string(cycle));
+      auto created = qcore::host::host::create(options);
+      if (!created.has_value()) {
+        create_failed.store(true, std::memory_order_release);
+        return;
+      }
+      auto host_instance = std::move(created).take_value();
+      published.store(host_instance.get(), std::memory_order_release);
+      exit_code.store(host_instance->run(), std::memory_order_release);
+    });
+    const auto publish_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (published.load(std::memory_order_acquire) == nullptr &&
+           !create_failed.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < publish_deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ASSERT_FALSE(create_failed.load(std::memory_order_acquire))
+        << "host::create failed on the runner thread";
+    qcore::host::host* const host_instance =
+        published.load(std::memory_order_acquire);
+    ASSERT_NE(host_instance, nullptr)
+        << "host was not published within 20s";
     // Request shutdown as soon as the lifecycle leaves `created`
     // (starting or running): either path must end the loop.
-    const auto deadline =
+    const auto startup_deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(20);
     while (host_instance->current_state() ==
                qcore::host::lifecycle_state::created &&
-           std::chrono::steady_clock::now() < deadline) {
+           std::chrono::steady_clock::now() < startup_deadline) {
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    ASSERT_NE(host_instance->current_state(),
+              qcore::host::lifecycle_state::created)
+        << "lifecycle never left `created` within 20s";
     ASSERT_TRUE(host_instance->request_shutdown().has_value());
+    const auto exit_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (exit_code.load(std::memory_order_acquire) == -1 &&
+           std::chrono::steady_clock::now() < exit_deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ASSERT_NE(exit_code.load(std::memory_order_acquire), -1)
+        << "run() did not return within 30s of request_shutdown; state="
+        << qcore::host::lifecycle_state_name(
+               host_instance->current_state());
     runner.join();
-    EXPECT_EQ(exit_code.load(), qcore::host::kExitClean);
+    EXPECT_EQ(exit_code.load(std::memory_order_acquire),
+              qcore::host::kExitClean);
     const auto state = host_instance->current_state();
     EXPECT_TRUE(state == qcore::host::lifecycle_state::failed ||
                 state == qcore::host::lifecycle_state::stopped);
