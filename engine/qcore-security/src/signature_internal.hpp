@@ -30,20 +30,24 @@ qcore::result<void> verify_and_commit_with_key(
     const ed25519_public_key& public_key, rollback_guard& guard,
     const std::function<qcore::result<void>()>& apply_fn);
 
-// SEC-05 key-list verification: the signature must verify under at
-// least one accepted key that is not revoked. All-zero entries in
-// either list are ignored (unfilled ceremony slots). Fails closed
-// with kSecurityNotConfigured when no usable accepted key remains.
+// SEC-05 key lists, bundled so the two same-typed spans cannot be
+// swapped at a call site. All-zero entries in either list are
+// ignored (unfilled ceremony slots).
+struct key_lists {
+  std::span<const ed25519_public_key> accepted;
+  std::span<const ed25519_public_key> revoked;
+};
+
+// The signature must verify under at least one accepted key that is
+// not revoked. Fails closed with kSecurityNotConfigured when no
+// usable accepted key remains, kSecurityKeyRevoked when every
+// accepted key is revoked.
 qcore::result<void> verify_payload_with_keys(
-    const signed_payload_request& request,
-    std::span<const ed25519_public_key> accepted_keys,
-    std::span<const ed25519_public_key> revoked_keys,
+    const signed_payload_request& request, const key_lists& keys,
     const rollback_guard& guard);
 
 qcore::result<void> verify_and_commit_with_keys(
-    const signed_payload_request& request,
-    std::span<const ed25519_public_key> accepted_keys,
-    std::span<const ed25519_public_key> revoked_keys,
+    const signed_payload_request& request, const key_lists& keys,
     rollback_guard& guard,
     const std::function<qcore::result<void>()>& apply_fn);
 

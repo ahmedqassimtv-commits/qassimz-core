@@ -142,16 +142,14 @@ qcore::result<void> verify_signature_only(
 // usable key rejects the signature, the result is
 // kSecuritySignatureInvalid.
 qcore::result<void> verify_signature_with_keys(
-    const signed_payload_request& request,
-    std::span<const ed25519_public_key> accepted_keys,
-    std::span<const ed25519_public_key> revoked_keys) {
+    const signed_payload_request& request, const detail::key_lists& keys) {
   bool any_usable = false;
   bool any_revoked = false;
-  for (const ed25519_public_key& key : accepted_keys) {
+  for (const ed25519_public_key& key : keys.accepted) {
     if (is_all_zero(key)) {
       continue;
     }
-    if (key_is_revoked(key, revoked_keys)) {
+    if (key_is_revoked(key, keys.revoked)) {
       any_revoked = true;
       continue;
     }
@@ -299,11 +297,9 @@ qcore::result<void> verify_and_commit_with_key(
 }
 
 qcore::result<void> verify_payload_with_keys(
-    const signed_payload_request& request,
-    std::span<const ed25519_public_key> accepted_keys,
-    std::span<const ed25519_public_key> revoked_keys,
+    const signed_payload_request& request, const key_lists& keys,
     const rollback_guard& guard) {
-  auto sig_ok = verify_signature_with_keys(request, accepted_keys, revoked_keys);
+  auto sig_ok = verify_signature_with_keys(request, keys);
   if (!sig_ok.has_value()) {
     return sig_ok;
   }
@@ -320,16 +316,14 @@ qcore::result<void> verify_payload_with_keys(
 }
 
 qcore::result<void> verify_and_commit_with_keys(
-    const signed_payload_request& request,
-    std::span<const ed25519_public_key> accepted_keys,
-    std::span<const ed25519_public_key> revoked_keys,
+    const signed_payload_request& request, const key_lists& keys,
     rollback_guard& guard,
     const std::function<qcore::result<void>()>& apply_fn) {
   if (!apply_fn) {
     return qcore::result<void>::err(sig_error(
         qcore::errors::kInvalidArgument, "apply_fn must not be empty"));
   }
-  auto sig_ok = verify_signature_with_keys(request, accepted_keys, revoked_keys);
+  auto sig_ok = verify_signature_with_keys(request, keys);
   if (!sig_ok.has_value()) {
     return sig_ok;
   }
@@ -385,15 +379,18 @@ qcore::result<void> verify_pinned_payload(const signed_payload_request& request,
   // distinguishes "never configured" (kSecurityNotConfigured) from
   // "configured but every key revoked" (kSecurityKeyRevoked).
   return detail::verify_payload_with_keys(
-      request, kProductionPinnedPublicKeys, kRevokedPublicKeys, guard);
+      request,
+      detail::key_lists{kProductionPinnedPublicKeys, kRevokedPublicKeys},
+      guard);
 }
 
 qcore::result<void> verify_and_commit_pinned_payload(
     const signed_payload_request& request, rollback_guard& guard,
     const std::function<qcore::result<void>()>& apply_fn) {
   return detail::verify_and_commit_with_keys(
-      request, kProductionPinnedPublicKeys, kRevokedPublicKeys, guard,
-      apply_fn);
+      request,
+      detail::key_lists{kProductionPinnedPublicKeys, kRevokedPublicKeys},
+      guard, apply_fn);
 }
 
 qcore::result<void> verify_revocation_payload(

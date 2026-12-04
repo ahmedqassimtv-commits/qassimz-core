@@ -261,7 +261,9 @@ TEST(SecuritySignatureTest, SecondAcceptedKeyVerifies) {
       first.public_key, second.public_key};
   const std::array<qcore::security::ed25519_public_key, 0> revoked{};
   EXPECT_TRUE(qcore::security::detail::verify_payload_with_keys(
-                  req, accepted, revoked, guard)
+                  req,
+                  qcore::security::detail::key_lists{accepted, revoked},
+                  guard)
                   .has_value());
 }
 
@@ -280,7 +282,7 @@ TEST(SecuritySignatureTest, UnpinnedKeySignatureRejectedByKeyList) {
       pinned.public_key};
   const std::array<qcore::security::ed25519_public_key, 0> revoked{};
   const auto res = qcore::security::detail::verify_payload_with_keys(
-      req, accepted, revoked, guard);
+      req, qcore::security::detail::key_lists{accepted, revoked}, guard);
   ASSERT_FALSE(res.has_value());
   EXPECT_EQ(res.error().code,
             qcore::security::errors::kSecuritySignatureInvalid);
@@ -300,7 +302,7 @@ TEST(SecuritySignatureTest, RevokedKeyRejectedEvenWhenAccepted) {
   const std::array<qcore::security::ed25519_public_key, 1> revoked{
       keys.public_key};
   const auto res = qcore::security::detail::verify_payload_with_keys(
-      req, accepted, revoked, guard);
+      req, qcore::security::detail::key_lists{accepted, revoked}, guard);
   ASSERT_FALSE(res.has_value());
   EXPECT_EQ(res.error().code, qcore::security::errors::kSecurityKeyRevoked);
 }
