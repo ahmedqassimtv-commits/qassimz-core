@@ -1,7 +1,6 @@
 # Defender / non-admin smoke plan (GAP-02)
 
-Status: **Deferred** — tracked in GitHub Issue: `TBD (to be filed)`.
-Replace `TBD` with the Issue number when it is filed; until then
+Status: **Deferred** — tracked in GitHub Issue #26.
 this file is the record.
 
 ## Why this exists

@@ -64,7 +64,7 @@ qcore::result<void> replace_with_retry(
   // ACL failures for the full sharing-violation budget.
   // GAP-02: the real Defender lock is not reproducible on hosted
   // CI; the manual smoke + self-hosted nightly plan is
-  // docs/DEFENDER_SMOKE_PLAN.md (Issue: TBD).
+  // docs/DEFENDER_SMOKE_PLAN.md (Issue #26).
   int backoff = options.first_backoff_ms;
   int access_denied_attempts = 0;
   qcore::result<void> last = qcore::result<void>::err(storage_error(
