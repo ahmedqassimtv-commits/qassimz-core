@@ -82,6 +82,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_host_identity.cpp
     tests/test_host_utf8.cpp
     tests/test_host_window_geometry.cpp
+    tests/test_teardown_watchdog.cpp
   )
   # The utf8 and window-geometry suites include portable detail headers
   # directly (detail/utf8.hpp, detail/window_geometry.hpp,

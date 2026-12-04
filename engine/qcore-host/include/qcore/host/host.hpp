@@ -17,6 +17,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 
@@ -105,6 +106,15 @@ struct host_options {
   std::uint64_t memory_warning_bytes = 512ULL * 1024 * 1024;  // 512 MiB
   std::uint32_t max_renderer_failures = 3;
   std::uint32_t renderer_failure_window_seconds = 60;
+  // Bounded teardown (Issue #28): the running-path teardown is
+  // synchronous (WebView2 controller Close + COM releases can block
+  // on a loaded machine). A watchdog thread bounds it: if teardown
+  // has not finished within this deadline, the host logs the stuck
+  // step, flushes the log, and terminates the process with
+  // kExitTeardownFailure. Zero disables the watchdog (teardown is
+  // then unbounded, as before). The default is generous: a healthy
+  // teardown finishes in well under a second.
+  std::chrono::milliseconds teardown_watchdog_deadline{15000};
 };
 
 class host {

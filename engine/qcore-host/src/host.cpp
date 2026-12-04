@@ -39,6 +39,7 @@
 //     appears in this file.
 #include "detail/utf8.hpp"
 #include "detail/webview2_include.hpp"
+#include "teardown_watchdog.hpp"
 
 #include "qcore/host/host.hpp"
 
@@ -47,6 +48,7 @@
 #include "qcore/logging.hpp"
 #include "qcore/security/process_hardening.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -1229,37 +1231,80 @@ qcore::result<void> host::request_shutdown() {
     return qcore::result<void>::err(shutting_down.error());
   }
 
+  // Bounded teardown (Issue #28): the steps below are synchronous and
+  // the WebView2 close can block on a loaded machine. A watchdog
+  // thread bounds the whole sequence: on expiry it logs the stuck
+  // step, flushes the log, and terminates the process with
+  // kExitTeardownFailure. TerminateProcess (not ExitProcess): it runs
+  // no DLL detach and takes no loader lock, so it cannot itself hang
+  // behind state the stuck UI thread holds. The watchdog thread
+  // touches only its own heap state and value copies (step-name
+  // literals, the deadline) — never an object this teardown destroys.
+  // Each step is timed and logged so a hang is diagnosable from the
+  // log alone.
+  detail::teardown_watchdog watchdog(
+      options_.teardown_watchdog_deadline, [](const char* step) {
+        log_host(qcore::logging::level::fatal,
+                 "teardown watchdog fired: teardown did not finish "
+                 "within the deadline; terminating the process",
+                 {{"step", std::string(step)}});
+        const qcore::result<void> flushed =
+            qcore::logging::logger::instance().flush();
+        (void)flushed;  // best effort: termination follows regardless
+        TerminateProcess(GetCurrentProcess(),
+                         static_cast<UINT>(kExitTeardownFailure));
+      });
+  watchdog.start();
+  const auto teardown_step = [&watchdog](const char* step, auto&& fn) {
+    watchdog.set_step(step);
+    const auto started = std::chrono::steady_clock::now();
+    fn();
+    const auto elapsed_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started)
+            .count();
+    log_host(qcore::logging::level::info, "teardown step completed",
+             {{"step", std::string(step)},
+              {"elapsed_ms", std::to_string(elapsed_ms)}});
+  };
+
   // Step 4: save the window state FIRST, while the HWND is still valid
   // (the window is destroyed further down in this function). Both close
   // paths — WM_CLOSE -> close-requested callback, and the bridge's
   // host.shutdown — funnel through request_shutdown(), so this one call
   // covers both (Step 4, note 2). Best-effort: save_state() never fails
   // shutdown.
-  if (window_ != nullptr) {
-    window_->save_state();
-  }
+  teardown_step("save_state", [this] {
+    if (window_ != nullptr) {
+      window_->save_state();
+    }
+  });
 
   // Kill the memory timer first: no sampling callback may fire during
   // teardown. (The timer would die with the window anyway.)
-  if (window_ != nullptr) {
-    KillTimer(static_cast<HWND>(window_->native_handle()), kMemoryTimerId);
-  }
+  teardown_step("kill_timer", [this] {
+    if (window_ != nullptr) {
+      KillTimer(static_cast<HWND>(window_->native_handle()), kMemoryTimerId);
+    }
+  });
 
   // Close the WebView2 controller. On failure log, record
   // kExitTeardownFailure, but CONTINUE tearing down.
-  if (webview_ != nullptr) {
-    const qcore::result<void> closed = webview_->close();
-    if (!closed.has_value()) {
-      log_host(qcore::logging::level::error, "webview close failed",
-               {{"error", closed.error().message}});
-      exit_code_ = kExitTeardownFailure;
+  teardown_step("webview_close", [this] {
+    if (webview_ != nullptr) {
+      const qcore::result<void> closed = webview_->close();
+      if (!closed.has_value()) {
+        log_host(qcore::logging::level::error, "webview close failed",
+                 {{"error", closed.error().message}});
+        exit_code_ = kExitTeardownFailure;
+      }
     }
-  }
+  });
 
   // Destroy the window (its destructor destroys the HWND). From here no
   // window message — and no webview callback — can fire: the controller
   // is closed and the HWND is gone.
-  window_.reset();
+  teardown_step("window_reset", [this] { window_.reset(); });
 
   const qcore::result<void> stopped =
       lifecycle_.transition(lifecycle_state::stopped);
@@ -1269,6 +1314,7 @@ qcore::result<void> host::request_shutdown() {
              {{"error", stopped.error().message}});
     exit_code_ = kExitTeardownFailure;
   }
+  watchdog.finish();
 
   // PostQuitMessage exactly once: the running-state guard above plus the
   // shutting_down transition make a second call a no-op, and the posted

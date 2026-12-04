@@ -126,6 +126,9 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   qcore::host::host_options options;
   options.app_id = "QASSIMZ.Host";
   options.window.title = "QASSIMZ Host";
+  // Bounded teardown (Issue #28): explicit so the app's shutdown
+  // bound is a visible choice, not an inherited default.
+  options.teardown_watchdog_deadline = std::chrono::seconds(15);
 
   // NOTE (run #32): NOT const — take_value() below is &&-qualified, so
   // std::move(created) must be a non-const rvalue; declaring this const

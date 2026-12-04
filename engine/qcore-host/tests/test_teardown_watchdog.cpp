@@ -1,0 +1,87 @@
+// Tests for detail::teardown_watchdog (Issue #28): the watchdog fires
+// with the current step name when a teardown step blocks past the
+// deadline, and cancels without effect (promptly, no action) when the
+// teardown finishes normally. Portable: runs on Linux and Windows.
+#include "gtest/gtest.h"
+
+#include <atomic>
+#include <chrono>
+#include <string>
+#include <thread>
+
+#include "teardown_watchdog.hpp"
+
+namespace {
+
+using qcore::host::detail::teardown_watchdog;
+using namespace std::chrono_literals;
+
+TEST(TeardownWatchdog, FiresWithCurrentStepWhenStepBlocks) {
+  std::atomic<bool> fired{false};
+  std::string fired_step;
+  teardown_watchdog watchdog(100ms, [&](const char* step) {
+    fired_step = step;
+    fired.store(true, std::memory_order_release);
+  });
+  watchdog.start();
+  watchdog.set_step("webview_close");
+  // Simulate a blocked teardown step: never call finish() until the
+  // watchdog has fired.
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  while (!fired.load(std::memory_order_acquire) &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(5ms);
+  }
+  EXPECT_TRUE(fired.load(std::memory_order_acquire));
+  EXPECT_EQ(fired_step, "webview_close");
+  EXPECT_TRUE(watchdog.fired());
+  watchdog.finish();  // joins the already-fired thread cleanly
+}
+
+TEST(TeardownWatchdog, CancelsWithoutEffectWhenTeardownFinishes) {
+  std::atomic<bool> fired{false};
+  teardown_watchdog watchdog(200ms, [&](const char*) {
+    fired.store(true, std::memory_order_release);
+  });
+  watchdog.start();
+  watchdog.set_step("save_state");
+  watchdog.set_step("webview_close");
+  const auto start = std::chrono::steady_clock::now();
+  watchdog.finish();
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  // finish() returns on notification, not on the 200ms deadline.
+  EXPECT_LT(elapsed, 100ms);
+  EXPECT_FALSE(fired.load(std::memory_order_acquire));
+  EXPECT_FALSE(watchdog.fired());
+  // Give a wrongly-surviving thread a chance to fire late: it must not.
+  std::this_thread::sleep_for(250ms);
+  EXPECT_FALSE(fired.load(std::memory_order_acquire));
+}
+
+TEST(TeardownWatchdog, ZeroDeadlineDisables) {
+  std::atomic<bool> fired{false};
+  teardown_watchdog watchdog(0ms, [&](const char*) {
+    fired.store(true, std::memory_order_release);
+  });
+  watchdog.start();
+  watchdog.set_step("webview_close");
+  std::this_thread::sleep_for(50ms);
+  EXPECT_FALSE(fired.load(std::memory_order_acquire));
+  watchdog.finish();
+  EXPECT_FALSE(watchdog.fired());
+}
+
+TEST(TeardownWatchdog, FinishIsIdempotentAndDestructorJoins) {
+  std::atomic<bool> fired{false};
+  {
+    teardown_watchdog watchdog(5s, [&](const char*) {
+      fired.store(true, std::memory_order_release);
+    });
+    watchdog.start();
+    watchdog.finish();
+    watchdog.finish();  // second call: no-op, no hang
+  }  // destructor: joins (already joined), must not hang or fire
+  EXPECT_FALSE(fired.load(std::memory_order_acquire));
+}
+
+}  // namespace
