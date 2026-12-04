@@ -106,6 +106,21 @@ TEST(TeardownWatchdog, NeverFiresAfterFinishReturns) {
   }
 }
 
+TEST(TeardownWatchdog, StartReportsArmedAndZeroDeadlineIsNotAFailure) {
+  teardown_watchdog armed(5000ms, [](const char*) {});
+  EXPECT_TRUE(armed.start());
+  EXPECT_FALSE(armed.arm_failed());
+  // A second start() while armed is a no-op that still reports armed.
+  EXPECT_TRUE(armed.start());
+  armed.finish();
+  EXPECT_FALSE(armed.fired());
+
+  teardown_watchdog disabled(0ms, [](const char*) {});
+  EXPECT_FALSE(disabled.start());
+  EXPECT_FALSE(disabled.arm_failed());
+  disabled.finish();
+}
+
 TEST(RunBounded, ReturnsFalseWhenWorkBlocksPastDeadline) {
   const auto start = std::chrono::steady_clock::now();
   const bool completed = qcore::host::detail::run_bounded(

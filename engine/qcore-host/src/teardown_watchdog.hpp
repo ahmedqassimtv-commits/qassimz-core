@@ -45,36 +45,57 @@ class teardown_watchdog {
 
   ~teardown_watchdog() { finish(); }
 
-  void start() {
-    if (deadline_.count() <= 0 || thread_.joinable()) {
-      return;
+  // Arms the watchdog. Returns true when the thread is running.
+  // A zero deadline is a deliberate disable (returns false,
+  // arm_failed() stays false). If thread creation itself fails
+  // (resource exhaustion), the exception is contained here:
+  // start() returns false and arm_failed() is true, so the owner
+  // can log the degradation and continue teardown unbounded
+  // instead of dying by abort inside the teardown path.
+  bool start() {
+    if (deadline_.count() <= 0) {
+      return false;
     }
-    // The thread owns a shared_ptr copy of the state plus value copies
-    // of the deadline and the action — nothing it touches can be
-    // destroyed by the teardown it watches.
-    thread_ = std::thread([state = state_, deadline = deadline_,
-                           on_timeout = on_timeout_] {
-      {
-        std::unique_lock lock(state->mutex);
-        const bool finished = state->cv.wait_for(lock, deadline, [&state] {
-          return state->done.load(std::memory_order_acquire);
-        });
-        if (finished) {
-          return;
+    if (thread_.joinable()) {
+      return true;
+    }
+    try {
+      // The thread owns a shared_ptr copy of the state plus value copies
+      // of the deadline and the action — nothing it touches can be
+      // destroyed by the teardown it watches.
+      thread_ = std::thread([state = state_, deadline = deadline_,
+                             on_timeout = on_timeout_] {
+        {
+          std::unique_lock lock(state->mutex);
+          const bool finished = state->cv.wait_for(lock, deadline, [&state] {
+            return state->done.load(std::memory_order_acquire);
+          });
+          if (finished) {
+            return;
+          }
+          // Re-check under the mutex before firing: finish() may have
+          // completed the teardown in the same instant the deadline
+          // expired. Firing then would kill a process whose teardown
+          // already finished cleanly.
+          if (state->done.load(std::memory_order_acquire)) {
+            return;
+          }
+          state->fired.store(true, std::memory_order_release);
         }
-        // Re-check under the mutex before firing: finish() may have
-        // completed the teardown in the same instant the deadline
-        // expired. Firing then would kill a process whose teardown
-        // already finished cleanly.
-        if (state->done.load(std::memory_order_acquire)) {
-          return;
+        if (on_timeout) {
+          on_timeout(state->step.load(std::memory_order_acquire));
         }
-        state->fired.store(true, std::memory_order_release);
-      }
-      if (on_timeout) {
-        on_timeout(state->step.load(std::memory_order_acquire));
-      }
-    });
+      });
+    } catch (...) {
+      state_->arm_failed.store(true, std::memory_order_release);
+      return false;
+    }
+    return true;
+  }
+
+  // True only when start() tried to arm and thread creation failed.
+  [[nodiscard]] bool arm_failed() const {
+    return state_->arm_failed.load(std::memory_order_acquire);
   }
 
   // Reports the teardown step about to run. `step` must be a string
@@ -113,6 +134,7 @@ class teardown_watchdog {
     std::condition_variable cv;
     std::atomic<bool> done{false};
     std::atomic<bool> fired{false};
+    std::atomic<bool> arm_failed{false};
     std::atomic<const char*> step{"teardown"};
   };
 
@@ -138,14 +160,22 @@ inline bool run_bounded(std::function<void()> fn,
     bool done = false;
   };
   auto state = std::make_shared<completion>();
-  std::thread helper([state, fn = std::move(fn)] {
-    fn();
-    {
-      std::lock_guard lock(state->mutex);
-      state->done = true;
-    }
-    state->cv.notify_all();
-  });
+  std::thread helper;
+  try {
+    helper = std::thread([state, fn = std::move(fn)] {
+      fn();
+      {
+        std::lock_guard lock(state->mutex);
+        state->done = true;
+      }
+      state->cv.notify_all();
+    });
+  } catch (...) {
+    // Thread creation failed: report not-completed so the caller
+    // proceeds with its unconditional fallback (process
+    // termination) instead of dying by exception escape.
+    return false;
+  }
   bool completed = false;
   {
     std::unique_lock lock(state->mutex);
