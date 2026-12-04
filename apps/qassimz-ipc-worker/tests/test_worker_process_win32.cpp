@@ -179,7 +179,8 @@ TEST(WorkerProcess, WorkerScrubsTokenFromEnv) {
 
   const auto answer = host->call("demo.envcheck", 5000ms);
   ASSERT_TRUE(answer.has_value());
-  EXPECT_EQ(std::string(answer->begin(), answer->end()), "absent");
+  const auto answer_bytes = answer.value_or(std::vector<std::uint8_t>{});
+  EXPECT_EQ(std::string(answer_bytes.begin(), answer_bytes.end()), "absent");
 
   const auto bye = host->call("demo.shutdown", 5000ms);
   ASSERT_TRUE(bye.has_value());
@@ -206,7 +207,8 @@ TEST(WorkerProcess, WorkerShutdownDrainDeliversBye) {
     ASSERT_TRUE(host->pump_until_connected());
     const auto bye = host->call("demo.shutdown", 5000ms);
     ASSERT_TRUE(bye.has_value());
-    EXPECT_EQ(std::string(bye->begin(), bye->end()), "bye");
+    const auto bye_bytes = bye.value_or(std::vector<std::uint8_t>{});
+    EXPECT_EQ(std::string(bye_bytes.begin(), bye_bytes.end()), "bye");
     const auto exit = worker->wait_for_exit(5000ms);
     ASSERT_TRUE(exit.has_value()) << exit.error().to_string();
     EXPECT_EQ(exit.value(), 0U);
