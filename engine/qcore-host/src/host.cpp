@@ -45,6 +45,7 @@
 
 #include "qcore/host/diagnostics.hpp"
 #include "qcore/host/security.hpp"
+#include "qcore/host/storage_runtime.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/security/process_hardening.hpp"
 
@@ -205,6 +206,55 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
     }
   }
 
+  // Storage bring-up (Phase 06 Step 1) opens FIRST — before COM and
+  // the window — so an unrecoverable storage failure exits before
+  // any UI exists and the single-instance lock is held before
+  // anything else can touch the data directory. The original
+  // storage error is returned unchanged (code + path-bearing
+  // message) for main() to surface. Empty storage_root = storage
+  // explicitly disabled (host.hpp).
+  std::unique_ptr<storage_runtime> storage;
+  if (!options.storage_root.empty()) {
+    storage_runtime_options storage_options;
+    storage_options.root = options.storage_root;
+    storage_options.migrations = host_migrations();
+    storage_options.max_schema_version = 1;
+    qcore::result<std::unique_ptr<storage_runtime>> opened =
+        storage_runtime::open(storage_options);
+    if (!opened.has_value()) {
+      log_host(qcore::logging::level::fatal, "storage bring-up failed",
+               {{"error", opened.error().message},
+                {"code", std::to_string(opened.error().code)}});
+      return qcore::result<std::unique_ptr<host>>::err(opened.error());
+    }
+    storage = std::move(opened).take_value();
+    // record_start() is part of startup, not a runtime nicety: a
+    // failure here is a write failure on the authoritative database
+    // that just opened, so it is unrecoverable — the host refuses
+    // to run on storage it cannot write. (The runtime destructs on
+    // this path, releasing the lock; clean_shutdown stays 0, which
+    // is honest: this start never completed.)
+    const qcore::result<void> started = storage->record_start();
+    if (!started.has_value()) {
+      log_host(qcore::logging::level::fatal,
+               "storage start record failed",
+               {{"error", started.error().message},
+                {"code", std::to_string(started.error().code)}});
+      return qcore::result<std::unique_ptr<host>>::err(started.error());
+    }
+    const storage_state storage_now = storage->state();
+    for (const std::string& note : storage_now.degraded_notes) {
+      log_host(qcore::logging::level::warning, "storage degraded",
+               {{"note", note}});
+    }
+    if (!storage->previous_shutdown_was_clean()) {
+      log_host(qcore::logging::level::warning,
+               "previous host shutdown was not clean");
+    }
+    log_host(qcore::logging::level::info, "storage open",
+             {{"degraded", storage_now.degraded ? "true" : "false"}});
+  }
+
   com_init_guard com;
   const qcore::result<void> com_init = com.init();
   if (!com_init.has_value()) {
@@ -254,6 +304,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
         qcore::errors::kInternal, "out of memory creating the host"));
   }
   instance->options_ = options;
+  instance->storage_ = std::move(storage);
   // The create() caller is the UI thread: it owns the window created
   // below, the WebView2 STA, and run()'s message loop. Capture its id
   // so run() can reject a wrong-thread call and request_shutdown() can
@@ -618,6 +669,10 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
                  {{"error", to_running.error().message}});
       } else {
         log_host(qcore::logging::level::info, "host is running");
+        // Phase 06 Step 1: the UI learns the storage state (incl.
+        // degraded mode) as soon as the host is running — degraded
+        // storage is visible state, never a silent fallback.
+        self->emit_storage_status();
       }
     } else {
       log_host(qcore::logging::level::warning,
@@ -1089,6 +1144,22 @@ int host::run() {
   // held by webview_ would tear COM down under them.
   webview_.reset();
 
+  // Storage clean-shutdown record (Phase 06 Step 1): after the
+  // webview is gone (HOST-08 order preserved), before COM release.
+  // A failure is logged and recorded in the runtime state; it never
+  // blocks or changes the exit — the next start will honestly see
+  // clean_shutdown=0. The watchdog teardown path reaches this same
+  // post-loop cleanup; its steps are untouched.
+  if (storage_ != nullptr) {
+    const qcore::result<void> recorded = storage_->shutdown();
+    if (!recorded.has_value()) {
+      log_host(qcore::logging::level::warning,
+               "storage clean-shutdown record failed",
+               {{"error", recorded.error().message},
+                {"code", std::to_string(recorded.error().code)}});
+    }
+  }
+
   // COM release: exactly once, only if create() initialized it. run()
   // owns this — the destructor deliberately does not CoUninitialize.
   if (com_initialized_) {
@@ -1365,6 +1436,43 @@ qcore::result<void> host::emit_event(const std::string& type,
         "emit_event: webview is not ready for event '" + type + "'"));
   }
   return webview_->post_message(bridge_.make_event(type, payload));
+}
+
+host_storage_status host::storage_status() const {
+  host_storage_status status;
+  if (storage_ == nullptr) {
+    return status;  // storage disabled (empty storage_root)
+  }
+  const storage_state current = storage_->state();
+  status.enabled = true;
+  status.degraded = current.degraded;
+  status.notes = current.degraded_notes;
+  return status;
+}
+
+void host::emit_storage_status() {
+  if (webview_ == nullptr) {
+    return;
+  }
+  const host_storage_status status = storage_status();
+  std::string notes;
+  for (const std::string& note : status.notes) {
+    if (!notes.empty()) {
+      notes += '\n';
+    }
+    notes += note;
+  }
+  const std::string event = bridge_.make_event(
+      "host.storage_status",
+      json_value::object({{"enabled", json_value::boolean(status.enabled)},
+                          {"degraded", json_value::boolean(status.degraded)},
+                          {"notes", json_value::string(notes)}}));
+  const qcore::result<void> posted = webview_->post_message(event);
+  if (!posted.has_value()) {
+    log_host(qcore::logging::level::warning,
+             "failed to post storage_status event",
+             {{"error", posted.error().message}});
+  }
 }
 
 }  // namespace qcore::host

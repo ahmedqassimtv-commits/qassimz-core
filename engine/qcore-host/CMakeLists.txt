@@ -4,6 +4,7 @@
 # implemented: window.cpp, webview.cpp, host.cpp completion.
 add_library(qcore-host STATIC
   src/host.cpp
+  src/storage_runtime.cpp
   src/window.cpp
   src/webview.cpp
   src/webview_options.cpp
@@ -49,6 +50,13 @@ target_link_libraries(qcore-host PRIVATE
   qcore-security
 )
 
+# Phase 05 storage (PUBLIC: storage_runtime.hpp includes the qcore-storage
+# public headers, so consumers of qcore-host see those types — Phase 06
+# Step 1 storage bring-up).
+target_link_libraries(qcore-host PUBLIC
+  qcore-storage
+)
+
 # WebView2 SDK (vcpkg port `webview2` 1.0.4370.26 at the pinned baseline;
 # pulls WIL automatically). PRIVATE: the adapter's implementation needs it,
 # but the public headers never include WebView2/COM (isolation rule, §2.1).
@@ -83,6 +91,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_host_utf8.cpp
     tests/test_host_window_geometry.cpp
     tests/test_teardown_watchdog.cpp
+    tests/test_storage_runtime.cpp
   )
   # The utf8 and window-geometry suites include portable detail headers
   # directly (detail/utf8.hpp, detail/window_geometry.hpp,

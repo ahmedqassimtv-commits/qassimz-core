@@ -19,7 +19,10 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "qcore/error.hpp"
 #include "qcore/host/bridge.hpp"
@@ -115,7 +118,31 @@ struct host_options {
   // then unbounded, as before). The default is generous: a healthy
   // teardown finishes in well under a second.
   std::chrono::milliseconds teardown_watchdog_deadline{15000};
+  // Storage bring-up (Phase 06 Step 1): the secured data directory
+  // the host opens its storage stack under (instance lock, journal,
+  // settings, database, cache — see storage_runtime.hpp). Empty =
+  // storage disabled: an explicit opt-in for embedders/tests that
+  // run the host without persistence. The shipped app always sets
+  // it. When set, storage opens FIRST in create() (before COM and
+  // the window): an unrecoverable storage failure fails create()
+  // with the original storage error, and the single-instance lock
+  // is owned by the storage runtime, not the app.
+  std::filesystem::path storage_root;
 };
+
+// User-visible storage state (Phase 06 Step 1): what the bridge
+// event "host.storage_status" carries to the UI. Plain data only —
+// no storage types cross into this header.
+struct host_storage_status {
+  bool enabled = false;
+  bool degraded = false;
+  std::vector<std::string> notes;
+};
+
+// Forward-declared so host.hpp stays free of storage headers; the
+// definition lives in storage_runtime.hpp and host.cpp owns the
+// unique_ptr<storage_runtime> (host's destructor is out-of-line).
+class storage_runtime;
 
 class host {
  public:
@@ -166,6 +193,13 @@ class host {
   // the state machine without owning it).
   lifecycle_state current_state() const { return lifecycle_.state(); }
 
+  // Storage state for the app layer / diagnostics (Phase 06 Step
+  // 1): enabled=false when storage_root was empty; degraded with
+  // human-readable notes when a storage feature recovered or was
+  // disabled at open. The same state is emitted to the UI as the
+  // "host.storage_status" bridge event once the host is running.
+  host_storage_status storage_status() const;
+
   // App-layer extensibility (Wave 2, item 4) — the two methods through
   // which a future app customizes the host WITHOUT modifying qcore-host.
   // Both are UI-thread-only (the bridge registry and the WebView2
@@ -207,10 +241,23 @@ class host {
   // transition, no PostQuitMessage, no async work).
   void on_end_session();
 
+  // Posts the "host.storage_status" bridge event (Phase 06 Step 1)
+  // once the host is running: {enabled, degraded, notes} with the
+  // degraded notes joined by newlines (qcore-json has no arrays).
+  // A post failure is logged, never fatal — the state stays
+  // available through storage_status().
+  void emit_storage_status();
+
   host_options options_;
   lifecycle lifecycle_;
   recovery recovery_;
   bridge bridge_;
+  // Storage runtime (Phase 06 Step 1), declared BEFORE window_ /
+  // webview_ so it destructs AFTER them: storage (and its instance
+  // lock) outlives the window and the WebView2 adapter, and the
+  // clean-shutdown record in run() happens while the stack is
+  // still fully owned. Null when storage is disabled.
+  std::unique_ptr<storage_runtime> storage_;
   std::unique_ptr<window> window_;
   std::unique_ptr<webview> webview_;
   // Pending process exit code (the named kExit* constants above).
