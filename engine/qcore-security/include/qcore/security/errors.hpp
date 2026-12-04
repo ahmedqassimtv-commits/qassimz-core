@@ -22,5 +22,6 @@ inline constexpr int kSecurityRollbackRejected = 2015;
 inline constexpr int kSecurityAuthenticodeInvalid = 2016;
 inline constexpr int kSecurityThumbprintMismatch = 2017;
 inline constexpr int kSecurityRevocationStale = 2018;
+inline constexpr int kSecurityKeyRevoked = 2019;
 
 }  // namespace qcore::security::errors

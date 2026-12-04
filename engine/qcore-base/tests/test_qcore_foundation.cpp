@@ -1074,4 +1074,94 @@ TEST(ResultDeathTest, VoidValueOnErrorAborts) {
   EXPECT_DEATH(r.value(), "QCORE_VERIFY");
 }
 
+// BASE-02 variant migration (Issue #24): T == E stays unambiguous
+// because construction goes through in_place_index.
+TEST(ResultVariantTest, SameTypeValueAndErrorAreDistinct) {
+  const auto ok = qcore::result<qcore::error, qcore::error>::ok(
+      TestError(qcore::errors::kNotFound));
+  ASSERT_TRUE(ok.has_value());
+  EXPECT_EQ(ok.value().code, qcore::errors::kNotFound);
+
+  const auto err = qcore::result<qcore::error, qcore::error>::err(
+      TestError(qcore::errors::kInternal));
+  ASSERT_FALSE(err.has_value());
+  EXPECT_EQ(err.error().code, qcore::errors::kInternal);
+}
+
+TEST(ResultVariantTest, CopyAndMovePreserveAlternative) {
+  const auto ok = qcore::result<std::string>::ok("value");
+  auto ok_copy = ok;
+  ASSERT_TRUE(ok_copy.has_value());
+  EXPECT_EQ(std::move(ok_copy).take_value(), "value");
+
+  auto err = qcore::result<std::string>::err(
+      TestError(qcore::errors::kInternal));
+  const auto err_moved = std::move(err);
+  ASSERT_FALSE(err_moved.has_value());
+  EXPECT_EQ(err_moved.error().code, qcore::errors::kInternal);
+
+  // Cross-alternative copy assignment replaces the held alternative.
+  auto assigned = qcore::result<std::string>::ok("old");
+  assigned = ok;
+  ASSERT_TRUE(assigned.has_value());
+  EXPECT_EQ(assigned.value(), "value");
+  assigned = err_moved;
+  ASSERT_FALSE(assigned.has_value());
+  EXPECT_EQ(assigned.error().code, qcore::errors::kInternal);
+}
+
+TEST(ResultVariantTest, ErrorNeedNotBeDefaultConstructible) {
+  struct non_default_error {
+    explicit non_default_error(int c) : code(c) {}
+    int code;
+  };
+  const auto ok = qcore::result<int, non_default_error>::ok(3);
+  ASSERT_TRUE(ok.has_value());
+  EXPECT_EQ(ok.value(), 3);
+  const auto err = qcore::result<int, non_default_error>::err(
+      non_default_error(9));
+  ASSERT_FALSE(err.has_value());
+  EXPECT_EQ(err.error().code, 9);
+}
+
+namespace {
+
+// A value type whose move construction throws on demand: assigning it
+// across alternatives drives the variant into valueless_by_exception.
+struct throwing_move {
+  static inline bool armed = false;
+  throwing_move() = default;
+  explicit throwing_move(int v) : value(v) {}
+  throwing_move(const throwing_move& other) : value(other.value) {
+    if (armed) {
+      throw std::runtime_error("armed copy");
+    }
+  }
+  throwing_move(throwing_move&& other) noexcept(false) : value(other.value) {
+    if (armed) {
+      throw std::runtime_error("armed move");
+    }
+  }
+  throwing_move& operator=(const throwing_move&) = default;
+  throwing_move& operator=(throwing_move&&) = default;
+  ~throwing_move() = default;
+  int value = 0;
+};
+
+}  // namespace
+
+TEST(ResultVariantTest, ValuelessAfterThrowingCrossAssignAbortsOnAccess) {
+  auto target = qcore::result<throwing_move>::err(
+      TestError(qcore::errors::kInternal));
+  auto source = qcore::result<throwing_move>::ok(throwing_move(5));
+  throwing_move::armed = true;
+  EXPECT_THROW(target = source, std::runtime_error);
+  throwing_move::armed = false;
+  // The variant is now valueless: has_value() reports false and any
+  // accessor aborts via QCORE_VERIFY instead of reading garbage.
+  EXPECT_FALSE(target.has_value());
+  EXPECT_DEATH(static_cast<void>(target.error()), "QCORE_VERIFY");
+  EXPECT_DEATH(static_cast<void>(target.value()), "QCORE_VERIFY");
+}
+
 }  // namespace

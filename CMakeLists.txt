@@ -73,6 +73,9 @@ if(WIN32)
   add_subdirectory(apps/qassimz-host)
   # Phase 4 Step 2 demo worker (Windows only: Named Pipes transport).
   add_subdirectory(apps/qassimz-ipc-worker)
+  # GAP-02 manual smoke binary (Issue #26): real-Defender / non-admin
+  # DPAPI proof on the owner's machine. Not a shipped product.
+  add_subdirectory(apps/qassimz-smoke)
 elseif(QASSIMZ_BUILD_TESTS)
   # CI-02 (defect sweep Commit 11): the apps' portable test suites
   # (host paths/lock, worker demo-handler gating) build and run on
