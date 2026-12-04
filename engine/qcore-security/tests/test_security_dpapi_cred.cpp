@@ -241,8 +241,13 @@ TEST(SecurityCredentialStoreTest, PersistAndSizeLimitPinned) {
   PCREDENTIALW raw_cred = nullptr;
   ASSERT_NE(::CredReadW(wide_target.c_str(), CRED_TYPE_GENERIC, 0, &raw_cred),
             FALSE);
-  EXPECT_EQ(raw_cred->Persist, static_cast<DWORD>(CRED_PERSIST_LOCAL_MACHINE));
-  ::CredFree(raw_cred);
+  if (raw_cred == nullptr) {
+    ADD_FAILURE() << "CredReadW succeeded without returning a credential";
+  } else {
+    EXPECT_EQ(raw_cred->Persist,
+              static_cast<DWORD>(CRED_PERSIST_LOCAL_MACHINE));
+    ::CredFree(raw_cred);
+  }
 
   std::vector<std::uint8_t> over_secret(
       qcore::security::kMaxCredentialSecretBytes + 1U, 0x5AU);
