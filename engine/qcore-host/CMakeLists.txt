@@ -105,7 +105,12 @@ if(QASSIMZ_BUILD_TESTS)
   )
 
   include(GoogleTest)
-  gtest_discover_tests(qcore-host-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  # Per-test TIMEOUT: a hung test (e.g. a shutdown that never ends
+  # run()'s loop) must fail by name in minutes, not burn the CI job's
+  # whole time limit the way run #130 did (6h, four Windows jobs).
+  gtest_discover_tests(qcore-host-tests
+    DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}
+    PROPERTIES TIMEOUT 180)
 
   if(MSVC)
     # PDBs must exist next to the test binary (Debug produces them by
