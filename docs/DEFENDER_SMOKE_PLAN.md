@@ -1,7 +1,6 @@
 # Defender / non-admin smoke plan (GAP-02)
 
-Status: **Deferred** — tracked in GitHub Issue #26.
-this file is the record.
+Status: **Deferred** — tracked in GitHub Issue #26; this file is the record.
 
 ## Why this exists
 
