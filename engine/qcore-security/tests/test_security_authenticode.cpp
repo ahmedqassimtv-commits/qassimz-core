@@ -392,7 +392,7 @@ struct fake_signer {
   std::vector<CRYPT_PROVIDER_SGNR> countersigners;
   CRYPT_PROVIDER_SGNR signer{};
 
-  void build(DWORD dw_error) {
+  void build(HRESULT dw_error) {
     prov_certs.resize(certs.size());
     for (std::size_t i = 0; i < certs.size(); ++i) {
       prov_certs[i] = {};
@@ -404,7 +404,7 @@ struct fake_signer {
     signer.cbStruct = sizeof(CRYPT_PROVIDER_SGNR);
     signer.csCertChain = static_cast<DWORD>(prov_certs.size());
     signer.pasCertChain = prov_certs.data();
-    signer.dwError = dw_error;
+    signer.dwError = static_cast<DWORD>(dw_error);
     signer.csCounterSigners =
         static_cast<DWORD>(countersigners.size());
     signer.pasCounterSigners =
@@ -512,7 +512,7 @@ TEST(SecurityAuthenticodeWin32Test, CountersignerMustBeErrorFreeNotPinned) {
   tsa_prov_cert.pCert = &tsa_cert.context;
   tsa_prov_cert.dwError = 0;
 
-  auto make_provider = [&](DWORD countersigner_error) {
+  auto make_provider = [&](HRESULT countersigner_error) {
     fake_provider provider;
     provider.signers.resize(1);
     provider.signers[0].certs.emplace_back(der_a);
@@ -520,7 +520,7 @@ TEST(SecurityAuthenticodeWin32Test, CountersignerMustBeErrorFreeNotPinned) {
     counter.cbStruct = sizeof(CRYPT_PROVIDER_SGNR);
     counter.csCertChain = 1;
     counter.pasCertChain = &tsa_prov_cert;
-    counter.dwError = countersigner_error;
+    counter.dwError = static_cast<DWORD>(countersigner_error);
     provider.signers[0].countersigners.push_back(counter);
     provider.signers[0].build(0);
     provider.build();
