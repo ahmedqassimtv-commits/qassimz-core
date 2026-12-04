@@ -319,7 +319,7 @@ qcore::result<void> secure_data_directory(
   // sharing) so create_directories below can never traverse a
   // junction planted in a parent component.
   std::vector<unique_file_handle> held_ancestors;
-  const auto ancestors_first =
+  auto ancestors_first =
       verify_ancestors_no_reparse(absolute, true, held_ancestors);
   if (!ancestors_first.has_value()) {
     return ancestors_first;
@@ -353,7 +353,7 @@ qcore::result<void> secure_data_directory(
   // chain again (catches anything swapped in during creation) and
   // hold it through the DACL update.
   std::vector<unique_file_handle> held_parents;
-  const auto ancestors_full =
+  auto ancestors_full =
       verify_ancestors_no_reparse(absolute, false, held_parents);
   if (!ancestors_full.has_value()) {
     return ancestors_full;

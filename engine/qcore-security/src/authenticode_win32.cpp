@@ -314,7 +314,7 @@ qcore::result<void> verify_authenticode_handle(
       canonical_wide, handle.native_handle(), true, primary_guard);
 
   if (primary_status == ERROR_SUCCESS) {
-    const auto signers_ok = verify_all_signers_from_state(
+    auto signers_ok = verify_all_signers_from_state(
         primary_guard.data.hWVTStateData, options.pinned_sha256_thumbprint);
     if (!signers_ok.has_value()) {
       return signers_ok;
@@ -350,7 +350,7 @@ qcore::result<void> verify_authenticode_handle(
         "WinVerifyTrust signature/chain verification failed", chain_status));
   }
 
-  const auto signers_ok = verify_all_signers_from_state(
+  auto signers_ok = verify_all_signers_from_state(
       chain_guard.data.hWVTStateData, options.pinned_sha256_thumbprint);
   if (!signers_ok.has_value()) {
     return signers_ok;
