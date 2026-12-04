@@ -120,8 +120,9 @@ qcore::result<sqlite3_stmt*> prepare_one(sqlite3* db, std::string_view sql) {
   }
   sqlite3_stmt* stmt = nullptr;
   const char* tail = nullptr;
+  const std::string sql_copy(sql);
   const int rc =
-      sqlite3_prepare_v2(db, sql.data(), len.value(), &stmt, &tail);
+      sqlite3_prepare_v2(db, sql_copy.c_str(), len.value(), &stmt, &tail);
   if (rc != SQLITE_OK) {
     return qcore::result<sqlite3_stmt*>::err(
         db_error(db, map_sqlite_code(rc), "prepare failed"));
@@ -832,8 +833,10 @@ qcore::result<void> statement::bind_text(int index, std::string_view value) {
   if (!len.has_value()) {
     return qcore::result<void>::err(len.error());
   }
+  const std::string value_copy(value);
   const int rc = sqlite3_bind_text(
-      impl_->stmt, index, value.data(), len.value(), transient_destructor());
+      impl_->stmt, index, value_copy.c_str(), len.value(),
+      transient_destructor());
   if (rc != SQLITE_OK) {
     return qcore::result<void>::err(
         db_error(impl_->owner->db, map_sqlite_code(rc), "bind_text failed"));
