@@ -1262,7 +1262,11 @@ qcore::result<void> host::request_shutdown() {
         TerminateProcess(GetCurrentProcess(),
                          static_cast<UINT>(kExitTeardownFailure));
       });
-  watchdog.start();
+  if (!watchdog.start() && watchdog.arm_failed()) {
+    log_host(qcore::logging::level::warning,
+             "teardown watchdog could not start (thread creation "
+             "failed); teardown continues unbounded");
+  }
   const auto teardown_step = [&watchdog](const char* step, auto&& fn) {
     watchdog.set_step(step);
     const auto started = std::chrono::steady_clock::now();
