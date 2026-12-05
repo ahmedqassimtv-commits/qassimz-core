@@ -1230,6 +1230,84 @@ TEST(WorkerSupervisor, WorkerCreationFailureSurfacesInStatus) {
   EXPECT_EQ(status.worker_pid, 0U);
 }
 
+// D-21: calls enqueued while stop() is closing the supervisor
+// (including calls racing the pump thread's final drain) must
+// reject with a shutdown error and never hang their caller.
+TEST(WorkerSupervisor, D21_CallDuringShutdownCompletesWithShutdownError) {
+  auto supervisor = make_supervisor({});
+  ASSERT_NE(supervisor, nullptr);
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  ASSERT_EQ(outcome.value().state, worker_state::running);
+
+  call_probe inflight;
+  const std::uint32_t delay_ms = 30000;
+  const std::vector<std::uint8_t> delay_payload{
+      static_cast<std::uint8_t>(delay_ms & 0xFFU),
+      static_cast<std::uint8_t>((delay_ms >> 8U) & 0xFFU),
+      static_cast<std::uint8_t>((delay_ms >> 16U) & 0xFFU),
+      static_cast<std::uint8_t>((delay_ms >> 24U) & 0xFFU)};
+  supervisor->call("demo.delay_ms", delay_payload, inflight.callback());
+  const auto inflight_deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (supervisor->pending_requests_for_test() == 0 &&
+         std::chrono::steady_clock::now() < inflight_deadline) {
+    std::this_thread::sleep_for(5ms);
+  }
+  ASSERT_GE(supervisor->pending_requests_for_test(), 1U)
+      << "request never reached the channel";
+
+  constexpr std::size_t kBurstCount = 32;
+  std::vector<std::unique_ptr<call_probe>> burst;
+  burst.reserve(kBurstCount);
+  for (std::size_t i = 0; i < kBurstCount; ++i) {
+    burst.push_back(std::make_unique<call_probe>());
+  }
+
+  std::atomic<bool> stop_ok{false};
+  std::thread stopper([&supervisor, &stop_ok] {
+    stop_ok.store(supervisor->stop().has_value(), std::memory_order_release);
+  });
+
+  // Enqueue calls across the full stop transition (closing flag,
+  // stop_sequence, final drain, and thread exit). Using a 30 s
+  // delay guarantees none can answer before stop() cancels it.
+  for (std::size_t i = 0; i < kBurstCount; ++i) {
+    supervisor->call("demo.delay_ms", delay_payload, burst[i]->callback());
+  }
+  stopper.join();
+  EXPECT_TRUE(stop_ok.load(std::memory_order_acquire));
+
+  ASSERT_TRUE(inflight.wait(5000ms)) << "in-flight call never completed";
+  EXPECT_EQ(inflight.calls, 1);
+  const auto inflight_result = inflight.result_or_sentinel();
+  ASSERT_FALSE(inflight_result.has_value());
+  EXPECT_EQ(inflight_result.error().code, ipc_errors::kIpcNotConnected);
+
+  for (std::size_t i = 0; i < kBurstCount; ++i) {
+    ASSERT_TRUE(burst[i]->wait(5000ms))
+        << "burst call " << i << " hung during shutdown";
+    EXPECT_EQ(burst[i]->calls, 1);
+    const auto result = burst[i]->result_or_sentinel();
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ipc_errors::kIpcNotConnected);
+  }
+
+  // Once closing is latched, a subsequent call completes right
+  // away with a shutdown error instead of queuing.
+  call_probe after_stop;
+  supervisor->call("worker.ping", {'x'}, after_stop.callback());
+  ASSERT_TRUE(after_stop.wait(1000ms));
+  EXPECT_EQ(after_stop.calls, 1);
+  const auto after_result = after_stop.result_or_sentinel();
+  ASSERT_FALSE(after_result.has_value());
+  EXPECT_EQ(after_result.error().code, ipc_errors::kIpcNotConnected);
+  EXPECT_NE(after_result.error().message.find("shutting down"),
+            std::string::npos)
+      << after_result.error().message;
+}
+
 #endif  // _WIN32
 
 // D-10: stop() during a slow injected verifier returns at the

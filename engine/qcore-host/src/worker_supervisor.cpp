@@ -346,21 +346,31 @@ struct worker_supervisor::impl {
     return taken;
   }
 
-  // Calls queued while the worker is not running fail fast with a
-  // named error instead of waiting out a restart backoff.
-  void fail_queued_calls() {
+  void fail_queued_calls_with(const std::string& reason) {
     std::deque<call_command> queued = take_mailbox();
     for (call_command& command : queued) {
       safe_invoke(command.callback,
                   qcore::result<std::vector<std::uint8_t>>::err(ipc_error(
-                      qcore::ipc::errors::kIpcNotConnected,
-                      "worker is not running")));
+                      qcore::ipc::errors::kIpcNotConnected, reason)));
     }
+  }
+
+  // Calls queued while the worker is not running fail fast with a
+  // named error instead of waiting out a restart backoff.
+  void fail_queued_calls() {
+    fail_queued_calls_with("worker is not running");
   }
 
   void drain_mailbox_send(qcore::ipc::channel& chan) {
     std::deque<call_command> queued = take_mailbox();
     for (call_command& command : queued) {
+      if (stop_seen()) {
+        safe_invoke(command.callback,
+                    qcore::result<std::vector<std::uint8_t>>::err(ipc_error(
+                        qcore::ipc::errors::kIpcNotConnected,
+                        "worker supervisor is shutting down")));
+        continue;
+      }
       auto sent = chan.send_request(std::move(command.type),
                                     std::move(command.payload));
       if (!sent.has_value()) {
@@ -477,6 +487,7 @@ struct worker_supervisor::impl {
                      qcore::ipc::named_pipe_transport& transport,
                      qcore::ipc::child_process& child) {
     publish_state(worker_state::stopping);
+    fail_queued_calls_with("worker supervisor is shutting down");
     if (chan.state() == qcore::ipc::channel_state::connected) {
       shutdown_done = false;
       auto sent = chan.send_request("worker.shutdown", {});
@@ -1026,7 +1037,23 @@ struct worker_supervisor::impl {
           "worker supervisor pump thread failed unexpectedly"));
       publish_state(worker_state::failed);
     }
-    fail_queued_calls();
+    // D-21: mark closing and take any remaining queued calls under
+    // the same mutex acquisition so no concurrent call() can enqueue
+    // after this final drain.
+    std::deque<call_command> remaining;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      closing = true;
+      remaining.swap(mailbox);
+    }
+    const std::string drain_reason =
+        stop_seen() ? "worker supervisor is shutting down"
+                    : "worker is not running";
+    for (call_command& command : remaining) {
+      safe_invoke(command.callback,
+                  qcore::result<std::vector<std::uint8_t>>::err(ipc_error(
+                      qcore::ipc::errors::kIpcNotConnected, drain_reason)));
+    }
     if (job != nullptr) {
       job->close();
       job.reset();
@@ -1071,6 +1098,7 @@ struct worker_supervisor::impl {
   std::deque<call_command> mailbox;  // guarded by mutex
   worker_status snapshot;            // guarded by mutex
   bool started_once = false;         // guarded by mutex
+  bool closing = false;              // guarded by mutex
   bool thread_done = false;          // guarded by mutex
 
   // Pump-thread only:
@@ -1169,6 +1197,7 @@ qcore::result<void> worker_supervisor::start() {
     im.snapshot = worker_status{};
     im.snapshot.state = worker_state::starting;
     im.started_once = true;
+    im.closing = false;
     im.thread_done = false;
   }
   im.stop_requested.store(false, std::memory_order_release);
@@ -1187,6 +1216,7 @@ qcore::result<void> worker_supervisor::start() {
     // mailbox nobody drains, and a later start() can retry.
     {
       std::lock_guard<std::mutex> lock(im.mutex);
+      im.closing = true;
       im.thread_done = true;
       im.snapshot.state = worker_state::stopped;
     }
@@ -1236,9 +1266,13 @@ void worker_supervisor::call(std::string type,
                              std::vector<std::uint8_t> payload,
                              call_callback callback) {
   impl& im = *impl_;
+  bool is_closing = false;
   {
     std::lock_guard<std::mutex> lock(im.mutex);
-    if (im.started_once && !im.thread_done) {
+    is_closing = im.closing;
+    // D-21: reject calls once closing so nothing can enqueue after
+    // the pump thread's final drain during stop.
+    if (im.started_once && !im.thread_done && !im.closing) {
       im.mailbox.push_back(impl::call_command{std::move(type),
                                               std::move(payload),
                                               std::move(callback)});
@@ -1246,22 +1280,25 @@ void worker_supervisor::call(std::string type,
       return;
     }
   }
-  // No pump thread to run the callback on: complete the call on
-  // the calling thread (documented in the header).
+  // No pump thread to run the callback on (or supervisor is
+  // shutting down): complete the call on the calling thread.
   im.safe_invoke(callback,
-                 qcore::result<std::vector<std::uint8_t>>::err(
-                     ipc_error(qcore::ipc::errors::kIpcNotConnected,
-                               "worker supervisor is not running")));
+                 qcore::result<std::vector<std::uint8_t>>::err(ipc_error(
+                     qcore::ipc::errors::kIpcNotConnected,
+                     is_closing ? "worker supervisor is shutting down"
+                                : "worker supervisor is not running")));
 }
 
 qcore::result<void> worker_supervisor::stop() {
   impl& im = *impl_;
-  // D-10: the stop flag is stored under the same mutex
-  // wait_interruptible holds while it checks the flag, so the
-  // backoff wait can never lose its wake-up.
+  // D-10 / D-21: stop_requested and closing are stored under the
+  // same mutex wait_interruptible and call() hold, so neither the
+  // backoff wait can lose its wake-up nor call() can enqueue after
+  // shutdown begins.
   const auto request_stop = [&im] {
     {
       std::lock_guard<std::mutex> lock(im.mutex);
+      im.closing = true;
       im.stop_requested.store(true, std::memory_order_release);
     }
     im.wake.notify_all();
