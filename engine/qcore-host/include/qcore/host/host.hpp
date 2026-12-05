@@ -16,12 +16,14 @@
 // numbers.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -153,12 +155,30 @@ struct host_options {
   // worker state becomes `failed` after the host is running —
   // once per failure episode, not repeatedly while it stays
   // failed; a recovery to `running` re-arms it. A worker already
-  // failed before the host reached `running` does NOT fire it:
-  // that failure is part of the startup state the app surfaces at
-  // create() time. The app owns the UI (the shipped app shows one
-  // warning box). Exceptions from the callback are contained and
-  // logged by the host.
+  // failed at create()'s first outcome does NOT fire it: that
+  // failure is part of the startup state the app surfaces at
+  // create() time. A failure landing after that wait fires at
+  // the first poll where the host is running. The app owns the
+  // UI (the shipped app shows one warning box). Exceptions from
+  // the callback are contained and logged by the host.
   std::function<void(const host_worker_status&)> on_worker_failed;
+  // Worker binary verification (Phase 06 Step 3): before every
+  // launch the supervisor verifies the worker exe — Authenticode
+  // signature against this pinned signer thumbprint (SHA-256 of
+  // the signer leaf certificate DER), then the signed worker
+  // manifest through the pinned Ed25519 keys and the storage
+  // rollback guard. Unset thumbprint = not configured: the
+  // worker fails closed with kSecurityNotConfigured, visibly,
+  // until a code-signing certificate exists. Signed verification
+  // needs the storage rollback guard, so enable_worker with
+  // require_signed_worker but no storage_root leaves the worker
+  // down with a logged creation failure (rollback state must
+  // persist; an in-memory guard would silently defeat it).
+  std::optional<std::array<std::uint8_t, 32>> worker_signer_thumbprint;
+  // Secure default true. Only tests (unsigned test worker) and
+  // embedders with their own verification set this false; the
+  // shipped app never does. The supervisor logs the opt-out.
+  bool require_signed_worker = true;
 };
 
 // User-visible storage state (Phase 06 Step 1): what the bridge

@@ -45,9 +45,12 @@ target_link_libraries(qcore-host PUBLIC
   qcore-json
 )
 
-# Phase 05 security primitives (PRIVATE: host.cpp / window.cpp route data-dir
-# creation through secure_data_directory).
-target_link_libraries(qcore-host PRIVATE
+# Phase 05 security primitives (PUBLIC: storage_runtime.hpp and
+# worker_supervisor.hpp include the qcore-security public headers
+# directly — rollback_guard / revocation_timestamp_store /
+# secret_buffer / sha256_digest cross the host's public surface in
+# Phase 06 Step 3, so consumers need those headers).
+target_link_libraries(qcore-host PUBLIC
   qcore-security
 )
 
@@ -106,8 +109,14 @@ if(QASSIMZ_BUILD_TESTS)
   # directly (detail/utf8.hpp, detail/window_geometry.hpp,
   # detail/window_state.hpp); src/ is visible to the TEST target only —
   # the library itself includes its detail headers by relative path.
+  # The worker-manifest tests additionally include the Phase 05
+  # signature test seam (test-key signing, QASSIMZ_TESTING only),
+  # which reaches qcore-security's src/signature_internal.hpp —
+  # same test-only arrangement as qcore-security-tests.
   target_include_directories(qcore-host-tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/engine/qcore-security/tests
+    ${CMAKE_SOURCE_DIR}/engine/qcore-security/src
   )
   target_link_libraries(qcore-host-tests PRIVATE
     qcore-host
@@ -115,6 +124,16 @@ if(QASSIMZ_BUILD_TESTS)
     GTest::gtest
     GTest::gtest_main
   )
+  if(WIN32)
+    # Ed25519 test vectors via signature_test_seam.hpp.
+    target_link_libraries(qcore-host-tests PRIVATE
+      unofficial-sodium::sodium
+    )
+  else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(LIBSODIUM REQUIRED IMPORTED_TARGET libsodium)
+    target_link_libraries(qcore-host-tests PRIVATE PkgConfig::LIBSODIUM)
+  endif()
   # The worker-supervisor tests spawn qassimz-ipc-worker.exe: it
   # must sit next to the test binary (same shared output dir as
   # the IPC tests — see engine/qcore-ipc/CMakeLists).

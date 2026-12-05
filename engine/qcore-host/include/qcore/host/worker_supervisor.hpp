@@ -37,6 +37,13 @@
 // per-launch 32-byte session token (delivered via the worker's
 // environment, never the command line). The worker peer is
 // authorized for nothing: empty request and event allowlists.
+//
+// Before any of that, each launch verifies the worker binary
+// itself (Phase 06 Step 3, require_signed_worker): Authenticode
+// signature with a pinned signer thumbprint, then the signed
+// worker manifest (Ed25519 through the pinned production keys,
+// SHA-256 of the exe bytes, persistent rollback guard). A
+// verification failure is terminal: the worker never spawns.
 #pragma once
 
 #include <chrono>
@@ -52,6 +59,9 @@
 
 #include "qcore/error.hpp"
 #include "qcore/result.hpp"
+#include "qcore/security/authenticode.hpp"
+#include "qcore/security/crypto.hpp"
+#include "qcore/security/signature.hpp"
 
 namespace qcore::logging {
 class logger;
@@ -89,6 +99,57 @@ struct worker_supervisor_options {
   // host-pid pair the supervisor always sets. Production passes
   // none; tests use it for the worker's QASSIMZ_TESTING modes.
   std::vector<std::pair<std::string, std::string>> extra_env;
+  // Pre-launch binary verification (Phase 06 Step 3). When true
+  // (the secure default), every launch first verifies the worker
+  // executable: Authenticode signature + pinned signer thumbprint
+  // (verify_authenticode_file), then the signed worker manifest
+  // (worker-manifest.json + worker-manifest.sig beside the exe:
+  // Ed25519 signature through the pinned production keys, SHA-256
+  // of the exe bytes, rollback guard). A verification failure is
+  // terminal — the worker is never spawned, no restart budget is
+  // consumed, and the state is failed with the real security
+  // error. Tests that spawn the unsigned test worker set this
+  // false explicitly (the skip is logged, never silent); the
+  // shipped app never does.
+  bool require_signed_worker = true;
+  // SHA-256 thumbprint of the expected Authenticode signer leaf
+  // certificate. Required when require_signed_worker is true and
+  // no authenticode_verifier is injected: unset fails every
+  // launch closed with kSecurityNotConfigured (the honest
+  // posture until a code-signing certificate exists).
+  std::optional<qcore::security::sha256_digest> worker_signer_thumbprint;
+  // Non-owning rollback guard for manifest verification (the
+  // host passes the storage runtime's persistent guard, so
+  // rollback state survives restarts). Required when
+  // require_signed_worker is true and no manifest_verifier is
+  // injected; create() rejects the combination otherwise. Must
+  // outlive the supervisor.
+  qcore::security::rollback_guard* rollback_guard = nullptr;
+  // Non-owning revocation-check timestamp store handed to
+  // Authenticode verification (the D2 offline policy reads it).
+  // May be null: offline revocation then fails closed.
+  qcore::security::revocation_timestamp_store* revocation_store = nullptr;
+  // Manifest signature/rollback verifier seam. Empty = the
+  // production default: verify_and_commit_pinned_payload over a
+  // launch-semantics adapter on rollback_guard (re-verifying the
+  // installed version is accepted, a lower version is a
+  // rollback). Tests inject the test-key seam here.
+  std::function<qcore::result<void>(
+      const qcore::security::signed_payload_request&)>
+      manifest_verifier;
+  // Authenticode verifier seam. Empty = the production default:
+  // verify_authenticode_file with worker_signer_thumbprint and
+  // revocation_store. Tests inject accept/reject here because
+  // the test worker is unsigned.
+  std::function<qcore::result<void>(const std::filesystem::path&)>
+      authenticode_verifier;
+  // Host identity secret bytes used to derive the pipe-name
+  // suffix deterministically (SHA-256(seed || launch counter),
+  // first 16 hex chars) instead of a random suffix. Empty = the
+  // per-cycle random suffix. The host passes its DPAPI-protected
+  // identity secret; when that secret is unavailable the host
+  // passes nothing and the storage degraded note says why.
+  std::vector<std::uint8_t> pipe_name_seed;
   // Non-owning; may be null (no supervisor logging then). The
   // channel and transport log through it too.
   qcore::logging::logger* logger = nullptr;

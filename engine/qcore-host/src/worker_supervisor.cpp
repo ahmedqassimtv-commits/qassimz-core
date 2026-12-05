@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -49,8 +50,10 @@
 #include "qcore/ipc/transport.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/result.hpp"
+#include "qcore/security/errors.hpp"
 #include "qcore/security/secret_buffer.hpp"
 #include "supervision_policy.hpp"
+#include "worker_manifest.hpp"
 
 namespace qcore::host {
 
@@ -154,6 +157,68 @@ qcore::result<std::string> make_pipe_name() {
       "\\\\.\\pipe\\qassimz-ipc-" + hex_encode(bytes.data(), 8U));
 }
 
+// Deterministic pipe suffix from the host identity seed:
+// hex(SHA-256(seed || launch_counter_le64))[0..16]. The counter
+// makes every launch's pipe name distinct even though the seed
+// is stable across restarts; the seed keeps the name
+// unpredictable to anyone who does not hold the host identity
+// secret.
+qcore::result<std::string> make_seeded_pipe_name(
+    std::span<const std::uint8_t> seed, std::uint64_t launch_counter) {
+  std::vector<std::uint8_t> input(seed.begin(), seed.end());
+  for (unsigned int shift = 0; shift < 64U; shift += 8U) {
+    input.push_back(static_cast<std::uint8_t>(
+        (launch_counter >> shift) & 0xFFULL));
+  }
+  const qcore::result<qcore::security::sha256_digest> digest =
+      qcore::security::sha256(input);
+  if (!digest.has_value()) {
+    return qcore::result<std::string>::err(digest.error());
+  }
+  return qcore::result<std::string>::ok(
+      "\\\\.\\pipe\\qassimz-ipc-" +
+      hex_encode(digest.value().data(), 8U));
+}
+
+// Bounded whole-file read for pre-launch verification. Missing
+// files are named (the user-visible error must say WHICH file
+// the signed-worker gate needs); oversize files are rejected
+// before allocation.
+qcore::result<std::vector<std::uint8_t>> read_file_bounded(
+    const std::filesystem::path& path, std::uint64_t max_bytes,
+    const char* display_name) {
+  std::error_code ec;
+  const std::uint64_t size = std::filesystem::file_size(path, ec);
+  if (ec) {
+    return qcore::result<std::vector<std::uint8_t>>::err(supervisor_error(
+        qcore::errors::kNotFound,
+        std::string(display_name) + " is missing or unreadable"));
+  }
+  if (size > max_bytes) {
+    return qcore::result<std::vector<std::uint8_t>>::err(supervisor_error(
+        qcore::errors::kInvalidArgument,
+        std::string(display_name) + " exceeds the size limit"));
+  }
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    return qcore::result<std::vector<std::uint8_t>>::err(supervisor_error(
+        qcore::errors::kNotFound,
+        std::string(display_name) + " is missing or unreadable"));
+  }
+  std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+  if (size > 0) {
+    in.read(reinterpret_cast<char*>(bytes.data()),
+            static_cast<std::streamsize>(bytes.size()));
+    if (!in) {
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          supervisor_error(qcore::errors::kIoError,
+                           std::string("could not read ") +
+                               display_name));
+    }
+  }
+  return qcore::result<std::vector<std::uint8_t>>::ok(std::move(bytes));
+}
+
 }  // namespace
 
 struct worker_supervisor::impl {
@@ -169,6 +234,11 @@ struct worker_supervisor::impl {
   };
   struct launch_outcome {
     bool stop = false;
+    // Terminal failure (pre-launch binary verification): the
+    // failure is deterministic for this exe/manifest pair, so
+    // retrying would only burn the restart budget. Supervision
+    // goes straight to failed without consuming a restart.
+    bool terminal = false;
     // How long the connection stayed up (0 when it never
     // connected): the policy turns this into the stability
     // decision, keeping the arithmetic in one place.
@@ -428,8 +498,119 @@ struct worker_supervisor::impl {
     return stop_requested.load(std::memory_order_acquire);
   }
 
+  // ---- pre-launch binary verification (Phase 06 Step 3) --------
+  // Authenticode first (is this binary signed by the pinned
+  // signer at all), then the signed manifest (is this exact exe
+  // the one the pinned Ed25519 key vouched for, at a version the
+  // rollback guard accepts). Any failure is terminal for the
+  // launch: the worker never spawns. Runs on the pump thread;
+  // the exe read is bounded (256 MiB sanity cap).
+  qcore::result<void> verify_worker_before_launch() {
+    if (options.authenticode_verifier) {
+      const qcore::result<void> authenticode =
+          options.authenticode_verifier(worker_exe);
+      if (!authenticode.has_value()) {
+        return authenticode;
+      }
+    } else {
+      if (!options.worker_signer_thumbprint.has_value()) {
+        return qcore::result<void>::err(supervisor_error(
+            qcore::security::errors::kSecurityNotConfigured,
+            "worker signer thumbprint is not configured"));
+      }
+      qcore::security::authenticode_verify_options verify_options;
+      verify_options.pinned_sha256_thumbprint =
+          options.worker_signer_thumbprint.value();
+      verify_options.revocation_store = options.revocation_store;
+      const qcore::result<void> authenticode =
+          qcore::security::verify_authenticode_file(worker_exe,
+                                                    verify_options);
+      if (!authenticode.has_value()) {
+        return authenticode;
+      }
+    }
+
+    const std::filesystem::path dir = worker_exe.parent_path();
+    const auto manifest = read_file_bounded(
+        dir / "worker-manifest.json", std::uint64_t{64} * 1024U,
+        "worker manifest file (worker-manifest.json)");
+    if (!manifest.has_value()) {
+      return qcore::result<void>::err(manifest.error());
+    }
+    const auto signature = read_file_bounded(
+        dir / "worker-manifest.sig", std::uint64_t{4} * 1024U,
+        "worker manifest signature file (worker-manifest.sig)");
+    if (!signature.has_value()) {
+      return qcore::result<void>::err(signature.error());
+    }
+    const auto exe_bytes = read_file_bounded(
+        worker_exe, std::uint64_t{256} * 1024U * 1024U,
+        "worker executable");
+    if (!exe_bytes.has_value()) {
+      return qcore::result<void>::err(exe_bytes.error());
+    }
+
+    detail::manifest_verifier_fn verifier = options.manifest_verifier;
+    if (!verifier) {
+      // Production default: pinned Ed25519 keys + the persistent
+      // rollback guard through the launch-semantics adapter.
+      // create() guarantees rollback_guard is set on this path.
+      // The SHA-256 comparison already ran inside
+      // verify_worker_manifest, so apply_fn has nothing left to
+      // apply — verify_and_commit still records the version
+      // before apply_fn per amendment 5.
+      verifier = [this](
+                     const qcore::security::signed_payload_request&
+                         request) {
+        detail::launch_rollback_guard launch_guard(
+            *options.rollback_guard);
+        return qcore::security::verify_and_commit_pinned_payload(
+            request, launch_guard,
+            [] { return qcore::result<void>::ok(); });
+      };
+    }
+    return detail::verify_worker_manifest(
+        detail::worker_manifest_inputs{manifest.value(),
+                                       signature.value(),
+                                       exe_bytes.value()},
+        verifier);
+  }
+
   // ---- one launch: connect -> handshake -> ping -> running -------
   launch_outcome run_one_launch() {
+    // Pre-launch binary verification (Phase 06 Step 3): the
+    // worker exe must pass Authenticode + signed-manifest checks
+    // before any process exists. A failure here is terminal —
+    // deterministic for this exe/manifest pair — so it never
+    // consumes restart budget. The opt-out (tests with the
+    // unsigned test worker) is logged once per cycle, never
+    // silent.
+    if (options.require_signed_worker) {
+      const qcore::result<void> verified = verify_worker_before_launch();
+      if (!verified.has_value()) {
+        record_error(verified.error());
+        return {false, true, std::chrono::milliseconds{0}};
+      }
+    } else if (!signature_skip_logged) {
+      signature_skip_logged = true;
+      log(qcore::logging::level::warning,
+          "worker signature checks disabled by options "
+          "(require_signed_worker=false)");
+    }
+    // Per-launch pipe name: derived from the host identity seed
+    // when one is configured, else the per-cycle random name.
+    std::string launch_pipe_name = pipe_name;
+    if (!options.pipe_name_seed.empty()) {
+      auto seeded = make_seeded_pipe_name(options.pipe_name_seed,
+                                          launch_counter);
+      if (!seeded.has_value()) {
+        record_error(seeded.error());
+        return {};
+      }
+      launch_pipe_name = seeded.value();
+    }
+    ++launch_counter;
+
     // Per-launch session token (CNG). The worker receives it via
     // its environment; every other copy is wiped after launch.
     qcore::ipc::cng_token_source cng;
@@ -451,7 +632,7 @@ struct worker_supervisor::impl {
     }
     qcore::ipc::child_process_options child_options;
     child_options.exe_path = exe_utf8.value();
-    child_options.arguments_list = {pipe_name};
+    child_options.arguments_list = {launch_pipe_name};
     child_options.env_extra = {
         {"QASSIMZ_IPC_TOKEN", token_hex},
         {"QASSIMZ_IPC_HOST_PID",
@@ -510,7 +691,7 @@ struct worker_supervisor::impl {
     auto chan = std::move(channel_made).take_value();
 
     qcore::ipc::pipe_transport_options transport_options;
-    transport_options.pipe_name = pipe_name;
+    transport_options.pipe_name = launch_pipe_name;
     transport_options.is_server = true;
     transport_options.connect_timeout = kConnectSlice;
     transport_options.pump_timeout = kPumpSlice;
@@ -533,7 +714,7 @@ struct worker_supervisor::impl {
       if (stop_seen()) {
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
-        return {true, std::chrono::milliseconds{0}};
+        return {true, false, std::chrono::milliseconds{0}};
       }
       if (!child->is_running()) {
         record_error(worker_exit_error(*child));
@@ -579,7 +760,7 @@ struct worker_supervisor::impl {
       if (stop_seen()) {
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
-        return {true, std::chrono::milliseconds{0}};
+        return {true, false, std::chrono::milliseconds{0}};
       }
       fail_queued_calls();
       const auto pumped = transport->pump();
@@ -647,7 +828,7 @@ struct worker_supervisor::impl {
     while (!ping_done) {
       if (stop_seen()) {
         stop_sequence(*chan, *transport, *child);
-        return {true, std::chrono::milliseconds{0}};
+        return {true, false, std::chrono::milliseconds{0}};
       }
       fail_queued_calls();
       const auto pumped = transport->pump();
@@ -701,7 +882,7 @@ struct worker_supervisor::impl {
         const auto connected_for =
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - running_since);
-        return {true, connected_for};
+        return {true, false, connected_for};
       }
       drain_mailbox_send(*chan);
       const auto pumped = transport->pump();
@@ -712,20 +893,20 @@ struct worker_supervisor::impl {
         record_error(worker_exit_error(*child));
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
-        return {false, connected_for};
+        return {false, false, connected_for};
       }
       if (!pumped.has_value()) {
         record_error(pumped.error());
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
-        return {false, connected_for};
+        return {false, false, connected_for};
       }
       if (chan->state() == qcore::ipc::channel_state::closed) {
         record_error(ipc_error(qcore::ipc::errors::kIpcNotConnected,
                                "channel closed"));
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
-        return {false, connected_for};
+        return {false, false, connected_for};
       }
     }
   }
@@ -776,6 +957,16 @@ struct worker_supervisor::impl {
       const launch_outcome outcome = run_one_launch();
       if (stop_seen() || outcome.stop) {
         break;
+      }
+      if (outcome.terminal) {
+        // Pre-launch verification failed: deterministic for this
+        // exe/manifest pair. Retrying cannot succeed, so the
+        // restart budget is not consumed — failed immediately,
+        // with the security error already recorded.
+        log(qcore::logging::level::error,
+            "worker binary verification failed; worker stays down");
+        publish_state(worker_state::failed);
+        return;
       }
       failure_count = detail::next_failure_count(
           policy, failure_count, outcome.connected_for);
@@ -851,6 +1042,12 @@ struct worker_supervisor::impl {
   std::unique_ptr<qcore::ipc::job_object> job;
   std::uint32_t failure_count = 0;
   std::uint32_t restart_count = 0;
+  // Launches attempted this cycle; feeds the seeded pipe-name
+  // derivation so each launch gets a distinct pipe name.
+  std::uint64_t launch_counter = 0;
+  // The require_signed_worker=false opt-out is logged once per
+  // cycle (reset in start()).
+  bool signature_skip_logged = false;
   std::map<std::uint64_t, pending_call> pending;
   bool ping_done = false;
   std::optional<qcore::error> ping_error;
@@ -871,6 +1068,14 @@ worker_supervisor::create(worker_supervisor_options options) {
         supervisor_error(qcore::errors::kInvalidArgument,
                          "worker supervisor timeouts/delays must be "
                          "positive (delays may be zero)"));
+  }
+  if (options.require_signed_worker && !options.manifest_verifier &&
+      options.rollback_guard == nullptr) {
+    return qcore::result<std::unique_ptr<worker_supervisor>>::err(
+        supervisor_error(qcore::errors::kInvalidArgument,
+                         "require_signed_worker needs a rollback "
+                         "guard (or an injected manifest verifier) "
+                         "for manifest verification"));
   }
   auto impl = std::make_unique<worker_supervisor::impl>(
       std::move(options));
@@ -935,6 +1140,8 @@ qcore::result<void> worker_supervisor::start() {
   im.stop_requested.store(false, std::memory_order_release);
   im.failure_count = 0;
   im.restart_count = 0;
+  im.launch_counter = 0;
+  im.signature_skip_logged = false;
   try {
     im.thread = std::thread([&im] { im.pump_main(); });
   } catch (const std::system_error&) {

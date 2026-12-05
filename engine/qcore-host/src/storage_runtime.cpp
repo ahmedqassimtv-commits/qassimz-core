@@ -11,8 +11,12 @@
 #include <system_error>
 #include <utility>
 
+#include "qcore/security/errors.hpp"
 #include "qcore/security/process_hardening.hpp"
 #include "qcore/storage/errors.hpp"
+#ifdef _WIN32
+#include "qcore/ipc/transport.hpp"
+#endif
 
 namespace qcore::host {
 namespace {
@@ -142,6 +146,40 @@ bool has_pending_op(const std::vector<qcore::storage::journal_pending_op>& ops,
   return false;
 }
 
+// Revocation-check timestamp store over the persistent rollback
+// guard (Phase 06 Step 3): the guard's store file already
+// carries last_revocation_check next to the version counters
+// (D7), so Authenticode's D2 offline policy reads and records
+// through the same atomic persistence. A guard value of 0 means
+// "never checked" and maps to nullopt (the policy fails closed
+// on a missing timestamp). Record failures propagate as-is;
+// verify_authenticode_* treats recording as best-effort
+// bookkeeping and never lets it invalidate a verification.
+class guard_revocation_store final
+    : public qcore::security::revocation_timestamp_store {
+ public:
+  explicit guard_revocation_store(
+      qcore::storage::persistent_rollback_guard& guard) noexcept
+      : guard_(guard) {}
+
+  qcore::result<std::optional<std::int64_t>>
+  last_successful_revocation_check_utc() const override {
+    const std::int64_t last = guard_.last_revocation_check();
+    if (last <= 0) {
+      return qcore::result<std::optional<std::int64_t>>::ok(std::nullopt);
+    }
+    return qcore::result<std::optional<std::int64_t>>::ok(last);
+  }
+
+  qcore::result<void> record_successful_revocation_check_utc(
+      std::int64_t unix_seconds) override {
+    return guard_.record_revocation_check(unix_seconds);
+  }
+
+ private:
+  qcore::storage::persistent_rollback_guard& guard_;
+};
+
 }  // namespace
 
 std::vector<qcore::storage::migration> host_migrations() {
@@ -155,16 +193,24 @@ storage_runtime::storage_runtime(
     qcore::storage::instance_lock lock,
     qcore::storage::recovery_journal journal,
     qcore::storage::settings_store settings,
+    std::unique_ptr<qcore::storage::persistent_rollback_guard>
+        rollback_guard,
+    std::unique_ptr<qcore::security::revocation_timestamp_store>
+        revocation_store,
     qcore::storage::database database,
     std::unique_ptr<qcore::storage::cache> cache,
-    std::filesystem::path database_path, bool previous_clean_shutdown,
+    std::filesystem::path database_path,
+    std::filesystem::path settings_path, bool previous_clean_shutdown,
     std::vector<std::string> degraded_notes)
     : lock_(std::move(lock)),
       journal_(std::move(journal)),
       settings_(std::move(settings)),
+      rollback_guard_(std::move(rollback_guard)),
+      revocation_store_(std::move(revocation_store)),
       database_(std::move(database)),
       cache_(std::move(cache)),
       database_path_(std::move(database_path)),
+      settings_path_(std::move(settings_path)),
       previous_clean_shutdown_(previous_clean_shutdown),
       degraded_notes_(std::move(degraded_notes)) {}
 
@@ -250,7 +296,26 @@ qcore::result<std::unique_ptr<storage_runtime>> storage_runtime::open(
         "unreadable)");
   }
 
-  // 5. Database + migrations. The migration runs inside a journal
+  // 5. Rollback guard (Phase 06 Step 3), before the database:
+  // signature verification must not depend on database
+  // availability (the guard is an independent DPAPI-protected
+  // file, D7). An open failure refuses startup — running without
+  // rollback state would silently accept rolled-back worker
+  // manifests.
+  const std::filesystem::path rollback_path = root / "rollback-state.qsec";
+  qcore::result<std::unique_ptr<qcore::storage::persistent_rollback_guard>>
+      rollback_guard =
+          qcore::storage::persistent_rollback_guard::open(rollback_path);
+  if (!rollback_guard.has_value()) {
+    return runtime_result::err(with_path(rollback_guard.error(),
+                                         rollback_path));
+  }
+  std::unique_ptr<qcore::storage::persistent_rollback_guard>
+      rollback_guard_value = std::move(rollback_guard).take_value();
+  auto revocation_store =
+      std::make_unique<guard_revocation_store>(*rollback_guard_value);
+
+  // 6. Database + migrations. The migration runs inside a journal
   // begin/complete pair so an interrupted migration is visible on
   // the next start; SQLite's per-step transaction + verified backup
   // is what makes completing it after the fact safe.
@@ -330,7 +395,7 @@ qcore::result<std::unique_ptr<storage_runtime>> storage_runtime::open(
     }
   }
 
-  // 6. Cache last: the only degradable component. Its failure
+  // 7. Cache last: the only degradable component. Its failure
   // disables the cache feature; everything above already succeeded.
   std::unique_ptr<qcore::storage::cache> cache;
   const std::filesystem::path cache_path = root / "cache";
@@ -349,9 +414,12 @@ qcore::result<std::unique_ptr<storage_runtime>> storage_runtime::open(
                                                           std::move(lock_value),
                                                           std::move(journal_value),
                                                           std::move(settings_value),
+                                                          std::move(rollback_guard_value),
+                                                          std::move(revocation_store),
                                                           std::move(database_value),
                                                           std::move(cache),
                                                           database_path,
+                                                          settings_path,
                                                           previous_clean,
                                                           std::move(notes)));
   if (runtime == nullptr) {
@@ -365,6 +433,7 @@ storage_state storage_runtime::state() const {
   storage_state current;
   current.degraded = !degraded_notes_.empty();
   current.degraded_notes = degraded_notes_;
+  current.info_notes = info_notes_;
   current.last_runtime_error = last_runtime_error_;
   return current;
 }
@@ -374,6 +443,80 @@ void storage_runtime::note_runtime_error(const qcore::error& error) {
   // Runtime errors join the visible degraded state: a storage
   // failure after startup must be as visible as one at open.
   degraded_notes_.push_back("storage runtime error: " + error.message);
+}
+
+qcore::error storage_runtime::note_identity_failure(
+    const qcore::error& error) {
+  const qcore::error stamped = with_path(error, settings_path_);
+  last_runtime_error_ = stamped;
+  degraded_notes_.push_back("host identity secret unavailable (error " +
+                            std::to_string(stamped.code) +
+                            "): " + stamped.message);
+  return stamped;
+}
+
+qcore::result<qcore::security::secret_buffer>
+storage_runtime::host_identity_secret() {
+  using secret_result = qcore::result<qcore::security::secret_buffer>;
+  if (closed_) {
+    return secret_result::err(note_identity_failure(storage_error(
+        storage_errors::kStorageIoFailed,
+        "storage_runtime is shut down; host identity secret refused")));
+  }
+  constexpr std::size_t kIdentitySecretBytes = 32;
+  secret_result loaded = settings_.get_secret("host_identity");
+  if (loaded.has_value()) {
+    if (loaded.value().size() != kIdentitySecretBytes) {
+      // A stored identity of the wrong shape is corruption, not
+      // a first run: surface it, never regenerate over it.
+      return secret_result::err(note_identity_failure(qcore::make_error(
+          qcore::security::errors::kSecurityEnvelopeInvalid,
+          "host identity secret has an unexpected length",
+          "qcore.security")));
+    }
+    return loaded;
+  }
+  if (loaded.error().code != storage_errors::kStorageNotFound) {
+    // DPAPI/envelope failure (or kUnsupported off Windows): the
+    // identity is unavailable. Regenerating would mask tampering
+    // or profile corruption, so the failure degrades visibly and
+    // the caller falls back with the note in view.
+    return secret_result::err(note_identity_failure(loaded.error()));
+  }
+  // First run: mint 32 bytes from the project's production RNG
+  // (CNG BCryptGenRandom via cng_token_source) and persist them
+  // as a DPAPI-protected settings field.
+#ifdef _WIN32
+  qcore::ipc::cng_token_source cng;
+  const qcore::result<qcore::ipc::session_token> minted =
+      cng.next_token();
+  if (!minted.has_value()) {
+    return secret_result::err(note_identity_failure(minted.error()));
+  }
+  secret_result created = qcore::security::secret_buffer::from_bytes(
+      std::span<const std::uint8_t>(minted.value()));
+  if (!created.has_value()) {
+    return secret_result::err(note_identity_failure(created.error()));
+  }
+  const qcore::result<void> stored =
+      settings_.set_secret("host_identity", created.value());
+  if (!stored.has_value()) {
+    return secret_result::err(note_identity_failure(stored.error()));
+  }
+  const qcore::result<void> saved = settings_.save();
+  if (!saved.has_value()) {
+    return secret_result::err(note_identity_failure(saved.error()));
+  }
+  info_notes_.push_back(
+      "host identity secret created and stored (DPAPI-protected)");
+  return created;
+#else
+  return secret_result::err(note_identity_failure(qcore::make_error(
+      qcore::errors::kUnsupported,
+      "DPAPI is only supported on Windows; the host identity "
+      "secret cannot be created on this platform",
+      "qcore.security")));
+#endif
 }
 
 std::optional<qcore::error> storage_runtime::write_meta(

@@ -58,6 +58,7 @@
 #include <fstream>
 #include <memory>
 #include <new>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -301,6 +302,38 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
     worker_supervisor_options worker_options;
     worker_options.worker_exe = options.worker_exe_path;
     worker_options.logger = &qcore::logging::logger::instance();
+    // Phase 06 Step 3: binary verification wiring. The rollback
+    // guard and revocation store come from the storage runtime
+    // (persistent across restarts); the pipe-name seed is the
+    // DPAPI-protected host identity secret. An identity failure
+    // already recorded a visible degraded note in storage state;
+    // the supervisor then falls back to a random pipe suffix
+    // with that note in view, never silently.
+    worker_options.require_signed_worker = options.require_signed_worker;
+    worker_options.worker_signer_thumbprint =
+        options.worker_signer_thumbprint;
+    if (storage != nullptr) {
+      worker_options.rollback_guard = &storage->rollback_guard();
+      worker_options.revocation_store = &storage->revocation_store();
+      qcore::result<qcore::security::secret_buffer> identity =
+          storage->host_identity_secret();
+      if (identity.has_value()) {
+        const std::span<const std::uint8_t> secret =
+            identity.value().bytes();
+        worker_options.pipe_name_seed.assign(secret.begin(),
+                                             secret.end());
+        for (const std::string& note : storage->state().info_notes) {
+          log_host(qcore::logging::level::info, "storage",
+                   {{"note", note}});
+        }
+      } else {
+        log_host(qcore::logging::level::warning,
+                 "host identity secret unavailable; worker pipe "
+                 "name uses a random suffix",
+                 {{"error", identity.error().message},
+                  {"code", std::to_string(identity.error().code)}});
+      }
+    }
     auto worker_made = worker_supervisor::create(worker_options);
     if (!worker_made.has_value()) {
       log_host(qcore::logging::level::warning,

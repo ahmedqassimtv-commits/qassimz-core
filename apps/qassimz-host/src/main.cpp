@@ -157,6 +157,14 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
                 "\n\nThe host keeps running without the worker.",
             MB_ICONWARNING);
       };
+  // Worker binary verification (Phase 06 Step 3) stays at its
+  // secure default (require_signed_worker = true). No signer
+  // thumbprint is configured yet — there is no code-signing
+  // certificate — so the worker fails closed with
+  // kSecurityNotConfigured and the degraded warning below says
+  // so, instead of launching an unverified binary. Pinning the
+  // thumbprint (and shipping worker-manifest.json/.sig) is the
+  // packaging step that turns the worker on.
   // Bounded teardown (Issue #28): explicit so the app's shutdown
   // bound is a visible choice, not an inherited default.
   options.teardown_watchdog_deadline = std::chrono::seconds(15);

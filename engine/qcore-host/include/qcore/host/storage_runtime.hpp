@@ -8,6 +8,7 @@
 //   instance_lock(root/instance.lock)    (single instance, D3)
 //   recovery_journal(root/recovery.journal)
 //   settings_store(root/settings.json)
+//   persistent_rollback_guard(root/rollback-state.qsec)
 //   database(root/qassimz.db) + migrations (journal-wrapped)
 //   cache(root/cache)                    (degradable)
 //
@@ -16,15 +17,23 @@
 // the same state), the journal must exist before the migration it
 // wraps, and settings/database open only after both. The cache is
 // last because it is the only component whose failure degrades
-// instead of refusing startup.
+// instead of refusing startup. The rollback guard opens before the
+// database on purpose (Phase 06 Step 3): signature verification
+// must never depend on database availability — the guard is an
+// independent DPAPI-protected file (Phase 05 decision D7), and a
+// corrupt database must not take worker-manifest verification
+// down with it. Its open failure is unrecoverable (fail-closed):
+// running without rollback state would silently accept rolled-back
+// payloads.
 //
 // Failure classification (Phase 06 order §3.4, binding):
 //   * Unrecoverable — open() returns the ORIGINAL storage error
 //     (code preserved, path appended to the message): root securing,
 //     instance lock (including kStorageAlreadyRunning), journal open
 //     (other than the corrupt-quarantine retry below), settings load,
-//     database open, migration/backup. The host must surface the
-//     error and exit; it never runs with half a storage stack.
+//     rollback guard open, database open, migration/backup. The host
+//     must surface the error and exit; it never runs with half a
+//     storage stack.
 //   * Degraded — open() succeeds, the affected feature is disabled or
 //     recovered, and a human-readable note is recorded in state():
 //     cache open failure (cache() == nullptr), settings recovered
@@ -58,10 +67,13 @@
 
 #include "qcore/error.hpp"
 #include "qcore/result.hpp"
+#include "qcore/security/authenticode.hpp"
+#include "qcore/security/secret_buffer.hpp"
 #include "qcore/storage/cache.hpp"
 #include "qcore/storage/database.hpp"
 #include "qcore/storage/instance_lock.hpp"
 #include "qcore/storage/recovery_journal.hpp"
+#include "qcore/storage/rollback_store.hpp"
 #include "qcore/storage/settings_store.hpp"
 
 namespace qcore::host {
@@ -90,6 +102,10 @@ struct storage_state {
   // Human-readable lines naming each affected feature, in the order
   // they were recorded. Shown to the user (bridge event) and logged.
   std::vector<std::string> degraded_notes;
+  // Non-degrading facts worth surfacing (e.g. first-run creation
+  // of the host identity secret). Logged at startup; they do not
+  // mark the runtime degraded.
+  std::vector<std::string> info_notes;
   // The most recent runtime (post-open) storage error, if any.
   std::optional<qcore::error> last_runtime_error;
 };
@@ -124,6 +140,33 @@ class storage_runtime {
   // nullptr when the cache failed to open (degraded mode).
   qcore::storage::cache* cache() noexcept { return cache_.get(); }
   qcore::storage::recovery_journal& journal() noexcept { return journal_; }
+  // The persistent rollback guard (Phase 06 Step 3): worker
+  // manifest verification commits versions here, so rollback
+  // state survives restarts. Always present after a successful
+  // open() — its open failure is unrecoverable.
+  qcore::security::rollback_guard& rollback_guard() noexcept {
+    return *rollback_guard_;
+  }
+  // Revocation-check timestamp store over the same persistent
+  // guard (the D2 offline policy input for Authenticode
+  // verification). Recording a check persists through the
+  // guard's atomic write; Authenticode treats that record as
+  // best-effort bookkeeping.
+  qcore::security::revocation_timestamp_store& revocation_store() noexcept {
+    return *revocation_store_;
+  }
+
+  // The host identity secret: 32 random bytes stored as a
+  // DPAPI-protected settings field ("host_identity"), created
+  // on first use (CNG random, the project's production RNG) and
+  // loaded afterwards. The host derives the worker pipe name
+  // from it. Failure policy: an envelope/DPAPI failure is
+  // degraded and returned as err with a visible note — the
+  // secret is NEVER silently regenerated, because regeneration
+  // would mask tampering or profile corruption. Off Windows
+  // (DPAPI unavailable) it fails with kUnsupported and the
+  // same visible note. Creation records an info note.
+  qcore::result<qcore::security::secret_buffer> host_identity_secret();
 
   // True when the previous run recorded a clean shutdown (or when
   // there was no previous run). Read at open, before record_start()
@@ -147,36 +190,54 @@ class storage_runtime {
   qcore::result<void> shutdown();
 
  private:
-  storage_runtime(qcore::storage::instance_lock lock,
-                  qcore::storage::recovery_journal journal,
-                  qcore::storage::settings_store settings,
-                  qcore::storage::database database,
-                  std::unique_ptr<qcore::storage::cache> cache,
-                  std::filesystem::path database_path,
-                  bool previous_clean_shutdown,
-                  std::vector<std::string> degraded_notes);
+  storage_runtime(
+      qcore::storage::instance_lock lock,
+      qcore::storage::recovery_journal journal,
+      qcore::storage::settings_store settings,
+      std::unique_ptr<qcore::storage::persistent_rollback_guard>
+          rollback_guard,
+      std::unique_ptr<qcore::security::revocation_timestamp_store>
+          revocation_store,
+      qcore::storage::database database,
+      std::unique_ptr<qcore::storage::cache> cache,
+      std::filesystem::path database_path,
+      std::filesystem::path settings_path, bool previous_clean_shutdown,
+      std::vector<std::string> degraded_notes);
 
   // Upserts one host_meta row inside the caller's transaction.
   // Returns the error on failure, std::nullopt on success.
   std::optional<qcore::error> write_meta(const std::string& key,
                                          const std::string& value);
   void note_runtime_error(const qcore::error& error);
+  // Records a degraded identity-secret failure (note with the
+  // error code + last_runtime_error) and returns the stamped
+  // error for the caller to propagate.
+  qcore::error note_identity_failure(const qcore::error& error);
 
   // Declaration order = open order; destruction is the exact
-  // reverse (cache first, instance lock last).
+  // reverse (cache first, instance lock last). The revocation
+  // adapter points at the guard, so it is declared after it and
+  // destructs before it.
   qcore::storage::instance_lock lock_;
   qcore::storage::recovery_journal journal_;
   qcore::storage::settings_store settings_;
+  std::unique_ptr<qcore::storage::persistent_rollback_guard>
+      rollback_guard_;
+  std::unique_ptr<qcore::security::revocation_timestamp_store>
+      revocation_store_;
   qcore::storage::database database_;
   std::unique_ptr<qcore::storage::cache> cache_;
 
   // Kept so record_* failures can name the database file they
   // failed on (and carry the storage category) when main() surfaces
-  // them through host::create.
+  // them through host::create. settings_path_ serves the same
+  // purpose for identity-secret failures.
   std::filesystem::path database_path_;
+  std::filesystem::path settings_path_;
   bool previous_clean_shutdown_ = true;
   bool closed_ = false;
   std::vector<std::string> degraded_notes_;
+  std::vector<std::string> info_notes_;
   std::optional<qcore::error> last_runtime_error_;
 };
 
