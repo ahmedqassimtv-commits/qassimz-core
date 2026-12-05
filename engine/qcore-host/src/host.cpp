@@ -1839,6 +1839,8 @@ void* host::cached_window_handle_for_test() const {
   std::lock_guard<std::mutex> lock(window_handle_mutex_);
   return window_handle_;
 }
+
+void host::poll_worker_status_for_test() { poll_worker_status(); }
 #endif
 
 qcore::result<void> host::register_handler(std::string type,
@@ -1981,11 +1983,21 @@ void host::emit_worker_status() {
                            status.last_error;
 }
 
-void host::note_degradation(std::string reason, bool worker_episode) {
-  pending_degradations_.push_back(std::move(reason));
-  if (worker_episode) {
-    pending_worker_failure_ = true;
+void host::note_degradation(std::string reason, bool worker_episode,
+                            const host_worker_status* worker_snapshot) {
+  // D-28: snapshot worker and storage status at queue time so
+  // deliver_degradations() reports the state that actually triggered
+  // the episode rather than live state after a later recovery.
+  queued_degradation entry;
+  entry.reason = std::move(reason);
+  if (worker_snapshot != nullptr) {
+    entry.worker = *worker_snapshot;
+  } else {
+    entry.worker = worker_status();
   }
+  entry.storage = storage_status();
+  entry.worker_episode = worker_episode;
+  pending_degradations_.push_back(std::move(entry));
   if (window_ != nullptr) {
     window_->post_app_message(kDegradationAppMessage);
   }
@@ -2006,39 +2018,35 @@ void host::deliver_degradations() {
   // latch, not the state, is what stops a second box here.
   if (shutdown_requested_.load(std::memory_order_acquire)) {
     pending_degradations_.clear();
-    pending_worker_failure_ = false;
     return;
   }
   if (pending_degradations_.empty()) {
     return;
   }
   delivering_degradations_ = true;
-  std::vector<std::string> reasons;
-  reasons.swap(pending_degradations_);
-  const bool worker_episode = pending_worker_failure_;
-  pending_worker_failure_ = false;
-  const host_worker_status worker = worker_status();
-  const host_storage_status storage = storage_status();
-  std::string storage_notes;
-  for (const std::string& note : storage.notes) {
-    if (!storage_notes.empty()) {
-      storage_notes += '\n';
+  std::vector<queued_degradation> queued;
+  queued.swap(pending_degradations_);
+  std::vector<host_worker_status> worker_episodes;
+  for (const queued_degradation& entry : queued) {
+    std::string storage_notes;
+    for (const std::string& note : entry.storage.notes) {
+      if (!storage_notes.empty()) {
+        storage_notes += '\n';
+      }
+      storage_notes += note;
     }
-    storage_notes += note;
-  }
-  for (const std::string& reason : reasons) {
     log_host(qcore::logging::level::warning, "degradation surfaced",
-             {{"reason", reason}});
+             {{"reason", entry.reason}});
     if (webview_ != nullptr) {
       const std::string event = bridge_.make_event(
           "host.degradation",
           json_value::object(
-              {{"reason", json_value::string(reason)},
-               {"worker_state", json_value::string(worker.state)},
+              {{"reason", json_value::string(entry.reason)},
+               {"worker_state", json_value::string(entry.worker.state)},
                {"worker_failure_reason",
-                json_value::string(worker.failure_reason)},
+                json_value::string(entry.worker.failure_reason)},
                {"storage_degraded",
-                json_value::boolean(storage.degraded)},
+                json_value::boolean(entry.storage.degraded)},
                {"storage_notes", json_value::string(storage_notes)}}));
       const qcore::result<void> posted = webview_->post_message(event);
       if (!posted.has_value()) {
@@ -2046,6 +2054,9 @@ void host::deliver_degradations() {
                  "failed to post degradation event",
                  {{"error", posted.error().message}});
       }
+    }
+    if (entry.worker_episode) {
+      worker_episodes.push_back(entry.worker);
     }
     if (options_.on_degraded) {
       const bool shutdown_before =
@@ -2056,10 +2067,10 @@ void host::deliver_degradations() {
         // under the callback (and any modal box it shows).
         delivery_active_guard delivery_guard(degradation_delivery_active_);
         try {
-          options_.on_degraded(reason);
+          options_.on_degraded(entry.reason);
         } catch (...) {
           log_host(qcore::logging::level::warning,
-                   "on_degraded callback threw", {{"reason", reason}});
+                   "on_degraded callback threw", {{"reason", entry.reason}});
         }
       }
       // The guard has cleared the flag and the callback frame is
@@ -2081,18 +2092,20 @@ void host::deliver_degradations() {
         shutdown_requested_.load(std::memory_order_acquire)) {
       log_host(qcore::logging::level::warning,
                "degradation delivery stopped: host is shutting down",
-               {{"undelivered", std::to_string(reasons.size())}});
+               {{"undelivered", std::to_string(queued.size())}});
       delivering_degradations_ = false;
       return;
     }
   }
-  if (worker_episode && options_.on_worker_failed) {
-    try {
-      options_.on_worker_failed(worker);
-    } catch (...) {
-      log_host(qcore::logging::level::warning,
-               "on_worker_failed callback threw",
-               {{"error", worker.last_error}});
+  if (options_.on_worker_failed) {
+    for (const host_worker_status& failed_worker : worker_episodes) {
+      try {
+        options_.on_worker_failed(failed_worker);
+      } catch (...) {
+        log_host(qcore::logging::level::warning,
+                 "on_worker_failed callback threw",
+                 {{"error", failed_worker.last_error}});
+      }
     }
   }
   delivering_degradations_ = false;
@@ -2153,7 +2166,7 @@ void host::poll_worker_status() {
   } else if (status.state == "failed" && !worker_failure_notified_ &&
              lifecycle_.state() == lifecycle_state::running) {
     worker_failure_notified_ = true;
-    note_degradation("worker failed: " + status.failure_reason, true);
+    note_degradation("worker failed: " + status.failure_reason, true, &status);
   }
   const std::string key = status.state + "|" +
                           std::to_string(status.restart_count) + "|" +

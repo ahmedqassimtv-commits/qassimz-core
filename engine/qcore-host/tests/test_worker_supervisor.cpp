@@ -1448,6 +1448,241 @@ TEST(WorkerSupervisor, D27_UnrequestedWorkerReportsDisabledState) {
   EXPECT_EQ(status.worker_pid, 0U);
 }
 
+// D-28: deliver_degradations() must deliver the worker snapshot
+// captured at queue time rather than re-reading live state at
+// delivery time. Hold delivery via the D-09 re-entry guard while
+// the worker fails, queues the degradation, and recovers to running
+// before delivery runs.
+TEST(WorkerSupervisor, D28_DegradationCarriesQueueTimeSnapshotAcrossRecovery) {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() /
+      ("qassimz-ws-d28-" +
+       std::to_string(static_cast<unsigned long>(::GetCurrentProcessId())));
+  std::error_code ignored;
+  std::filesystem::remove_all(root, ignored);
+  std::filesystem::create_directories(root);
+  const std::filesystem::path exe_copy = root / "qassimz-ipc-worker-test.exe";
+  std::filesystem::copy_file(worker_exe_path(), exe_copy, ignored);
+  ASSERT_FALSE(ignored) << "could not copy worker exe for D-28 test";
+
+  struct shared_state {
+    std::mutex mutex;
+    std::string delivered_state;
+    std::string delivered_failure_reason;
+    std::string delivered_last_error;
+    std::string live_state_at_delivery;
+    std::string hold_failure;
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<int> exit_code{-1};
+    std::atomic<int> worker_degradations{0};
+    std::atomic<bool> create_failed{false};
+    std::atomic<bool> finished{false};
+    std::atomic<bool> recovered_before_delivery{false};
+    std::atomic<bool> worker_failed_delivered{false};
+  };
+  auto shared = std::make_shared<shared_state>();
+
+  std::thread runner([shared, root, exe_copy] {
+    auto cell = std::make_shared<qcore::host::host*>(nullptr);
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.Test";
+    options.webview.user_data_folder = root / "wv2";
+    options.storage_root = root / "store";
+    options.enable_worker = true;
+    options.worker_exe_path = exe_copy;
+    options.require_signed_worker = false;
+    options.on_degraded = [cell, shared, exe_copy](const std::string& reason) {
+      qcore::host::host* const host_ptr = *cell;
+      if (host_ptr == nullptr) {
+        return;
+      }
+      if (reason == "d28-hold") {
+        worker_supervisor* const ws = host_ptr->worker_for_test();
+        if (ws == nullptr) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "worker_for_test returned null";
+          return;
+        }
+        if (!ws->stop().has_value()) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "worker stop failed";
+          return;
+        }
+        // Remove the copied worker exe (bounded retry for transient
+        // handle release) so the next cycle exhausts restarts -> failed.
+        bool removed = false;
+        const auto remove_deadline =
+            std::chrono::steady_clock::now() + 2000ms;
+        while (std::chrono::steady_clock::now() < remove_deadline) {
+          std::error_code ec;
+          std::filesystem::remove(exe_copy, ec);
+          if (!std::filesystem::exists(exe_copy, ec)) {
+            removed = true;
+            break;
+          }
+          std::this_thread::sleep_for(20ms);
+        }
+        if (!removed) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "could not remove worker exe copy";
+          return;
+        }
+        if (!ws->start().has_value()) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "worker restart into failure failed";
+          return;
+        }
+        const auto failed_outcome = ws->wait_first_outcome(25000ms);
+        if (!failed_outcome.has_value() ||
+            failed_outcome.value().state != worker_state::failed) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "worker did not reach failed state";
+          return;
+        }
+        // Queue the worker-failure degradation while delivering_degradations_
+        // is true, so delivery is deferred until after this callback returns.
+        host_ptr->poll_worker_status_for_test();
+
+        // Join the finished pump thread before restarting so start()
+        // cannot race pump_main() setting thread_done = true.
+        if (!ws->stop().has_value()) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "worker stop before recovery failed";
+          return;
+        }
+        // Recover the worker BEFORE the queued degradation is delivered.
+        std::error_code copy_ec;
+        std::filesystem::copy_file(worker_exe_path(), exe_copy, copy_ec);
+        if (copy_ec || !ws->start().has_value()) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "could not restore and restart worker";
+          return;
+        }
+        const auto recovered = ws->wait_first_outcome(15000ms);
+        if (!recovered.has_value() ||
+            recovered.value().state != worker_state::running) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "worker did not recover to running";
+          return;
+        }
+        shared->recovered_before_delivery.store(
+            host_ptr->worker_status().state == "running",
+            std::memory_order_release);
+        return;
+      }
+      if (reason.find("worker failed") != std::string::npos) {
+        shared->worker_degradations.fetch_add(1, std::memory_order_relaxed);
+      }
+    };
+    options.on_worker_failed =
+        [cell, shared](const qcore::host::host_worker_status& status) {
+          qcore::host::host* const host_ptr = *cell;
+          {
+            std::lock_guard<std::mutex> lock(shared->mutex);
+            shared->delivered_state = status.state;
+            shared->delivered_failure_reason = status.failure_reason;
+            shared->delivered_last_error = status.last_error;
+            if (host_ptr != nullptr) {
+              shared->live_state_at_delivery = host_ptr->worker_status().state;
+            }
+          }
+          shared->worker_failed_delivered.store(true,
+                                                std::memory_order_release);
+        };
+
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      shared->create_failed.store(true, std::memory_order_release);
+      shared->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto app_host = std::move(created).take_value();
+    *cell = app_host.get();
+    shared->published.store(app_host.get(), std::memory_order_release);
+    shared->exit_code.store(app_host->run(), std::memory_order_release);
+    shared->finished.store(true, std::memory_order_release);
+  });
+
+  std::string failure;
+  const auto wait_until = [](const auto& predicate, int seconds) {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (!predicate() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(10ms);
+    }
+    return predicate();
+  };
+  qcore::host::host* app_host = nullptr;
+  if (!wait_until(
+          [&] {
+            app_host = shared->published.load(std::memory_order_acquire);
+            return app_host != nullptr ||
+                   shared->create_failed.load(std::memory_order_acquire);
+          },
+          20) ||
+      app_host == nullptr) {
+    failure = "host::create did not succeed";
+  } else if (!wait_until(
+                 [&] {
+                   return app_host->current_state() ==
+                          qcore::host::lifecycle_state::running;
+                 },
+                 30)) {
+    failure = "host never reached running";
+  } else {
+    app_host->run_on_ui_for_test(
+        [app_host] { app_host->note_degradation_for_test("d28-hold"); });
+    if (!wait_until(
+            [&] {
+              if (shared->worker_failed_delivered.load(
+                      std::memory_order_acquire)) {
+                return true;
+              }
+              std::lock_guard<std::mutex> lock(shared->mutex);
+              return !shared->hold_failure.empty();
+            },
+            45)) {
+      failure = "worker-failure degradation was never delivered";
+    }
+    static_cast<void>(app_host->request_shutdown());
+    if (!wait_until(
+            [&] {
+              return shared->exit_code.load(std::memory_order_acquire) != -1;
+            },
+            30)) {
+      if (failure.empty()) {
+        failure = "run() did not return after shutdown";
+      }
+    }
+  }
+  if (shared->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    if (failure.empty()) {
+      failure = "runner thread did not finish";
+    }
+    runner.detach();
+  }
+  std::filesystem::remove_all(root, ignored);
+
+  ASSERT_TRUE(failure.empty()) << failure;
+  {
+    std::lock_guard<std::mutex> lock(shared->mutex);
+    ASSERT_TRUE(shared->hold_failure.empty()) << shared->hold_failure;
+    EXPECT_TRUE(
+        shared->recovered_before_delivery.load(std::memory_order_acquire));
+    EXPECT_EQ(shared->live_state_at_delivery, "running")
+        << "worker must already be running when delivery runs";
+    EXPECT_EQ(shared->delivered_state, "failed")
+        << "delivery must carry the queue-time failed snapshot";
+    EXPECT_FALSE(shared->delivered_failure_reason.empty());
+    EXPECT_FALSE(shared->delivered_last_error.empty());
+  }
+  EXPECT_EQ(shared->worker_degradations.load(std::memory_order_relaxed), 1);
+  EXPECT_EQ(shared->exit_code.load(std::memory_order_acquire),
+            qcore::host::kExitClean);
+}
+
 #endif  // _WIN32
 
 // D-10: stop() during a slow injected verifier returns at the
