@@ -473,10 +473,11 @@ class host {
   // through worker_status().failure_reason so the startup
   // surface can show it.
   std::string worker_setup_failure_;
-  // Last post-running storage error already queued (code +
-  // message key): a new storage degradation queues only when
-  // the recorded error changes, so one episode notifies once.
-  std::string last_storage_degradation_key_;
+  // Last storage-error episode already queued as a
+  // degradation: a new degradation queues only when the
+  // runtime's episode number moves, so one episode notifies
+  // once and a post-recovery failure always notifies.
+  std::uint64_t last_storage_degradation_episode_ = 0;
   bridge bridge_;
   recovery recovery_;
   host_options options_;

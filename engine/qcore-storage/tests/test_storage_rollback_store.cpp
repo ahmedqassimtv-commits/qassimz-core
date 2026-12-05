@@ -146,15 +146,13 @@ TEST_F(RollbackStoreTest, CorruptFileFailsClosed) {
   output.close();
   auto opened = persistent_rollback_guard::open(path_);
   ASSERT_FALSE(opened.has_value());
-  // D-20: the classification is preserved. Real DPAPI reports
-  // garbage as a DPAPI failure (mapped to corrupt); the portable
-  // envelope parse reports it as envelope-invalid (propagated).
-  // Either way the store fails closed and is not reinitialized.
-#if defined(_WIN32)
-  EXPECT_EQ(opened.error().code, errors::kStorageCorrupt);
-#else
-  EXPECT_EQ(opened.error().code, security_errors::kSecurityEnvelopeInvalid);
-#endif
+  // D-20: the store fails closed with the security layer's own
+  // classification. A blob that is not a DPAPI envelope comes back as
+  // kSecurityEnvelopeInvalid, and that is propagated unchanged, not
+  // rewritten as corruption - reporting an access-shaped failure as
+  // corrupt would send the user down the destructive recovery path.
+  EXPECT_EQ(opened.error().code,
+            qcore::security::errors::kSecurityEnvelopeInvalid);
   // The corrupt file must not have been reinitialized.
   std::ifstream input(path_, std::ios::binary);
   const std::string content((std::istreambuf_iterator<char>(input)),

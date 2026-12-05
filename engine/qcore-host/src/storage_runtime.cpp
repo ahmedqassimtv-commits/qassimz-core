@@ -441,6 +441,7 @@ storage_state storage_runtime::state() const {
   current.degraded_notes = degraded_notes_;
   current.info_notes = info_notes_;
   current.last_runtime_error = last_runtime_error_;
+  current.runtime_error_episode = runtime_error_episode_;
   return current;
 }
 
@@ -487,6 +488,7 @@ void storage_runtime::note_runtime_error(const qcore::error& error) {
       last_runtime_error_.value().message == error.message;
   last_runtime_error_ = error;
   if (!same_as_last) {
+    ++runtime_error_episode_;
     // Runtime errors join the visible degraded state: a storage
     // failure after startup must be as visible as one at open.
     degraded_notes_.push_back("storage runtime error: " + error.message);
@@ -497,6 +499,7 @@ qcore::error storage_runtime::note_identity_failure(
     const qcore::error& error) {
   const qcore::error stamped = with_path(error, settings_path_);
   last_runtime_error_ = stamped;
+  ++runtime_error_episode_;
   degraded_notes_.push_back("host identity secret unavailable (error " +
                             std::to_string(stamped.code) +
                             "): " + stamped.message);

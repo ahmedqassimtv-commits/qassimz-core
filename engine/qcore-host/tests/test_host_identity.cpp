@@ -375,8 +375,12 @@ TEST(HostLifecycleWin32, BridgeShutdownDeliversReply) {
                  30)) {
     failure = "host never reached running within 30s";
   } else {
+    // The seam message must be a valid bridge envelope: step 4
+    // checks "v" first, and a message without it is rejected as
+    // bad_envelope before the handler runs (run #189: the
+    // handler never ran, so no shutdown was ever requested).
     host_instance->simulate_web_message_for_test(
-        "{\"id\":\"d08-1\",\"type\":\"host.shutdown\",\"payload\":"
+        "{\"v\":1,\"id\":\"d08-1\",\"type\":\"host.shutdown\",\"payload\":"
         "{\"confirm\":true}}");
     if (!wait_until(
             [&] {

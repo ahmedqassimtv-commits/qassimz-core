@@ -1913,6 +1913,15 @@ void host::deliver_degradations() {
   if (delivering_degradations_) {
     return;
   }
+  // D-09: a shutdown requested during a box latches
+  // shutdown_requested_ but deliberately does not move the
+  // lifecycle state until the posted teardown runs — so the
+  // latch, not the state, is what stops a second box here.
+  if (shutdown_requested_.load(std::memory_order_acquire)) {
+    pending_degradations_.clear();
+    pending_worker_failure_ = false;
+    return;
+  }
   if (pending_degradations_.empty()) {
     return;
   }
@@ -1965,7 +1974,8 @@ void host::deliver_degradations() {
     // this frame can resume on a shutting-down host. Stop
     // delivering: no second box, no event post into a closed
     // webview.
-    if (lifecycle_.state() != lifecycle_state::running) {
+    if (lifecycle_.state() != lifecycle_state::running ||
+        shutdown_requested_.load(std::memory_order_acquire)) {
       log_host(qcore::logging::level::warning,
                "degradation delivery stopped: host is shutting down",
                {{"undelivered", std::to_string(reasons.size())}});
@@ -1986,7 +1996,8 @@ void host::deliver_degradations() {
   // Reasons noted while a box was up (re-entry guard above) are
   // delivered by a fresh posted round, one box at a time.
   if (!pending_degradations_.empty() && window_ != nullptr &&
-      lifecycle_.state() == lifecycle_state::running) {
+      lifecycle_.state() == lifecycle_state::running &&
+      !shutdown_requested_.load(std::memory_order_acquire)) {
     window_->post_app_message(kDegradationAppMessage);
   }
 }
@@ -2003,19 +2014,17 @@ void host::poll_storage_status() {
   static_cast<void>(storage_->probe());
   const storage_state state = storage_->state();
   if (!state.last_runtime_error.has_value()) {
-    // Success re-arms the latch: the next failure is a new
-    // episode and queues a fresh degradation.
-    last_storage_degradation_key_.clear();
-    return;
+    return;  // the runtime already re-armed the episode
   }
-  const qcore::error& error = state.last_runtime_error.value();
-  const std::string key =
-      std::to_string(error.code) + ": " + error.message;
-  if (key == last_storage_degradation_key_) {
-    return;
+  if (state.runtime_error_episode == 0 ||
+      state.runtime_error_episode == last_storage_degradation_episode_) {
+    return;  // same episode, already surfaced
   }
-  last_storage_degradation_key_ = key;
-  note_degradation("storage error after startup: " + key, false);
+  last_storage_degradation_episode_ = state.runtime_error_episode;
+  note_degradation("storage error after startup: " +
+                       std::to_string(state.last_runtime_error->code) + ": " +
+                       state.last_runtime_error->message,
+                   false);
 }
 
 void host::poll_worker_status() {

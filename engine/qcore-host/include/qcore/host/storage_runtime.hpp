@@ -116,6 +116,12 @@ struct storage_state {
   std::vector<std::string> info_notes;
   // The most recent runtime (post-open) storage error, if any.
   std::optional<qcore::error> last_runtime_error;
+  // D-05: episode number of the current runtime error —
+  // incremented each time a NEW error is recorded. A consumer
+  // latching "one degradation per episode" keys on this
+  // number, so a recovery too fast for its poll to observe
+  // still starts a fresh episode.
+  std::uint64_t runtime_error_episode = 0;
 };
 
 class storage_runtime {
@@ -257,6 +263,8 @@ class storage_runtime {
   std::vector<std::string> degraded_notes_;
   std::vector<std::string> info_notes_;
   std::optional<qcore::error> last_runtime_error_;
+  // D-05: see storage_state::runtime_error_episode.
+  std::uint64_t runtime_error_episode_ = 0;
 };
 
 }  // namespace qcore::host

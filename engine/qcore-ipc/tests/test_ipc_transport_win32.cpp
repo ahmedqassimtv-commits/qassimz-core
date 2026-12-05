@@ -1688,10 +1688,24 @@ TEST_F(IpcTransportTest, EarlyClientCloseLeavesInstanceReusable) {
   // Raw client: connect as soon as the instance exists, close at
   // once — the server's accept races this close.
   const std::wstring wide_pipe(pipe.begin(), pipe.end());
-  ASSERT_TRUE(::WaitNamedPipeW(wide_pipe.c_str(), 3000) != 0);
-  const HANDLE raw = ::CreateFileW(wide_pipe.c_str(), GENERIC_READ | GENERIC_WRITE,
-                                   0, nullptr, OPEN_EXISTING, 0, nullptr);
-  ASSERT_TRUE(raw != INVALID_HANDLE_VALUE);
+  // WaitNamedPipeW does not wait for a pipe to be created — it
+  // fails immediately with ERROR_FILE_NOT_FOUND until the server
+  // thread creates the instance. Poll for the instance, then
+  // connect (run #189: the single call raced instance creation).
+  HANDLE raw = INVALID_HANDLE_VALUE;
+  const auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds(3000);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (::WaitNamedPipeW(wide_pipe.c_str(), 100) != 0) {
+      raw = ::CreateFileW(wide_pipe.c_str(), GENERIC_READ | GENERIC_WRITE,
+                          0, nullptr, OPEN_EXISTING, 0, nullptr);
+      if (raw != INVALID_HANDLE_VALUE) {
+        break;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  ASSERT_NE(raw, INVALID_HANDLE_VALUE);
   ::CloseHandle(raw);
   server_thread.join();
   if (first_connected) {
