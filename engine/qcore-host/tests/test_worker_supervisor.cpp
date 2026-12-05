@@ -375,6 +375,18 @@ struct call_probe {
     return wake.wait_for(lock, timeout,
                          [this] { return outcome.has_value(); });
   }
+
+  // The recorded outcome, or a sentinel error result when the
+  // callback never fired. Tests assert on this instead of
+  // dereferencing the optional directly (clang-tidy cannot see
+  // through the ASSERT that guards it).
+  qcore::result<std::vector<std::uint8_t>> result_or_sentinel() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return outcome.value_or(
+        qcore::result<std::vector<std::uint8_t>>::err(
+            qcore::make_error(qcore::errors::kInternal,
+                              "call callback never fired", "test")));
+  }
 };
 
 bool kill_pid(std::uint32_t pid) {
@@ -421,9 +433,8 @@ TEST(WorkerSupervisor, WorkerKilledMidRequestFailsRequestAndRestarts) {
 
   ASSERT_TRUE(probe.wait(5000ms)) << "in-flight call never completed";
   EXPECT_EQ(probe.calls, 1);
-  ASSERT_TRUE(probe.outcome.has_value());
-  ASSERT_FALSE(probe.outcome.value().has_value());
-  EXPECT_EQ(probe.outcome.value().error().code,
+  ASSERT_FALSE(probe.result_or_sentinel().has_value());
+  EXPECT_EQ(probe.result_or_sentinel().error().code,
             ipc_errors::kIpcNotConnected);
 
   // Wait for the NEW launch, not just any `running` snapshot: the
@@ -450,10 +461,9 @@ TEST(WorkerSupervisor, WorkerKilledMidRequestFailsRequestAndRestarts) {
   call_probe ping;
   supervisor->call("worker.ping", {'x'}, ping.callback());
   ASSERT_TRUE(ping.wait(5000ms));
-  ASSERT_TRUE(ping.outcome.has_value());
-  ASSERT_TRUE(ping.outcome.value().has_value())
-      << ping.outcome.value().error().to_string();
-  EXPECT_EQ(ping.outcome.value().value(),
+  ASSERT_TRUE(ping.result_or_sentinel().has_value())
+      << ping.result_or_sentinel().error().to_string();
+  EXPECT_EQ(ping.result_or_sentinel().value(),
             std::vector<std::uint8_t>{'x'});
 
   EXPECT_TRUE(supervisor->stop().has_value());
@@ -582,9 +592,8 @@ TEST(WorkerSupervisor, ShutdownWithRequestInFlight) {
 
   ASSERT_TRUE(probe.wait(5000ms));
   EXPECT_EQ(probe.calls, 1);
-  ASSERT_TRUE(probe.outcome.has_value());
-  ASSERT_FALSE(probe.outcome.value().has_value());
-  EXPECT_EQ(probe.outcome.value().error().code,
+  ASSERT_FALSE(probe.result_or_sentinel().has_value());
+  EXPECT_EQ(probe.result_or_sentinel().error().code,
             ipc_errors::kIpcNotConnected);
   EXPECT_EQ(::WaitForSingleObject(worker_process, 0),
             static_cast<DWORD>(WAIT_OBJECT_0));
@@ -604,9 +613,8 @@ TEST(WorkerSupervisor, SupervisorGuards) {
   call_probe probe;
   supervisor->call("worker.ping", {}, probe.callback());
   ASSERT_TRUE(probe.wait(1000ms));
-  ASSERT_TRUE(probe.outcome.has_value());
-  EXPECT_FALSE(probe.outcome.value().has_value());
-  EXPECT_EQ(probe.outcome.value().error().code,
+  EXPECT_FALSE(probe.result_or_sentinel().has_value());
+  EXPECT_EQ(probe.result_or_sentinel().error().code,
             ipc_errors::kIpcNotConnected);
 
   ASSERT_TRUE(supervisor->start().has_value());
@@ -931,11 +939,10 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
   call_probe probe;
   supervisor->call("demo.spawn", {}, probe.callback());
   ASSERT_TRUE(probe.wait(5000ms)) << "demo.spawn never completed";
-  ASSERT_TRUE(probe.outcome.has_value());
-  ASSERT_TRUE(probe.outcome.value().has_value())
-      << probe.outcome.value().error().to_string();
+  ASSERT_TRUE(probe.result_or_sentinel().has_value())
+      << probe.result_or_sentinel().error().to_string();
   const std::vector<std::uint8_t>& payload =
-      probe.outcome.value().value();
+      probe.result_or_sentinel().value();
   const std::string answer(payload.begin(), payload.end());
   EXPECT_EQ(answer.rfind("blocked:", 0), 0U)
       << "worker spawned a child inside its job: " << answer;
