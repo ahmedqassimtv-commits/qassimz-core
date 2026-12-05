@@ -74,8 +74,15 @@ bool reap_cancelled(HANDLE pipe, OVERLAPPED& ov, bool is_server) {
     }
     static_cast<void>(::WaitForSingleObject(ov.hEvent, kReapTimeoutMs));
   }
-  DWORD transferred = 0;
-  static_cast<void>(::GetOverlappedResult(pipe, &ov, &transferred, FALSE));
+  // Reap through GetOverlappedResult only while the handle is
+  // still valid: the client expiry path above closed it, and
+  // querying a closed handle is what /analyze reports as
+  // C6001 on `pipe`/`*pipe` here. The server path disconnects
+  // instead, so its handle stays valid for the reap.
+  if (within_deadline || is_server) {
+    DWORD transferred = 0;
+    static_cast<void>(::GetOverlappedResult(pipe, &ov, &transferred, FALSE));
+  }
   return within_deadline;
 }
 

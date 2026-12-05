@@ -485,7 +485,7 @@ TEST_F(RollbackStoreTest, RevocationTimestampLastWriteWins) {
   input.outcome = qcore::security::revocation_check_outcome::offline_unavailable;
   input.last_success_utc_seconds = guard->last_revocation_check();
   input.now_utc_seconds = kT - 3600;
-  input.max_offline_age_seconds = 30 * 24 * 3600;
+  input.max_offline_age_seconds = 30LL * 24 * 3600;
   EXPECT_TRUE(qcore::security::evaluate_revocation_policy(input).has_value());
   input.now_utc_seconds = kT - 7200;
   const auto behind = qcore::security::evaluate_revocation_policy(input);

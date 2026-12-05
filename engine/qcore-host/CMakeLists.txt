@@ -91,6 +91,16 @@ endif()
 
 qassimz_configure_target(qcore-host)
 
+# Test seams (D-05/D-08/D-09) are declared in host.hpp and defined
+# in host.cpp under QASSIMZ_TESTING, and the seam members change
+# the class layout — so in test builds the library itself must
+# carry the define, or declaration, definition and layout are
+# compiled under different conditions (run #188 link failure).
+# Production builds (tests off) never see the seams.
+if(QASSIMZ_BUILD_TESTS)
+  target_compile_definitions(qcore-host PRIVATE QASSIMZ_TESTING)
+endif()
+
 # --- Tests ------------------------------------------------------------------
 if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)

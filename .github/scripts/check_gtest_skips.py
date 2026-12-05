@@ -32,6 +32,7 @@ import json
 import os
 import sys
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 
 def skipped_tests(path):
@@ -58,17 +59,22 @@ def check_expected_counts(paths):
     """D-18: compare every report against the counts manifest.
 
     Bootstrap mode: when the manifest file does not exist, the
-    gate records this run's counts into it, prints one line per
-    suite plus a `bootstrapped` summary, and passes. The
-    generated file is committed afterwards as its own commit;
-    from the next run the gate is strict. A Windows test count
-    cannot be measured from a machine without Windows, so the
-    first run is the measurement. In every mode the gate prints
-    actual versus expected per suite.
+    gate prints this run's counts and the manifest JSON, writes
+    nothing, and passes. The printed manifest is committed
+    afterwards as its own commit; from the next run the gate is
+    strict. A Windows test count cannot be measured from a
+    machine without Windows, so the first run is the
+    measurement. In every mode the gate prints actual versus
+    expected per suite.
     """
-    manifest_path = os.environ.get("EXPECTED_COUNTS_MANIFEST", "")
-    if not manifest_path:
+    if not os.environ.get("EXPECTED_COUNTS_MANIFEST", ""):
         return []
+    # The manifest lives next to this script, never relative to
+    # the working directory: a cwd-relative path is what made
+    # the bootstrap write fail on run #188 (no tests/ directory
+    # at the repository root).
+    manifest_path = str(Path(__file__).resolve().parent
+                        / "expected_counts.json")
     actuals = {}
     problems = []
     for path in paths:
@@ -82,14 +88,13 @@ def check_expected_counts(paths):
     if not os.path.exists(manifest_path):
         for name in sorted(actuals):
             print(f"count gate: {name}: recorded {actuals[name]} tests")
-        try:
-            with open(manifest_path, "w", encoding="utf-8") as handle:
-                json.dump(actuals, handle, sort_keys=True)
-                handle.write("\n")
-        except OSError as exc:
-            return [f"cannot write bootstrapped manifest {manifest_path}: {exc}"]
-        print(f"bootstrapped {manifest_path} from this run's junit reports; "
-              "commit it so the next run is strict")
+        # Print the manifest, write nothing: the gate must not
+        # fail on its own bookkeeping (a read-only checkout or a
+        # missing directory would turn the measurement run red).
+        # The printed line is committed as the manifest file in
+        # its own commit; the next run is strict.
+        print("bootstrapped manifest: "
+              + json.dumps(actuals, sort_keys=True))
         return []
     try:
         with open(manifest_path, encoding="utf-8") as handle:
