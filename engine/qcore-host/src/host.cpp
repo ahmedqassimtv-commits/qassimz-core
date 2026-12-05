@@ -296,6 +296,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // the time create() returns, the worker is either ping-proven
   // running or its failure is already recorded.
   std::unique_ptr<worker_supervisor> worker;
+  bool worker_failed_at_startup = false;
   if (options.enable_worker) {
     worker_supervisor_options worker_options;
     worker_options.worker_exe = options.worker_exe_path;
@@ -343,6 +344,13 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
                 std::string(
                     worker_state_name(outcome.value().state))},
                {"error", worker_error}});
+          // A worker already `failed` at the first outcome is
+          // reported by the app's startup box, so the post-startup
+          // failure notification starts latched for this episode.
+          // A failure that lands later (after this wait) notifies
+          // through poll_worker_status instead.
+          worker_failed_at_startup =
+              outcome.value().state == worker_state::failed;
         }
       }
     }
@@ -399,6 +407,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   instance->options_ = options;
   instance->storage_ = std::move(storage);
   instance->worker_ = std::move(worker);
+  instance->worker_failure_notified_ = worker_failed_at_startup;
   // The create() caller is the UI thread: it owns the window created
   // below, the WebView2 STA, and run()'s message loop. Capture its id
   // so run() can reject a wrong-thread call and request_shutdown() can
@@ -1674,6 +1683,32 @@ void host::poll_worker_status() {
     return;
   }
   const host_worker_status status = worker_status();
+  // Worker failure after startup must be visible (Step 1 rule):
+  // notify the app exactly once per failure episode, at the first
+  // poll where the worker is `failed` and the host is `running`.
+  // The latch is set only when the notification actually fires:
+  // a failure that lands before the host reaches `running` (but
+  // after create()'s first-outcome wait, which is what the app's
+  // startup box reports) must still notify once the host is up —
+  // latching it silently here would leave the user with no signal
+  // at all. Recovery to `running` re-arms the latch. This check
+  // runs before the event-key early return below so a lifecycle
+  // transition alone can complete the notification.
+  if (status.state == "running") {
+    worker_failure_notified_ = false;
+  } else if (status.state == "failed" && !worker_failure_notified_ &&
+             lifecycle_.state() == lifecycle_state::running) {
+    worker_failure_notified_ = true;
+    if (options_.on_worker_failed) {
+      try {
+        options_.on_worker_failed(status);
+      } catch (...) {
+        log_host(qcore::logging::level::warning,
+                 "on_worker_failed callback threw",
+                 {{"error", status.last_error}});
+      }
+    }
+  }
   const std::string key = status.state + "|" +
                           std::to_string(status.restart_count) + "|" +
                           status.last_error;
@@ -1684,27 +1719,6 @@ void host::poll_worker_status() {
            {{"state", status.state},
             {"restarts", std::to_string(status.restart_count)},
             {"error", status.last_error}});
-  // Worker failure after startup must be visible (Step 1 rule):
-  // the first transition into `failed` while the host is running
-  // notifies the app exactly once per failure episode. A failure
-  // already present before `running` latches without firing —
-  // the app surfaces that one at startup. Recovery to `running`
-  // re-arms the latch.
-  if (status.state == "running") {
-    worker_failure_notified_ = false;
-  } else if (status.state == "failed" && !worker_failure_notified_) {
-    worker_failure_notified_ = true;
-    if (lifecycle_.state() == lifecycle_state::running &&
-        options_.on_worker_failed) {
-      try {
-        options_.on_worker_failed(status);
-      } catch (...) {
-        log_host(qcore::logging::level::warning,
-                 "on_worker_failed callback threw",
-                 {{"error", status.last_error}});
-      }
-    }
-  }
   emit_worker_status();
 }
 
