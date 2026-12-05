@@ -383,25 +383,66 @@ class host {
   // for a worker episode). Runs in the message loop proper.
   void deliver_degradations();
 
-  host_options options_;
-  lifecycle lifecycle_;
-  recovery recovery_;
-  bridge bridge_;
-  // Storage runtime (Phase 06 Step 1), declared BEFORE window_ /
-  // webview_ so it destructs AFTER them: storage (and its instance
-  // lock) outlives the window and the WebView2 adapter, and the
-  // clean-shutdown record in run() happens while the stack is
-  // still fully owned. Null when storage is disabled.
+  // Member order is load-bearing twice over: destruction runs
+  // in reverse declaration order (storage_ is declared first
+  // so it destructs LAST — the instance lock and the
+  // clean-shutdown record outlive the window, the WebView2
+  // adapter, and the worker, which uses storage's rollback
+  // guard and identity secret), and the layout keeps padding
+  // minimal (clang-analyzer-optin.performance.Padding).
+  // Storage runtime (Phase 06 Step 1). Null when storage is
+  // disabled.
   std::unique_ptr<storage_runtime> storage_;
-  // Worker supervisor (Phase 06 Step 2), declared before window_ /
-  // webview_ so it destructs after them; ordered shutdown stops
-  // it explicitly (worker_stop teardown step, run() post-loop)
-  // and the destructor stops it defensively. Null when the
-  // worker is disabled.
+  // Worker supervisor (Phase 06 Step 2), declared before
+  // window_ / webview_ so it destructs after them; ordered
+  // shutdown stops it explicitly (worker_stop teardown step,
+  // run() post-loop) and the destructor stops it defensively.
+  // Null when the worker is disabled or failed to create.
   std::unique_ptr<worker_supervisor> worker_;
+  std::unique_ptr<window> window_;
+  std::unique_ptr<webview> webview_;
+  // Snapshot of the window's HWND (as void*, like window::native_handle)
+  // for cross-thread request_shutdown() marshaling. Set once in
+  // create() and never cleared: after teardown destroys the window a
+  // stale handle makes PostMessageW fail, and the marshal then falls
+  // back to PostThreadMessageW(WM_QUIT) with the shutdown latch set.
+  // Atomic so the cross-thread read never races the UI thread's
+  // window_ reset.
+  std::atomic<void*> window_handle_{nullptr};
+  // Degradation reasons queued for message-loop delivery (UI
+  // thread only). note_degradation() appends and posts the app
+  // message; deliver_degradations() (the app-message handler)
+  // emits the bridge event and invokes the callbacks, then
+  // clears the queue. Nothing in the timer path shows UI.
+  std::vector<std::string> pending_degradations_;
   // Last emitted worker snapshot key (UI thread only): the timer
   // poll emits host.worker_status only when this changes.
   std::string last_worker_event_key_;
+  // Supervisor creation/start failure text (UI thread only):
+  // non-empty when the worker was requested but no supervisor
+  // is running because creation or start() failed. Surfaced
+  // through worker_status().failure_reason so the startup
+  // surface can show it.
+  std::string worker_setup_failure_;
+  // Last post-running storage error already queued (code +
+  // message key): a new storage degradation queues only when
+  // the recorded error changes, so one episode notifies once.
+  std::string last_storage_degradation_key_;
+  bridge bridge_;
+  recovery recovery_;
+  host_options options_;
+  // Pending process exit code (the named kExit* constants above).
+  // request_shutdown() posts it as the WM_QUIT wParam; run() returns it
+  // (or the loop's wParam, which is the same value).
+  int exit_code_ = kExitClean;
+  // Win32 thread id of the create() caller — the UI thread that owns
+  // the window, the WebView2 STA, and run()'s message loop. Captured
+  // in create(); read by run() (same-thread check) and by
+  // request_shutdown() (cross-thread marshal decision). Atomic because
+  // request_shutdown() may read it from any thread. Zero until create()
+  // captures it; the host is not published before then.
+  std::atomic<std::uint32_t> owner_thread_id_{0};
+  lifecycle lifecycle_;
   // Worker-failure notification latch (UI thread only): true once
   // the current failure episode has been queued for delivery;
   // re-armed when the worker is observed running again. Set at
@@ -413,48 +454,11 @@ class host {
   // delivery at the first poll where the host is running, so it
   // is never swallowed.
   bool worker_failure_notified_ = false;
-  // Supervisor creation/start failure text (UI thread only):
-  // non-empty when the worker was requested but no supervisor
-  // is running because creation or start() failed. Surfaced
-  // through worker_status().failure_reason so the startup
-  // surface can show it.
-  std::string worker_setup_failure_;
-  // Degradation reasons queued for message-loop delivery (UI
-  // thread only). note_degradation() appends and posts the app
-  // message; deliver_degradations() (the app-message handler)
-  // emits the bridge event and invokes the callbacks, then
-  // clears the queue. Nothing in the timer path shows UI.
-  std::vector<std::string> pending_degradations_;
   bool pending_worker_failure_ = false;
-  // Last post-running storage error already queued (code +
-  // message key): a new storage degradation queues only when
-  // the recorded error changes, so one episode notifies once.
-  std::string last_storage_degradation_key_;
-  std::unique_ptr<window> window_;
-  std::unique_ptr<webview> webview_;
-  // Pending process exit code (the named kExit* constants above).
-  // request_shutdown() posts it as the WM_QUIT wParam; run() returns it
-  // (or the loop's wParam, which is the same value).
-  int exit_code_ = kExitClean;
   // True once create() has successfully initialized COM; run() releases
   // it exactly once and clears the flag. The destructor deliberately does
   // not CoUninitialize (see host.cpp).
   bool com_initialized_ = false;
-  // Win32 thread id of the create() caller — the UI thread that owns
-  // the window, the WebView2 STA, and run()'s message loop. Captured
-  // in create(); read by run() (same-thread check) and by
-  // request_shutdown() (cross-thread marshal decision). Atomic because
-  // request_shutdown() may read it from any thread. Zero until create()
-  // captures it; the host is not published before then.
-  std::atomic<std::uint32_t> owner_thread_id_{0};
-  // Snapshot of the window's HWND (as void*, like window::native_handle)
-  // for cross-thread request_shutdown() marshaling. Set once in
-  // create() and never cleared: after teardown destroys the window a
-  // stale handle makes PostMessageW fail, and the marshal then falls
-  // back to PostThreadMessageW(WM_QUIT) with the shutdown latch set.
-  // Atomic so the cross-thread read never races the UI thread's
-  // window_ reset.
-  std::atomic<void*> window_handle_{nullptr};
   // Shutdown latch: set by request_shutdown() BEFORE it marshals the
   // request to the UI thread (and by the UI-thread path itself), so a
   // shutdown requested during startup can never be lost between the

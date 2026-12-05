@@ -1274,17 +1274,6 @@ void window::handle_window_message(window_message msg) {
       }
       break;
     }
-    default: {
-      // App-defined messages (WM_APP + id): dispatched here so
-      // the host's degradation delivery runs in the message loop
-      // proper, never inside the timer callback above.
-      if (msg.message >= WM_APP && msg.message < WM_APP + 0x100U &&
-          app_message_callback_) {
-        app_message_callback_(
-            static_cast<std::uint32_t>(msg.message - WM_APP));
-      }
-      break;
-    }
     case WM_ENDSESSION: {
       // Wave 3, item 7b: wParam TRUE means the session really is ending
       // — run the end-session callback (the host closes the WebView2
@@ -1309,6 +1298,14 @@ void window::handle_window_message(window_message msg) {
       break;
     }
     default: {
+      // App-defined messages (WM_APP + id): dispatched here so
+      // the host's degradation delivery runs in the message loop
+      // proper, never inside the timer callback above.
+      if (msg.message >= WM_APP && msg.message < WM_APP + 0x100U &&
+          app_message_callback_) {
+        app_message_callback_(
+            static_cast<std::uint32_t>(msg.message - WM_APP));
+      }
       break;
     }
   }
