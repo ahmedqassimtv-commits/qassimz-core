@@ -1,49 +1,72 @@
-# apps/qassimz-ipc-worker — the standalone IPC demo worker
+# apps/qassimz-ipc-worker — the standalone IPC worker
 # (Phase 4, Step 2). Windows only: it speaks Named Pipes to a host.
 # Console subsystem (wmain, no WinMain — MSVC picks wmainCRTStartup
 # automatically for a console app that defines wmain).
-add_executable(qassimz-ipc-worker
-  src/main.cpp
-)
+#
+# D-04: two executables from the same sources.
+#  * qassimz-ipc-worker      — the shipping worker. QASSIMZ_TESTING
+#    is never defined for it, in any configuration: no demo.*
+#    handlers, no QASSIMZ_WORKER_TEST_MODE fault modes.
+#  * qassimz-ipc-worker-test — the test worker: demo.* handlers
+#    and the QASSIMZ_WORKER_TEST_MODE fault modes. Spawned by
+#    tests only.
+# Behaviour never switches on the QASSIMZ_BUILD_TESTS option; the
+# define lives on the test target alone.
+add_executable(qassimz-ipc-worker src/main.cpp)
+add_executable(qassimz-ipc-worker-test src/main.cpp src/registration.cpp)
 
-target_link_libraries(qassimz-ipc-worker PRIVATE
+foreach(worker_target qassimz-ipc-worker qassimz-ipc-worker-test)
+  target_link_libraries(${worker_target} PRIVATE
+    qcore-ipc
+    qcore-security
+  )
+  # The worker uses the ipc detail helpers (hex token decode, env
+  # reading) — the ipc src dir is a PRIVATE include dir for this
+  # app only, never a public header path.
+  target_include_directories(${worker_target} PRIVATE
+    ${CMAKE_SOURCE_DIR}/engine/qcore-ipc/src
+  )
+  # The transport tests spawn the test worker: it must sit next
+  # to the test binary (same shared output dir — see
+  # engine/qcore-ipc/CMakeLists) and be built before the tests run.
+  set_target_properties(${worker_target} PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+  qassimz_configure_target(${worker_target})
+  # No side-by-side DLLs ship beside either worker exe
+  # (Instinct amendment 2).
+  qassimz_harden_executable(${worker_target} SYSTEM32_ONLY)
+endforeach()
+
+set_target_properties(qassimz-ipc-worker-test PROPERTIES
+  OUTPUT_NAME qassimz-ipc-worker-test)
+target_compile_definitions(qassimz-ipc-worker-test PRIVATE QASSIMZ_TESTING)
+
+# The production registration TU as its own object library
+# (D-04): qassimz-ipc-worker links it, and
+# qassimz-ipc-worker-prod-tests links the same objects, so the
+# production test exercises the shipped registration code rather
+# than a header-only stand-in. Compiled without QASSIMZ_TESTING.
+add_library(qassimz-ipc-worker-prod-objects OBJECT src/registration.cpp)
+target_link_libraries(qassimz-ipc-worker-prod-objects PUBLIC
   qcore-ipc
   qcore-security
 )
-
-# The worker uses the ipc detail helpers (hex token decode, env
-# reading) — the ipc src dir is a PRIVATE include dir for this app
-# only, never a public header path.
-target_include_directories(qassimz-ipc-worker PRIVATE
-  ${CMAKE_SOURCE_DIR}/engine/qcore-ipc/src
+target_include_directories(qassimz-ipc-worker-prod-objects PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+qassimz_configure_target(qassimz-ipc-worker-prod-objects)
+target_link_libraries(qassimz-ipc-worker PRIVATE
+  qassimz-ipc-worker-prod-objects
 )
 
-# The transport tests spawn this exe: it must sit next to the test
-# binary (same shared output dir — see engine/qcore-ipc/CMakeLists)
-# and be built before the tests run.
-set_target_properties(qassimz-ipc-worker PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 if(TARGET qcore-ipc-tests)
-  add_dependencies(qcore-ipc-tests qassimz-ipc-worker)
+  add_dependencies(qcore-ipc-tests qassimz-ipc-worker-test)
 endif()
-# The host worker-supervisor tests spawn this exe too (Phase 06
-# Step 2).
+# The host worker-supervisor tests spawn the test worker too
+# (Phase 06 Step 2).
 if(TARGET qcore-host-tests)
-  add_dependencies(qcore-host-tests qassimz-ipc-worker)
+  add_dependencies(qcore-host-tests qassimz-ipc-worker-test)
 endif()
-
-qassimz_configure_target(qassimz-ipc-worker)
-
-# APP-01 (defect sweep Commit 10): demo.* handlers are testing-only.
-# Test builds define QASSIMZ_TESTING for the worker so the transport
-# tests can drive demo.echo/demo.delay/demo.shutdown; production
-# builds (QASSIMZ_BUILD_TESTS=OFF) ship a worker with no demo
-# handlers at all.
-if(QASSIMZ_BUILD_TESTS)
-  target_compile_definitions(qassimz-ipc-worker PRIVATE QASSIMZ_TESTING)
-endif()
-# No side-by-side DLLs ship beside qassimz-ipc-worker.exe (Instinct amendment 2).
-qassimz_harden_executable(qassimz-ipc-worker SYSTEM32_ONLY)
 
 if(QASSIMZ_BUILD_TESTS)
   add_subdirectory(tests)

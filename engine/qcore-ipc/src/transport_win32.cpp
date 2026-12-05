@@ -446,10 +446,28 @@ qcore::result<void> named_pipe_transport::pump() {
     // is no I/O to do. The app re-connects when reconnect_due().
     return qcore::result<void>::ok();
   }
-  if (im.channel->state() == channel_state::closed) {
-    im.on_pipe_broken();
-    return qcore::result<void>::err(
-        ipc_error(errors::kIpcNotConnected, "channel is closed"));
+  if (im.connected) {
+    const channel_state state = im.channel->state();
+    if (state == channel_state::closed) {
+      im.on_pipe_broken();
+      return qcore::result<void>::err(
+          ipc_error(errors::kIpcNotConnected, "channel is closed"));
+    }
+    if (state == channel_state::reconnecting ||
+        state == channel_state::disconnected) {
+      // D-03: the transport is the single owner of connection
+      // state. The channel declared this connection dead on its
+      // own (heartbeat miss -> reconnecting), so drop the pipe
+      // and the pending read here. Do NOT call on_pipe_broken():
+      // that notifies the channel again, and enter_reconnecting()
+      // resets reconnect_due_ and restarts the backoff, delaying
+      // the reconnect the channel already scheduled.
+      // connecting/handshaking are deliberately absent from this
+      // set: the pipe is legitimately open while the handshake is
+      // in flight.
+      im.disconnect_pipe();
+      return qcore::result<void>::ok();
+    }
   }
   HANDLE events[2];
   int count = 0;
@@ -536,6 +554,10 @@ qcore::result<void> named_pipe_transport::impl::issue_read() {
     return qcore::result<void>::err(ipc_error(
         errors::kIpcNotConnected, "pipe read failed: peer is gone"));
   }
+  // Every other read error also tears the pipe down (D-03): an
+  // unmapped I/O error must not leave the transport reporting
+  // connected while every pump repeats the same failure.
+  on_pipe_broken();
   return qcore::result<void>::err(
       transport_error("pipe read failed", error));
 }
@@ -563,6 +585,9 @@ qcore::result<void> named_pipe_transport::impl::start_write() {
     return qcore::result<void>::err(ipc_error(
         errors::kIpcNotConnected, "pipe write failed: peer is gone"));
   }
+  // Every other write error also tears the pipe down (D-03), for
+  // the same single-owner reason as issue_read.
+  on_pipe_broken();
   return qcore::result<void>::err(
       transport_error("pipe write failed", error));
 }

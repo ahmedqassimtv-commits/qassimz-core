@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "demo_handlers.hpp"
+#include "registration.hpp"
 #include "qcore/ipc/protocol.hpp"
 #include "qcore/ipc/router.hpp"
 
@@ -43,3 +44,21 @@ TEST(WorkerDemoHandlers, ProductionBuildRejectsDemoHandlers) {
   EXPECT_FALSE(shutdown_requested);
 }
 #pragma warning(pop)
+
+// D-04: the shipped registration entry point itself (linked from
+// qassimz-ipc-worker-prod-objects, the same objects the
+// production exe links) registers the production surface and no
+// demo surface.
+TEST(WorkerDemoHandlers, ProductionRegistrationHasNoDemoSurface) {
+  qcore::ipc::router router;
+  bool shutdown_requested = false;
+  const auto registered =
+      qassimz::worker::register_worker_handlers(router, shutdown_requested);
+  ASSERT_TRUE(registered.has_value()) << registered.error().to_string();
+  EXPECT_TRUE(router.has_handler("worker.ping"));
+  EXPECT_TRUE(router.has_handler("worker.shutdown"));
+  EXPECT_FALSE(router.has_handler("demo.echo"));
+  EXPECT_FALSE(router.has_handler("demo.delay"));
+  EXPECT_FALSE(router.has_handler("demo.shutdown"));
+  EXPECT_FALSE(shutdown_requested);
+}

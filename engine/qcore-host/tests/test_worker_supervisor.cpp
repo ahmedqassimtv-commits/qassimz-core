@@ -321,7 +321,7 @@ std::filesystem::path worker_exe_path() {
              std::wstring(buffer.data(),
                           static_cast<std::size_t>(length)))
              .parent_path() /
-         "qassimz-ipc-worker.exe";
+         "qassimz-ipc-worker-test.exe";
 }
 
 std::unique_ptr<worker_supervisor> make_supervisor(

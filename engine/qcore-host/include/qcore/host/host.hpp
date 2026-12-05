@@ -393,6 +393,14 @@ class host {
   // Storage runtime (Phase 06 Step 1). Null when storage is
   // disabled.
   std::unique_ptr<storage_runtime> storage_;
+  // Member order no longer carries the callback-safety rule: the
+  // host destructor tears the UI down explicitly (worker ->
+  // webview -> window, see host.cpp), so window_ and webview_ are
+  // gone before bridge_, recovery_, options_ and lifecycle_ are
+  // destroyed. The declaration order below is kept for the
+  // padding rule only (clang-analyzer-optin.performance.Padding):
+  // do not reorder members to "fix" teardown, and do not delete
+  // the explicit resets in the destructor.
   // Worker supervisor (Phase 06 Step 2), declared before
   // window_ / webview_ so it destructs after them; ordered
   // shutdown stops it explicitly (worker_stop teardown step,

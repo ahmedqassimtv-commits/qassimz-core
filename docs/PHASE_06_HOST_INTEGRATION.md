@@ -253,13 +253,20 @@ the bounded session-end window is better spent flushing logs.
 
 `worker.ping` (echo payload) and `worker.shutdown` (reply
 "bye", drain, exit 0) are production handlers, registered in
-every build (`production_handlers.hpp`); `demo.*` stays
-testing-only. Testing builds accept
-`QASSIMZ_WORKER_TEST_MODE` fault modes for the supervisor tests:
-`exit-immediately`, `never-handshake`, `wrong-version` (raw
-pipe frame with version byte 2 — the channel cannot produce
-one, it always speaks v1 and auto-answers), and `bad-token`.
-Production builds never read the variable.
+every build (`production_handlers.hpp`). Two worker targets
+exist (D-04): `qassimz-ipc-worker`, the shipping worker —
+`QASSIMZ_TESTING` is never defined for it, so it carries only
+the production surface — and `qassimz-ipc-worker-test`, the
+test-only worker that carries `demo.*` and accepts the
+`QASSIMZ_WORKER_TEST_MODE` fault modes for the supervisor
+tests: `exit-immediately`, `never-handshake`, `wrong-version`
+(raw pipe frame with version byte 2 — the channel cannot
+produce one, it always speaks v1 and auto-answers), and
+`bad-token`. The CI `prod-worker` job builds the production
+preset (`windows-msvc-release-prod`, `QASSIMZ_BUILD_TESTS=OFF`),
+hardening-checks that exe (CFG/CET), and runs
+`.github/scripts/check_prod_worker.py` on it to prove no test
+surface ships.
 
 ### Tests
 

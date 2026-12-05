@@ -25,11 +25,13 @@
 //   demo.shutdown — replies "bye", then the worker exits 0 after the
 //                   response is flushed (the graceful-shutdown path).
 // worker.* are production handlers (production_handlers.hpp, every
-// build); demo.* exist only under QASSIMZ_TESTING.
+// build); demo.* exist only in qassimz-ipc-worker-test.exe, the
+// test-only worker target that alone defines QASSIMZ_TESTING —
+// the shipping qassimz-ipc-worker.exe never carries them (D-04).
 //
-// Test modes (QASSIMZ_TESTING only, QASSIMZ_WORKER_TEST_MODE env —
-// Phase 06 Step 2 supervisor fault tests; production never reads
-// the variable): "exit-immediately" exits 3 at startup;
+// Test modes (qassimz-ipc-worker-test.exe only,
+// QASSIMZ_WORKER_TEST_MODE env — Phase 06 Step 2 supervisor fault
+// tests; the production worker never reads the variable): "exit-immediately" exits 3 at startup;
 // "never-handshake" connects raw and answers nothing;
 // "wrong-version" writes one raw frame with protocol version 2;
 // "bad-token" presents a flipped session token.
@@ -55,6 +57,7 @@
 #include <windows.h>
 
 #include "detail/win32_util.hpp"
+#include "registration.hpp"
 #include "qcore/error.hpp"
 #include "qcore/ipc/auth.hpp"
 #include "qcore/ipc/channel.hpp"
@@ -370,23 +373,16 @@ int wmain(int argc, wchar_t* argv[]) {
   }
 #endif
 
-  // Router: worker.* production handlers (every build) plus
-  // demo.* handlers under QASSIMZ_TESTING only (APP-01).
+  // Router: the one registration entry point (D-04) — worker.*
+  // production handlers in every build, demo.* only in the
+  // qassimz-ipc-worker-test target (QASSIMZ_TESTING).
   bool shutdown_requested = false;
   qcore::ipc::router router;
-  const auto production_registered =
-      qassimz::worker::register_production_handlers(router,
-                                                    shutdown_requested);
-  if (!production_registered.has_value()) {
+  const auto handlers_registered =
+      qassimz::worker::register_worker_handlers(router, shutdown_requested);
+  if (!handlers_registered.has_value()) {
     std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
-                 production_registered.error().to_string().c_str());
-    return 1;
-  }
-  const auto demo_registered =
-      qassimz::worker::register_demo_handlers(router, shutdown_requested);
-  if (!demo_registered.has_value()) {
-    std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
-                 demo_registered.error().to_string().c_str());
+                 handlers_registered.error().to_string().c_str());
     return 1;
   }
 #ifdef QASSIMZ_TESTING

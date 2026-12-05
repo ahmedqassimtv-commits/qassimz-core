@@ -9,6 +9,10 @@
       "name": "windows-msvc-release"
     },
     {
+      "configurePreset": "windows-msvc-release-prod",
+      "name": "windows-msvc-release-prod"
+    },
+    {
       "configurePreset": "windows-msvc-asan",
       "name": "windows-msvc-asan"
     },
@@ -61,6 +65,15 @@
       "displayName": "Windows MSVC Release",
       "inherits": "windows-base",
       "name": "windows-msvc-release"
+    },
+    {
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "QASSIMZ_BUILD_TESTS": "OFF"
+      },
+      "displayName": "Windows MSVC Release, production worker (no test surface)",
+      "inherits": "windows-base",
+      "name": "windows-msvc-release-prod"
     },
     {
       "cacheVariables": {

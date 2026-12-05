@@ -253,4 +253,64 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
                 final_state == qcore::host::lifecycle_state::stopped);
   }
 }
+
+// D-01 regression net: destroy the host ON ITS OWNING THREAD
+// immediately after create(), without run() and without pumping
+// a message loop. Member declaration order destroys bridge_,
+// recovery_, options_ and lifecycle_ before window_/webview_,
+// so if ~host did not tear the UI down explicitly (worker ->
+// webview -> window), a WebView2 startup completion or a queued
+// poll callback could touch destroyed members during implicit
+// member destruction. This is a lifetime test, not an assertion
+// on member addresses: its failure mode is a crash or a hang,
+// which the windows-msvc-asan job reports; a plain debug build
+// will usually pass even when the order is wrong.
+TEST(HostLifecycleWin32, DestroyDuringStartupOnOwningThread) {
+  struct destroy_state {
+    std::atomic<bool> create_failed{false};
+    std::atomic<bool> finished{false};
+  };
+  auto state = std::make_shared<destroy_state>();
+  std::thread runner([state] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    options.webview.user_data_folder =
+        std::filesystem::temp_directory_path() /
+        "qassimz-testhost-destroy-during-startup";
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      state->create_failed.store(true, std::memory_order_release);
+      state->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto host_instance = std::move(created).take_value();
+    // Destroy on this owning thread right away: no run(), no
+    // message pump. ~host must close the webview against the
+    // live window and reset both UI objects before the members
+    // their callbacks read are destroyed.
+    host_instance.reset();
+    state->finished.store(true, std::memory_order_release);
+  });
+  // No ASSERT before the thread is joined or detached (same rule
+  // as the test above): record the failure, always join-or-detach,
+  // then assert. Bounded 30 s wait for the finished flag.
+  std::string failure;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  while (!state->finished.load(std::memory_order_acquire) &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  if (state->create_failed.load(std::memory_order_acquire)) {
+    failure = "host::create failed on the runner thread";
+  } else if (!state->finished.load(std::memory_order_acquire)) {
+    failure = "destroy did not complete within 30s";
+  }
+  if (state->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    runner.detach();
+  }
+  ASSERT_TRUE(failure.empty()) << failure;
+}
 #endif
