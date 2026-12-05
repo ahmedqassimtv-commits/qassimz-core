@@ -56,6 +56,7 @@ jobs:
   build-test:
     name: build+test (${{ matrix.preset }})
     runs-on: windows-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -110,11 +111,21 @@ jobs:
           cmake --preset ${{ matrix.preset }}
       - name: Build (${{ matrix.preset }})
         run: cmake --build --preset ${{ matrix.preset }}
+      - name: UI output matches source (D-16)
+        run: python .github/scripts/sync_ui.py check apps/qassimz-host/ui out/build/${{ matrix.preset }}/bin/ui
+      - name: UI events render (D-06)
+        run: node .github/scripts/check_ui_events.js
+      - name: Timeout gates (D-17)
+        run: |
+          python .github/scripts/check_timeouts.py ci .github/workflows/ci.yml
+          python .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
         if: matrix.run-tests
         run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         if: matrix.run-tests
+        env:
+          EXPECTED_COUNTS_MANIFEST: tests/expected_counts.json
         run: python .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
       - name: Verify CFG/CET in shipped binaries (release)
         if: matrix.preset == 'windows-msvc-release'
@@ -138,6 +149,7 @@ jobs:
   prod-worker:
     name: production worker (no test surface)
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,6 +194,7 @@ jobs:
   build-test-linux:
     name: build+test-linux (${{ matrix.preset }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -219,9 +232,13 @@ jobs:
         run: cmake --preset ${{ matrix.preset }}
       - name: Build (${{ matrix.preset }})
         run: cmake --build --preset ${{ matrix.preset }}
+      - name: Timeout gate (D-17)
+        run: python3 .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
         run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
       - name: GTEST_SKIP gate (${{ matrix.preset }})
+        env:
+          EXPECTED_COUNTS_MANIFEST: tests/expected_counts.json
         run: python3 .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
 
   # Static analysis is two parallel jobs (CI-speedup PR): clang-tidy is
@@ -235,6 +252,7 @@ jobs:
   static-analysis-tidy:
     name: static-analysis (clang-tidy)
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -381,6 +399,7 @@ jobs:
   static-analysis-analyze:
     name: static-analysis (MSVC /analyze)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -425,6 +444,8 @@ jobs:
         # is a coverage decision for a separate PR, not a speedup.
         run: ctest --preset windows-msvc-analyze --output-on-failure --output-junit junit-windows-msvc-analyze.xml
       - name: GTEST_SKIP gate (analyzed build)
+        env:
+          EXPECTED_COUNTS_MANIFEST: tests/expected_counts.json
         run: python .github/scripts/check_gtest_skips.py out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
 
   crash-test:
@@ -436,6 +457,7 @@ jobs:
     # The dump, report, PDB and manifest are uploaded as an artifact.
     name: crash-test (release, no ASan)
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
