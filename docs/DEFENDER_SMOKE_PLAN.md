@@ -1,6 +1,6 @@
 # Defender / non-admin smoke plan (GAP-02)
 
-Status: **Deferred** — tracked in GitHub Issue #26; this file is the record.
+Status: **Second-user DPAPI check performed 2026-12-05** — user A (`adred`, standard user) protected an envelope; user B (second standard account on the same machine) was refused with `BLOCKED` (error 2005, kSecurityAccessDenied), and user B's own plain smoke passed as the control. Recorded on GitHub Issue #26, closed 2026-12-05; this file is the record. The Defender-lock steps (1–2) and the self-hosted nightly remain open.
 
 ## Why this exists
 
@@ -33,8 +33,11 @@ folder:
    restart the app, confirm the secret reads back.
 4. Repeat step 3 as a second standard user on the same machine;
    the first user's envelope must fail closed
-   (`kSecurityDpapiFailed` / user-mismatch), never silently
-   reinitialize. With the smoke binary:
+   (`kSecurityAccessDenied` (2005) — a wrong-user envelope
+   surfaces as access-denied, which is what the recorded run
+   printed; `kSecurityDpapiFailed` (2011) is the
+   corrupt-or-tampered branch, not user mismatch), never
+   silently reinitialize. With the smoke binary:
    - As user A: `qassimz-smoke --protect-file C:\Users\Public\envelope.qsec`
    - As user B (standard, non-admin): `qassimz-smoke --unprotect-file C:\Users\Public\envelope.qsec`
    - Correct: prints `BLOCKED` (exit 3). Failure: prints
@@ -63,6 +66,21 @@ never on the merge path):
 - Proven: retry budget, backoff floors, error classification,
   and fail-closed behavior against the fake backend; DPAPI
   error classification against synthetic codes.
-- Not proven: real Defender lock timing, real non-admin token
-  behavior. Those stay **UNCOVERED** until the manual smoke or
-  the self-hosted nightly runs.
+- Not proven: real Defender lock timing. Real non-admin DPAPI
+  isolation **was** proven by the manual second-user run on
+  2026-12-05: user B's unprotect of user A's envelope printed
+  `BLOCKED` with error 2005 (kSecurityAccessDenied), and user
+  B's own plain smoke passed (control), so the refusal is
+  isolation, not a broken DPAPI. Recorded on Issue #26
+  (closed 2026-12-05). Of this plan's record fields, the date
+  and the per-step results were captured; the Windows build
+  and the Defender engine version were not recorded. The
+  Defender-lock steps (1–2) stay **UNCOVERED** until they are
+  run or the self-hosted nightly exists.
+
+The smoke binary exercises the DPAPI primitive directly
+(protect/unprotect of an envelope file). The host identity
+path in `engine/qcore-host/src/storage_runtime.cpp` (around
+504–532), which refuses to regenerate the identity secret
+after a DPAPI or envelope failure, is a separate path this
+smoke does not exercise.
