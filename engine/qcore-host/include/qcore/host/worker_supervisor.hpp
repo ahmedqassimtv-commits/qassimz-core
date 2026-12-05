@@ -248,6 +248,12 @@ class worker_supervisor {
   // (kill-on-close backstop), and the pump thread joins. Safe to
   // call repeatedly and from any thread except a call() callback
   // (there it only records the stop request and returns err()).
+  // D-10: the join is bounded by kStopDeadline — on expiry stop()
+  // returns err(kIpcTimeout), the pump thread is detached (it
+  // keeps the impl alive through shared ownership and exits at
+  // its next stop check), and the worker remains bounded by the
+  // job object's kill-on-close.
+  static constexpr std::chrono::milliseconds kStopDeadline{10000};
   qcore::result<void> stop();
 
   // Current state snapshot. Safe from any thread.
@@ -256,7 +262,10 @@ class worker_supervisor {
  private:
   struct impl;
   explicit worker_supervisor(std::unique_ptr<impl> impl);
-  std::unique_ptr<impl> impl_;
+  // D-10: shared ownership so a stop() that hits its deadline can
+  // detach the pump thread without the impl dying under it; the
+  // thread's own copy keeps the impl alive until pump_main exits.
+  std::shared_ptr<impl> impl_;
 };
 
 }  // namespace qcore::host

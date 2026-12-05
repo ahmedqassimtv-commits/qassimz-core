@@ -153,12 +153,26 @@ if(QASSIMZ_BUILD_TESTS)
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
   qassimz_configure_test_target(qcore-host-tests)
 
-  add_custom_command(TARGET qcore-host-tests POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-      ${CMAKE_SOURCE_DIR}/apps/qassimz-host/ui
-      $<TARGET_FILE_DIR:qcore-host-tests>/ui
-    COMMENT "Copying proof UI next to qcore-host-tests"
-  )
+  # D-16: same sync as the host app — depends on every UI source
+  # file and prunes stale outputs, instead of a POST_BUILD copy
+  # that never re-runs on a UI edit.
+  file(GLOB_RECURSE QCORE_HOST_UI_FILES CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/apps/qassimz-host/ui/*)
+  add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ui-sync.stamp
+    COMMAND ${CMAKE_COMMAND}
+      -DSRC=${CMAKE_SOURCE_DIR}/apps/qassimz-host/ui
+      -DDST=$<TARGET_FILE_DIR:qcore-host-tests>/ui
+      -P ${CMAKE_SOURCE_DIR}/cmake/sync_ui.cmake
+    COMMAND ${CMAKE_COMMAND} -E touch
+      ${CMAKE_CURRENT_BINARY_DIR}/ui-sync.stamp
+    DEPENDS ${QCORE_HOST_UI_FILES}
+      ${CMAKE_SOURCE_DIR}/cmake/sync_ui.cmake
+    COMMENT "Syncing proof UI next to qcore-host-tests"
+    VERBATIM)
+  add_custom_target(qcore-host-tests-ui ALL
+    DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/ui-sync.stamp)
+  add_dependencies(qcore-host-tests-ui qcore-host-tests)
 
   include(GoogleTest)
   # Per-test TIMEOUT: a hung test (e.g. a shutdown that never ends
@@ -166,7 +180,7 @@ if(QASSIMZ_BUILD_TESTS)
   # whole time limit the way run #130 did (6h, four Windows jobs).
   gtest_discover_tests(qcore-host-tests
     DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}
-    PROPERTIES TIMEOUT 180)
+    PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
   if(MSVC)
     # PDBs must exist next to the test binary (Debug produces them by
@@ -175,5 +189,6 @@ if(QASSIMZ_BUILD_TESTS)
       COMMAND ${CMAKE_COMMAND}
         "-DFILES=$<TARGET_PDB_FILE:qcore-host-tests>"
         -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
+    set_tests_properties(qcore-host-tests-pdb-files-exist PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
   endif()
 endif()

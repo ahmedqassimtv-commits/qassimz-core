@@ -281,6 +281,11 @@ class host {
   // the WM_QUIT always happen on the UI thread that pumps run()'s loop
   // — PostQuitMessage only reaches the calling thread's queue, so a
   // direct cross-thread call would leave run() blocked forever.
+  // D-08: on the UI thread the teardown itself is POSTED to the
+  // message loop (perform_shutdown runs there), never executed
+  // inside the requesting handler — the handlers that call this
+  // (WM_CLOSE callback, host.shutdown, ProcessFailed) belong to
+  // objects the teardown destroys.
   qcore::result<void> request_shutdown();
 
   // Current lifecycle state (HOST-09: tests and diagnostics read
@@ -382,6 +387,36 @@ class host {
   // queued reason and invokes on_degraded (and on_worker_failed
   // for a worker episode). Runs in the message loop proper.
   void deliver_degradations();
+  // D-08: the shutdown teardown body, run only from the posted
+  // kShutdownAppMessage in the message loop (never inside a
+  // handler the teardown destroys).
+  qcore::result<void> perform_shutdown();
+  // One incoming web message: bridge dispatch + reply post. The
+  // webview message callback forwards here.
+  void handle_web_message(const std::string& raw);
+#ifdef QASSIMZ_TESTING
+ public:
+  // Test seam (D-08): queues a simulated web message into the
+  // message loop (UI thread) and records the bridge reply the
+  // host posts for it.
+  void simulate_web_message_for_test(std::string raw);
+  const std::string& last_bridge_reply_for_test() const {
+    return last_bridge_reply_for_test_;
+  }
+  // Test seam (D-09): notes a degradation exactly like the
+  // internal producers do.
+  void note_degradation_for_test(std::string reason) {
+    note_degradation(std::move(reason), false);
+  }
+  // Test seam (D-05): access to the storage runtime so a test
+  // can break and repair the database under a running host.
+  storage_runtime* storage_for_test() { return storage_.get(); }
+  // Test seam: runs `action` on the UI thread (posted), so a
+  // test can touch UI-thread-only state without racing the loop.
+  void run_on_ui_for_test(std::function<void()> action);
+
+ private:
+#endif
 
   // Member order is load-bearing twice over: destruction runs
   // in reverse declaration order (storage_ is declared first
@@ -423,6 +458,12 @@ class host {
   // emits the bridge event and invokes the callbacks, then
   // clears the queue. Nothing in the timer path shows UI.
   std::vector<std::string> pending_degradations_;
+  bool delivering_degradations_ = false;
+#ifdef QASSIMZ_TESTING
+  std::string pending_test_message_;
+  std::string last_bridge_reply_for_test_;
+  std::function<void()> pending_test_action_;
+#endif
   // Last emitted worker snapshot key (UI thread only): the timer
   // poll emits host.worker_status only when this changes.
   std::string last_worker_event_key_;

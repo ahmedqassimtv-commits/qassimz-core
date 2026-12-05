@@ -32,6 +32,7 @@
 
 #include "qcore/host/host.hpp"
 #include "qcore/host/security.hpp"
+#include "qcore/host/storage_runtime.hpp"
 #include "qcore/host/webview.hpp"
 #include "qcore/host/window.hpp"
 
@@ -314,3 +315,380 @@ TEST(HostLifecycleWin32, DestroyDuringStartupOnOwningThread) {
   ASSERT_TRUE(failure.empty()) << failure;
 }
 #endif
+
+// D-08: host.shutdown over the bridge on a real host delivers its
+// reply. Before the fix the teardown ran inside the bridge
+// handler, destroyed the webview, and the reply post found a
+// null webview — the reply was lost. Now the teardown is posted
+// to the message loop, so the reply is posted first.
+TEST(HostLifecycleWin32, BridgeShutdownDeliversReply) {
+  struct state {
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<bool> create_failed{false};
+    std::atomic<int> exit_code{-1};
+    std::atomic<bool> finished{false};
+    std::unique_ptr<qcore::host::host> retired;
+  };
+  auto shared = std::make_shared<state>();
+  std::thread runner([shared] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    options.webview.user_data_folder =
+        std::filesystem::temp_directory_path() / "qassimz-testhost-d08";
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      shared->create_failed.store(true, std::memory_order_release);
+      shared->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto host_instance = std::move(created).take_value();
+    shared->published.store(host_instance.get(), std::memory_order_release);
+    shared->exit_code.store(host_instance->run(), std::memory_order_release);
+    shared->retired = std::move(host_instance);
+    shared->finished.store(true, std::memory_order_release);
+  });
+
+  std::string failure;
+  const auto wait_until = [](const auto& predicate, int seconds) {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (!predicate() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return predicate();
+  };
+  qcore::host::host* host_instance = nullptr;
+  if (!wait_until(
+          [&] {
+            host_instance = shared->published.load(std::memory_order_acquire);
+            return host_instance != nullptr ||
+                   shared->create_failed.load(std::memory_order_acquire);
+          },
+          20) ||
+      host_instance == nullptr) {
+    failure = "host was not published within 20s";
+  } else if (!wait_until(
+                 [&] {
+                   return host_instance->current_state() ==
+                          qcore::host::lifecycle_state::running;
+                 },
+                 30)) {
+    failure = "host never reached running within 30s";
+  } else {
+    host_instance->simulate_web_message_for_test(
+        "{\"id\":\"d08-1\",\"type\":\"host.shutdown\",\"payload\":"
+        "{\"confirm\":true}}");
+    if (!wait_until(
+            [&] {
+              return shared->exit_code.load(std::memory_order_acquire) != -1;
+            },
+            30)) {
+      failure = "run() did not return within 30s of host.shutdown";
+    }
+  }
+  if (shared->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    if (failure.empty()) {
+      failure = "runner thread did not finish within the bounded waits";
+    }
+    runner.detach();
+  }
+  ASSERT_TRUE(failure.empty()) << failure;
+  ASSERT_NE(shared->retired, nullptr);
+  EXPECT_EQ(shared->exit_code.load(std::memory_order_acquire),
+            qcore::host::kExitClean);
+  const std::string& reply = shared->retired->last_bridge_reply_for_test();
+  EXPECT_NE(reply.find("d08-1"), std::string::npos) << reply;
+  EXPECT_NE(reply.find("shutting_down"), std::string::npos) << reply;
+}
+
+// D-07: on_degraded must not capture a stack local by reference.
+// The app builds its callback over a shared cell captured by
+// value; this test reproduces that wiring with real host_options
+// built inside a helper, then invokes the callback after the
+// helper has returned — a reference capture would dangle here.
+TEST(HostLifecycleWin32, DegradedCallbackSurvivesHelperReturn) {
+  struct observed {
+    std::atomic<void*> owner{nullptr};
+    std::atomic<bool> called{false};
+  };
+  auto seen = std::make_shared<observed>();
+  auto cell = std::make_shared<qcore::host::host*>(nullptr);
+
+  const auto build_options = [cell, seen] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    options.webview.user_data_folder =
+        std::filesystem::temp_directory_path() / "qassimz-testhost-d07";
+    options.on_degraded = [cell, seen](const std::string&) {
+      qcore::host::host* const host_ptr = *cell;
+      seen->owner.store(
+          host_ptr != nullptr ? host_ptr->window_handle() : nullptr,
+          std::memory_order_release);
+      seen->called.store(true, std::memory_order_release);
+    };
+    return options;
+  };
+
+  qcore::host::host_options options = build_options();
+  auto created = qcore::host::host::create(options);
+  ASSERT_TRUE(created.has_value()) << created.error().to_string();
+  auto host_instance = std::move(created).take_value();
+  ASSERT_NE(host_instance, nullptr);
+  *cell = host_instance.get();
+
+  // The helper has returned; the callback must still read the
+  // live cell, not a dead stack slot.
+  ASSERT_TRUE(static_cast<bool>(options.on_degraded));
+  options.on_degraded("test degradation");
+  EXPECT_TRUE(seen->called.load(std::memory_order_acquire));
+  EXPECT_EQ(seen->owner.load(std::memory_order_acquire),
+            host_instance->window_handle());
+}
+
+// D-09: two degradations arriving while a box would be up raise
+// exactly one box, and a shutdown requested during the box ends
+// cleanly with no second delivery on the shutting-down host.
+TEST(HostLifecycleWin32, DegradationBoxIsSingleAndShutdownClean) {
+  struct state {
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<bool> create_failed{false};
+    std::atomic<int> exit_code{-1};
+    std::atomic<bool> finished{false};
+    std::atomic<int> boxes{0};
+    std::unique_ptr<qcore::host::host> retired;
+  };
+  auto shared = std::make_shared<state>();
+  std::thread runner([shared] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    options.webview.user_data_folder =
+        std::filesystem::temp_directory_path() / "qassimz-testhost-d09";
+    auto cell = std::make_shared<qcore::host::host*>(nullptr);
+    options.on_degraded = [cell, shared](const std::string&) {
+      const int box = shared->boxes.fetch_add(1) + 1;
+      qcore::host::host* const host_ptr = *cell;
+      if (box == 1 && host_ptr != nullptr) {
+        // Simulate the modal box's nested loop: a second
+        // degradation arrives, then a shutdown is requested,
+        // all while the first box is "up".
+        host_ptr->note_degradation_for_test("second degradation");
+        static_cast<void>(host_ptr->request_shutdown());
+      }
+    };
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      shared->create_failed.store(true, std::memory_order_release);
+      shared->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto host_instance = std::move(created).take_value();
+    *cell = host_instance.get();
+    shared->published.store(host_instance.get(), std::memory_order_release);
+    shared->exit_code.store(host_instance->run(), std::memory_order_release);
+    shared->retired = std::move(host_instance);
+    shared->finished.store(true, std::memory_order_release);
+  });
+
+  std::string failure;
+  const auto wait_until = [](const auto& predicate, int seconds) {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (!predicate() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return predicate();
+  };
+  qcore::host::host* host_instance = nullptr;
+  if (!wait_until(
+          [&] {
+            host_instance = shared->published.load(std::memory_order_acquire);
+            return host_instance != nullptr ||
+                   shared->create_failed.load(std::memory_order_acquire);
+          },
+          20) ||
+      host_instance == nullptr) {
+    failure = "host was not published within 20s";
+  } else if (!wait_until(
+                 [&] {
+                   return host_instance->current_state() ==
+                          qcore::host::lifecycle_state::running;
+                 },
+                 30)) {
+    failure = "host never reached running within 30s";
+  } else {
+    host_instance->note_degradation_for_test("first degradation");
+    if (!wait_until(
+            [&] {
+              return shared->exit_code.load(std::memory_order_acquire) != -1;
+            },
+            30)) {
+      failure = "run() did not return within 30s";
+    }
+  }
+  if (shared->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    if (failure.empty()) {
+      failure = "runner thread did not finish within the bounded waits";
+    }
+    runner.detach();
+  }
+  ASSERT_TRUE(failure.empty()) << failure;
+  EXPECT_EQ(shared->exit_code.load(std::memory_order_acquire),
+            qcore::host::kExitClean);
+  EXPECT_EQ(shared->boxes.load(std::memory_order_acquire), 1);
+}
+
+// D-05: a post-startup storage failure queues exactly one
+// degradation, and a later success re-arms the latch so the next
+// failure queues a fresh one. The failure is real: the host_meta
+// table is dropped under the running host, so the periodic probe
+// fails; recreating it makes the probe succeed again.
+TEST(HostLifecycleWin32, StorageProbeFailureQueuesOneDegradation) {
+  struct state {
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<bool> create_failed{false};
+    std::atomic<int> exit_code{-1};
+    std::atomic<bool> finished{false};
+    std::atomic<int> degradations{0};
+    std::unique_ptr<qcore::host::host> retired;
+  };
+  auto shared = std::make_shared<state>();
+  std::thread runner([shared] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    options.webview.user_data_folder =
+        std::filesystem::temp_directory_path() / "qassimz-testhost-d05";
+    options.storage_root =
+        std::filesystem::temp_directory_path() / "qassimz-testhost-d05-store";
+    options.on_degraded = [shared](const std::string& reason) {
+      if (reason.find("storage") != std::string::npos) {
+        shared->degradations.fetch_add(1);
+      }
+    };
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      shared->create_failed.store(true, std::memory_order_release);
+      shared->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto host_instance = std::move(created).take_value();
+    shared->published.store(host_instance.get(), std::memory_order_release);
+    shared->exit_code.store(host_instance->run(), std::memory_order_release);
+    shared->retired = std::move(host_instance);
+    shared->finished.store(true, std::memory_order_release);
+  });
+
+  std::string failure;
+  const auto wait_until = [](const auto& predicate, int seconds) {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (!predicate() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return predicate();
+  };
+  qcore::host::host* host_instance = nullptr;
+  if (!wait_until(
+          [&] {
+            host_instance = shared->published.load(std::memory_order_acquire);
+            return host_instance != nullptr ||
+                   shared->create_failed.load(std::memory_order_acquire);
+          },
+          20) ||
+      host_instance == nullptr) {
+    failure = "host was not published within 20s";
+  } else if (!wait_until(
+                 [&] {
+                   return host_instance->current_state() ==
+                          qcore::host::lifecycle_state::running;
+                 },
+                 30)) {
+    failure = "host never reached running within 30s";
+  } else {
+    // Break storage under the running host, on the UI thread
+    // (the database is single-threaded; the poll timer runs
+    // there too).
+    auto* storage = host_instance->storage_for_test();
+    if (storage == nullptr) {
+      failure = "storage runtime missing under a running host";
+    } else {
+      std::atomic<bool> dropped{false};
+      host_instance->run_on_ui_for_test([storage, &dropped] {
+        dropped.store(
+            storage->database().exec("DROP TABLE host_meta").has_value(),
+            std::memory_order_release);
+      });
+      if (!wait_until(
+              [&] { return dropped.load(std::memory_order_acquire); }, 20)) {
+        failure = "could not drop host_meta to break the probe";
+      } else if (!wait_until(
+                     [&] {
+                       return shared->degradations.load(
+                                  std::memory_order_acquire) >= 1;
+                     },
+                     20)) {
+        failure = "no storage degradation within 20s of the break";
+      } else {
+        std::atomic<bool> repaired{false};
+        host_instance->run_on_ui_for_test([storage, &repaired] {
+          repaired.store(
+              storage->database()
+                  .exec("CREATE TABLE host_meta (key TEXT PRIMARY KEY, "
+                        "value TEXT)")
+                  .has_value() &&
+                  storage->probe().has_value(),
+              std::memory_order_release);
+        });
+        if (!wait_until(
+                [&] { return repaired.load(std::memory_order_acquire); },
+                20)) {
+          failure = "probe did not recover after repair";
+        } else {
+          std::atomic<bool> dropped_again{false};
+          host_instance->run_on_ui_for_test([storage, &dropped_again] {
+            dropped_again.store(
+                storage->database().exec("DROP TABLE host_meta").has_value(),
+                std::memory_order_release);
+          });
+          if (!wait_until(
+                  [&] {
+                    return dropped_again.load(std::memory_order_acquire);
+                  },
+                  20)) {
+            failure = "could not drop host_meta for the second episode";
+          } else if (!wait_until(
+                         [&] {
+                           return shared->degradations.load(
+                                      std::memory_order_acquire) >= 2;
+                         },
+                         20)) {
+            failure = "latch did not re-arm: no second degradation";
+          }
+        }
+      }
+    }
+    if (failure.empty()) {
+      static_cast<void>(host_instance->request_shutdown());
+      if (!wait_until(
+              [&] {
+                return shared->exit_code.load(std::memory_order_acquire) != -1;
+              },
+              30)) {
+        failure = "run() did not return within 30s";
+      }
+    }
+  }
+  if (shared->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    if (failure.empty()) {
+      failure = "runner thread did not finish within the bounded waits";
+    }
+    runner.detach();
+  }
+  ASSERT_TRUE(failure.empty()) << failure;
+  EXPECT_EQ(shared->degradations.load(std::memory_order_acquire), 2);
+}

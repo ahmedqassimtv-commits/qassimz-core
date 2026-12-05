@@ -93,13 +93,14 @@ if(QASSIMZ_BUILD_TESTS)
   qassimz_configure_test_target(qcore-security-tests)
 
   include(GoogleTest)
-  gtest_discover_tests(qcore-security-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  gtest_discover_tests(qcore-security-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT} PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
   if(MSVC)
     add_test(NAME qcore-security-tests-pdb-file-exists
       COMMAND ${CMAKE_COMMAND}
         "-DFILES=$<TARGET_PDB_FILE:qcore-security-tests>"
         -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
+    set_tests_properties(qcore-security-tests-pdb-file-exists PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
   endif()
 
   if(WIN32)
@@ -111,8 +112,10 @@ if(QASSIMZ_BUILD_TESTS)
     qassimz_harden_executable(qcore-security-dll-probe SYSTEM32_ONLY)
     add_test(NAME security-dll-hardening-probe
       COMMAND qcore-security-dll-probe)
+    set_tests_properties(security-dll-hardening-probe PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
     add_test(NAME security-dll-hardening-probe-app-dir
       COMMAND qcore-security-dll-probe --app-dir)
+    set_tests_properties(security-dll-hardening-probe-app-dir PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
     # APPLICATION_DIR (0xA00) side-by-side load probe: a separate target
     # linked SYSTEM32_AND_APP_DIR (the probe above is SYSTEM32_ONLY and
@@ -140,6 +143,7 @@ if(QASSIMZ_BUILD_TESTS)
         $<TARGET_FILE_DIR:qcore-security-appdir-probe>)
     add_test(NAME security-appdir-dll-load
       COMMAND qcore-security-appdir-probe)
+    set_tests_properties(security-appdir-dll-load PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
     set(_appdir_neg_exe_dir ${CMAKE_CURRENT_BINARY_DIR}/appdir-negative/exe)
     set(_appdir_neg_cwd_dir ${CMAKE_CURRENT_BINARY_DIR}/appdir-negative/cwd)
@@ -154,6 +158,7 @@ if(QASSIMZ_BUILD_TESTS)
       COMMAND ${_appdir_neg_exe_dir}/qcore-security-appdir-probe.exe
         --expect-fail
       WORKING_DIRECTORY ${_appdir_neg_cwd_dir})
+    set_tests_properties(security-appdir-dll-load-negative PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
     # GAP-01: subdirectory decision — APPLICATION_DIR is the exe
     # directory only; a DLL in <exe-dir>\probe-sub\ must NOT load
@@ -170,6 +175,7 @@ if(QASSIMZ_BUILD_TESTS)
       COMMAND ${_appdir_sub_exe_dir}/qcore-security-appdir-probe.exe
         --expect-fail-subdir
       WORKING_DIRECTORY ${_appdir_sub_exe_dir})
+    set_tests_properties(security-appdir-dll-load-subdir-negative PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
     # Phase 06 Step 4 (4.3b): delay-load + forwarded-export DLL
     # under the hardened search order. The delay-loaded import is
@@ -193,6 +199,7 @@ if(QASSIMZ_BUILD_TESTS)
           $<TARGET_FILE_DIR:qcore-security-appdir-probe>)
       add_test(NAME security-appdir-dll-load-delayload
         COMMAND qcore-security-appdir-probe --delayload)
+      set_tests_properties(security-appdir-dll-load-delayload PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
       set(_delayload_neg_exe_dir ${CMAKE_CURRENT_BINARY_DIR}/delayload-negative/exe)
       set(_delayload_neg_cwd_dir ${CMAKE_CURRENT_BINARY_DIR}/delayload-negative/cwd)
@@ -207,6 +214,7 @@ if(QASSIMZ_BUILD_TESTS)
         COMMAND ${_delayload_neg_exe_dir}/qcore-security-appdir-probe.exe
           --delayload-expect-fail
         WORKING_DIRECTORY ${_delayload_neg_cwd_dir})
+      set_tests_properties(security-appdir-dll-load-delayload-negative PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
     endif()
 
     # Phase 06 Step 4 (4.1/4.2): standard-user-only tests. The
@@ -233,6 +241,7 @@ if(QASSIMZ_BUILD_TESTS)
     if(QASSIMZ_STANDARD_USER_TESTS)
       add_test(NAME security-standard-user
         COMMAND qcore-security-standard-user-tests)
+      set_tests_properties(security-standard-user PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
     endif()
 
     # Amendment 4: crash-dump secret-leak canary probe (built in all presets;
@@ -254,6 +263,7 @@ if(QASSIMZ_BUILD_TESTS)
           "-DEXE=$<TARGET_FILE:qcore-security-secret-canary>"
           "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/secret-canary-crash"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_secret_leak_dump.cmake)
+      set_tests_properties(security-secret-leak-dump-canary PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
     endif()
   endif()
 endif()

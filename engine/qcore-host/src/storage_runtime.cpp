@@ -444,11 +444,53 @@ storage_state storage_runtime::state() const {
   return current;
 }
 
+qcore::result<void> storage_runtime::probe() {
+  if (closed_) {
+    const qcore::error error = with_path(
+        storage_error(storage_errors::kStorageIoFailed,
+                      "storage_runtime is shut down; probe refused"),
+        database_path_);
+    note_runtime_error(error);
+    return qcore::result<void>::err(error);
+  }
+  qcore::result<qcore::storage::statement> query = database_.prepare(
+      "SELECT value FROM host_meta WHERE key = ?");
+  if (!query.has_value()) {
+    const qcore::error error = with_path(query.error(), database_path_);
+    note_runtime_error(error);
+    return qcore::result<void>::err(error);
+  }
+  qcore::storage::statement stmt = std::move(query).take_value();
+  const qcore::result<void> bound = stmt.bind_text(1, "start_count");
+  if (!bound.has_value()) {
+    const qcore::error error = with_path(bound.error(), database_path_);
+    note_runtime_error(error);
+    return qcore::result<void>::err(error);
+  }
+  const qcore::result<bool> row = stmt.step();
+  if (!row.has_value()) {
+    const qcore::error error = with_path(row.error(), database_path_);
+    note_runtime_error(error);
+    return qcore::result<void>::err(error);
+  }
+  // Success re-arms: a later failure is a new episode.
+  last_runtime_error_.reset();
+  return qcore::result<void>::ok();
+}
+
 void storage_runtime::note_runtime_error(const qcore::error& error) {
+  // D-05: the periodic probe can fail repeatedly; the visible
+  // note is recorded once per distinct error, not once per poll.
+  const bool same_as_last =
+      last_runtime_error_.has_value() &&
+      last_runtime_error_.value().code == error.code &&
+      last_runtime_error_.value().message == error.message;
   last_runtime_error_ = error;
-  // Runtime errors join the visible degraded state: a storage
-  // failure after startup must be as visible as one at open.
-  degraded_notes_.push_back("storage runtime error: " + error.message);
+  if (!same_as_last) {
+    // Runtime errors join the visible degraded state: a storage
+    // failure after startup must be as visible as one at open.
+    degraded_notes_.push_back("storage runtime error: " + error.message);
+  }
 }
 
 qcore::error storage_runtime::note_identity_failure(

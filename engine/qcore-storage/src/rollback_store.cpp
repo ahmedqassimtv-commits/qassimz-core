@@ -302,9 +302,22 @@ qcore::result<parsed_store_state> decode_store_envelope(
   auto plaintext = unprotect_bytes(envelope);
   if (!plaintext.has_value()) {
     // Fail-closed: a store that cannot be decrypted is never reinitialized.
+    // D-20: preserve the DPAPI classification. A store written by
+    // a different Windows user, a roaming-profile copy, or a
+    // reset master key is an access problem (kSecurityAccessDenied
+    // / kSecurityEnvelopeInvalid), not corruption — reporting it
+    // as corrupt sends the user down the destructive recovery
+    // path. Only a genuine DPAPI failure maps to corrupt.
+    const qcore::error& unprotect_error = plaintext.error();
+    if (unprotect_error.code ==
+            qcore::security::errors::kSecurityAccessDenied ||
+        unprotect_error.code ==
+            qcore::security::errors::kSecurityEnvelopeInvalid) {
+      return qcore::result<parsed_store_state>::err(unprotect_error);
+    }
     return qcore::result<parsed_store_state>::err(
         corrupt("rollback store decryption failed: " +
-                plaintext.error().message));
+                unprotect_error.message));
   }
   const std::span<const std::uint8_t> bytes = plaintext.value().bytes();
   std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
@@ -602,11 +615,15 @@ qcore::result<void> persistent_rollback_guard::record_revocation_check(
     return synced;
   }
 
-  if (unix_seconds < last_revocation_check_) {
-    return qcore::result<void>::err(qcore::make_error(
-        qcore::errors::kInvalidArgument,
-        "revocation timestamp older than stored value rejected", kCategory));
-  }
+  // D-19: last-write-wins. The old monotonic rejection wedged
+  // the store permanently after one forward clock excursion:
+  // evaluate_revocation_policy fails closed while the clock
+  // precedes the stored timestamp, and the corrective write
+  // (a lower, true timestamp) was refused. The anti-grace
+  // property lives at read time (evaluate fails closed when
+  // the stored value is ahead of the clock), not in this
+  // write — a forged "now" is an increase and was always
+  // accepted anyway.
   const std::int64_t previous = last_revocation_check_;
   last_revocation_check_ = unix_seconds;
   auto persisted = persist_locked();

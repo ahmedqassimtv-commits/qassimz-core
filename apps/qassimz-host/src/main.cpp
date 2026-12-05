@@ -29,23 +29,6 @@
 
 namespace {
 
-// %LOCALAPPDATA% from the environment (kernel32 only — no shell32 link
-// needed in main). Nullopt when the variable is missing or unreadable.
-std::optional<std::filesystem::path> local_app_data_folder() {
-  const DWORD size = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
-  if (size == 0) {
-    return std::nullopt;
-  }
-  std::wstring buffer(size, L'\0');
-  const DWORD written =
-      GetEnvironmentVariableW(L"LOCALAPPDATA", buffer.data(), size);
-  if (written == 0 || written >= size) {
-    return std::nullopt;
-  }
-  buffer.resize(written);
-  return std::filesystem::path(buffer);
-}
-
 // APP-04: startup failures before the window exists are reported
 // explicitly (the old code silently fell back to an
 // executable-directory crash folder and exited without a word).
@@ -96,18 +79,26 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // protected current-user-only DACL before installing the handler. A failure
   // fails startup loudly — running without the crash net would silently lose
   // the dump that proves a crash happened (Phase 02 crash proof).
-  const std::optional<std::filesystem::path> local_app_data =
-      local_app_data_folder();
-  // APP-04: no executable-directory fallback — a missing
-  // LOCALAPPDATA or an over-long path fails startup explicitly.
+  // D-15: the root is resolved once through the known-folder API
+  // (never the LOCALAPPDATA environment variable, which the
+  // launching process controls) and every consumer below derives
+  // from it: data directory, crash dumps, storage root, window
+  // state, and the WebView2 user-data folder.
+  const auto local_app_data = qassimz::host_app::known_local_app_data();
+  if (!local_app_data.has_value()) {
+    report_startup_failure(local_app_data.error().to_string());
+    return qcore::host::kExitStartupFailure;
+  }
+  // APP-04: no executable-directory fallback — an unresolvable
+  // root or an over-long path fails startup explicitly.
   const auto data_directory =
-      qassimz::host_app::resolve_data_directory(local_app_data);
+      qassimz::host_app::resolve_data_directory(local_app_data.value());
   if (!data_directory.has_value()) {
     report_startup_failure(data_directory.error().to_string());
     return qcore::host::kExitStartupFailure;
   }
   const auto dump_directory =
-      qassimz::host_app::resolve_dump_directory(local_app_data);
+      qassimz::host_app::resolve_dump_directory(local_app_data.value());
   if (!dump_directory.has_value()) {
     report_startup_failure(dump_directory.error().to_string());
     return qcore::host::kExitStartupFailure;
@@ -138,6 +129,14 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // stack under the data directory (the same root the crash dumps
   // and window state already use — one root, no scattered state).
   options.storage_root = data_directory.value();
+  // D-15: window state and the WebView2 user-data folder derive
+  // from the same resolved root (the host's own known-folder
+  // derivation stays as the embedder fallback when these are
+  // unset; here they are always set, so one root governs all).
+  options.window.state_file =
+      data_directory.value() / "host" / "window_state.json";
+  options.webview.user_data_folder =
+      data_directory.value() / "host" / "WebView2";
   // Worker supervision (Phase 06 Step 2): the host launches and
   // supervises qassimz-ipc-worker beside this executable. A
   // worker failure degrades visibly (below) instead of failing
@@ -149,18 +148,52 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // to the host window. A degradation already present at
   // startup is covered by the startup box below instead, so it
   // is reported exactly once.
-  qcore::host::host* host_ptr = nullptr;
-  options.on_degraded = [&host_ptr](const std::string& reason) {
-    const HWND owner =
-        host_ptr != nullptr
-            ? static_cast<HWND>(host_ptr->window_handle())
-            : nullptr;
-    report_message(
-        "QASSIMZ Host degraded while running.\n\n" + reason +
-            "\n\nThe host keeps running with the affected feature "
-            "disabled.",
-        MB_ICONWARNING, owner);
+  // D-07: the callback captures a shared state cell by value,
+  // never a reference to a stack local — an embedder that builds
+  // host_options in a helper (or moves the host) must not leave
+  // the callback holding a dangling reference.
+  auto host_cell = std::make_shared<qcore::host::host*>(nullptr);
+  // D-09: one degradation box at a time. A modal box pumps a
+  // nested message loop, so a second degradation can arrive
+  // while the first box is up; it is queued and shown once,
+  // combined, after the first box closes — never as a second
+  // simultaneous box.
+  struct degradation_box_state {
+    bool showing = false;
+    std::string queued;
   };
+  auto box_state = std::make_shared<degradation_box_state>();
+  const auto show_degradation_box = [host_cell, box_state](
+                                        const std::string& reason) {
+    if (box_state->showing) {
+      if (!box_state->queued.empty()) {
+        box_state->queued += "\n";
+      }
+      box_state->queued += reason;
+      return;
+    }
+    box_state->showing = true;
+    std::string current = reason;
+    while (true) {
+      qcore::host::host* const host_ptr = *host_cell;
+      const HWND owner =
+          host_ptr != nullptr
+              ? static_cast<HWND>(host_ptr->window_handle())
+              : nullptr;
+      report_message(
+          "QASSIMZ Host degraded while running.\n\n" + current +
+              "\n\nThe host keeps running with the affected feature "
+              "disabled.",
+          MB_ICONWARNING, owner);
+      if (box_state->queued.empty()) {
+        break;
+      }
+      current = box_state->queued;
+      box_state->queued.clear();
+    }
+    box_state->showing = false;
+  };
+  options.on_degraded = show_degradation_box;
   // Worker binary verification (Phase 06 Step 3) stays at its
   // secure default (require_signed_worker = true). No signer
   // thumbprint is configured yet — there is no code-signing
@@ -210,7 +243,7 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   if (app_host == nullptr) {
     return qcore::host::kExitStartupFailure;
   }
-  host_ptr = app_host.get();
+  *host_cell = app_host.get();
   // Degraded features are visible at startup (Phase 06 Steps 1
   // and 2): the host runs with the affected feature disabled, and
   // the user sees exactly what is degraded before the window
@@ -239,8 +272,18 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
         message += ": " + worker_status.last_error;
       }
     }
+    // D-09: the startup box shares the one-box guard: its nested
+    // loop can deliver a running degradation, which must queue
+    // behind this box instead of raising a second one.
+    box_state->showing = true;
     report_message(message, MB_ICONWARNING,
                    static_cast<HWND>(app_host->window_handle()));
+    box_state->showing = false;
+    if (!box_state->queued.empty()) {
+      const std::string queued = box_state->queued;
+      box_state->queued.clear();
+      show_degradation_box(queued);
+    }
   }
   return app_host->run();
 }

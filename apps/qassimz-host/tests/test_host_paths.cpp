@@ -10,6 +10,11 @@
 #include "qcore/storage/errors.hpp"
 #include "qcore/storage/instance_lock.hpp"
 
+#ifdef _WIN32
+#include <ShlObj.h>
+#include <windows.h>
+#endif
+
 namespace {
 
 using qassimz::host_app::instance_lock_file;
@@ -33,7 +38,7 @@ TEST(HostPaths, HostRejectsMissingLocalAppData) {
   const auto missing = resolve_dump_directory(std::nullopt);
   ASSERT_FALSE(missing.has_value());
   EXPECT_EQ(missing.error().code, qcore::errors::kNotFound);
-  EXPECT_NE(missing.error().message.find("LOCALAPPDATA"),
+  EXPECT_NE(missing.error().message.find("local app-data"),
             std::string::npos);
 
   const auto empty = resolve_data_directory(std::filesystem::path{});
@@ -75,3 +80,35 @@ TEST(HostPaths, HostSingleInstanceLock) {
   const auto third = qcore::storage::instance_lock::acquire(lock_file);
   ASSERT_TRUE(third.has_value()) << third.error().to_string();
 }
+
+#ifdef _WIN32
+// D-15: the root comes from SHGetKnownFolderPath, never from the
+// LOCALAPPDATA environment variable the launching process controls.
+// Redirect the variable at a different directory and assert every
+// derived root still equals the known-folder path.
+TEST(HostPaths, KnownFolderRootIgnoresEnvironment) {
+  const std::filesystem::path redirected = temp_dir("redirected");
+  ASSERT_TRUE(::SetEnvironmentVariableW(L"LOCALAPPDATA",
+                                        redirected.c_str()) != 0);
+
+  PWSTR expected_raw = nullptr;
+  ASSERT_TRUE(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0,
+                                             nullptr, &expected_raw)));
+  ASSERT_TRUE(expected_raw != nullptr);
+  const std::filesystem::path expected_root(expected_raw);
+  ::CoTaskMemFree(expected_raw);
+
+  const auto root = qassimz::host_app::known_local_app_data();
+  ASSERT_TRUE(root.has_value()) << root.error().to_string();
+  EXPECT_EQ(root.value(), expected_root);
+  EXPECT_NE(root.value(), redirected);
+
+  const auto data = resolve_data_directory(root.value());
+  ASSERT_TRUE(data.has_value()) << data.error().to_string();
+  EXPECT_EQ(data.value(), expected_root / "QASSIMZ.Host");
+
+  const auto dump = resolve_dump_directory(root.value());
+  ASSERT_TRUE(dump.has_value()) << dump.error().to_string();
+  EXPECT_EQ(dump.value(), expected_root / "QASSIMZ.Host" / "crashes");
+}
+#endif

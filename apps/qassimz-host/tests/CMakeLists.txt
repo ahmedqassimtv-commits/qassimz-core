@@ -14,7 +14,12 @@ target_link_libraries(qassimz-host-tests PRIVATE
   GTest::gtest
   GTest::gtest_main
 )
+if(WIN32)
+  # D-15: SHGetKnownFolderPath in host_paths + the env-redirect test.
+  target_link_libraries(qassimz-host-tests PRIVATE shell32)
+endif()
 qassimz_configure_test_target(qassimz-host-tests)
 include(GoogleTest)
 gtest_discover_tests(qassimz-host-tests
-  DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}
+  PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})

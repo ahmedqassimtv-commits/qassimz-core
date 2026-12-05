@@ -27,7 +27,8 @@ if(WIN32)
 endif()
 include(GoogleTest)
 gtest_discover_tests(qassimz-ipc-worker-tests
-  DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}
+  PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
 add_executable(qassimz-ipc-worker-prod-tests
   test_worker_prod_handlers.cpp
@@ -63,4 +64,5 @@ target_link_libraries(qassimz-ipc-worker-prod-tests PRIVATE
 # must stay undefined so the production gating is what runs.
 qassimz_configure_target(qassimz-ipc-worker-prod-tests)
 gtest_discover_tests(qassimz-ipc-worker-prod-tests
-  DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}
+  PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})

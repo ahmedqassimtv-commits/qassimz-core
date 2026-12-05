@@ -31,7 +31,7 @@ if(QASSIMZ_BUILD_TESTS)
   qassimz_configure_test_target(qcore-logging-tests)
 
   include(GoogleTest)
-  gtest_discover_tests(qcore-logging-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  gtest_discover_tests(qcore-logging-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT} PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
   if(MSVC)
     # PDB must exist next to the test binary (Debug by default;
@@ -40,5 +40,6 @@ if(QASSIMZ_BUILD_TESTS)
       COMMAND ${CMAKE_COMMAND}
         "-DFILES=$<TARGET_PDB_FILE:qcore-logging-tests>"
         -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
+    set_tests_properties(qcore-logging-pdb-file-exists PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
   endif()
 endif()

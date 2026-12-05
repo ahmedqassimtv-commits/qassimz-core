@@ -17,7 +17,15 @@ qcore::error identity_error(int code, const std::string& message) {
 
 qcore::result<void> decide_pipe_client(const pipe_client_identity& identity,
                                        std::uint32_t expected_pid) {
-  if (expected_pid != 0 && (identity.pid == 0 || identity.pid != expected_pid)) {
+  // D-11: an expected PID of 0 is a configuration failure, not a
+  // skip — it used to accept any peer, contradicting the mandatory
+  // PID check. Fail closed.
+  if (expected_pid == 0) {
+    return qcore::result<void>::err(identity_error(
+        errors::kSecurityPeerPidMismatch,
+        "expected pipe client PID is 0 (no peer is pinned)"));
+  }
+  if (identity.pid == 0 || identity.pid != expected_pid) {
     return qcore::result<void>::err(identity_error(
         errors::kSecurityPeerPidMismatch,
         "pipe client PID does not match expected worker PID"));

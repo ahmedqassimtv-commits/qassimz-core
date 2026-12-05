@@ -509,6 +509,19 @@ struct worker_supervisor::impl {
   // launch: the worker never spawns. Runs on the pump thread;
   // the exe read is bounded (256 MiB sanity cap).
   qcore::result<void> verify_worker_before_launch() {
+    // D-10: a stop requested during verification must not wait
+    // for the whole chain — check between steps and bail out.
+    const auto stop_bail = [this]() -> qcore::result<void> {
+      if (stop_seen()) {
+        return qcore::result<void>::err(supervisor_error(
+            qcore::ipc::errors::kIpcNotConnected,
+            "worker verification aborted: stop requested"));
+      }
+      return qcore::result<void>::ok();
+    };
+    if (const auto bail = stop_bail(); !bail.has_value()) {
+      return bail;
+    }
     if (options.authenticode_verifier) {
       const qcore::result<void> authenticode =
           options.authenticode_verifier(worker_exe);
@@ -534,6 +547,9 @@ struct worker_supervisor::impl {
     }
 
     const std::filesystem::path dir = worker_exe.parent_path();
+    if (const auto bail = stop_bail(); !bail.has_value()) {
+      return bail;
+    }
     const auto manifest = read_file_bounded(
         dir / "worker-manifest.json", std::uint64_t{64} * 1024U,
         "worker manifest file (worker-manifest.json)");
@@ -545,6 +561,9 @@ struct worker_supervisor::impl {
         "worker manifest signature file (worker-manifest.sig)");
     if (!signature.has_value()) {
       return qcore::result<void>::err(signature.error());
+    }
+    if (const auto bail = stop_bail(); !bail.has_value()) {
+      return bail;
     }
     const auto exe_bytes = read_file_bounded(
         worker_exe, std::uint64_t{256} * 1024U * 1024U,
@@ -1066,7 +1085,6 @@ struct worker_supervisor::impl {
 
 worker_supervisor::worker_supervisor(std::unique_ptr<impl> impl)
     : impl_(std::move(impl)) {}
-
 qcore::result<std::unique_ptr<worker_supervisor>>
 worker_supervisor::create(worker_supervisor_options options) {
   if (options.handshake_timeout <= std::chrono::milliseconds{0} ||
@@ -1152,7 +1170,10 @@ qcore::result<void> worker_supervisor::start() {
   im.launch_counter = 0;
   im.signature_skip_logged = false;
   try {
-    im.thread = std::thread([&im] { im.pump_main(); });
+    // D-10: the thread holds a shared copy of the impl so a
+    // stop() deadline expiry can detach it safely.
+    const std::shared_ptr<impl> self = impl_;
+    im.thread = std::thread([self] { self->pump_main(); });
   } catch (const std::system_error&) {
     // No pump thread exists: mark the cycle done so call()
     // completes on the calling thread instead of queueing into a
@@ -1228,13 +1249,22 @@ void worker_supervisor::call(std::string type,
 
 qcore::result<void> worker_supervisor::stop() {
   impl& im = *impl_;
+  // D-10: the stop flag is stored under the same mutex
+  // wait_interruptible holds while it checks the flag, so the
+  // backoff wait can never lose its wake-up.
+  const auto request_stop = [&im] {
+    {
+      std::lock_guard<std::mutex> lock(im.mutex);
+      im.stop_requested.store(true, std::memory_order_release);
+    }
+    im.wake.notify_all();
+  };
   // Self-thread check first, against the atomic id: taking
   // lifecycle_mutex here could deadlock against a concurrent
   // stop() that holds it across join().
   if (std::this_thread::get_id() ==
       im.pump_thread_id.load(std::memory_order_acquire)) {
-    im.stop_requested.store(true, std::memory_order_release);
-    im.wake.notify_all();
+    request_stop();
     return qcore::result<void>::err(supervisor_error(
         qcore::errors::kInvalidArgument,
         "stop() must not be called from a worker call callback"));
@@ -1243,8 +1273,26 @@ qcore::result<void> worker_supervisor::stop() {
   if (!im.thread.joinable()) {
     return qcore::result<void>::ok();
   }
-  im.stop_requested.store(true, std::memory_order_release);
-  im.wake.notify_all();
+  request_stop();
+  // D-10: bounded join. thread_done is set under mutex at the end
+  // of pump_main; wait for it up to kStopDeadline, then join (the
+  // thread is finishing, so the join is immediate). On expiry the
+  // thread is detached — it holds a shared copy of the impl, so
+  // nothing dies under it — and stop() reports kIpcTimeout.
+  bool done = false;
+  {
+    std::unique_lock<std::mutex> lock(im.mutex);
+    done = im.wake.wait_for(lock, kStopDeadline,
+                            [&im] { return im.thread_done; });
+  }
+  if (!done) {
+    im.thread.detach();
+    im.pump_thread_id.store(std::thread::id{},
+                            std::memory_order_release);
+    return qcore::result<void>::err(supervisor_error(
+        qcore::ipc::errors::kIpcTimeout,
+        "worker pump thread did not stop within the deadline"));
+  }
   im.thread.join();
   im.pump_thread_id.store(std::thread::id{},
                           std::memory_order_release);

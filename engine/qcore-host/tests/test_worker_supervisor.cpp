@@ -288,6 +288,7 @@ TEST(WorkerManifest, MalformedManifestRejected) {
 #include <optional>
 #include <string>
 #include <thread>
+#include <future>
 #include <utility>
 #include <vector>
 
@@ -1207,3 +1208,41 @@ TEST(WorkerSupervisor, WorkerCreationFailureSurfacesInStatus) {
 }
 
 #endif  // _WIN32
+
+// D-10: stop() during a slow injected verifier returns at the
+// named deadline with kIpcTimeout instead of blocking until
+// verification finishes; once the verifier is released the
+// detached pump thread exits at its stop check and the
+// supervisor destructs cleanly.
+TEST(WorkerSupervisor, StopDuringSlowVerifierHitsDeadline) {
+  qcore::security::in_memory_rollback_guard guard;
+  auto release_verifier = std::make_shared<std::promise<void>>();
+  auto verifier_entered = std::make_shared<std::promise<void>>();
+  worker_supervisor_options options;
+  options.worker_exe = worker_exe_path();
+  options.worker_signer_thumbprint = dummy_thumbprint();
+  options.rollback_guard = &guard;
+  options.authenticode_verifier =
+      [release_verifier, verifier_entered](const std::filesystem::path&) {
+        verifier_entered->set_value();
+        release_verifier->get_future().wait();
+        return qcore::result<void>::ok();
+      };
+  auto made = worker_supervisor::create(std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().to_string();
+  auto supervisor = std::move(made).take_value();
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  verifier_entered->get_future().wait();
+
+  const auto started = std::chrono::steady_clock::now();
+  const auto stopped = supervisor->stop();
+  const auto elapsed = std::chrono::steady_clock::now() - started;
+  ASSERT_FALSE(stopped.has_value());
+  EXPECT_EQ(stopped.error().code, qcore::ipc::errors::kIpcTimeout);
+  EXPECT_GE(elapsed, worker_supervisor::kStopDeadline - 1000ms);
+  EXPECT_LT(elapsed, worker_supervisor::kStopDeadline + 5000ms);
+
+  release_verifier->set_value();
+  supervisor.reset();
+}

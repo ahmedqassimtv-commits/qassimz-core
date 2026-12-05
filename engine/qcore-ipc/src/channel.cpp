@@ -967,24 +967,46 @@ qcore::result<void> channel::process_request(const envelope& message) {
     return qcore::result<void>::err(ipc_error(
         errors::kIpcBadEnvelope, "request must carry a correlation id"));
   }
-  if (!authorizer_->is_allowed(options_.peer_role, message.type)) {
-    // Non-const: the error path returns it, and a const local would
-    // prevent the automatic move (performance-no-automatic-move).
-    auto queued =
-        queue_frame(make_error_response(message, kCodeUnauthorized));
-    if (!queued.has_value()) {
-      return queued;
+  // D-12: a response that cannot be queued — larger than
+  // max_frame, or the outbound queue is full — must not close the
+  // channel for every caller. It becomes an error response for
+  // this request id (handler_failed / outbound_full); if even the
+  // error response cannot be queued, it is dropped and logged.
+  // Only framing or auth violations close the channel.
+  const auto queue_or_error = [this, &message](const envelope& response) {
+    auto queued = queue_frame(response);
+    if (queued.has_value()) {
+      return qcore::result<void>::ok();
+    }
+    const std::string_view code =
+        queued.error().code == errors::kIpcOutboundFull
+            ? kCodeOutboundFull
+            : kCodeHandlerFailed;
+    auto error_queued = queue_frame(make_error_response(message, code));
+    if (!error_queued.has_value()) {
+      detail::log_best_effort_noexcept([this, &message, &error_queued] {
+        if (logger_ != nullptr) {
+          logger_->warning(
+              "ipc: error response dropped, outbound queue full",
+              kLogSource,
+              {{"type", message.type},
+               {"error", error_queued.error().to_string()}});
+        }
+      });
     }
     return qcore::result<void>::ok();
+  };
+  if (!authorizer_->is_allowed(options_.peer_role, message.type)) {
+    return queue_or_error(make_error_response(message, kCodeUnauthorized));
   }
   if (router_ == nullptr) {
-    return queue_frame(make_error_response(message, kCodeUnknownType));
+    return queue_or_error(make_error_response(message, kCodeUnknownType));
   }
   auto response = router_->dispatch(message);
   if (!response.has_value()) {
-    return qcore::result<void>::err(response.error());
+    return queue_or_error(make_error_response(message, kCodeHandlerFailed));
   }
-  return queue_frame(std::move(response).take_value());
+  return queue_or_error(response.value());
 }
 
 qcore::result<void> channel::process_response(const envelope& message) {

@@ -60,6 +60,15 @@ message(STATUS
 message(STATUS
   "CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT=${CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT}")
 
+# D-17: one shared per-test TIMEOUT for every gtest target, so a
+# hung test fails by name in minutes instead of burning the CI
+# job (run #130 burned six hours). Every gtest_discover_tests call
+# site passes PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT}; the
+# check_timeouts gate fails if any discovered test lacks it.
+set(QASSIMZ_TEST_TIMEOUT 180 CACHE STRING
+  "Per-test CTest TIMEOUT in seconds for every gtest target")
+message(STATUS "QASSIMZ_TEST_TIMEOUT=${QASSIMZ_TEST_TIMEOUT}")
+
 if(WIN32)
   # unofficial-sodium is found once, here at the root: imported
   # targets are directory-scoped, and qcore-security's STATIC

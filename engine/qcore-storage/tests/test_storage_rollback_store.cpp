@@ -19,6 +19,7 @@
 
 #include "io_backend_fake.hpp"
 #include "qcore/error.hpp"
+#include "qcore/security/authenticode.hpp"
 #include "qcore/security/errors.hpp"
 #include "qcore/security/secret_buffer.hpp"
 #include "qcore/security/signature.hpp"
@@ -145,7 +146,15 @@ TEST_F(RollbackStoreTest, CorruptFileFailsClosed) {
   output.close();
   auto opened = persistent_rollback_guard::open(path_);
   ASSERT_FALSE(opened.has_value());
+  // D-20: the classification is preserved. Real DPAPI reports
+  // garbage as a DPAPI failure (mapped to corrupt); the portable
+  // envelope parse reports it as envelope-invalid (propagated).
+  // Either way the store fails closed and is not reinitialized.
+#if defined(_WIN32)
   EXPECT_EQ(opened.error().code, errors::kStorageCorrupt);
+#else
+  EXPECT_EQ(opened.error().code, security_errors::kSecurityEnvelopeInvalid);
+#endif
   // The corrupt file must not have been reinitialized.
   std::ifstream input(path_, std::ios::binary);
   const std::string content((std::istreambuf_iterator<char>(input)),
@@ -450,18 +459,39 @@ TEST_F(RollbackStoreTest, NonIncreasingVersionsRejected) {
   EXPECT_EQ(seen.value(), 5U);
 }
 
-TEST_F(RollbackStoreTest, RevocationTimestampMonotonic) {
+// D-19: the timestamp is last-write-wins. A forward clock
+// excursion must not wedge offline verification permanently:
+// after recording T, recording the corrected T-3600 succeeds,
+// and policy evaluation at now=T-3600 is a normal stale/age
+// decision, not a wedge.
+TEST_F(RollbackStoreTest, RevocationTimestampLastWriteWins) {
   auto opened = persistent_rollback_guard::open(path_);
   ASSERT_TRUE(opened.has_value());
   auto guard = std::move(opened).take_value();
   ASSERT_TRUE(guard != nullptr);
-  ASSERT_TRUE(guard->record_revocation_check(2000).has_value());
-  auto older = guard->record_revocation_check(1999);
-  ASSERT_FALSE(older.has_value());
-  EXPECT_EQ(older.error().code, qcore::errors::kInvalidArgument);
-  EXPECT_EQ(guard->last_revocation_check(), 2000);
-  EXPECT_TRUE(guard->record_revocation_check(2000).has_value());
+  constexpr std::int64_t kT = 1700000000;
+  ASSERT_TRUE(guard->record_revocation_check(kT).has_value());
+  EXPECT_EQ(guard->last_revocation_check(), kT);
+  // The corrective (lower) write succeeds and persists.
+  EXPECT_TRUE(guard->record_revocation_check(kT - 3600).has_value());
+  EXPECT_EQ(guard->last_revocation_check(), kT - 3600);
+  EXPECT_TRUE(guard->record_revocation_check(kT - 3600).has_value());
   EXPECT_FALSE(guard->record_revocation_check(-1).has_value());
+
+  // Policy at the corrected clock: offline with age 0 is inside
+  // the grace window (not wedged); a clock still behind the
+  // stored value fails closed as RevocationStale.
+  qcore::security::revocation_policy_input input;
+  input.outcome = qcore::security::revocation_check_outcome::offline_unavailable;
+  input.last_success_utc_seconds = guard->last_revocation_check();
+  input.now_utc_seconds = kT - 3600;
+  input.max_offline_age_seconds = 30 * 24 * 3600;
+  EXPECT_TRUE(qcore::security::evaluate_revocation_policy(input).has_value());
+  input.now_utc_seconds = kT - 7200;
+  const auto behind = qcore::security::evaluate_revocation_policy(input);
+  ASSERT_FALSE(behind.has_value());
+  EXPECT_EQ(behind.error().code,
+            qcore::security::errors::kSecurityRevocationStale);
 }
 
 TEST_F(RollbackStoreTest, UnknownJsonKeyRejected) {
@@ -692,3 +722,63 @@ TEST_F(RollbackStoreTest, RollbackLockExcludesSecondProcess) {
 }
 
 }  // namespace
+
+// D-20: a store that cannot be unprotected because it belongs
+// to another user / profile must surface kSecurityAccessDenied,
+// not kStorageCorrupt — the diagnosis (and the recovery path
+// offered) differs. Fake-backend seam: the real second-user
+// case cannot run in CI.
+TEST_F(RollbackStoreTest, UnprotectAccessDeniedIsNotCorrupt) {
+  // Seed a valid store file first (fake DPAPI hooks: real DPAPI
+  // is Windows-only).
+  {
+    rollback_store_hooks seed_hooks;
+    seed_hooks.protect_fn = &fake_protect;
+    seed_hooks.unprotect_fn = &fake_unprotect;
+    const scoped_rollback_store_hooks seed_scoped(seed_hooks);
+    auto opened = persistent_rollback_guard::open(path_);
+    ASSERT_TRUE(opened.has_value());
+    auto guard = std::move(opened).take_value();
+    ASSERT_TRUE(guard->record_revocation_check(1700000000).has_value());
+  }
+  const auto denied = [](std::span<const std::uint8_t>) {
+    return qcore::result<qcore::security::secret_buffer>::err(
+        qcore::make_error(
+            security_errors::kSecurityAccessDenied,
+            "DPAPI blob belongs to another user", "qcore.security"));
+  };
+  rollback_store_hooks hooks;
+  hooks.unprotect_fn = denied;
+  const scoped_rollback_store_hooks scoped(hooks);
+  auto opened = persistent_rollback_guard::open(path_);
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code,
+            security_errors::kSecurityAccessDenied);
+  EXPECT_NE(opened.error().code, errors::kStorageCorrupt);
+}
+
+// D-20: a genuine DPAPI failure still maps to corrupt.
+TEST_F(RollbackStoreTest, UnprotectDpapiFailureIsCorrupt) {
+  // Seed a valid store file first (fake DPAPI hooks).
+  {
+    rollback_store_hooks seed_hooks;
+    seed_hooks.protect_fn = &fake_protect;
+    seed_hooks.unprotect_fn = &fake_unprotect;
+    const scoped_rollback_store_hooks seed_scoped(seed_hooks);
+    auto opened = persistent_rollback_guard::open(path_);
+    ASSERT_TRUE(opened.has_value());
+    auto guard = std::move(opened).take_value();
+    ASSERT_TRUE(guard->record_revocation_check(1700000000).has_value());
+  }
+  const auto failed = [](std::span<const std::uint8_t>) {
+    return qcore::result<qcore::security::secret_buffer>::err(
+        qcore::make_error(security_errors::kSecurityDpapiFailed,
+                          "CryptUnprotectData failed", "qcore.security"));
+  };
+  rollback_store_hooks hooks;
+  hooks.unprotect_fn = failed;
+  const scoped_rollback_store_hooks scoped(hooks);
+  auto opened = persistent_rollback_guard::open(path_);
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code, errors::kStorageCorrupt);
+}

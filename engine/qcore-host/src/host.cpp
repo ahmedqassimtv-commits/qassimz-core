@@ -79,6 +79,18 @@ inline constexpr unsigned int kMemorySampleIntervalMs = 5000;
 // App-message id (WM_APP + this) carrying degradation delivery
 // out of the timer path into the message loop (Phase 06).
 inline constexpr std::uint32_t kDegradationAppMessage = 1;
+// D-08: app-message id carrying the shutdown teardown out of the
+// handler that requested it (WM_CLOSE callback, host.shutdown
+// bridge handler, ProcessFailed) into the message loop, so the
+// teardown never runs on a stack that contains an object it
+// destroys.
+inline constexpr std::uint32_t kShutdownAppMessage = 2;
+#ifdef QASSIMZ_TESTING
+// Test seam (D-08): carries a simulated web message into the
+// loop so tests can drive the bridge on a real host.
+inline constexpr std::uint32_t kTestMessageAppMessage = 3;
+inline constexpr std::uint32_t kTestActionAppMessage = 4;
+#endif
 
 // The Debug-only renderer-crash URL (§6.3).
 inline constexpr const char* kDebugCrashUrl = "chrome://crash";
@@ -205,6 +217,27 @@ host::~host() {
     // reported any failure; this is the defensive last resort,
     // logged best-effort (the worker is still bounded by its job
     // object's kill-on-close when this process exits).
+    // D-10: the stop runs under the teardown watchdog like every
+    // other teardown step, so a hang here cannot freeze the
+    // process without a deadline.
+    detail::teardown_watchdog watchdog(
+        options_.teardown_watchdog_deadline, [](const char* step) {
+          detail::run_bounded(
+              [step] {
+                log_host(qcore::logging::level::fatal,
+                         "teardown watchdog fired in host destructor; "
+                         "terminating the process",
+                         {{"step", std::string(step)}});
+                const qcore::result<void> flushed =
+                    qcore::logging::logger::instance().flush();
+                (void)flushed;
+              },
+              std::chrono::milliseconds(2000));
+          TerminateProcess(GetCurrentProcess(),
+                           static_cast<UINT>(kExitTeardownFailure));
+        });
+    static_cast<void>(watchdog.start());
+    watchdog.set_step("worker-stop-destructor");
     try {
       const qcore::result<void> stopped = worker_->stop();
       if (!stopped.has_value()) {
@@ -647,7 +680,25 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
       [self](std::uint32_t id) {
         if (id == kDegradationAppMessage) {
           self->deliver_degradations();
+        } else if (id == kShutdownAppMessage) {
+          // D-08: teardown runs here, in the message loop, after
+          // the requesting handler has returned.
+          const qcore::result<void> shutdown = self->perform_shutdown();
+          if (!shutdown.has_value()) {
+            log_host(qcore::logging::level::error,
+                     "posted shutdown teardown failed",
+                     {{"error", shutdown.error().message}});
+          }
         }
+#ifdef QASSIMZ_TESTING
+        else if (id == kTestMessageAppMessage) {
+          self->handle_web_message(self->pending_test_message_);
+        } else if (id == kTestActionAppMessage) {
+          if (self->pending_test_action_) {
+            self->pending_test_action_();
+          }
+        }
+#endif
       });
   instance->window_->set_timer_callback([self] {
     // Worker-state poll (Phase 06 Step 2) runs first and
@@ -960,35 +1011,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // Adapter callbacks: set before create() starts the async chain, so no
   // message, failure, or navigation decision can arrive unwired.
   instance->webview_->set_message_callback([self](const std::string& raw) {
-    const std::size_t size = raw.size();
-    // The adapter already origin-checked (the WebMessageReceived source
-    // must be the mapped host), so the single-arg overload is the right
-    // one. A response is posted back; a dropped message (err) is logged
-    // and gets no response.
-    const qcore::result<std::string> response =
-        self->bridge_.handle_incoming(raw);
-    if (!response.has_value()) {
-      // Dropped (bad_origin / message_too_large): the bridge already
-      // logged the rejection (code+id+size). This log carries size and
-      // the protocol code only — never any payload content (the type is
-      // not re-parsed here just for logging).
-      log_host(qcore::logging::level::warning,
-               "incoming bridge message dropped",
-               {{"size", std::to_string(size)},
-                {"error", response.error().message}});
-      return;
-    }
-    if (self->webview_ == nullptr) {
-      return;
-    }
-    const qcore::result<void> posted =
-        self->webview_->post_message(response.value());
-    if (!posted.has_value()) {
-      log_host(qcore::logging::level::warning,
-               "failed to post bridge response",
-               {{"size", std::to_string(size)},
-                {"error", posted.error().message}});
-    }
+    self->handle_web_message(raw);
   });
   instance->webview_->set_process_failed_callback(
       [self](process_failure_kind kind) {
@@ -1341,8 +1364,27 @@ int host::run() {
   // the startup-abort paths (shutdown during startup, startup
   // failure) reach here with the worker possibly still running,
   // so stop it now — idempotent, bounded, before the webview and
-  // storage teardown below.
+  // storage teardown below. D-10: covered by the teardown
+  // watchdog like the ordered path's steps.
   if (worker_ != nullptr) {
+    detail::teardown_watchdog watchdog(
+        options_.teardown_watchdog_deadline, [](const char* step) {
+          detail::run_bounded(
+              [step] {
+                log_host(qcore::logging::level::fatal,
+                         "teardown watchdog fired after the message "
+                         "loop; terminating the process",
+                         {{"step", std::string(step)}});
+                const qcore::result<void> flushed =
+                    qcore::logging::logger::instance().flush();
+                (void)flushed;
+              },
+              std::chrono::milliseconds(2000));
+          TerminateProcess(GetCurrentProcess(),
+                           static_cast<UINT>(kExitTeardownFailure));
+        });
+    static_cast<void>(watchdog.start());
+    watchdog.set_step("worker-stop-after-loop");
     const qcore::result<void> worker_stopped = worker_->stop();
     if (!worker_stopped.has_value()) {
       log_host(qcore::logging::level::warning,
@@ -1507,6 +1549,27 @@ qcore::result<void> host::request_shutdown() {
   if (lifecycle_.state() != lifecycle_state::running) {
     return qcore::result<void>::ok();
   }
+  // D-08: do NOT tear down here. request_shutdown() is called
+  // from inside objects the teardown destroys (the window's
+  // WM_CLOSE std::function, the bridge's host.shutdown handler,
+  // the webview ProcessFailed callback) — destroying a
+  // std::function during its own call is undefined behaviour,
+  // and the host.shutdown reply was never delivered. Post the
+  // teardown to the message loop instead: perform_shutdown()
+  // runs after the requesting handler returns, and the bridge
+  // reply (posted synchronously when the handler returns) is
+  // delivered first. Idempotence is preserved by the lifecycle
+  // guard in perform_shutdown().
+  if (window_ != nullptr) {
+    window_->post_app_message(kShutdownAppMessage);
+  }
+  return qcore::result<void>::ok();
+}
+
+qcore::result<void> host::perform_shutdown() {
+  if (lifecycle_.state() != lifecycle_state::running) {
+    return qcore::result<void>::ok();
+  }
   const qcore::result<void> shutting_down =
       lifecycle_.transition(lifecycle_state::shutting_down);
   if (!shutting_down.has_value()) {
@@ -1647,6 +1710,55 @@ qcore::result<void> host::request_shutdown() {
 // onto the bridge / webview. No new semantics here: duplicate rejection
 // is the bridge's, the event shape is make_event's, and a post failure
 // is the adapter's. UI-thread-only, like every other host method.
+void host::handle_web_message(const std::string& raw) {
+  const std::size_t size = raw.size();
+  // The adapter already origin-checked (the WebMessageReceived source
+  // must be the mapped host), so the single-arg overload is the right
+  // one. A response is posted back; a dropped message (err) is logged
+  // and gets no response.
+  const qcore::result<std::string> response = bridge_.handle_incoming(raw);
+  if (!response.has_value()) {
+    // Dropped (bad_origin / message_too_large): the bridge already
+    // logged the rejection (code+id+size). This log carries size and
+    // the protocol code only — never any payload content (the type is
+    // not re-parsed here just for logging).
+    log_host(qcore::logging::level::warning,
+             "incoming bridge message dropped",
+             {{"size", std::to_string(size)},
+              {"error", response.error().message}});
+    return;
+  }
+#ifdef QASSIMZ_TESTING
+  last_bridge_reply_for_test_ = response.value();
+#endif
+  if (webview_ == nullptr) {
+    return;
+  }
+  const qcore::result<void> posted = webview_->post_message(response.value());
+  if (!posted.has_value()) {
+    log_host(qcore::logging::level::warning,
+             "failed to post bridge response",
+             {{"size", std::to_string(size)},
+              {"error", posted.error().message}});
+  }
+}
+
+#ifdef QASSIMZ_TESTING
+void host::simulate_web_message_for_test(std::string raw) {
+  pending_test_message_ = std::move(raw);
+  if (window_ != nullptr) {
+    window_->post_app_message(kTestMessageAppMessage);
+  }
+}
+
+void host::run_on_ui_for_test(std::function<void()> action) {
+  pending_test_action_ = std::move(action);
+  if (window_ != nullptr) {
+    window_->post_app_message(kTestActionAppMessage);
+  }
+}
+#endif
+
 qcore::result<void> host::register_handler(std::string type,
                                            bridge::handler fn) {
   return bridge_.register_handler(std::move(type), std::move(fn));
@@ -1793,9 +1905,18 @@ void host::note_degradation(std::string reason, bool worker_episode) {
 }
 
 void host::deliver_degradations() {
+  // D-09: re-entry guard. on_degraded may show a modal box whose
+  // nested loop dispatches the next degradation message while
+  // this delivery is still on the stack; the re-entrant call
+  // must not raise a second box — the reasons stay pending and
+  // the outer delivery re-posts when it finishes.
+  if (delivering_degradations_) {
+    return;
+  }
   if (pending_degradations_.empty()) {
     return;
   }
+  delivering_degradations_ = true;
   std::vector<std::string> reasons;
   reasons.swap(pending_degradations_);
   const bool worker_episode = pending_worker_failure_;
@@ -1838,6 +1959,19 @@ void host::deliver_degradations() {
                  "on_degraded callback threw", {{"reason", reason}});
       }
     }
+    // D-09: on_degraded may show a modal box whose nested loop
+    // pumps messages — a shutdown requested during the box runs
+    // its teardown inside that nested loop (D-08 posts it), so
+    // this frame can resume on a shutting-down host. Stop
+    // delivering: no second box, no event post into a closed
+    // webview.
+    if (lifecycle_.state() != lifecycle_state::running) {
+      log_host(qcore::logging::level::warning,
+               "degradation delivery stopped: host is shutting down",
+               {{"undelivered", std::to_string(reasons.size())}});
+      delivering_degradations_ = false;
+      return;
+    }
   }
   if (worker_episode && options_.on_worker_failed) {
     try {
@@ -1848,6 +1982,13 @@ void host::deliver_degradations() {
                {{"error", worker.last_error}});
     }
   }
+  delivering_degradations_ = false;
+  // Reasons noted while a box was up (re-entry guard above) are
+  // delivered by a fresh posted round, one box at a time.
+  if (!pending_degradations_.empty() && window_ != nullptr &&
+      lifecycle_.state() == lifecycle_state::running) {
+    window_->post_app_message(kDegradationAppMessage);
+  }
 }
 
 void host::poll_storage_status() {
@@ -1855,8 +1996,16 @@ void host::poll_storage_status() {
       lifecycle_.state() != lifecycle_state::running) {
     return;
   }
+  // D-05: the periodic probe is the producer — a real storage
+  // operation whose failure is recorded through the runtime-
+  // error path. Without it this poll only ever read errors
+  // recorded during startup.
+  static_cast<void>(storage_->probe());
   const storage_state state = storage_->state();
   if (!state.last_runtime_error.has_value()) {
+    // Success re-arms the latch: the next failure is a new
+    // episode and queues a fresh degradation.
+    last_storage_degradation_key_.clear();
     return;
   }
   const qcore::error& error = state.last_runtime_error.value();

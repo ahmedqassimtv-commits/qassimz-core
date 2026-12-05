@@ -125,12 +125,14 @@ class named_pipe_transport {
   // (client side); takes effect on the NEXT connect() only — it never
   // re-validates an already-connected peer. There is no unset
   // operation: the PID check is mandatory, so a bound PID can only
-  // be replaced, never removed. Both setters are noexcept and, like
-  // every other transport call, pump-thread only (see the threading
-  // contract above); in practice they are called between pump rounds,
+  // be replaced, never removed. D-11: PID 0 is rejected with
+  // kInvalidArgument (it would accept any peer); the previous
+  // binding stays in effect on rejection. Like every other
+  // transport call, pump-thread only (see the threading contract
+  // above); in practice they are called between pump rounds,
   // while disconnected, before the next connect().
-  void set_expected_peer_pid(std::uint32_t pid) noexcept;
-  void set_expected_host_pid(std::uint32_t pid) noexcept;
+  qcore::result<void> set_expected_peer_pid(std::uint32_t pid);
+  qcore::result<void> set_expected_host_pid(std::uint32_t pid);
 
   // One I/O round: drives channel.tick(), completes pending reads
   // (bytes go to channel.on_bytes_received) and writes the channel's
@@ -148,6 +150,10 @@ class named_pipe_transport {
   void disconnect() noexcept;
 
   // disconnect() + release the handle and events. Idempotent.
+  // D-14: completes pending callbacks through the channel's own
+  // close path (exactly once); the destructor, by contrast,
+  // fires no callbacks at all — call close() first whenever the
+  // failure notifications are needed.
   void close() noexcept;
 
   bool is_connected() const noexcept;

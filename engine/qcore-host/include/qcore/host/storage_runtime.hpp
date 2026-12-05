@@ -143,6 +143,15 @@ class storage_runtime {
 
   storage_state state() const;
 
+  // D-05: periodic post-startup health probe — a real read of
+  // the host_meta table. A failure is recorded through the same
+  // runtime-error path record_start uses (state().last_runtime_
+  // error) and returned; a success clears the recorded error so
+  // the host's degradation latch re-arms. Without this producer
+  // the storage degradation branch could never fire after
+  // startup: the only writers ran during open/record_start.
+  qcore::result<void> probe();
+
   qcore::storage::settings_store& settings() noexcept { return settings_; }
   qcore::storage::database& database() noexcept { return database_; }
   // nullptr when the cache failed to open (degraded mode).
