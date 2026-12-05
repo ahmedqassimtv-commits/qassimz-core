@@ -33,6 +33,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -462,12 +463,22 @@ struct worker_supervisor::impl {
   }
 
   // ---- failure causes --------------------------------------------
-  qcore::error worker_exit_error(qcore::ipc::child_process& child) {
-    std::string message = "worker process exited";
+  // D-44: report a worker exit only when wait_for_exit(0ms) confirms
+  // one, and name the phase where it occurred so launch, connect, and
+  // handshake failures are never conflated with an exit that did not
+  // happen.
+  qcore::error worker_exit_error(qcore::ipc::child_process& child,
+                                 std::string_view phase) {
     const auto exit = child.wait_for_exit(std::chrono::milliseconds{0});
     if (exit.has_value()) {
+      std::string message = "worker process exited ";
+      message += phase;
       message += " (exit code " + std::to_string(exit.value()) + ")";
+      return ipc_error(qcore::ipc::errors::kIpcNotConnected, message);
     }
+    std::string message = "worker process status unavailable ";
+    message += phase;
+    message += ": " + exit.error().message;
     return ipc_error(qcore::ipc::errors::kIpcNotConnected, message);
   }
 
@@ -699,7 +710,16 @@ struct worker_supervisor::impl {
     }
     qcore::ipc::child_process_options child_options;
     child_options.exe_path = exe_utf8.value();
-    child_options.arguments_list = {launch_pipe_name};
+    std::string child_pipe_arg = launch_pipe_name;
+#ifdef QASSIMZ_TESTING
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      if (!worker_pipe_arg_override.empty()) {
+        child_pipe_arg = worker_pipe_arg_override;
+      }
+    }
+#endif
+    child_options.arguments_list = {std::move(child_pipe_arg)};
     child_options.env_extra = {
         {"QASSIMZ_IPC_TOKEN", token_hex},
         {"QASSIMZ_IPC_HOST_PID",
@@ -717,7 +737,9 @@ struct worker_supervisor::impl {
     qcore::security::secure_zero(token_hex.data(), token_hex.size());
     if (!child_made.has_value()) {
       qcore::security::secure_zero(token.data(), token.size());
-      record_error(child_made.error());
+      record_error(ipc_error(
+          child_made.error().code,
+          "worker launch failed: " + child_made.error().message));
       return {};
     }
     auto child = std::move(child_made).take_value();
@@ -784,7 +806,7 @@ struct worker_supervisor::impl {
         return {true, false, std::chrono::milliseconds{0}};
       }
       if (!child->is_running()) {
-        record_error(worker_exit_error(*child));
+        record_error(worker_exit_error(*child, "during connect"));
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
         return {};
@@ -796,15 +818,18 @@ struct worker_supervisor::impl {
       }
       if (connected.error().code !=
           qcore::ipc::errors::kIpcTimeout) {
-        record_error(connected.error());
+        record_error(ipc_error(
+            connected.error().code,
+            "worker connect failed: " + connected.error().message));
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
         return {};
       }
       transport->disconnect();
       if (std::chrono::steady_clock::now() >= connect_deadline) {
-        record_error(ipc_error(qcore::ipc::errors::kIpcTimeout,
-                               "worker did not connect in time"));
+        record_error(ipc_error(
+            qcore::ipc::errors::kIpcTimeout,
+            "worker connect timeout: worker did not connect in time"));
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
         return {};
@@ -815,7 +840,9 @@ struct worker_supervisor::impl {
     // -- handshake phase --
     const auto shaken = chan->begin_handshake();
     if (!shaken.has_value()) {
-      record_error(shaken.error());
+      record_error(ipc_error(
+          shaken.error().code,
+          "worker handshake failed: " + shaken.error().message));
       teardown_launch(chan.get(), transport.get(), child.get(),
                       false);
       return {};
@@ -834,28 +861,31 @@ struct worker_supervisor::impl {
       if (chan->state() == qcore::ipc::channel_state::connected) {
         break;
       }
+      // D-44: check handshake timeout BEFORE child->is_running() so a
+      // worker that exits immediately after the pipe closes on deadline
+      // is reported as a handshake timeout rather than an exit.
+      const auto now = std::chrono::steady_clock::now();
+      const bool deadline_hit =
+          now - connected_at >= options.handshake_timeout;
+      if ((!pumped.has_value() &&
+           pumped.error().code == qcore::ipc::errors::kIpcNotConnected &&
+           chan->state() == qcore::ipc::channel_state::closed &&
+           deadline_hit) ||
+          now >= handshake_deadline) {
+        record_error(ipc_error(qcore::ipc::errors::kIpcTimeout,
+                               "worker handshake timeout"));
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {};
+      }
       if (!child->is_running()) {
-        record_error(worker_exit_error(*child));
+        record_error(worker_exit_error(*child, "during handshake"));
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
         return {};
       }
       if (!pumped.has_value()) {
-        // The channel's own handshake deadline surfaces as a
-        // closed channel + kIpcNotConnected from pump(); name the
-        // timeout when the deadline is what actually expired.
-        const bool deadline_hit =
-            std::chrono::steady_clock::now() - connected_at >=
-            options.handshake_timeout;
-        if (pumped.error().code ==
-                qcore::ipc::errors::kIpcNotConnected &&
-            chan->state() == qcore::ipc::channel_state::closed &&
-            deadline_hit) {
-          record_error(ipc_error(qcore::ipc::errors::kIpcTimeout,
-                                 "handshake timed out"));
-        } else {
-          record_error(pumped.error());
-        }
+        record_error(pumped.error());
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
         return {};
@@ -863,13 +893,6 @@ struct worker_supervisor::impl {
       if (chan->state() == qcore::ipc::channel_state::closed) {
         record_error(ipc_error(qcore::ipc::errors::kIpcNotConnected,
                                "channel closed during handshake"));
-        teardown_launch(chan.get(), transport.get(), child.get(),
-                        false);
-        return {};
-      }
-      if (std::chrono::steady_clock::now() >= handshake_deadline) {
-        record_error(ipc_error(qcore::ipc::errors::kIpcTimeout,
-                               "handshake timed out"));
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
         return {};
@@ -903,7 +926,7 @@ struct worker_supervisor::impl {
         break;
       }
       if (!child->is_running()) {
-        record_error(worker_exit_error(*child));
+        record_error(worker_exit_error(*child, "during ping"));
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
         return {};
@@ -959,7 +982,7 @@ struct worker_supervisor::impl {
           std::chrono::duration_cast<std::chrono::milliseconds>(
               std::chrono::steady_clock::now() - running_since);
       if (!child->is_running()) {
-        record_error(worker_exit_error(*child));
+        record_error(worker_exit_error(*child, "while running"));
         teardown_launch(chan.get(), transport.get(), child.get(),
                         false);
         return {false, false, connected_for};
@@ -1138,7 +1161,8 @@ struct worker_supervisor::impl {
   std::deque<call_command> mailbox;  // guarded by mutex
   worker_status snapshot;            // guarded by mutex
 #ifdef QASSIMZ_TESTING
-  void* job_handle = nullptr;        // guarded by mutex (D-24, test seam)
+  std::string worker_pipe_arg_override;  // guarded by mutex (D-44)
+  void* job_handle = nullptr;            // guarded by mutex (D-24, test seam)
 #endif
   bool started_once = false;         // guarded by mutex
   bool closing = false;              // guarded by mutex
@@ -1486,6 +1510,12 @@ bool worker_supervisor::wait_deferred_deletions_for_test(
 void* worker_supervisor::job_handle_for_test() const {
   std::lock_guard<std::mutex> lock(impl_->mutex);
   return impl_->job_handle;
+}
+
+void worker_supervisor::set_worker_pipe_arg_override_for_test(
+    std::string pipe_arg) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->worker_pipe_arg_override = std::move(pipe_arg);
 }
 #endif
 

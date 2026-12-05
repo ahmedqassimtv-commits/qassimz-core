@@ -1683,6 +1683,88 @@ TEST(WorkerSupervisor, D28_DegradationCarriesQueueTimeSnapshotAcrossRecovery) {
             qcore::host::kExitClean);
 }
 
+// D-44: connect timeouts, launch failures, and handshake timeouts
+// must be distinguished from a real worker exit, and a connect
+// timeout message must explicitly name the timeout.
+TEST(WorkerSupervisor, D44_ConnectTimeoutReportsTimeoutNotExit) {
+  // 1. Connect timeout: point the child worker at a nonexistent pipe
+  // while the supervisor waits on its own pipe with a short timeout
+  // (500 ms < worker's 5 s client connect budget).
+  {
+    worker_supervisor_options options;
+    options.worker_exe = worker_exe_path();
+    options.require_signed_worker = false;
+    options.handshake_timeout = 500ms;
+    options.max_restarts = 0;
+    auto made = worker_supervisor::create(std::move(options));
+    ASSERT_TRUE(made.has_value()) << made.error().to_string();
+    auto supervisor = std::move(made).take_value();
+    supervisor->set_worker_pipe_arg_override_for_test(
+        "\\\\.\\pipe\\qassimz-d44-nonexistent-" +
+        std::to_string(
+            static_cast<unsigned long>(::GetCurrentProcessId())));
+
+    ASSERT_TRUE(supervisor->start().has_value());
+    const auto outcome = supervisor->wait_first_outcome(10000ms);
+    ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+    EXPECT_EQ(outcome.value().state, worker_state::failed);
+    ASSERT_TRUE(outcome.value().last_error.has_value());
+    const qcore::error& err = outcome.value().last_error.value();
+    EXPECT_EQ(err.code, ipc_errors::kIpcTimeout);
+    EXPECT_NE(err.message.find("timeout"), std::string::npos) << err.message;
+    EXPECT_EQ(err.message.find("exited"), std::string::npos) << err.message;
+    EXPECT_TRUE(supervisor->stop().has_value());
+  }
+
+  // 2. Real exit during connect: must report the phase and exit code.
+  {
+    worker_supervisor_options options;
+    options.worker_exe = worker_exe_path();
+    options.require_signed_worker = false;
+    options.max_restarts = 0;
+    options.extra_env = {{"QASSIMZ_WORKER_TEST_MODE", "exit-immediately"}};
+    auto made = worker_supervisor::create(std::move(options));
+    ASSERT_TRUE(made.has_value()) << made.error().to_string();
+    auto supervisor = std::move(made).take_value();
+
+    ASSERT_TRUE(supervisor->start().has_value());
+    const auto outcome = supervisor->wait_first_outcome(10000ms);
+    ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+    EXPECT_EQ(outcome.value().state, worker_state::failed);
+    ASSERT_TRUE(outcome.value().last_error.has_value());
+    const qcore::error& err = outcome.value().last_error.value();
+    EXPECT_EQ(err.code, ipc_errors::kIpcNotConnected);
+    EXPECT_NE(err.message.find("exited during connect"), std::string::npos)
+        << err.message;
+    EXPECT_NE(err.message.find("exit code 3"), std::string::npos)
+        << err.message;
+    EXPECT_TRUE(supervisor->stop().has_value());
+  }
+
+  // 3. Launch failure: must report launch failure, not an exit.
+  {
+    worker_supervisor_options options;
+    options.worker_exe = std::filesystem::temp_directory_path() /
+                         "qassimz-d44-no-such-worker.exe";
+    options.require_signed_worker = false;
+    options.max_restarts = 0;
+    auto made = worker_supervisor::create(std::move(options));
+    ASSERT_TRUE(made.has_value()) << made.error().to_string();
+    auto supervisor = std::move(made).take_value();
+
+    ASSERT_TRUE(supervisor->start().has_value());
+    const auto outcome = supervisor->wait_first_outcome(10000ms);
+    ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+    EXPECT_EQ(outcome.value().state, worker_state::failed);
+    ASSERT_TRUE(outcome.value().last_error.has_value());
+    const qcore::error& err = outcome.value().last_error.value();
+    EXPECT_NE(err.message.find("launch failed"), std::string::npos)
+        << err.message;
+    EXPECT_EQ(err.message.find("exited"), std::string::npos) << err.message;
+    EXPECT_TRUE(supervisor->stop().has_value());
+  }
+}
+
 #endif  // _WIN32
 
 // D-10: stop() during a slow injected verifier returns at the

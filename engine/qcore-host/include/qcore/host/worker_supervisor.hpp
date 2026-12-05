@@ -272,6 +272,10 @@ class worker_supervisor {
   // (opaque void*, non-owning; null when stopped). Kept out of the
   // public worker_status snapshot and out of production builds.
   void* job_handle_for_test() const;
+  // Test seam (D-44): overrides the pipe-name argument passed to the
+  // child worker without changing the server pipe name, so a test can
+  // exercise a real connect timeout deterministically.
+  void set_worker_pipe_arg_override_for_test(std::string pipe_arg);
 #endif
 
  private:
