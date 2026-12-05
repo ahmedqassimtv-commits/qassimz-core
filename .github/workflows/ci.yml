@@ -132,6 +132,46 @@ jobs:
             Write-Output "CFG+CET verified: $exe"
           }
 
+  # D-04: build the configuration that ships, and prove it
+  # carries none of the test surface. Runs on the same runner
+  # and caches as build-test.
+  prod-worker:
+    name: production worker (no test surface)
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Set up MSVC environment
+        uses: ./.github/actions/setup-msvc
+      - name: Restore vcpkg executable
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Configure (windows-msvc-release-prod)
+        run: cmake --preset windows-msvc-release-prod
+      - name: Build production worker
+        run: cmake --build --preset windows-msvc-release-prod --target qassimz-ipc-worker
+      - name: Verify CFG/CET in the shipped worker
+        run: |
+          $exe = "out/build/windows-msvc-release-prod/bin/qassimz-ipc-worker.exe"
+          $headers = & dumpbin /headers $exe | Out-String
+          if ($headers -notmatch 'Control Flow Guard|Guard CF') {
+            throw "CFG markers missing in $exe"
+          }
+          if ($headers -notmatch 'CET compatible|CETCOMPAT') {
+            throw "CETCOMPAT missing in $exe"
+          }
+          Write-Output "CFG+CET verified: $exe"
+      - name: Reject test surface in the shipped worker
+        run: python .github/scripts/check_prod_worker.py out/build/windows-msvc-release-prod/bin/qassimz-ipc-worker.exe
   # CI-02 (defect sweep Commit 11): portable units on Linux. The
   # Windows matrix proves the Win32 surface; this job proves the
   # platform-independent libraries and test suites (base, logging,
