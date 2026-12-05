@@ -57,6 +57,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <span>
 #include <string>
@@ -291,7 +292,15 @@ host::~host() {
     }
     webview_.reset();
   }
-  window_.reset();
+  try {
+    release_window();
+  } catch (...) {
+    detail::log_best_effort_noexcept([] {
+      log_host(qcore::logging::level::warning,
+               "window release in host destructor threw");
+    });
+    window_.reset();
+  }
 }
 
 qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
@@ -637,10 +646,13 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
         qcore::errors::kInternal, "window::create returned null"));
   }
 
-  // Publish the HWND snapshot for cross-thread shutdown marshaling
-  // (see request_shutdown()). Set once; never cleared.
-  instance->window_handle_.store(instance->window_->native_handle(),
-                                 std::memory_order_release);
+  // Publish the HWND snapshot under window_handle_mutex_ for
+  // cross-thread shutdown marshaling (see request_shutdown() and
+  // release_window()). Cleared under the same lock on release.
+  {
+    std::lock_guard<std::mutex> lock(instance->window_handle_mutex_);
+    instance->window_handle_ = instance->window_->native_handle();
+  }
 
   // Close requested (close button / Alt+F4 / WM_CLOSE): start the safe
   // shutdown. The result is logged, not propagated — the callback is void.
@@ -1542,15 +1554,24 @@ qcore::result<void> host::request_shutdown() {
       // thread (run #142: the posted WM_CLOSE waited out the whole
       // WebView2 startup while the host moved to `running`).
       shutdown_requested_.store(true, std::memory_order_release);
-      void* const handle = window_handle_.load(std::memory_order_acquire);
-      if (handle == nullptr ||
-          PostMessageW(static_cast<HWND>(handle), WM_CLOSE, 0, 0) == 0) {
-        // The window post failed. Do NOT treat that as "teardown
-        // already ran" — the window may still exist and the post
-        // may have failed transiently. Fall back to posting WM_QUIT
-        // straight to the UI thread's queue: run()'s loop exits and
-        // run() performs the teardown-side cleanup (webview reset,
-        // COM release) on the right thread.
+      // D-22: read window_handle_ and post WM_CLOSE under the same
+      // lock release_window() holds across clearing window_handle_
+      // and destroying the HWND, so a cross-thread shutdown can
+      // never post to a destroyed or recycled HWND.
+      bool posted_to_window = false;
+      {
+        std::lock_guard<std::mutex> lock(window_handle_mutex_);
+        if (window_handle_ != nullptr) {
+          posted_to_window =
+              PostMessageW(static_cast<HWND>(window_handle_), WM_CLOSE, 0,
+                           0) != 0;
+        }
+      }
+      if (!posted_to_window) {
+        // The window is already gone or the post failed. Fall back
+        // to posting WM_QUIT straight to the UI thread's queue:
+        // run()'s loop exits and run() performs the teardown-side
+        // cleanup (webview reset, COM release) on the right thread.
         log_host(qcore::logging::level::warning,
                  "cross-thread shutdown request could not be posted to "
                  "the window; posting WM_QUIT to the UI thread instead");
@@ -1732,10 +1753,11 @@ qcore::result<void> host::perform_shutdown() {
     }
   });
 
-  // Destroy the window (its destructor destroys the HWND). From here no
-  // window message — and no webview callback — can fire: the controller
-  // is closed and the HWND is gone.
-  teardown_step("window_reset", [this] { window_.reset(); });
+  // Destroy the window (its destructor destroys the HWND) and clear
+  // window_handle_ under window_handle_mutex_. From here no window
+  // message — and no cross-thread WM_CLOSE post or webview callback —
+  // can fire: the controller is closed and the HWND is gone.
+  teardown_step("window_reset", [this] { release_window(); });
 
   const qcore::result<void> stopped =
       lifecycle_.transition(lifecycle_state::stopped);
@@ -1753,6 +1775,12 @@ qcore::result<void> host::perform_shutdown() {
   // on teardown failure).
   PostQuitMessage(exit_code_);
   return qcore::result<void>::ok();
+}
+
+void host::release_window() {
+  std::lock_guard<std::mutex> lock(window_handle_mutex_);
+  window_handle_ = nullptr;
+  window_.reset();
 }
 
 // App-layer extensibility (Wave 2, item 4 — see host.hpp): thin forwards
@@ -1805,6 +1833,11 @@ void host::run_on_ui_for_test(std::function<void()> action) {
   if (window_ != nullptr) {
     window_->post_app_message(kTestActionAppMessage);
   }
+}
+
+void* host::cached_window_handle_for_test() const {
+  std::lock_guard<std::mutex> lock(window_handle_mutex_);
+  return window_handle_;
 }
 #endif
 

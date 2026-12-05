@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -391,6 +392,10 @@ class host {
   // kShutdownAppMessage in the message loop (never inside a
   // handler the teardown destroys).
   qcore::result<void> perform_shutdown();
+  // D-22: clears window_handle_ and destroys window_ under
+  // window_handle_mutex_ so cross-thread request_shutdown() can
+  // never post WM_CLOSE to a destroyed or recycled HWND.
+  void release_window();
   // One incoming web message: bridge dispatch + reply post. The
   // webview message callback forwards here.
   void handle_web_message(const std::string& raw);
@@ -414,6 +419,10 @@ class host {
   // Test seam: runs `action` on the UI thread (posted), so a
   // test can touch UI-thread-only state without racing the loop.
   void run_on_ui_for_test(std::function<void()> action);
+  // Test seam (D-22): reads the cached cross-thread window_handle_
+  // under window_handle_mutex_ so tests can verify it is cleared
+  // on release.
+  void* cached_window_handle_for_test() const;
 
  private:
 #endif
@@ -445,13 +454,15 @@ class host {
   std::unique_ptr<window> window_;
   std::unique_ptr<webview> webview_;
   // Snapshot of the window's HWND (as void*, like window::native_handle)
-  // for cross-thread request_shutdown() marshaling. Set once in
-  // create() and never cleared: after teardown destroys the window a
-  // stale handle makes PostMessageW fail, and the marshal then falls
-  // back to PostThreadMessageW(WM_QUIT) with the shutdown latch set.
-  // Atomic so the cross-thread read never races the UI thread's
-  // window_ reset.
-  std::atomic<void*> window_handle_{nullptr};
+  // for cross-thread request_shutdown() marshaling. Guarded by
+  // window_handle_mutex_: set in create(), cleared alongside window_
+  // destruction in release_window(), and read + posted under the same
+  // lock in request_shutdown() so a cross-thread shutdown can never
+  // post WM_CLOSE to a destroyed or recycled HWND (D-22). Lock order:
+  // leaf mutex (no other host mutex exists; WM_DESTROY/WM_NCDESTROY
+  // never re-enter host).
+  mutable std::mutex window_handle_mutex_;
+  void* window_handle_ = nullptr;
   // Degradation reasons queued for message-loop delivery (UI
   // thread only). note_degradation() appends and posts the app
   // message; deliver_degradations() (the app-message handler)
