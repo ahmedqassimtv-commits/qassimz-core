@@ -1085,12 +1085,12 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
   EXPECT_TRUE(supervisor->stop().has_value());
 }
 
-// Catches a worker failure after startup that stays invisible
+// D-26: catches a worker failure after startup that stays invisible
 // (log + bridge event only) or a notification that refires on
-// every poll while the state stays failed. The worker exe does
-// not exist, so every launch fails fast and the supervisor
-// exhausts its restart budget after startup.
-TEST(WorkerSupervisor, WorkerFailureAfterStartupNotifiesOnce) {
+// repeated polls while the state stays failed. Drives
+// poll_worker_status_for_test() directly on the UI thread with no
+// wall-clock sleep against the 5 s timer.
+TEST(WorkerSupervisor, D26_WorkerFailureAfterStartupNotifiesOnce) {
   const std::filesystem::path root =
       std::filesystem::temp_directory_path() /
       ("qassimz-ws-notify-once-" +
@@ -1173,21 +1173,54 @@ TEST(WorkerSupervisor, WorkerFailureAfterStartupNotifiesOnce) {
   EXPECT_TRUE(reached_running)
       << "host did not reach running within 10 s";
 
-  bool notified = false;
-  const auto notify_deadline =
+  // Wait for the worker to exhaust its restart budget and reach
+  // `failed`, then drive poll_worker_status() directly on the UI
+  // thread instead of sleeping against the 5 s timer.
+  bool worker_failed = false;
+  const auto fail_deadline =
       std::chrono::steady_clock::now() + 30000ms;
-  while (std::chrono::steady_clock::now() < notify_deadline) {
-    if (notifications.load() >= 1) {
-      notified = true;
+  while (std::chrono::steady_clock::now() < fail_deadline) {
+    if (app_host->worker_status().state == "failed") {
+      worker_failed = true;
       break;
     }
-    std::this_thread::sleep_for(50ms);
+    std::this_thread::sleep_for(20ms);
   }
-  EXPECT_TRUE(notified)
+  EXPECT_TRUE(worker_failed)
+      << "worker did not reach failed within 30 s";
+
+  const auto drive_poll_and_drain = [app_host]() {
+    auto polled = std::make_shared<std::promise<void>>();
+    auto polled_future = polled->get_future();
+    app_host->run_on_ui_for_test([app_host, polled] {
+      app_host->poll_worker_status_for_test();
+      polled->set_value();
+    });
+    if (polled_future.wait_for(10000ms) != std::future_status::ready) {
+      return false;
+    }
+    // Second UI round-trip barrier: posted AFTER any
+    // kDegradationAppMessage queued by the poll, so FIFO dispatch
+    // guarantees delivery has completed before this returns.
+    auto drained = std::make_shared<std::promise<void>>();
+    auto drained_future = drained->get_future();
+    app_host->run_on_ui_for_test([drained] { drained->set_value(); });
+    return drained_future.wait_for(10000ms) == std::future_status::ready;
+  };
+
+  EXPECT_TRUE(drive_poll_and_drain())
+      << "initial direct worker poll did not complete";
+  EXPECT_EQ(notifications.load(), 1)
       << "on_worker_failed never fired for a post-startup failure";
-  // At least one more memory-timer poll cycle (5 s) with the
-  // state still failed: the latch must not refire.
-  std::this_thread::sleep_for(6000ms);
+  EXPECT_EQ(degradations.load(), 1)
+      << "on_degraded must fire once for the post-startup failure";
+
+  // Drive three additional polls directly while the state remains
+  // failed: the latch must not refire.
+  for (int round = 0; round < 3; ++round) {
+    EXPECT_TRUE(drive_poll_and_drain())
+        << "direct worker poll round " << round << " did not complete";
+  }
   EXPECT_EQ(notifications.load(), 1)
       << "on_worker_failed refired while the state stayed failed";
   EXPECT_EQ(degradations.load(), 1)
