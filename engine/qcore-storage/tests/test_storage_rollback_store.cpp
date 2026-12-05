@@ -597,6 +597,12 @@ TEST_F(RollbackStoreTest, RollbackLockExcludesSecondProcess) {
   si.hStdInput = stdin_read.get();
   si.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
   si.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
+  ASSERT_TRUE(
+      si.hStdOutput != nullptr && si.hStdOutput != INVALID_HANDLE_VALUE)
+      << "GetStdHandle(STD_OUTPUT_HANDLE) failed";
+  ASSERT_TRUE(
+      si.hStdError != nullptr && si.hStdError != INVALID_HANDLE_VALUE)
+      << "GetStdHandle(STD_ERROR_HANDLE) failed";
   PROCESS_INFORMATION pi{};
   const std::wstring command =
       L"\"" + std::filesystem::path(holder).wstring() + L"\" \"" +
@@ -624,7 +630,10 @@ TEST_F(RollbackStoreTest, RollbackLockExcludesSecondProcess) {
         // The holder missed stdin EOF: terminate it so it cannot
         // survive to its own 60 s self-timeout, then wait for the
         // termination to land.
-        ::TerminateProcess(process_handle.get(), 1);
+        const BOOL terminated =
+            ::TerminateProcess(process_handle.get(), 1);
+        EXPECT_NE(terminated, FALSE)
+            << "TerminateProcess failed: " << ::GetLastError();
         ::WaitForSingleObject(process_handle.get(), 10000);
       }
     }

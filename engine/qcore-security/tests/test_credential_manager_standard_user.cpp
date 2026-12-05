@@ -19,6 +19,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <utility>
 
 #include "qcore/error.hpp"
 #include "qcore/security/credential_store.hpp"
@@ -50,7 +51,13 @@ bool process_is_elevated() {
 
 struct cred_cleanup_guard {
   std::string purpose;
+  explicit cred_cleanup_guard(std::string purpose_value)
+      : purpose(std::move(purpose_value)) {}
   ~cred_cleanup_guard() { (void)credential_erase(purpose); }
+  cred_cleanup_guard(const cred_cleanup_guard&) = delete;
+  cred_cleanup_guard& operator=(const cred_cleanup_guard&) = delete;
+  cred_cleanup_guard(cred_cleanup_guard&&) = delete;
+  cred_cleanup_guard& operator=(cred_cleanup_guard&&) = delete;
 };
 
 }  // namespace

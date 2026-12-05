@@ -49,10 +49,18 @@ TEST(AppdirDllStandardUserTest, BareNameLoadFromAppDirSucceeds) {
       qcore::security::dll_search_scope::system32_and_application_dir);
   ASSERT_TRUE(hardened.has_value()) << hardened.error().to_string();
   HMODULE module = ::LoadLibraryW(L"qcore_probe_dll.dll");
-  ASSERT_NE(module, nullptr) << "LoadLibraryW failed: "
-                             << ::GetLastError();
+  if (module == nullptr) {
+    FAIL() << "LoadLibraryW failed: " << ::GetLastError();
+    return;
+  }
+  ASSERT_NE(module, nullptr);
   const probe_value_fn fn = reinterpret_cast<probe_value_fn>(
       ::GetProcAddress(module, "qcore_probe_value"));
+  if (fn == nullptr) {
+    ::FreeLibrary(module);
+    FAIL() << "GetProcAddress failed: " << ::GetLastError();
+    return;
+  }
   ASSERT_NE(fn, nullptr);
   EXPECT_EQ(fn(), 42);
   ::FreeLibrary(module);
