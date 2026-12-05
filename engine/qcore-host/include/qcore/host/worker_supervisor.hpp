@@ -173,6 +173,11 @@ struct worker_status {
   std::uint32_t restart_count = 0;
   // PID of the current worker process; 0 when none is launched.
   std::uint32_t worker_pid = 0;
+  // Native handle of the supervisor's job object (opaque void*,
+  // non-owning; valid while the supervisor is started). Lets
+  // callers verify job limits directly (QueryInformation
+  // JobObject) instead of inferring them. Null when stopped.
+  void* job_handle = nullptr;
   // The most recent failure (launch, handshake, disconnect, worker
   // exit), with its real IPC error code. Cleared by start().
   std::optional<qcore::error> last_error;

@@ -38,7 +38,6 @@ target_link_libraries(qcore-security PUBLIC
 )
 
 if(WIN32)
-  find_package(unofficial-sodium CONFIG REQUIRED)
   # Advapi32: ACLs, token SIDs, CredWriteW/ReadW/DeleteW.
   # Bcrypt: CNG SHA-256.
   # Crypt32: CryptProtectData/CryptUnprotectData (DPAPI), cert structs.

@@ -79,6 +79,19 @@ class job_object {
   // permitted.
   qcore::result<std::uint32_t> limit_flags() const;
 
+  // The job's current active-process count, read back via
+  // QueryInformationJobObject (JobObjectBasicAccounting
+  // Information). Lets callers/tests verify an
+  // active_process_limit is actually enforced (a worker alone
+  // in its job reports 1), instead of inferring enforcement
+  // from a failed spawn.
+  qcore::result<std::uint32_t> active_process_count() const;
+
+  // Native job handle (opaque void* matching Win32 HANDLE),
+  // non-owning: valid while this job_object lives. Lets
+  // callers run their own QueryInformationJobObject checks.
+  void* native_handle() const noexcept;
+
   // Closes the job handle. When the last handle closes, Windows kills
   // every assigned process (KILL_ON_JOB_CLOSE). Idempotent.
   void close() noexcept;

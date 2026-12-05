@@ -58,6 +58,15 @@ message(STATUS
 message(STATUS
   "CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT=${CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT}")
 
+if(WIN32)
+  # unofficial-sodium is found once, here at the root: imported
+  # targets are directory-scoped, and qcore-security's STATIC
+  # PRIVATE link surfaces as $<LINK_ONLY:...> in consumers, so
+  # per-directory find_package calls kept multiplying (run
+  # #169). One root call makes the target visible everywhere.
+  find_package(unofficial-sodium CONFIG REQUIRED)
+endif()
+
 add_subdirectory(engine/qcore-base)
 add_subdirectory(engine/qcore-logging)
 add_subdirectory(engine/qcore-security)

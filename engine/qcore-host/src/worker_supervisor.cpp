@@ -955,6 +955,10 @@ struct worker_supervisor::impl {
       return;
     }
     job = std::move(job_made).take_value();
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      snapshot.job_handle = job->native_handle();
+    }
     while (!stop_seen()) {
       publish_state(worker_state::starting);
       const launch_outcome outcome = run_one_launch();
@@ -1005,6 +1009,8 @@ struct worker_supervisor::impl {
     if (job != nullptr) {
       job->close();
       job.reset();
+      std::lock_guard<std::mutex> lock(mutex);
+      snapshot.job_handle = nullptr;
     }
     publish_pid(0);
     if (stop_seen()) {

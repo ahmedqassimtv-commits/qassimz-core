@@ -53,7 +53,8 @@ std::optional<std::filesystem::path> local_app_data_folder() {
 // carry filesystem paths, which may be non-ASCII (Arabic user
 // names) — a byte-wise widening would mangle exactly the text the
 // user needs to read.
-void report_message(const std::string& message, UINT icon) {
+void report_message(const std::string& message, UINT icon,
+                    HWND owner = nullptr) {
   std::wstring wide;
   const int needed = ::MultiByteToWideChar(
       CP_UTF8, 0, message.data(), static_cast<int>(message.size()),
@@ -64,7 +65,7 @@ void report_message(const std::string& message, UINT icon) {
                           static_cast<int>(message.size()), wide.data(),
                           needed);
   }
-  ::MessageBoxW(nullptr, wide.c_str(), L"QASSIMZ Host", MB_OK | icon);
+  ::MessageBoxW(owner, wide.c_str(), L"QASSIMZ Host", MB_OK | icon);
 }
 
 void report_startup_failure(const std::string& message) {
@@ -142,21 +143,24 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // worker failure degrades visibly (below) instead of failing
   // startup.
   options.enable_worker = true;
-  // Worker failure after startup is visible (Step 1 rule): the
-  // host fires this once per failure episode on the UI thread;
-  // the app owns the box. A worker already failed at startup is
-  // covered by the degraded box below instead.
-  options.on_worker_failed =
-      [](const qcore::host::host_worker_status& status) {
-        report_message(
-            "QASSIMZ Host worker failed and will not restart.\n\n"
-            "State: " +
-                status.state + "\nRestarts: " +
-                std::to_string(status.restart_count) +
-                "\nLast error: " + status.last_error +
-                "\n\nThe host keeps running without the worker.",
-            MB_ICONWARNING);
-      };
+  // Degradation after startup is visible (Phase 06): the host
+  // delivers each episode once through the message loop (never
+  // inside its timer poll); the app shows one warning box owned
+  // to the host window. A degradation already present at
+  // startup is covered by the startup box below instead, so it
+  // is reported exactly once.
+  qcore::host::host* host_ptr = nullptr;
+  options.on_degraded = [&host_ptr](const std::string& reason) {
+    const HWND owner =
+        host_ptr != nullptr
+            ? static_cast<HWND>(host_ptr->window_handle())
+            : nullptr;
+    report_message(
+        "QASSIMZ Host degraded while running.\n\n" + reason +
+            "\n\nThe host keeps running with the affected feature "
+            "disabled.",
+        MB_ICONWARNING, owner);
+  };
   // Worker binary verification (Phase 06 Step 3) stays at its
   // secure default (require_signed_worker = true). No signer
   // thumbprint is configured yet — there is no code-signing
@@ -206,6 +210,7 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   if (app_host == nullptr) {
     return qcore::host::kExitStartupFailure;
   }
+  host_ptr = app_host.get();
   // Degraded features are visible at startup (Phase 06 Steps 1
   // and 2): the host runs with the affected feature disabled, and
   // the user sees exactly what is degraded before the window
@@ -228,11 +233,14 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     if (worker_degraded) {
       message += "\n- worker: " + worker_status.state + " (restarts: " +
                  std::to_string(worker_status.restart_count) + ")";
-      if (!worker_status.last_error.empty()) {
+      if (!worker_status.failure_reason.empty()) {
+        message += ": " + worker_status.failure_reason;
+      } else if (!worker_status.last_error.empty()) {
         message += ": " + worker_status.last_error;
       }
     }
-    report_message(message, MB_ICONWARNING);
+    report_message(message, MB_ICONWARNING,
+                   static_cast<HWND>(app_host->window_handle()));
   }
   return app_host->run();
 }

@@ -143,7 +143,7 @@ database fails with the storage error before any window exists.
 
 ---
 
-## Step 2 — IPC and worker into the host (done)
+## Step 2 — IPC and worker into the host (done, run #176)
 
 The host launches and supervises `qassimz-ipc-worker` for real:
 job-object-contained process, versioned handshake with client
@@ -303,13 +303,22 @@ after startup notifies the app exactly once per episode.
 - `host_worker_status` carries `worker_pid` for diagnostics and
   for tests that must prove no worker survives teardown.
 
-## Step 3 — security wiring into the production path (done)
+## Step 3 — security wiring into the production path (done, run #176)
 
 The Phase 05 security primitives now run on real paths: the
 worker binary is verified before every launch, the rollback
 guard persists through `qcore-storage`, and the host identity
 secret lives in the DPAPI-protected settings store. Every
-failure is user-visible under the Step 1 rule.
+failure is user-visible under the Step 1 rule: startup
+failures ride the startup surface (storage notes plus
+`worker_status().failure_reason`, which distinguishes
+"requested but failed to create/start" from "never
+requested"), and failures after the host reaches `running` —
+a worker failure episode or a storage error recorded at
+runtime — are delivered once per episode through the
+`host.degradation` bridge event and the app's `on_degraded`
+callback, posted through the window message loop so no UI is
+ever shown from inside the timer poll that detected them.
 
 ### Storage meets security
 

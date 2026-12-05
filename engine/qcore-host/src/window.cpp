@@ -522,6 +522,10 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
       return DefWindowProcW(hwnd, message, w_param, l_param);
     }
     default: {
+      if (message >= WM_APP && message < WM_APP + 0x100U) {
+        self->handle_window_message({message, w_param});
+        return 0;
+      }
       return DefWindowProcW(hwnd, message, w_param, l_param);
     }
   }
@@ -734,6 +738,7 @@ window::window(window&& other) noexcept
           std::move(other.webview_visibility_callback_)),
       webview_focus_callback_(std::move(other.webview_focus_callback_)),
       timer_callback_(std::move(other.timer_callback_)),
+      app_message_callback_(std::move(other.app_message_callback_)),
       end_session_callback_(std::move(other.end_session_callback_)),
       fullscreen_placement_(other.fullscreen_placement_),
       has_saved_placement_(other.has_saved_placement_) {
@@ -776,6 +781,7 @@ window& window::operator=(window&& other) noexcept {
       std::move(other.webview_visibility_callback_);
   webview_focus_callback_ = std::move(other.webview_focus_callback_);
   timer_callback_ = std::move(other.timer_callback_);
+  app_message_callback_ = std::move(other.app_message_callback_);
   end_session_callback_ = std::move(other.end_session_callback_);
   fullscreen_placement_ = other.fullscreen_placement_;
   has_saved_placement_ = other.has_saved_placement_;
@@ -1212,6 +1218,20 @@ void window::set_timer_callback(std::function<void()> callback) {
   timer_callback_ = std::move(callback);
 }
 
+void window::set_app_message_callback(
+    std::function<void(std::uint32_t id)> callback) {
+  app_message_callback_ = std::move(callback);
+}
+
+void window::post_app_message(std::uint32_t id) {
+  if (handle_ == nullptr) {
+    return;
+  }
+  // Best-effort: a failed post leaves the queued work for the
+  // next post (the host re-posts on every new degradation).
+  ::PostMessageW(static_cast<HWND>(handle_), WM_APP + id, 0, 0);
+}
+
 void window::set_end_session_callback(std::function<void()> callback) {
   end_session_callback_ = std::move(callback);
 }
@@ -1251,6 +1271,17 @@ void window::handle_window_message(window_message msg) {
     case WM_TIMER: {
       if (timer_callback_) {
         timer_callback_();
+      }
+      break;
+    }
+    default: {
+      // App-defined messages (WM_APP + id): dispatched here so
+      // the host's degradation delivery runs in the message loop
+      // proper, never inside the timer callback above.
+      if (msg.message >= WM_APP && msg.message < WM_APP + 0x100U &&
+          app_message_callback_) {
+        app_message_callback_(
+            static_cast<std::uint32_t>(msg.message - WM_APP));
       }
       break;
     }

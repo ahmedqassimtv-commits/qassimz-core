@@ -151,17 +151,31 @@ struct host_options {
   // the host executable (the shipped layout).
   std::filesystem::path worker_exe_path;
   // Worker failure notification (Phase 06 Step 2 fix): invoked on
-  // the UI thread (from the memory-timer poll) the first time the
-  // worker state becomes `failed` after the host is running —
-  // once per failure episode, not repeatedly while it stays
-  // failed; a recovery to `running` re-arms it. A worker already
-  // failed at create()'s first outcome does NOT fire it: that
-  // failure is part of the startup state the app surfaces at
-  // create() time. A failure landing after that wait fires at
-  // the first poll where the host is running. The app owns the
-  // UI (the shipped app shows one warning box). Exceptions from
-  // the callback are contained and logged by the host.
+  // the UI thread the first time the worker state becomes
+  // `failed` after the host is running — once per failure
+  // episode, not repeatedly while it stays failed; a recovery
+  // to `running` re-arms it. A worker already failed at
+  // create()'s first outcome does NOT fire it: that failure is
+  // part of the startup state the app surfaces at create()
+  // time. A failure landing after that wait fires once the host
+  // is running. Delivery is posted through the window message
+  // loop (never inside the timer poll that detects it), so the
+  // app may show UI from the callback. Exceptions from the
+  // callback are contained and logged by the host.
   std::function<void(const host_worker_status&)> on_worker_failed;
+  // Degradation notification (Phase 06): invoked on the UI
+  // thread, through the window message loop, once per
+  // degradation episode after startup — a worker failure
+  // episode, or a storage error recorded after the host reached
+  // `running` — with a short human-readable reason. The same
+  // episode also emits the bridge event `host.degradation`
+  // carrying the reason and the current status snapshot.
+  // Startup degradations are NOT delivered here: they are part
+  // of the startup state (storage_status()/worker_status() at
+  // create() time) and are reported exactly once there. The
+  // app owns the UI (the shipped app shows one owned warning
+  // box per episode). Exceptions are contained and logged.
+  std::function<void(const std::string& reason)> on_degraded;
   // Worker binary verification (Phase 06 Step 3): before every
   // launch the supervisor verifies the worker exe — Authenticode
   // signature against this pinned signer thumbprint (SHA-256 of
@@ -194,13 +208,22 @@ struct host_storage_status {
 // event "host.worker_status" carries to the UI. Plain data only —
 // no IPC types cross into this header.
 struct host_worker_status {
+  // True when the worker was requested (host_options.enable_worker),
+  // whether or not a supervisor exists: "requested but failed to
+  // create/start" (state "failed", failure_reason set) is
+  // distinguishable from "never requested" (enabled false, state
+  // "disabled").
   bool enabled = false;
-  // worker_state_name() value ("stopped" when disabled).
-  std::string state = "stopped";
+  // worker_state_name() value, or "disabled" when never requested.
+  std::string state = "disabled";
   std::uint32_t restart_count = 0;
   std::uint32_t worker_pid = 0;
   // "failed" state only (worker_status::degraded()).
   bool degraded = false;
+  // Why the worker is not running: the supervisor creation/start
+  // error, or the terminal failure. Empty when running or never
+  // requested.
+  std::string failure_reason;
   // Most recent failure, "code: message" text; empty when none.
   std::string last_error;
   // Supervisor log lines dropped because the log sink threw
@@ -271,6 +294,11 @@ class host {
   // "host.storage_status" bridge event once the host is running.
   host_storage_status storage_status() const;
 
+  // Native window handle (HWND as void*), for the app layer to
+  // own its dialogs to the host window. Null before create()
+  // finishes or after teardown. UI thread only.
+  void* window_handle() const noexcept;
+
   // Worker state for the app layer / diagnostics (Phase 06 Step
   // 2): enabled=false when enable_worker was false. Thread-safe
   // (the supervisor publishes mutex-guarded snapshots), so it may
@@ -337,7 +365,23 @@ class host {
   // the supervisor snapshot changed since the last emission. The
   // supervisor has no UI-thread callback by design — polling the
   // thread-safe snapshot keeps every UI touch on the UI thread.
+  // Detection only: anything that must reach the user is queued
+  // through note_degradation() and delivered by
+  // deliver_degradations() in the message loop, never from
+  // inside this timer path.
   void poll_worker_status();
+  // Memory-timer poll (UI thread): queues a degradation when the
+  // storage runtime records a new error after startup.
+  void poll_storage_status();
+  // Queues one degradation reason for message-loop delivery
+  // (UI thread only). worker_episode marks the reason as the
+  // worker-failure episode, so delivery also invokes
+  // on_worker_failed with the current snapshot.
+  void note_degradation(std::string reason, bool worker_episode);
+  // App-message handler: emits host.degradation for every
+  // queued reason and invokes on_degraded (and on_worker_failed
+  // for a worker episode). Runs in the message loop proper.
+  void deliver_degradations();
 
   host_options options_;
   lifecycle lifecycle_;
@@ -359,11 +403,33 @@ class host {
   // poll emits host.worker_status only when this changes.
   std::string last_worker_event_key_;
   // Worker-failure notification latch (UI thread only): true once
-  // on_worker_failed has fired for the current failure episode;
-  // re-armed when the worker is observed running again. A failure
-  // observed before the host reached `running` latches without
-  // firing (the app's startup surface covers it).
+  // the current failure episode has been queued for delivery;
+  // re-armed when the worker is observed running again. Set at
+  // create() only when the worker was already terminally failed
+  // at the first-outcome wait (the app's startup surface reports
+  // that failure, so it must not fire again). A failure landing
+  // after that wait — even before the host reaches `running` —
+  // does NOT latch here: poll_worker_status queues it for
+  // delivery at the first poll where the host is running, so it
+  // is never swallowed.
   bool worker_failure_notified_ = false;
+  // Supervisor creation/start failure text (UI thread only):
+  // non-empty when the worker was requested but no supervisor
+  // is running because creation or start() failed. Surfaced
+  // through worker_status().failure_reason so the startup
+  // surface can show it.
+  std::string worker_setup_failure_;
+  // Degradation reasons queued for message-loop delivery (UI
+  // thread only). note_degradation() appends and posts the app
+  // message; deliver_degradations() (the app-message handler)
+  // emits the bridge event and invokes the callbacks, then
+  // clears the queue. Nothing in the timer path shows UI.
+  std::vector<std::string> pending_degradations_;
+  bool pending_worker_failure_ = false;
+  // Last post-running storage error already queued (code +
+  // message key): a new storage degradation queues only when
+  // the recorded error changes, so one episode notifies once.
+  std::string last_storage_degradation_key_;
   std::unique_ptr<window> window_;
   std::unique_ptr<webview> webview_;
   // Pending process exit code (the named kExit* constants above).

@@ -210,6 +210,24 @@ qcore::result<std::uint32_t> job_object::limit_flags() const {
       static_cast<std::uint32_t>(info.BasicLimitInformation.LimitFlags));
 }
 
+qcore::result<std::uint32_t> job_object::active_process_count() const {
+  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
+  DWORD returned = 0;
+  if (::QueryInformationJobObject(impl_->job,
+                                  JobObjectBasicAccountingInformation,
+                                  &info, sizeof(info),
+                                  &returned) == FALSE) {
+    return qcore::result<std::uint32_t>::err(transport_error(
+        "QueryInformationJobObject failed", ::GetLastError()));
+  }
+  return qcore::result<std::uint32_t>::ok(
+      static_cast<std::uint32_t>(info.ActiveProcesses));
+}
+
+void* job_object::native_handle() const noexcept {
+  return impl_->job;
+}
+
 void job_object::close() noexcept {
   if (impl_->job != nullptr) {
     ::CloseHandle(impl_->job);

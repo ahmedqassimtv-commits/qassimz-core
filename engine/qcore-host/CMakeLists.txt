@@ -135,11 +135,9 @@ if(QASSIMZ_BUILD_TESTS)
   )
   if(WIN32)
     # Ed25519 test vectors via signature_test_seam.hpp. The
-    # find_package is repeated here because imported targets are
-    # directory-scoped: qcore-security's own find_package does
-    # not make unofficial-sodium::sodium visible in this
-    # directory (run #169 configure failure).
-    find_package(unofficial-sodium CONFIG REQUIRED)
+    # unofficial-sodium target comes from the root
+    # find_package (imported targets are directory-scoped;
+    # run #169).
     target_link_libraries(qcore-host-tests PRIVATE
       unofficial-sodium::sodium
     )

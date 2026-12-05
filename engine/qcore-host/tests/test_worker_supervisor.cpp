@@ -654,8 +654,9 @@ TEST(WorkerSupervisor, UnsignedWorkerRejected) {
   EXPECT_EQ(outcome.value().worker_pid, 0U);
   EXPECT_EQ(outcome.value().restart_count, 0U);
   const int code = last_error_code(*supervisor);
-  EXPECT_GE(code, 2000);
-  EXPECT_LE(code, 2099);
+  EXPECT_EQ(code, qcore::security::errors::kSecurityAuthenticodeInvalid)
+      << "an unsigned worker must fail Authenticode verification "
+         "specifically";
 
   std::this_thread::sleep_for(500ms);
   EXPECT_EQ(supervisor->status().state, worker_state::failed);
@@ -936,6 +937,20 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
   ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
   ASSERT_EQ(outcome.value().state, worker_state::running);
 
+  // Direct evidence the limit is enforced: the worker alone
+  // fills its job while it is up.
+  const void* job_handle = supervisor->status().job_handle;
+  ASSERT_NE(job_handle, nullptr);
+  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+  DWORD returned = 0;
+  ASSERT_TRUE(::QueryInformationJobObject(
+                  const_cast<void*>(job_handle),
+                  JobObjectBasicAccountingInformation, &accounting,
+                  sizeof(accounting), &returned) != FALSE)
+      << "QueryInformationJobObject failed: " << ::GetLastError();
+  EXPECT_EQ(accounting.ActiveProcesses, 1U)
+      << "worker must be the only process in its job";
+
   call_probe probe;
   supervisor->call("demo.spawn", {}, probe.callback());
   ASSERT_TRUE(probe.wait(5000ms)) << "demo.spawn never completed";
@@ -949,9 +964,14 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
   // Reference into the named local above, which outlives this
   // scope — not into a temporary.
   const std::vector<std::uint8_t>& payload = outcome_value.value();
+  ASSERT_FALSE(payload.empty()) << "demo.spawn returned no payload";
   const std::string answer(payload.begin(), payload.end());
-  EXPECT_EQ(answer.rfind("blocked:", 0), 0U)
+  // Pin the exact code: 1816 (ERROR_NOT_ENOUGH_QUOTA) is what
+  // the job's active-process limit produces. Any other
+  // "blocked:<n>" is a probe failure, not evidence of the ban.
+  EXPECT_EQ(answer, "blocked:1816")
       << "worker spawned a child inside its job: " << answer;
+  EXPECT_EQ(probe.calls, 1) << "demo.spawn answered more than once";
 
   EXPECT_TRUE(supervisor->stop().has_value());
 }
@@ -972,6 +992,7 @@ TEST(WorkerSupervisor, WorkerFailureAfterStartupNotifiesOnce) {
   std::filesystem::create_directories(root);
 
   std::atomic<int> notifications{0};
+  std::atomic<int> degradations{0};
   std::atomic<qcore::host::host*> published{nullptr};
   std::atomic<int> exit_code{-1};
 
@@ -990,8 +1011,17 @@ TEST(WorkerSupervisor, WorkerFailureAfterStartupNotifiesOnce) {
       [&notifications](const qcore::host::host_worker_status& status) {
         EXPECT_EQ(status.state, "failed");
         EXPECT_FALSE(status.last_error.empty());
+        EXPECT_FALSE(status.failure_reason.empty());
         notifications.fetch_add(1);
       };
+  // The degradation delivery (message-loop, never the timer
+  // poll) carries the same episode with a human-readable
+  // reason; the app shows its box from this handler.
+  options.on_degraded = [&degradations](const std::string& reason) {
+    EXPECT_NE(reason.find("worker failed"), std::string::npos)
+        << reason;
+    degradations.fetch_add(1);
+  };
 
   std::thread runner([&] {
     auto created = qcore::host::host::create(options);
@@ -1051,6 +1081,8 @@ TEST(WorkerSupervisor, WorkerFailureAfterStartupNotifiesOnce) {
   std::this_thread::sleep_for(6000ms);
   EXPECT_EQ(notifications.load(), 1)
       << "on_worker_failed refired while the state stayed failed";
+  EXPECT_EQ(degradations.load(), 1)
+      << "on_degraded must fire exactly once per episode";
   EXPECT_EQ(app_host->worker_status().state, "failed");
 
   const auto shutdown = app_host->request_shutdown();
@@ -1058,6 +1090,35 @@ TEST(WorkerSupervisor, WorkerFailureAfterStartupNotifiesOnce) {
   runner.join();
   EXPECT_EQ(exit_code.load(), qcore::host::kExitClean);
   std::filesystem::remove_all(root, ignored);
+}
+
+// Catches a requested worker whose supervisor cannot even be
+// created staying invisible: worker_status must say enabled +
+// failed with the reason, distinguishable from never requested
+// (disabled). Storage is off here, so no rollback guard exists
+// and the signed-worker gate makes supervisor creation fail.
+TEST(WorkerSupervisor, WorkerCreationFailureSurfacesInStatus) {
+  qcore::host::host_options options;
+  options.app_id = "QASSIMZ.Test";
+  options.enable_worker = true;
+  // storage_root stays empty (storage disabled) and
+  // require_signed_worker stays at its secure default.
+
+  auto created = qcore::host::host::create(options);
+  ASSERT_TRUE(created.has_value()) << created.error().to_string();
+  auto app_host = std::move(created).take_value();
+  ASSERT_NE(app_host, nullptr);
+
+  const qcore::host::host_worker_status status =
+      app_host->worker_status();
+  EXPECT_TRUE(status.enabled)
+      << "a requested worker must not read as disabled";
+  EXPECT_EQ(status.state, "failed");
+  EXPECT_TRUE(status.degraded);
+  EXPECT_NE(status.failure_reason.find("creation failed"),
+            std::string::npos)
+      << status.failure_reason;
+  EXPECT_EQ(status.worker_pid, 0U);
 }
 
 #endif  // _WIN32
