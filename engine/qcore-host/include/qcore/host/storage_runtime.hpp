@@ -67,7 +67,6 @@
 
 #include "qcore/error.hpp"
 #include "qcore/result.hpp"
-#include "qcore/security/authenticode.hpp"
 #include "qcore/security/secret_buffer.hpp"
 #include "qcore/storage/cache.hpp"
 #include "qcore/storage/database.hpp"
@@ -75,6 +74,15 @@
 #include "qcore/storage/recovery_journal.hpp"
 #include "qcore/storage/rollback_store.hpp"
 #include "qcore/storage/settings_store.hpp"
+
+// revocation_timestamp_store crosses this header only as a
+// reference return and a unique_ptr member, so it is
+// forward-declared; the .cpp includes the real header. (The
+// rollback_guard type arrives complete via rollback_store.hpp,
+// which qcore-storage exposes publicly.)
+namespace qcore::security {
+class revocation_timestamp_store;
+}  // namespace qcore::security
 
 namespace qcore::host {
 

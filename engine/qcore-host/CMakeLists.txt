@@ -45,12 +45,16 @@ target_link_libraries(qcore-host PUBLIC
   qcore-json
 )
 
-# Phase 05 security primitives (PUBLIC: storage_runtime.hpp and
-# worker_supervisor.hpp include the qcore-security public headers
-# directly — rollback_guard / revocation_timestamp_store /
-# secret_buffer / sha256_digest cross the host's public surface in
-# Phase 06 Step 3, so consumers need those headers).
-target_link_libraries(qcore-host PUBLIC
+# Phase 05 security primitives (PRIVATE: the host's public
+# headers forward-declare the security types they reference —
+# rollback_guard / revocation_timestamp_store /
+# signed_payload_request — and carry the signer thumbprint as a
+# plain std::array, so consumers of qcore-host need no
+# qcore-security headers. The one value type that does cross,
+# secret_buffer in storage_runtime.hpp, reaches consumers via
+# qcore-storage's PUBLIC link of qcore-security. The test
+# target links qcore-security explicitly below.)
+target_link_libraries(qcore-host PRIVATE
   qcore-security
 )
 
@@ -121,6 +125,11 @@ if(QASSIMZ_BUILD_TESTS)
   target_link_libraries(qcore-host-tests PRIVATE
     qcore-host
     qcore-ipc
+    # Explicit: the tests use qcore-security types and the
+    # signature test seam directly. qcore-host links
+    # qcore-security PRIVATE, so the test target names it here
+    # instead of inheriting it through a public link.
+    qcore-security
     GTest::gtest
     GTest::gtest_main
   )

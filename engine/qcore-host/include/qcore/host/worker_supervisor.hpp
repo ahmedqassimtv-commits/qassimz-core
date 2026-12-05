@@ -46,6 +46,7 @@
 // verification failure is terminal: the worker never spawns.
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -59,9 +60,17 @@
 
 #include "qcore/error.hpp"
 #include "qcore/result.hpp"
-#include "qcore/security/authenticode.hpp"
-#include "qcore/security/crypto.hpp"
-#include "qcore/security/signature.hpp"
+
+// qcore-security types cross this header only as pointers, a
+// std::function parameter, and a 32-byte digest value, so they
+// are forward-declared here instead of included: consumers of
+// qcore-host do not need the qcore-security headers (the link
+// stays PRIVATE in CMake). The .cpp includes the real headers.
+namespace qcore::security {
+class rollback_guard;
+class revocation_timestamp_store;
+struct signed_payload_request;
+}  // namespace qcore::security
 
 namespace qcore::logging {
 class logger;
@@ -113,11 +122,12 @@ struct worker_supervisor_options {
   // shipped app never does.
   bool require_signed_worker = true;
   // SHA-256 thumbprint of the expected Authenticode signer leaf
-  // certificate. Required when require_signed_worker is true and
-  // no authenticode_verifier is injected: unset fails every
+  // certificate (the same 32-byte digest qcore-security calls
+  // sha256_digest). Required when require_signed_worker is true
+  // and no authenticode_verifier is injected: unset fails every
   // launch closed with kSecurityNotConfigured (the honest
   // posture until a code-signing certificate exists).
-  std::optional<qcore::security::sha256_digest> worker_signer_thumbprint;
+  std::optional<std::array<std::uint8_t, 32>> worker_signer_thumbprint;
   // Non-owning rollback guard for manifest verification (the
   // host passes the storage runtime's persistent guard, so
   // rollback state survives restarts). Required when
