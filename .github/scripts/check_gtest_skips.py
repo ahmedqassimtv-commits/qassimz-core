@@ -114,9 +114,10 @@ def check_expected_counts(paths):
         elif actual != expected:
             problems.append(
                 f"{name}: {actual} tests ran, expected {expected}")
-    for name in sorted(manifest):
-        if name not in actuals:
-            problems.append(f"{name}: junit report missing this run")
+    # Manifest entries for suites this invocation did not run are
+    # not failures: each CI job passes only its own junit report.
+    # A suite disappearing is caught by its own job's gate (zero
+    # count or a missing report file fails there), not here.
     return problems
 
 

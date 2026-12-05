@@ -468,7 +468,9 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   }
 
   com_init_guard com;
+  log_host(qcore::logging::level::info, "com init starting");
   const qcore::result<void> com_init = com.init();
+  log_host(qcore::logging::level::info, "com initialized");
   if (!com_init.has_value()) {
     log_host(qcore::logging::level::fatal, "COM initialization failed",
              {{"error", com_init.error().message}});
@@ -596,7 +598,9 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   host* self = instance.get();
 
   // --- Window ------------------------------------------------------------
+  log_host(qcore::logging::level::info, "window creation starting");
   auto created_window = window::create(instance->options_.window);
+  log_host(qcore::logging::level::info, "window created by host");
   if (!created_window.has_value()) {
     log_host(qcore::logging::level::fatal, "window creation failed",
              {{"error", created_window.error().message}});
@@ -1251,6 +1255,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // create() starts the ASYNC environment chain and returns ok once
   // started; it never blocks the UI thread. Readiness arrives via
   // on_ready, failure via on_startup_failed.
+  log_host(qcore::logging::level::info, "webview creation starting");
   const qcore::result<void> started =
       instance->webview_->create(instance->window_->native_handle());
   if (!started.has_value()) {
@@ -1264,6 +1269,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
               {"code", std::to_string(started.error().code)}});
     return qcore::result<std::unique_ptr<host>>::err(started.error());
   }
+  log_host(qcore::logging::level::info, "webview creation started");
 
   // --- Memory timer ----------------------------------------------------------
   // SetTimer failure is a startup failure: without it the 5 s sampling
