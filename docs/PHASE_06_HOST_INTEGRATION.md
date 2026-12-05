@@ -86,7 +86,7 @@ readable via `host::storage_status()`):
 - recovery journal corrupt → quarantined, retried once; success
   degrades with history reset, a second failure refuses startup
 - interrupted `db.migrate` journal record → completed after the
-  transactional migration verifies, with a recovery note
+  transactional migration completed, with a recovery note
 - any other pending journal op → named in a note, left pending
   for its owner (unknown ops are never completed)
 - a runtime storage error after startup → returned to the caller,

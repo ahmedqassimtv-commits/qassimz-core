@@ -53,7 +53,7 @@ std::optional<std::filesystem::path> local_app_data_folder() {
 // carry filesystem paths, which may be non-ASCII (Arabic user
 // names) — a byte-wise widening would mangle exactly the text the
 // user needs to read.
-void report_startup_failure(const std::string& message) {
+void report_message(const std::string& message, UINT icon) {
   std::wstring wide;
   const int needed = ::MultiByteToWideChar(
       CP_UTF8, 0, message.data(), static_cast<int>(message.size()),
@@ -64,8 +64,11 @@ void report_startup_failure(const std::string& message) {
                           static_cast<int>(message.size()), wide.data(),
                           needed);
   }
-  ::MessageBoxW(nullptr, wide.c_str(), L"QASSIMZ Host",
-                MB_OK | MB_ICONERROR);
+  ::MessageBoxW(nullptr, wide.c_str(), L"QASSIMZ Host", MB_OK | icon);
+}
+
+void report_startup_failure(const std::string& message) {
+  report_message(message, MB_ICONERROR);
 }
 
 }  // namespace
@@ -149,12 +152,18 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     // Storage failures are user-visible (Phase 06 Step 1): the
     // host never runs on half a storage stack, and the user sees
     // what failed, with the path and the real error code. The
-    // already-running case keeps its dedicated message.
+    // classification is by origin (error category), not by code
+    // range: storage_runtime stamps every storage bring-up failure
+    // "qcore.host.storage" or "qcore.storage" — including wrapped
+    // security/argument/internal failures — so none can fall
+    // through to a silent exit. The already-running case keeps its
+    // dedicated message.
     if (error.code == qcore::storage::errors::kStorageAlreadyRunning) {
       report_startup_failure("QASSIMZ Host is already running.");
       return qcore::host::kExitStartupFailure;
     }
-    if (error.code >= 3000 && error.code <= 3099) {
+    if (error.category == "qcore.host.storage" ||
+        error.category == "qcore.storage") {
       report_startup_failure(
           "QASSIMZ Host could not open its storage.\n\n" + error.message +
           "\n\nError code: " + std::to_string(error.code));
@@ -168,6 +177,20 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   auto app_host = std::move(created).take_value();
   if (app_host == nullptr) {
     return qcore::host::kExitStartupFailure;
+  }
+  // Degraded storage is visible at startup (Phase 06 Step 1): the
+  // host runs with the affected feature disabled, and the user
+  // sees exactly what is degraded before the window opens. One
+  // warning box, then run() as normal — never a silent fallback.
+  const qcore::host::host_storage_status storage_status =
+      app_host->storage_status();
+  if (storage_status.degraded) {
+    std::string message =
+        "QASSIMZ Host is running with degraded storage:\n";
+    for (const std::string& note : storage_status.notes) {
+      message += "\n- " + note;
+    }
+    report_message(message, MB_ICONWARNING);
   }
   return app_host->run();
 }

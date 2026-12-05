@@ -119,13 +119,19 @@ TEST_F(StorageRuntimeTest, CorruptDatabaseFailsClosedAndWritesNothing) {
   EXPECT_TRUE(opened.error().code == errors::kStorageCorruptionDetected ||
               opened.error().code == errors::kStorageDatabaseError)
       << opened.error().to_string();
+  // The category is the route to main()'s startup message box:
+  // every storage bring-up failure must carry a storage category.
+  EXPECT_TRUE(opened.error().category == "qcore.host.storage" ||
+              opened.error().category == "qcore.storage")
+      << opened.error().to_string();
   EXPECT_EQ(read_file(root_ / "qassimz.db"), garbage);
   EXPECT_FALSE(std::filesystem::exists(root_ / "settings.json"));
 }
 
 // Catches: an unusable storage root producing a bare error code
 // with no path, or a partial stack. The failure must name the
-// path it could not use.
+// path it could not use, and carry a storage category so main()
+// routes it to the startup message box instead of a silent exit.
 TEST_F(StorageRuntimeTest, UnusableRootFailsWithPath) {
   const std::filesystem::path blocker = root_ / "blocker";
   write_file(blocker, "regular file, not a directory");
@@ -139,11 +145,16 @@ TEST_F(StorageRuntimeTest, UnusableRootFailsWithPath) {
   EXPECT_NE(opened.error().message.find(options.root.string()),
             std::string::npos)
       << opened.error().to_string();
+  EXPECT_TRUE(opened.error().category == "qcore.host.storage" ||
+              opened.error().category == "qcore.storage")
+      << opened.error().to_string();
 }
 
 // Catches: two runtimes (or a runtime and a foreign holder)
 // opening the same state concurrently. The lock holder wins; the
-// runtime refuses with kStorageAlreadyRunning.
+// runtime refuses with kStorageAlreadyRunning. The holder here is
+// in-process; the real two-process variant belongs with Step 2's
+// supervision work, where a second process exists to test against.
 TEST_F(StorageRuntimeTest, LockedByAnotherProcessFails) {
   auto held = qcore::storage::instance_lock::acquire(root_ / "instance.lock");
   ASSERT_TRUE(held.has_value()) << held.error().to_string();
@@ -151,6 +162,9 @@ TEST_F(StorageRuntimeTest, LockedByAnotherProcessFails) {
   auto opened = open_runtime(host_migrations(), 1);
   ASSERT_FALSE(opened.has_value());
   EXPECT_EQ(opened.error().code, errors::kStorageAlreadyRunning);
+  EXPECT_TRUE(opened.error().category == "qcore.host.storage" ||
+              opened.error().category == "qcore.storage")
+      << opened.error().to_string();
 }
 
 // Catches: a failed migration leaving the database half-migrated
@@ -250,7 +264,7 @@ TEST_F(StorageRuntimeTest, SettingsRecoveredFromBackupDegrades) {
 
 // Catches: an interrupted migration (crash between journal begin
 // and complete) being forgotten. The next open must recover the
-// record — complete it after the transactional migration verifies
+// record — complete it after the transactional migration completed
 // — and say so.
 TEST_F(StorageRuntimeTest, JournalPendingMigrationRecovered) {
   {

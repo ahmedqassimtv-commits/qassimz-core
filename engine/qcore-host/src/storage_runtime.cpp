@@ -6,6 +6,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -24,13 +25,26 @@ std::string path_text(const std::filesystem::path& path) {
                      utf8.size());
 }
 
-// Preserves the original error code and category; appends the path
-// the failure involved so the user-visible message names it.
+// Preserves the original error code; appends the path the failure
+// involved so the user-visible message names it, and classifies the
+// error as a storage failure: every error leaving open() (and the
+// record_* calls main() surfaces through host::create) carries
+// category "qcore.host.storage" or "qcore.storage", which is what
+// main() routes to the startup message box. Underlying errors with
+// any other category (security DACL failures, "storage.database",
+// kInternal, ...) are rewrapped with their code and message intact
+// under "qcore.host.storage" so no storage failure can fall through
+// to a silent exit.
 qcore::error with_path(const qcore::error& error,
                        const std::filesystem::path& path) {
+  const std::string category =
+      (error.category == "qcore.storage" ||
+       error.category == "qcore.host.storage")
+          ? error.category
+          : "qcore.host.storage";
   return qcore::make_error(
       error.code, error.message + " (path: " + path_text(path) + ")",
-      error.category);
+      category);
 }
 
 qcore::error storage_error(int code, const std::string& message) {
@@ -143,13 +157,14 @@ storage_runtime::storage_runtime(
     qcore::storage::settings_store settings,
     qcore::storage::database database,
     std::unique_ptr<qcore::storage::cache> cache,
-    bool previous_clean_shutdown,
+    std::filesystem::path database_path, bool previous_clean_shutdown,
     std::vector<std::string> degraded_notes)
     : lock_(std::move(lock)),
       journal_(std::move(journal)),
       settings_(std::move(settings)),
       database_(std::move(database)),
       cache_(std::move(cache)),
+      database_path_(std::move(database_path)),
       previous_clean_shutdown_(previous_clean_shutdown),
       degraded_notes_(std::move(degraded_notes)) {}
 
@@ -278,8 +293,8 @@ qcore::result<std::unique_ptr<storage_runtime>> storage_runtime::open(
   }
   if (interrupted_migration) {
     notes.push_back(
-        "recovered an interrupted database migration (transactional; "
-        "database verified)");
+        "recovered an interrupted database migration (transactional "
+        "migration completed)");
   }
   // Any other pending op belongs to a feature this runtime does not
   // own: name it, leave it pending.
@@ -336,11 +351,12 @@ qcore::result<std::unique_ptr<storage_runtime>> storage_runtime::open(
                                                           std::move(settings_value),
                                                           std::move(database_value),
                                                           std::move(cache),
+                                                          database_path,
                                                           previous_clean,
                                                           std::move(notes)));
   if (runtime == nullptr) {
-    return runtime_result::err(
-        storage_error(qcore::errors::kInternal, "out of memory"));
+    return runtime_result::err(with_path(
+        storage_error(qcore::errors::kInternal, "out of memory"), root));
   }
   return runtime_result::ok(std::move(runtime));
 }
@@ -386,9 +402,10 @@ std::optional<qcore::error> storage_runtime::write_meta(
 
 qcore::result<void> storage_runtime::record_start() {
   if (closed_) {
-    const qcore::error error = storage_error(
-        storage_errors::kStorageIoFailed,
-        "storage_runtime is shut down; record_start refused");
+    const qcore::error error = with_path(
+        storage_error(storage_errors::kStorageIoFailed,
+                      "storage_runtime is shut down; record_start refused"),
+        database_path_);
     note_runtime_error(error);
     return qcore::result<void>::err(error);
   }
@@ -399,19 +416,22 @@ qcore::result<void> storage_runtime::record_start() {
     qcore::result<qcore::storage::statement> query = database_.prepare(
         "SELECT value FROM host_meta WHERE key = ?");
     if (!query.has_value()) {
-      note_runtime_error(query.error());
-      return qcore::result<void>::err(query.error());
+      const qcore::error error = with_path(query.error(), database_path_);
+      note_runtime_error(error);
+      return qcore::result<void>::err(error);
     }
     qcore::storage::statement stmt = std::move(query).take_value();
     qcore::result<void> bound = stmt.bind_text(1, "start_count");
     if (!bound.has_value()) {
-      note_runtime_error(bound.error());
-      return bound;
+      const qcore::error error = with_path(bound.error(), database_path_);
+      note_runtime_error(error);
+      return qcore::result<void>::err(error);
     }
     const qcore::result<bool> row = stmt.step();
     if (!row.has_value()) {
-      note_runtime_error(row.error());
-      return qcore::result<void>::err(row.error());
+      const qcore::error error = with_path(row.error(), database_path_);
+      note_runtime_error(error);
+      return qcore::result<void>::err(error);
     }
     if (row.value()) {
       const std::string_view text = stmt.column_text(0);
@@ -428,8 +448,9 @@ qcore::result<void> storage_runtime::record_start() {
   qcore::result<qcore::storage::transaction> txn =
       database_.begin_transaction();
   if (!txn.has_value()) {
-    note_runtime_error(txn.error());
-    return qcore::result<void>::err(txn.error());
+    const qcore::error error = with_path(txn.error(), database_path_);
+    note_runtime_error(error);
+    return qcore::result<void>::err(error);
   }
   qcore::storage::transaction active = std::move(txn).take_value();
   std::optional<qcore::error> write_failed =
@@ -441,29 +462,35 @@ qcore::result<void> storage_runtime::record_start() {
     write_failed = write_meta("clean_shutdown", "0");
   }
   if (write_failed.has_value()) {
-    note_runtime_error(*write_failed);
-    return qcore::result<void>::err(*write_failed);  // txn dtor rolls back
+    const qcore::error error = with_path(*write_failed, database_path_);
+    note_runtime_error(error);
+    return qcore::result<void>::err(error);  // txn dtor rolls back
   }
   const qcore::result<void> committed = active.commit();
   if (!committed.has_value()) {
-    note_runtime_error(committed.error());
+    const qcore::error error = with_path(committed.error(), database_path_);
+    note_runtime_error(error);
+    return qcore::result<void>::err(error);
   }
-  return committed;
+  return qcore::result<void>::ok();
 }
 
 qcore::result<void> storage_runtime::record_clean_shutdown() {
   if (closed_) {
-    const qcore::error error = storage_error(
-        storage_errors::kStorageIoFailed,
-        "storage_runtime is shut down; record_clean_shutdown refused");
+    const qcore::error error = with_path(
+        storage_error(
+            storage_errors::kStorageIoFailed,
+            "storage_runtime is shut down; record_clean_shutdown refused"),
+        database_path_);
     note_runtime_error(error);
     return qcore::result<void>::err(error);
   }
   const std::optional<qcore::error> write_failed =
       write_meta("clean_shutdown", "1");
   if (write_failed.has_value()) {
-    note_runtime_error(*write_failed);
-    return qcore::result<void>::err(*write_failed);
+    const qcore::error error = with_path(*write_failed, database_path_);
+    note_runtime_error(error);
+    return qcore::result<void>::err(error);
   }
   return qcore::result<void>::ok();
 }

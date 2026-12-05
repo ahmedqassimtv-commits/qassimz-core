@@ -33,13 +33,11 @@ host that reuses the existing React/TypeScript interfaces.
   standard Windows users (Defender-lock atomic writes, DPAPI
   cross-user fail-closed) is done. Main CI is green (9/9 jobs).
   The v0.2.1 amendment waves (`docs/V0_2_1.md`) are complete and
-  merged; project version is 0.2.1. Phase 06 (host integration)
-  Step 1 is done: the host opens and owns its storage stack at
-  startup (instance lock, journal, settings, SQLite, cache) and
-  every storage failure is user-visible — unrecoverable failures
-  exit with the real error, recoverable ones run in an explicit
-  degraded mode. Next: Phase 06 Step 2 — IPC + worker into
-  qcore-host, not yet started.
+  merged; project version is 0.2.1. Phase 06 Step 1 is done: the
+  host opens its storage at startup, unrecoverable storage failures
+  stop startup with a visible error, recoverable ones run in a
+  visible degraded mode, and Step 2 (IPC + worker) is not yet
+  started.
 
 ## Prerequisites (Windows)
 

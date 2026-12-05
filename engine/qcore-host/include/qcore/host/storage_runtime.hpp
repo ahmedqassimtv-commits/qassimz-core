@@ -98,8 +98,11 @@ class storage_runtime {
  public:
   // Opens the full stack in the order documented above. On an
   // unrecoverable failure returns the original storage error with
-  // the involved path appended to its message; nothing is left
-  // half-open (already-opened pieces are released in reverse order,
+  // the involved path appended to its message and its category
+  // classified as "qcore.host.storage" or "qcore.storage" (the
+  // route main() uses to show the startup message box — original
+  // numeric codes are preserved); nothing is left half-open
+  // (already-opened pieces are released in reverse order,
   // including the instance lock).
   static qcore::result<std::unique_ptr<storage_runtime>> open(
       const storage_runtime_options& options);
@@ -149,6 +152,7 @@ class storage_runtime {
                   qcore::storage::settings_store settings,
                   qcore::storage::database database,
                   std::unique_ptr<qcore::storage::cache> cache,
+                  std::filesystem::path database_path,
                   bool previous_clean_shutdown,
                   std::vector<std::string> degraded_notes);
 
@@ -166,6 +170,10 @@ class storage_runtime {
   qcore::storage::database database_;
   std::unique_ptr<qcore::storage::cache> cache_;
 
+  // Kept so record_* failures can name the database file they
+  // failed on (and carry the storage category) when main() surfaces
+  // them through host::create.
+  std::filesystem::path database_path_;
   bool previous_clean_shutdown_ = true;
   bool closed_ = false;
   std::vector<std::string> degraded_notes_;
