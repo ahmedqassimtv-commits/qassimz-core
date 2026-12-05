@@ -128,6 +128,21 @@ struct host_options {
   // with the original storage error, and the single-instance lock
   // is owned by the storage runtime, not the app.
   std::filesystem::path storage_root;
+  // Worker supervision (Phase 06 Step 2): when true, create()
+  // starts a worker_supervisor (job-object launch of
+  // qassimz-ipc-worker, versioned handshake, bounded restart) and
+  // waits a bounded time for its first outcome. The worker is a
+  // degradable feature: a failed first outcome does not fail
+  // create() — the state is logged, exposed through
+  // worker_status(), and emitted to the UI. Storage still opens
+  // first, so a second instance fails on the instance lock before
+  // any worker launches. Default false: embedders/tests that do
+  // not opt in run without a worker, unchanged. The shipped app
+  // sets it true.
+  bool enable_worker = false;
+  // Worker executable path. Empty = qassimz-ipc-worker.exe beside
+  // the host executable (the shipped layout).
+  std::filesystem::path worker_exe_path;
 };
 
 // User-visible storage state (Phase 06 Step 1): what the bridge
@@ -139,10 +154,27 @@ struct host_storage_status {
   std::vector<std::string> notes;
 };
 
+// User-visible worker state (Phase 06 Step 2): what the bridge
+// event "host.worker_status" carries to the UI. Plain data only —
+// no IPC types cross into this header.
+struct host_worker_status {
+  bool enabled = false;
+  // worker_state_name() value ("stopped" when disabled).
+  std::string state = "stopped";
+  std::uint32_t restart_count = 0;
+  std::uint32_t worker_pid = 0;
+  // "failed" state only (worker_status::degraded()).
+  bool degraded = false;
+  // Most recent failure, "code: message" text; empty when none.
+  std::string last_error;
+};
+
 // Forward-declared so host.hpp stays free of storage headers; the
 // definition lives in storage_runtime.hpp and host.cpp owns the
 // unique_ptr<storage_runtime> (host's destructor is out-of-line).
 class storage_runtime;
+// Same pattern for the worker supervisor (worker_supervisor.hpp).
+class worker_supervisor;
 
 class host {
  public:
@@ -200,6 +232,15 @@ class host {
   // "host.storage_status" bridge event once the host is running.
   host_storage_status storage_status() const;
 
+  // Worker state for the app layer / diagnostics (Phase 06 Step
+  // 2): enabled=false when enable_worker was false. Thread-safe
+  // (the supervisor publishes mutex-guarded snapshots), so it may
+  // be read from any thread. The same state is emitted to the UI
+  // as the "host.worker_status" bridge event at running and on
+  // every change (polled on the memory timer — no cross-thread
+  // callback into the UI thread).
+  host_worker_status worker_status() const;
+
   // App-layer extensibility (Wave 2, item 4) — the two methods through
   // which a future app customizes the host WITHOUT modifying qcore-host.
   // Both are UI-thread-only (the bridge registry and the WebView2
@@ -248,6 +289,17 @@ class host {
   // available through storage_status().
   void emit_storage_status();
 
+  // Posts the "host.worker_status" bridge event (Phase 06 Step 2)
+  // and records the emitted snapshot as the change baseline for
+  // the memory-timer poll. A post failure is logged, never fatal.
+  void emit_worker_status();
+
+  // Memory-timer poll (UI thread): emits host.worker_status when
+  // the supervisor snapshot changed since the last emission. The
+  // supervisor has no UI-thread callback by design — polling the
+  // thread-safe snapshot keeps every UI touch on the UI thread.
+  void poll_worker_status();
+
   host_options options_;
   lifecycle lifecycle_;
   recovery recovery_;
@@ -258,6 +310,15 @@ class host {
   // clean-shutdown record in run() happens while the stack is
   // still fully owned. Null when storage is disabled.
   std::unique_ptr<storage_runtime> storage_;
+  // Worker supervisor (Phase 06 Step 2), declared before window_ /
+  // webview_ so it destructs after them; ordered shutdown stops
+  // it explicitly (worker_stop teardown step, run() post-loop)
+  // and the destructor stops it defensively. Null when the
+  // worker is disabled.
+  std::unique_ptr<worker_supervisor> worker_;
+  // Last emitted worker snapshot key (UI thread only): the timer
+  // poll emits host.worker_status only when this changes.
+  std::string last_worker_event_key_;
   std::unique_ptr<window> window_;
   std::unique_ptr<webview> webview_;
   // Pending process exit code (the named kExit* constants above).

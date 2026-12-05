@@ -5,6 +5,7 @@
 add_library(qcore-host STATIC
   src/host.cpp
   src/storage_runtime.cpp
+  src/worker_supervisor.cpp
   src/window.cpp
   src/webview.cpp
   src/webview_options.cpp
@@ -57,6 +58,13 @@ target_link_libraries(qcore-host PUBLIC
   qcore-storage
 )
 
+# Phase 04 IPC (PRIVATE: worker_supervisor.hpp exposes no IPC types —
+# plain-data status + result callbacks — so consumers do not need the
+# IPC headers; Phase 06 Step 2 worker supervision).
+target_link_libraries(qcore-host PRIVATE
+  qcore-ipc
+)
+
 # WebView2 SDK (vcpkg port `webview2` 1.0.4370.26 at the pinned baseline;
 # pulls WIL automatically). PRIVATE: the adapter's implementation needs it,
 # but the public headers never include WebView2/COM (isolation rule, §2.1).
@@ -92,6 +100,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_host_window_geometry.cpp
     tests/test_teardown_watchdog.cpp
     tests/test_storage_runtime.cpp
+    tests/test_worker_supervisor.cpp
   )
   # The utf8 and window-geometry suites include portable detail headers
   # directly (detail/utf8.hpp, detail/window_geometry.hpp,
@@ -102,9 +111,15 @@ if(QASSIMZ_BUILD_TESTS)
   )
   target_link_libraries(qcore-host-tests PRIVATE
     qcore-host
+    qcore-ipc
     GTest::gtest
     GTest::gtest_main
   )
+  # The worker-supervisor tests spawn qassimz-ipc-worker.exe: it
+  # must sit next to the test binary (same shared output dir as
+  # the IPC tests — see engine/qcore-ipc/CMakeLists).
+  set_target_properties(qcore-host-tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
   qassimz_configure_test_target(qcore-host-tests)
 
   add_custom_command(TARGET qcore-host-tests POST_BUILD

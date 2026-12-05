@@ -26,6 +26,11 @@ set_target_properties(qassimz-ipc-worker PROPERTIES
 if(TARGET qcore-ipc-tests)
   add_dependencies(qcore-ipc-tests qassimz-ipc-worker)
 endif()
+# The host worker-supervisor tests spawn this exe too (Phase 06
+# Step 2).
+if(TARGET qcore-host-tests)
+  add_dependencies(qcore-host-tests qassimz-ipc-worker)
+endif()
 
 qassimz_configure_target(qassimz-ipc-worker)
 

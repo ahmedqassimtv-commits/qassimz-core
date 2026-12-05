@@ -137,6 +137,11 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // stack under the data directory (the same root the crash dumps
   // and window state already use — one root, no scattered state).
   options.storage_root = data_directory.value();
+  // Worker supervision (Phase 06 Step 2): the host launches and
+  // supervises qassimz-ipc-worker beside this executable. A
+  // worker failure degrades visibly (below) instead of failing
+  // startup.
+  options.enable_worker = true;
   // Bounded teardown (Issue #28): explicit so the app's shutdown
   // bound is a visible choice, not an inherited default.
   options.teardown_watchdog_deadline = std::chrono::seconds(15);
@@ -178,17 +183,31 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   if (app_host == nullptr) {
     return qcore::host::kExitStartupFailure;
   }
-  // Degraded storage is visible at startup (Phase 06 Step 1): the
-  // host runs with the affected feature disabled, and the user
-  // sees exactly what is degraded before the window opens. One
-  // warning box, then run() as normal — never a silent fallback.
+  // Degraded features are visible at startup (Phase 06 Steps 1
+  // and 2): the host runs with the affected feature disabled, and
+  // the user sees exactly what is degraded before the window
+  // opens. One warning box listing storage notes and the worker
+  // state, then run() as normal — never a silent fallback.
   const qcore::host::host_storage_status storage_status =
       app_host->storage_status();
-  if (storage_status.degraded) {
-    std::string message =
-        "QASSIMZ Host is running with degraded storage:\n";
+  const qcore::host::host_worker_status worker_status =
+      app_host->worker_status();
+  const bool worker_degraded =
+      worker_status.enabled &&
+      (worker_status.degraded ||
+       (worker_status.state != "running" &&
+        !worker_status.last_error.empty()));
+  if (storage_status.degraded || worker_degraded) {
+    std::string message = "QASSIMZ Host is running degraded:\n";
     for (const std::string& note : storage_status.notes) {
-      message += "\n- " + note;
+      message += "\n- storage: " + note;
+    }
+    if (worker_degraded) {
+      message += "\n- worker: " + worker_status.state + " (restarts: " +
+                 std::to_string(worker_status.restart_count) + ")";
+      if (!worker_status.last_error.empty()) {
+        message += ": " + worker_status.last_error;
+      }
     }
     report_message(message, MB_ICONWARNING);
   }
