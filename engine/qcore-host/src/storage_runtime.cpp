@@ -11,6 +11,7 @@
 #include <system_error>
 #include <utility>
 
+#include "qcore/security/authenticode.hpp"
 #include "qcore/security/errors.hpp"
 #include "qcore/security/process_hardening.hpp"
 #include "qcore/storage/errors.hpp"

@@ -50,8 +50,11 @@
 #include "qcore/ipc/transport.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/result.hpp"
+#include "qcore/security/authenticode.hpp"
+#include "qcore/security/crypto.hpp"
 #include "qcore/security/errors.hpp"
 #include "qcore/security/secret_buffer.hpp"
+#include "qcore/security/signature.hpp"
 #include "supervision_policy.hpp"
 #include "worker_manifest.hpp"
 
