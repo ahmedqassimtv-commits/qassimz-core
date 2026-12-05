@@ -11,6 +11,19 @@
 // Output is pass/fail per step with error codes and durations.
 // No secret material is ever printed: the DPAPI test value is a
 // public constant and only the match result is reported.
+//
+// Second-user DPAPI check (step 4 of the smoke plan): the default
+// run protects and unprotects as the same user, which cannot prove
+// cross-user isolation. Two extra modes do:
+//   qassimz-smoke --protect-file <path>
+//       Protects the test value and writes the envelope to <path>
+//       (run as user A; use a path user B can read, e.g. under
+//       C:\Users\Public\).
+//   qassimz-smoke --unprotect-file <path>
+//       Tries to unprotect the envelope at <path> (run as user B).
+//       Exit 3 + "BLOCKED" is the CORRECT result for another
+//       user's envelope; exit 0 means the plaintext was recovered
+//       (correct only for the user who created the envelope).
 #include <windows.h>
 
 #include <chrono>
@@ -74,9 +87,103 @@ std::vector<std::uint8_t> read_all(const std::filesystem::path& path) {
           std::istreambuf_iterator<char>()};
 }
 
+const std::string& test_value() {
+  static const std::string value = "qassimz-smoke-test-value";
+  return value;
+}
+
+std::string current_user_name() {
+  wchar_t buffer[256]{};
+  DWORD size = static_cast<DWORD>(std::size(buffer));
+  if (GetUserNameW(buffer, &size) == FALSE) {
+    return "unknown";
+  }
+  return std::filesystem::path(buffer).string();
+}
+
+// --protect-file <path>: writes a DPAPI envelope of the test value
+// to <path> so another user can attempt to unprotect it.
+int protect_file_mode(const std::filesystem::path& path) {
+  std::printf("qassimz-smoke — protect-file mode (user: %s)\n",
+              current_user_name().c_str());
+  const auto envelope = qcore::security::dpapi_protect(
+      {reinterpret_cast<const std::uint8_t*>(test_value().data()),
+       test_value().size()});
+  if (!envelope.has_value()) {
+    std::printf("[FAIL] DPAPI protect — %s\n",
+                error_text(envelope.error()).c_str());
+    return 1;
+  }
+  const auto stored =
+      qcore::storage::write_file_atomic(path, envelope.value());
+  if (!stored.has_value()) {
+    std::printf("[FAIL] envelope write — %s\n",
+                error_text(stored.error()).c_str());
+    return 1;
+  }
+  std::printf("[PASS] envelope written: %s (%zu bytes)\n",
+              path.string().c_str(), envelope.value().size());
+  std::printf(
+      "next: sign in as the second standard user and run\n"
+      "  qassimz-smoke --unprotect-file \"%s\"\n",
+      path.string().c_str());
+  return 0;
+}
+
+// --unprotect-file <path>: attempts to unprotect an envelope file.
+// Exit codes: 0 = plaintext recovered and matches (expected only
+// for the user who created the envelope), 3 = DPAPI refused
+// (BLOCKED — the correct result for another user's envelope),
+// 1 = the check itself could not run.
+int unprotect_file_mode(const std::filesystem::path& path) {
+  std::printf("qassimz-smoke — unprotect-file mode (user: %s)\n",
+              current_user_name().c_str());
+  const std::vector<std::uint8_t> loaded = read_all(path);
+  if (loaded.empty()) {
+    std::printf("[FAIL] cannot read envelope file: %s\n",
+                path.string().c_str());
+    return 1;
+  }
+  const auto opened = qcore::security::dpapi_unprotect(loaded);
+  if (!opened.has_value()) {
+    std::printf("BLOCKED: DPAPI refused to unprotect this envelope "
+                "(%s)\n",
+                error_text(opened.error()).c_str());
+    std::printf(
+        "this is the CORRECT result when the envelope belongs to a "
+        "different user (fail-closed).\n");
+    return 3;
+  }
+  const auto plain = opened.value().bytes();
+  const bool match = plain.size() == test_value().size() &&
+                     std::equal(plain.begin(), plain.end(),
+                                test_value().begin());
+  std::printf("UNPROTECTED OK: plaintext %s\n",
+              match ? "matches" : "does NOT match");
+  std::printf(
+      "correct only if this is the same user who created the "
+      "envelope; for a different user this is a FAILURE.\n");
+  return match ? 0 : 1;
+}
+
 }  // namespace
 
-int wmain() {
+int wmain(int argc, wchar_t** argv) {
+  if (argc == 3 && std::wstring(argv[1]) == L"--protect-file") {
+    return protect_file_mode(std::filesystem::path(argv[2]));
+  }
+  if (argc == 3 && std::wstring(argv[1]) == L"--unprotect-file") {
+    return unprotect_file_mode(std::filesystem::path(argv[2]));
+  }
+  if (argc != 1) {
+    std::printf(
+        "usage:\n"
+        "  qassimz-smoke                          full smoke\n"
+        "  qassimz-smoke --protect-file <path>    write envelope\n"
+        "  qassimz-smoke --unprotect-file <path>  try to open it\n");
+    return 1;
+  }
+
   std::printf("qassimz-smoke — GAP-02 manual smoke (Issue #26)\n");
   std::printf("elevated: %s (run as a standard user for a valid smoke)\n",
               process_is_elevated() ? "YES" : "no");
@@ -135,10 +242,9 @@ int wmain() {
 
   // Step 2: DPAPI envelope round-trip. The test value is a public
   // constant; only the match result is printed.
-  const std::string test_value = "qassimz-smoke-test-value";
   const auto envelope = qcore::security::dpapi_protect(
-      {reinterpret_cast<const std::uint8_t*>(test_value.data()),
-       test_value.size()});
+      {reinterpret_cast<const std::uint8_t*>(test_value().data()),
+       test_value().size()});
   if (!envelope.has_value()) {
     report(false, "DPAPI protect", error_text(envelope.error()));
   } else {
@@ -155,8 +261,8 @@ int wmain() {
       } else {
         const auto plain = opened.value().bytes();
         const bool match =
-            plain.size() == test_value.size() &&
-            std::equal(plain.begin(), plain.end(), test_value.begin());
+            plain.size() == test_value().size() &&
+            std::equal(plain.begin(), plain.end(), test_value().begin());
         report(match, "DPAPI envelope round-trip",
                match ? "plaintext matches" : "plaintext mismatch");
       }
@@ -164,9 +270,12 @@ int wmain() {
   }
 
   std::printf(
-      "manual step (not automated): repeat the DPAPI check as a "
-      "second standard user — the first user's envelope must fail "
-      "closed.\n");
+      "manual step (second-user DPAPI check): run\n"
+      "  qassimz-smoke --protect-file C:\\Users\\Public\\envelope.qsec\n"
+      "as this user, then as a second standard user run\n"
+      "  qassimz-smoke --unprotect-file "
+      "C:\\Users\\Public\\envelope.qsec\n"
+      "and confirm it prints BLOCKED.\n");
   std::printf("SMOKE %s (%d failure(s))\n",
               g_failures == 0 ? "PASS" : "FAIL", g_failures);
   return g_failures == 0 ? 0 : 1;

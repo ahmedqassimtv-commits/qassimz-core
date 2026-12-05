@@ -34,7 +34,13 @@ folder:
 4. Repeat step 3 as a second standard user on the same machine;
    the first user's envelope must fail closed
    (`kSecurityDpapiFailed` / user-mismatch), never silently
-   reinitialize.
+   reinitialize. With the smoke binary:
+   - As user A: `qassimz-smoke --protect-file C:\Users\Public\envelope.qsec`
+   - As user B (standard, non-admin): `qassimz-smoke --unprotect-file C:\Users\Public\envelope.qsec`
+   - Correct: prints `BLOCKED` (exit 3). Failure: prints
+     `UNPROTECTED OK`. User B should also run the plain smoke
+     once (own envelope must pass) so the refusal is isolation,
+     not a broken DPAPI.
 
 Record date, Windows build, Defender engine version, and
 pass/fail per step in the Issue.
