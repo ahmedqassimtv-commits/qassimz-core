@@ -466,11 +466,13 @@ TEST_F(StorageRuntimeTest, RollbackGuardOpensWithRuntime) {
   ASSERT_TRUE(runtime->revocation_store()
                   .record_successful_revocation_check_utc(1700000000)
                   .has_value());
-  EXPECT_EQ(runtime->revocation_store()
-                .last_successful_revocation_check_utc()
-                .value()
-                .value(),
-            1700000000);
+  const auto outer =
+      runtime->revocation_store().last_successful_revocation_check_utc();
+  ASSERT_TRUE(outer.has_value()) << outer.error().to_string();
+  const auto inner = outer.value();
+  ASSERT_TRUE(inner.has_value())
+      << "no last-successful revocation timestamp";
+  EXPECT_EQ(inner.value(), 1700000000);
 #else
   // DPAPI persistence is Windows-only: the record failure must
   // surface as an error, never a silent success.
@@ -499,14 +501,20 @@ TEST_F(StorageRuntimeTest, DpapiFailureSurfaces) {
   }
   // Corrupt the DPAPI envelope hex in place, keeping valid
   // JSON and valid hex: the settings load succeeds, the
-  // unprotect must fail.
+  // unprotect must fail. The flip targets the last hex digit:
+  // the final byte of the trailing DPAPI HMAC signature, the
+  // region Windows authenticates. (Flipping a header byte —
+  // version, GUIDs, flags — leaves the unprotect succeeding:
+  // run #174 proved that the hard way.)
   std::string settings_text = read_file(root_ / "settings.json");
   const std::size_t qsec = settings_text.find("$qsec");
   ASSERT_NE(qsec, std::string::npos) << settings_text;
-  const std::size_t hex_start = settings_text.find('"', qsec + 6U);
-  ASSERT_NE(hex_start, std::string::npos);
-  const std::size_t flip = hex_start + 40U;
-  ASSERT_LT(flip, settings_text.size());
+  const std::size_t hex_open = settings_text.find('"', qsec + 6U);
+  ASSERT_NE(hex_open, std::string::npos);
+  const std::size_t hex_close = settings_text.find('"', hex_open + 1U);
+  ASSERT_NE(hex_close, std::string::npos);
+  ASSERT_GT(hex_close, hex_open + 1U);
+  const std::size_t flip = hex_close - 1U;
   settings_text[flip] = settings_text[flip] == '0' ? '1' : '0';
   write_file(root_ / "settings.json", settings_text);
   const std::string corrupted = read_file(root_ / "settings.json");
@@ -516,10 +524,7 @@ TEST_F(StorageRuntimeTest, DpapiFailureSurfaces) {
   auto identity = runtime->host_identity_secret();
   ASSERT_FALSE(identity.has_value())
       << "a corrupt identity envelope must not regenerate";
-  EXPECT_TRUE(identity.error().code ==
-                  security_errors::kSecurityDpapiFailed ||
-              identity.error().code ==
-                  security_errors::kSecurityEnvelopeInvalid)
+  EXPECT_EQ(identity.error().code, security_errors::kSecurityDpapiFailed)
       << identity.error().to_string();
   EXPECT_TRUE(runtime->state().degraded);
   EXPECT_TRUE(notes_contain(runtime->state().degraded_notes,

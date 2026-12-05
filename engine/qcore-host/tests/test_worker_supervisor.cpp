@@ -939,10 +939,14 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
   call_probe probe;
   supervisor->call("demo.spawn", {}, probe.callback());
   ASSERT_TRUE(probe.wait(5000ms)) << "demo.spawn never completed";
-  ASSERT_TRUE(probe.result_or_sentinel().has_value())
-      << probe.result_or_sentinel().error().to_string();
-  const std::vector<std::uint8_t>& payload =
-      probe.result_or_sentinel().value();
+  // result_or_sentinel() returns by value: hold it in a named
+  // local before taking value(), or the reference dangles into
+  // the temporary (run #174: ASan stack-use-after-scope, empty
+  // payload read from dead stack).
+  const auto outcome_value = probe.result_or_sentinel();
+  ASSERT_TRUE(outcome_value.has_value())
+      << outcome_value.error().to_string();
+  const std::vector<std::uint8_t> payload = outcome_value.value();
   const std::string answer(payload.begin(), payload.end());
   EXPECT_EQ(answer.rfind("blocked:", 0), 0U)
       << "worker spawned a child inside its job: " << answer;
