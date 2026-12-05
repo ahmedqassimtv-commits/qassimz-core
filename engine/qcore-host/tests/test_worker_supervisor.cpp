@@ -1201,12 +1201,13 @@ TEST(WorkerSupervisor, WorkerFailureAfterStartupNotifiesOnce) {
   std::filesystem::remove_all(root, ignored);
 }
 
-// Catches a requested worker whose supervisor cannot even be
+// D-25: catches a requested worker whose supervisor cannot even be
 // created staying invisible: worker_status must say enabled +
-// failed with the reason, distinguishable from never requested
-// (disabled). Storage is off here, so no rollback guard exists
-// and the signed-worker gate makes supervisor creation fail.
-TEST(WorkerSupervisor, WorkerCreationFailureSurfacesInStatus) {
+// failed with a non-empty reason, and the recorded setup error code
+// must be kInvalidArgument (asserted via the test seam instead of
+// matching prose fragments). Storage is off here, so no rollback
+// guard exists and the signed-worker gate makes creation fail.
+TEST(WorkerSupervisor, D25_WorkerCreationFailureSurfacesInStatus) {
   qcore::host::host_options options;
   options.app_id = "QASSIMZ.Test";
   options.enable_worker = true;
@@ -1224,9 +1225,9 @@ TEST(WorkerSupervisor, WorkerCreationFailureSurfacesInStatus) {
       << "a requested worker must not read as disabled";
   EXPECT_EQ(status.state, "failed");
   EXPECT_TRUE(status.degraded);
-  EXPECT_NE(status.failure_reason.find("creation failed"),
-            std::string::npos)
-      << status.failure_reason;
+  EXPECT_FALSE(status.failure_reason.empty());
+  EXPECT_EQ(app_host->worker_setup_error_code_for_test(),
+            qcore::errors::kInvalidArgument);
   EXPECT_EQ(status.worker_pid, 0U);
 }
 

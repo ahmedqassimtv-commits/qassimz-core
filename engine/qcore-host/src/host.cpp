@@ -392,6 +392,9 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   std::unique_ptr<worker_supervisor> worker;
   bool worker_failed_at_startup = false;
   std::string worker_setup_failure;
+#ifdef QASSIMZ_TESTING
+  int worker_setup_error_code = 0;
+#endif
   if (options.enable_worker) {
     worker_supervisor_options worker_options;
     worker_options.worker_exe = options.worker_exe_path;
@@ -433,6 +436,9 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
       // Requested but absent: record why, so worker_status()
       // carries it and the app's startup surface shows it
       // instead of the failure living only in this log line.
+#ifdef QASSIMZ_TESTING
+      worker_setup_error_code = worker_made.error().code;
+#endif
       worker_setup_failure =
           "worker supervisor creation failed (error " +
           std::to_string(worker_made.error().code) +
@@ -446,6 +452,9 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
       worker = std::move(worker_made).take_value();
       const qcore::result<void> worker_started = worker->start();
       if (!worker_started.has_value()) {
+#ifdef QASSIMZ_TESTING
+        worker_setup_error_code = worker_started.error().code;
+#endif
         worker_setup_failure =
             "worker supervisor start failed (error " +
             std::to_string(worker_started.error().code) +
@@ -550,6 +559,9 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   instance->worker_ = std::move(worker);
   instance->worker_failure_notified_ = worker_failed_at_startup;
   instance->worker_setup_failure_ = std::move(worker_setup_failure);
+#ifdef QASSIMZ_TESTING
+  instance->worker_setup_error_code_ = worker_setup_error_code;
+#endif
   // The create() caller is the UI thread: it owns the window created
   // below, the WebView2 STA, and run()'s message loop. Capture its id
   // so run() can reject a wrong-thread call and request_shutdown() can
@@ -1841,6 +1853,10 @@ void* host::cached_window_handle_for_test() const {
 }
 
 void host::poll_worker_status_for_test() { poll_worker_status(); }
+
+int host::worker_setup_error_code_for_test() const {
+  return worker_setup_error_code_;
+}
 #endif
 
 qcore::result<void> host::register_handler(std::string type,

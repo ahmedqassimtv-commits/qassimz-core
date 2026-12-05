@@ -443,6 +443,10 @@ class host {
   // under window_handle_mutex_ so tests can verify it is cleared
   // on release.
   void* cached_window_handle_for_test() const;
+  // Test seam (D-25): exact error code from worker supervisor
+  // creation/start failure (0 when none), so tests assert the
+  // error code instead of prose fragments in failure_reason.
+  int worker_setup_error_code_for_test() const;
 
  private:
 #endif
@@ -529,6 +533,9 @@ class host {
   // request_shutdown() may read it from any thread. Zero until create()
   // captures it; the host is not published before then.
   std::atomic<std::uint32_t> owner_thread_id_{0};
+#ifdef QASSIMZ_TESTING
+  int worker_setup_error_code_ = 0;
+#endif
   lifecycle lifecycle_;
   // Worker-failure notification latch (UI thread only): true once
   // the current failure episode has been queued for delivery;
