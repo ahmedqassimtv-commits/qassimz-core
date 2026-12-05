@@ -105,6 +105,10 @@ struct worker_status {
   // The most recent failure (launch, handshake, disconnect, worker
   // exit), with its real IPC error code. Cleared by start().
   std::optional<qcore::error> last_error;
+  // Log lines the supervisor's log sink threw on (counted instead
+  // of propagated: logging must never take the pump thread down,
+  // and a broken log path must leave evidence, not silence).
+  std::uint64_t dropped_log_lines = 0;
 
   // Degraded means exactly the terminal failed state: the worker
   // is down and will not restart on its own. Transient starting /

@@ -85,6 +85,7 @@ TEST(SupervisionPolicy, StabilityResetsFailureCount) {
 #include "qcore/error.hpp"
 #include "qcore/host/host.hpp"
 #include "qcore/host/worker_supervisor.hpp"
+#include "qcore/ipc/process.hpp"
 #include "qcore/ipc/protocol.hpp"
 #include "qcore/result.hpp"
 #include "qcore/storage/errors.hpp"
@@ -211,9 +212,25 @@ TEST(WorkerSupervisor, WorkerKilledMidRequestFailsRequestAndRestarts) {
   EXPECT_EQ(probe.outcome.value().error().code,
             ipc_errors::kIpcNotConnected);
 
-  ASSERT_TRUE(wait_for_state(*supervisor, worker_state::running,
-                             10000ms))
-      << "worker did not restart after being killed";
+  // Wait for the NEW launch, not just any `running` snapshot: the
+  // pre-restart snapshot can still read `running` in the instant
+  // the failed call's callback fires (run #163 race). All three
+  // must hold together: a restart was counted, the state is
+  // running again, and the pid is a different process.
+  bool restarted = false;
+  const auto restart_deadline =
+      std::chrono::steady_clock::now() + 10000ms;
+  while (std::chrono::steady_clock::now() < restart_deadline) {
+    const auto current = supervisor->status();
+    if (current.restart_count >= 1U &&
+        current.state == worker_state::running &&
+        current.worker_pid != first_pid && current.worker_pid != 0U) {
+      restarted = true;
+      break;
+    }
+    std::this_thread::sleep_for(10ms);
+  }
+  ASSERT_TRUE(restarted) << "worker did not restart after being killed";
   EXPECT_GE(supervisor->status().restart_count, 1U);
 
   call_probe ping;
@@ -435,7 +452,34 @@ TEST(WorkerSupervisor, SecondInstanceRefusedBeforeWorker) {
     }
     std::this_thread::sleep_for(10ms);
   }
-  ASSERT_NE(app_host, nullptr) << "host::create did not succeed";
+  // Explicit null guard (not ASSERT_NE): the analyzer does not
+  // model ASSERT_NE as a dominating check (C6011, run #163), and
+  // an early test return must never leave `runner` joinable
+  // (that would std::terminate instead of failing by name).
+  if (app_host == nullptr) {
+    runner.join();
+    FAIL() << "host::create did not succeed";
+    return;
+  }
+  // Wait until the host is fully running before shutting down:
+  // request_shutdown during WebView2 startup exercises a known
+  // Phase 03 teardown race (pending controller-created callback
+  // vs adapter free in DestroyWindow) that is out of scope here
+  // and tracked separately — this test measures instance refusal
+  // and ordered teardown, not startup-abort teardown.
+  bool reached_running = false;
+  const auto running_deadline =
+      std::chrono::steady_clock::now() + 10000ms;
+  while (std::chrono::steady_clock::now() < running_deadline) {
+    if (app_host->current_state() ==
+        qcore::host::lifecycle_state::running) {
+      reached_running = true;
+      break;
+    }
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_TRUE(reached_running)
+      << "host did not reach running within 10 s";
   const qcore::host::host_worker_status worker =
       app_host->worker_status();
   EXPECT_TRUE(worker.enabled);
@@ -451,6 +495,157 @@ TEST(WorkerSupervisor, SecondInstanceRefusedBeforeWorker) {
             static_cast<DWORD>(WAIT_OBJECT_0))
       << "worker process survived host teardown";
   ::CloseHandle(worker_process);
+  std::filesystem::remove_all(root, ignored);
+}
+
+// Catches a job_object option that is accepted but not actually
+// enforced in the kernel limit flags (or that leaks into the
+// default flag set existing callers rely on).
+TEST(WorkerSupervisor, JobObjectActiveProcessLimitOption) {
+  auto default_job = qcore::ipc::job_object::create();
+  ASSERT_TRUE(default_job.has_value())
+      << default_job.error().to_string();
+  const auto default_flags = default_job.value()->limit_flags();
+  ASSERT_TRUE(default_flags.has_value());
+  EXPECT_EQ(default_flags.value() & JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+            0U)
+      << "default job must keep the pre-option flag set";
+
+  qcore::ipc::job_object_options limited_options;
+  limited_options.active_process_limit = 1;
+  auto limited_job = qcore::ipc::job_object::create(limited_options);
+  ASSERT_TRUE(limited_job.has_value())
+      << limited_job.error().to_string();
+  const auto limited_flags = limited_job.value()->limit_flags();
+  ASSERT_TRUE(limited_flags.has_value());
+  EXPECT_NE(limited_flags.value() & JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+            0U)
+      << "active-process limit option did not reach the job";
+  EXPECT_NE(limited_flags.value() & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            0U);
+}
+
+// Catches a supervised worker that can spawn its own children
+// (order 2.1: the worker fills its job alone, so CreateProcess
+// from inside it must fail).
+TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
+  auto supervisor = make_supervisor({});
+  ASSERT_NE(supervisor, nullptr);
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  ASSERT_EQ(outcome.value().state, worker_state::running);
+
+  call_probe probe;
+  supervisor->call("demo.spawn", {}, probe.callback());
+  ASSERT_TRUE(probe.wait(5000ms)) << "demo.spawn never completed";
+  ASSERT_TRUE(probe.outcome.has_value());
+  ASSERT_TRUE(probe.outcome.value().has_value())
+      << probe.outcome.value().error().to_string();
+  const std::vector<std::uint8_t>& payload =
+      probe.outcome.value().value();
+  const std::string answer(payload.begin(), payload.end());
+  EXPECT_EQ(answer.rfind("blocked:", 0), 0U)
+      << "worker spawned a child inside its job: " << answer;
+
+  EXPECT_TRUE(supervisor->stop().has_value());
+}
+
+// Catches a worker failure after startup that stays invisible
+// (log + bridge event only) or a notification that refires on
+// every poll while the state stays failed. The worker exe does
+// not exist, so every launch fails fast and the supervisor
+// exhausts its restart budget after startup.
+TEST(WorkerSupervisor, WorkerFailureAfterStartupNotifiesOnce) {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() /
+      ("qassimz-ws-notify-once-" +
+       std::to_string(
+           static_cast<unsigned long>(::GetCurrentProcessId())));
+  std::error_code ignored;
+  std::filesystem::remove_all(root, ignored);
+  std::filesystem::create_directories(root);
+
+  std::atomic<int> notifications{0};
+  std::atomic<qcore::host::host*> published{nullptr};
+  std::atomic<int> exit_code{-1};
+
+  qcore::host::host_options options;
+  options.app_id = "QASSIMZ.Test";
+  options.storage_root = root;
+  options.enable_worker = true;
+  options.worker_exe_path = root / "no-such-worker.exe";
+  options.on_worker_failed =
+      [&notifications](const qcore::host::host_worker_status& status) {
+        EXPECT_EQ(status.state, "failed");
+        EXPECT_FALSE(status.last_error.empty());
+        notifications.fetch_add(1);
+      };
+
+  std::thread runner([&] {
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      exit_code.store(-2);
+      return;
+    }
+    auto app_host = std::move(created).take_value();
+    published.store(app_host.get(), std::memory_order_release);
+    exit_code.store(app_host->run());
+  });
+
+  qcore::host::host* app_host = nullptr;
+  const auto publish_deadline =
+      std::chrono::steady_clock::now() + 20000ms;
+  while (std::chrono::steady_clock::now() < publish_deadline) {
+    app_host = published.load(std::memory_order_acquire);
+    if (app_host != nullptr) {
+      break;
+    }
+    std::this_thread::sleep_for(10ms);
+  }
+  if (app_host == nullptr) {
+    runner.join();
+    FAIL() << "host::create did not succeed";
+    return;
+  }
+
+  bool reached_running = false;
+  const auto running_deadline =
+      std::chrono::steady_clock::now() + 10000ms;
+  while (std::chrono::steady_clock::now() < running_deadline) {
+    if (app_host->current_state() ==
+        qcore::host::lifecycle_state::running) {
+      reached_running = true;
+      break;
+    }
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_TRUE(reached_running)
+      << "host did not reach running within 10 s";
+
+  bool notified = false;
+  const auto notify_deadline =
+      std::chrono::steady_clock::now() + 30000ms;
+  while (std::chrono::steady_clock::now() < notify_deadline) {
+    if (notifications.load() >= 1) {
+      notified = true;
+      break;
+    }
+    std::this_thread::sleep_for(50ms);
+  }
+  EXPECT_TRUE(notified)
+      << "on_worker_failed never fired for a post-startup failure";
+  // At least one more memory-timer poll cycle (5 s) with the
+  // state still failed: the latch must not refire.
+  std::this_thread::sleep_for(6000ms);
+  EXPECT_EQ(notifications.load(), 1)
+      << "on_worker_failed refired while the state stayed failed";
+  EXPECT_EQ(app_host->worker_status().state, "failed");
+
+  const auto shutdown = app_host->request_shutdown();
+  EXPECT_TRUE(shutdown.has_value());
+  runner.join();
+  EXPECT_EQ(exit_code.load(), qcore::host::kExitClean);
   std::filesystem::remove_all(root, ignored);
 }
 

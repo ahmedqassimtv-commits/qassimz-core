@@ -37,6 +37,7 @@
 //     1 startup failure · 2 teardown failure · 3 WebView2 Runtime
 //     missing · 4 browser-process failure). No raw exit-code literal
 //     appears in this file.
+#include "detail/log_best_effort.hpp"
 #include "detail/utf8.hpp"
 #include "detail/webview2_include.hpp"
 #include "teardown_watchdog.hpp"
@@ -184,11 +185,26 @@ class com_init_guard {
 // and joins the pump thread before the supervisor destructs.
 host::~host() {
   if (worker_ != nullptr) {
-    const qcore::result<void> stopped = worker_->stop();
-    if (!stopped.has_value()) {
-      log_host(qcore::logging::level::warning,
-               "worker stop in host destructor failed",
-               {{"error", stopped.error().message}});
+    // A destructor must not let an exception escape: stop() and
+    // the log call build allocating values, so contain both. The
+    // ordered shutdown path already stopped the worker and
+    // reported any failure; this is the defensive last resort,
+    // logged best-effort (the worker is still bounded by its job
+    // object's kill-on-close when this process exits).
+    try {
+      const qcore::result<void> stopped = worker_->stop();
+      if (!stopped.has_value()) {
+        detail::log_best_effort_noexcept([&stopped] {
+          log_host(qcore::logging::level::warning,
+                   "worker stop in host destructor failed",
+                   {{"error", stopped.error().message}});
+        });
+      }
+    } catch (...) {
+      detail::log_best_effort_noexcept([] {
+        log_host(qcore::logging::level::warning,
+                 "worker stop in host destructor threw");
+      });
     }
   }
 }
@@ -1613,6 +1629,7 @@ host_worker_status host::worker_status() const {
   status.restart_count = current.restart_count;
   status.worker_pid = current.worker_pid;
   status.degraded = current.degraded();
+  status.dropped_log_lines = current.dropped_log_lines;
   if (current.last_error.has_value()) {
     status.last_error =
         std::to_string(current.last_error.value().code) + ": " +
@@ -1634,6 +1651,8 @@ void host::emit_worker_status() {
            {"restart_count",
             json_value::unsigned_integer(status.restart_count)},
            {"degraded", json_value::boolean(status.degraded)},
+           {"dropped_log_lines",
+            json_value::unsigned_integer(status.dropped_log_lines)},
            {"last_error", json_value::string(status.last_error)}}));
   const qcore::result<void> posted = webview_->post_message(event);
   if (!posted.has_value()) {
@@ -1665,6 +1684,27 @@ void host::poll_worker_status() {
            {{"state", status.state},
             {"restarts", std::to_string(status.restart_count)},
             {"error", status.last_error}});
+  // Worker failure after startup must be visible (Step 1 rule):
+  // the first transition into `failed` while the host is running
+  // notifies the app exactly once per failure episode. A failure
+  // already present before `running` latches without firing —
+  // the app surfaces that one at startup. Recovery to `running`
+  // re-arms the latch.
+  if (status.state == "running") {
+    worker_failure_notified_ = false;
+  } else if (status.state == "failed" && !worker_failure_notified_) {
+    worker_failure_notified_ = true;
+    if (lifecycle_.state() == lifecycle_state::running &&
+        options_.on_worker_failed) {
+      try {
+        options_.on_worker_failed(status);
+      } catch (...) {
+        log_host(qcore::logging::level::warning,
+                 "on_worker_failed callback threw",
+                 {{"error", status.last_error}});
+      }
+    }
+  }
   emit_worker_status();
 }
 

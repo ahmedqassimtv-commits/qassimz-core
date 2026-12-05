@@ -208,6 +208,7 @@ int run_raw_test_mode(const std::string& pipe_name, raw_test_mode mode) {
     std::vector<std::uint8_t> frame;
     const auto frame_len =
         static_cast<std::uint32_t>(envelope.size());
+    frame.reserve(4U + envelope.size());
     for (unsigned i = 0; i < 4U; ++i) {
       frame.push_back(
           static_cast<std::uint8_t>((frame_len >> (8U * i)) & 0xFFU));
@@ -404,6 +405,50 @@ int wmain(int argc, wchar_t* argv[]) {
   if (!envcheck_registered.has_value()) {
     std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
                  envcheck_registered.error().to_string().c_str());
+    return 1;
+  }
+  // Child-spawn probe (testing builds only): attempts to launch a
+  // copy of this executable and reports whether the job object
+  // allowed it. The supervisor's job carries an active-process
+  // limit of 1 (Phase 06 Step 2), so the expected answer under
+  // supervision is "blocked:<win32 error>". A spawned child is
+  // terminated immediately — the probe measures permission, it
+  // does not leave processes behind.
+  const auto spawn_registered = router.register_handler(
+      "demo.spawn",
+      [](const std::vector<std::uint8_t>&) {
+        std::vector<wchar_t> self_path(4096, L'\0');
+        const DWORD length = ::GetModuleFileNameW(
+            nullptr, self_path.data(),
+            static_cast<DWORD>(self_path.size()));
+        std::string answer;
+        if (length == 0 || length >= self_path.size()) {
+          answer = "blocked:" + std::to_string(::GetLastError());
+        } else {
+          STARTUPINFOW startup{};
+          startup.cb = sizeof(startup);
+          PROCESS_INFORMATION child{};
+          std::wstring command(self_path.data(),
+                               static_cast<std::size_t>(length));
+          const BOOL spawned = ::CreateProcessW(
+              command.c_str(), command.data(), nullptr, nullptr,
+              FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
+              &child);
+          if (spawned == FALSE) {
+            answer = "blocked:" + std::to_string(::GetLastError());
+          } else {
+            ::TerminateProcess(child.hProcess, 1);
+            ::CloseHandle(child.hThread);
+            ::CloseHandle(child.hProcess);
+            answer = "spawned";
+          }
+        }
+        return qcore::result<std::vector<std::uint8_t>>::ok(
+            std::vector<std::uint8_t>(answer.begin(), answer.end()));
+      });
+  if (!spawn_registered.has_value()) {
+    std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
+                 spawn_registered.error().to_string().c_str());
     return 1;
   }
 #endif

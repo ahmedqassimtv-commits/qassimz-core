@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -73,6 +74,10 @@ inline int exit_code_for_startup_error(const qcore::error& error) {
   }
   return kExitStartupFailure;
 }
+
+// User-visible worker state (defined below); forward-declared so
+// host_options can carry the failure callback by reference.
+struct host_worker_status;
 
 struct host_options {
   // Application identity (Wave 2, item 4): qcore-host carries NO
@@ -143,6 +148,17 @@ struct host_options {
   // Worker executable path. Empty = qassimz-ipc-worker.exe beside
   // the host executable (the shipped layout).
   std::filesystem::path worker_exe_path;
+  // Worker failure notification (Phase 06 Step 2 fix): invoked on
+  // the UI thread (from the memory-timer poll) the first time the
+  // worker state becomes `failed` after the host is running —
+  // once per failure episode, not repeatedly while it stays
+  // failed; a recovery to `running` re-arms it. A worker already
+  // failed before the host reached `running` does NOT fire it:
+  // that failure is part of the startup state the app surfaces at
+  // create() time. The app owns the UI (the shipped app shows one
+  // warning box). Exceptions from the callback are contained and
+  // logged by the host.
+  std::function<void(const host_worker_status&)> on_worker_failed;
 };
 
 // User-visible storage state (Phase 06 Step 1): what the bridge
@@ -167,6 +183,9 @@ struct host_worker_status {
   bool degraded = false;
   // Most recent failure, "code: message" text; empty when none.
   std::string last_error;
+  // Supervisor log lines dropped because the log sink threw
+  // (observable evidence of a broken log path; 0 when healthy).
+  std::uint64_t dropped_log_lines = 0;
 };
 
 // Forward-declared so host.hpp stays free of storage headers; the
@@ -319,6 +338,12 @@ class host {
   // Last emitted worker snapshot key (UI thread only): the timer
   // poll emits host.worker_status only when this changes.
   std::string last_worker_event_key_;
+  // Worker-failure notification latch (UI thread only): true once
+  // on_worker_failed has fired for the current failure episode;
+  // re-armed when the worker is observed running again. A failure
+  // observed before the host reached `running` latches without
+  // firing (the app's startup surface covers it).
+  bool worker_failure_notified_ = false;
   std::unique_ptr<window> window_;
   std::unique_ptr<webview> webview_;
   // Pending process exit code (the named kExit* constants above).

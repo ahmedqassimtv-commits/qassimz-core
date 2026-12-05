@@ -27,28 +27,14 @@
   under standard users, including the second-user fail-closed
   check (Issue #26).
 - **Phase 06 Step 1 — storage live in the host:** `qcore-host`
-  opens and owns the storage stack at startup
-  (`storage_runtime`: instance lock, recovery journal, settings,
-  SQLite with journal-wrapped migrations, cache). Unrecoverable
-  storage failures exit with the original error shown to the
-  user; recoverable ones run in an explicit degraded mode
-  surfaced via the `host.storage_status` bridge event. The
-  single-instance lock moved from the app into the storage
-  runtime (second-instance behavior unchanged).
+  opens and owns the storage stack at startup; unrecoverable
+  failures exit with the error shown, recoverable ones run in a
+  visible degraded mode.
 - **Phase 06 Step 2 — worker live in the host:** `qcore-host`
-  launches and supervises `qassimz-ipc-worker`
-  (`worker_supervisor`: job-object containment with
-  kill-on-close, per-launch session token, PID + SID identity
-  verification, versioned handshake proven by `worker.ping`,
-  bounded restart — 5 restarts, 250 ms doubling backoff capped
-  at 5 s, 10 s stability reset). Worker failures surface named
-  errors (`kIpcTimeout`, `kIpcUnsupportedVersion`,
-  `kIpcInvalidToken`) and degrade visibly via the
-  `host.worker_status` bridge event instead of taking the host
-  down; shutdown is ordered channel → worker → webview →
-  storage inside the existing teardown watchdog. The worker
-  gains production `worker.ping` / `worker.shutdown` handlers
-  (`demo.*` stays testing-only).
+  launches and supervises `qassimz-ipc-worker` (job-object
+  containment incl. a one-process limit, verified handshake,
+  bounded restart); worker failures degrade visibly instead of
+  taking the host down.
 
 ### Changed
 

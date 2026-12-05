@@ -142,6 +142,21 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // worker failure degrades visibly (below) instead of failing
   // startup.
   options.enable_worker = true;
+  // Worker failure after startup is visible (Step 1 rule): the
+  // host fires this once per failure episode on the UI thread;
+  // the app owns the box. A worker already failed at startup is
+  // covered by the degraded box below instead.
+  options.on_worker_failed =
+      [](const qcore::host::host_worker_status& status) {
+        report_message(
+            "QASSIMZ Host worker failed and will not restart.\n\n"
+            "State: " +
+                status.state + "\nRestarts: " +
+                std::to_string(status.restart_count) +
+                "\nLast error: " + status.last_error +
+                "\n\nThe host keeps running without the worker.",
+            MB_ICONWARNING);
+      };
   // Bounded teardown (Issue #28): explicit so the app's shutdown
   // bound is a visible choice, not an inherited default.
   options.teardown_watchdog_deadline = std::chrono::seconds(15);

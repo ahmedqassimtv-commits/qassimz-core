@@ -171,21 +171,26 @@ worker is launched suspended into a job object
 (`KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION`, breakaway
 never permitted — the flags are pinned by
 `IpcTransportTest.JobLimitFlagsHardened`), assigned, then
-resumed. The worker must exist before the pipe server can bind
+resumed. The supervisor's job also carries
+`JOB_OBJECT_LIMIT_ACTIVE_PROCESS` with a limit of **1** (via the
+new defaulted `job_object_options` in qcore-ipc): the worker
+fills the job by itself, so it cannot spawn children of its own
+— a spawn attempt from inside the worker fails, pinned by
+`WorkerSupervisor.WorkerCannotSpawnChildren`. Identity
+verification on every connection: the transport checks the
+connecting client's PID against the launched worker's PID
+(`GetNamedPipeClientProcessId`, mismatch →
+`kIpcPeerMismatch`), the pipe DACL admits only the current
+user's SID, and the session token proves the peer is the
+process this launch started — PID alone could be squatted in
+the launch window, the token cannot. The worker must exist before the pipe server can bind
 its PID, so launch precedes pipe creation; the worker's client
 connect waits for the pipe. A fresh channel + transport pair is
 created per launch: `peer_role = worker`, a `default_authorizer`
 with **empty allowlists** (the worker may call no host request
 types and send no events — the production posture), a fixed token
 source holding the launch token (wiped on destruction), and
-`expected_peer_pid` set to the worker PID. Identity verification
-on every connection is the transport's: the server reads the
-client PID and SID through pipe impersonation and rejects
-anything but the expected worker PID (`kIpcPeerMismatch`), so a
-different process that finds the pipe name cannot impersonate
-the worker; the session token then proves the peer is the
-process this launch started (a squatter with the right PID
-window still cannot know the token). After the handshake
+`expected_peer_pid` set to the worker PID. After the handshake
 completes, the supervisor sends `worker.ping` and requires its
 payload echoed back before declaring the worker `running` — a
 handshake alone is not liveness.
@@ -221,7 +226,14 @@ is a degradable feature; storage failures still refuse startup).
 `host.worker_status` at running and on every change (polled on
 the existing memory timer — no cross-thread callback into the UI
 thread). The app's startup warning box lists worker degradation
-next to storage notes.
+next to storage notes. A worker that reaches `failed` **after**
+startup is visible the same way: `host_options.on_worker_failed`
+fires once per failure episode from the timer poll (UI thread),
+and the app shows one warning box with the state and last error
+(`WorkerFailureAfterStartupNotifiesOnce` pins the once-per-
+episode latch). Supervisor log-sink failures are counted in
+`worker_status.dropped_log_lines` and carried in the bridge
+event, never swallowed.
 
 Ordered shutdown is **channel → worker → webview → storage**:
 a new `worker_stop` step in the existing teardown watchdog runs
@@ -259,10 +271,14 @@ with `kIpcUnsupportedVersion`; wrong token rejected with
 and a fresh `start()` begins a new cycle; shutdown with a
 request in flight is bounded, completes the callback once, and
 leaves no worker process; API misuse (stop/call/wait before
-start, double start) fails fast; and a second host instance is
+start, double start) fails fast; a second host instance is
 refused by the storage lock before any worker launches, then
 succeeds without the lock, runs its worker, and tears it down
-without orphaning the process.
+without orphaning the process; the job's active-process limit
+option reaches the kernel flags (and stays out of the default
+flag set); a spawn attempt from inside the supervised worker is
+blocked by the one-process job limit; and a worker failure
+after startup notifies the app exactly once per episode.
 
 ### Judgment calls
 

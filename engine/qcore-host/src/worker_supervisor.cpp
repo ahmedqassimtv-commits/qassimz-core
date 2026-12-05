@@ -21,6 +21,7 @@
 // decision: no silent catch, no bare return code.
 #include "qcore/host/worker_supervisor.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -361,10 +362,21 @@ struct worker_supervisor::impl {
   // returns, transport before channel by declaration order in
   // run_one_launch. The job handle closes in pump_main (after the
   // last launch), killing anything still assigned.
+  //
+  // On a failure teardown (stop not requested) `restarting` is
+  // published BEFORE the channel closes: chan->close() fires the
+  // pending callbacks synchronously, and a status() read from
+  // inside one of those callbacks must never observe the stale
+  // `running` snapshot (with the pid about to clear) — the launch
+  // has already failed at that point. The stop path publishes
+  // `stopping` itself (stop_sequence) and is exempt.
   void teardown_launch(qcore::ipc::channel* chan,
                        qcore::ipc::named_pipe_transport* transport,
                        qcore::ipc::child_process* child,
                        bool graceful_wait) {
+    if (!stop_seen()) {
+      publish_state(worker_state::restarting);
+    }
     if (chan != nullptr) {
       chan->close();
     }
@@ -746,7 +758,13 @@ struct worker_supervisor::impl {
   }
 
   void run_supervision() {
-    auto job_made = qcore::ipc::job_object::create();
+    // Active-process limit 1: the worker fills the job by itself,
+    // so it cannot spawn children of its own (Phase 06 Step 2,
+    // order 2.1). Breakaway is never permitted (job_object), so
+    // there is no spawn path out of the job either.
+    qcore::ipc::job_object_options job_options;
+    job_options.active_process_limit = 1;
+    auto job_made = qcore::ipc::job_object::create(job_options);
     if (!job_made.has_value()) {
       record_error(job_made.error());
       publish_state(worker_state::failed);
@@ -862,7 +880,17 @@ worker_supervisor::create(worker_supervisor_options options) {
 }
 
 worker_supervisor::~worker_supervisor() {
-  static_cast<void>(stop());
+  // A destructor must not let an exception escape: stop() builds
+  // result/error values (allocations can throw), so contain it
+  // here. A contained failure is counted in dropped_log_lines —
+  // the same observable sink the log path uses — never silently
+  // swallowed. Callers that need the stop() error call stop()
+  // explicitly before destruction (the host does).
+  try {
+    static_cast<void>(stop());
+  } catch (...) {
+    impl_->dropped_log_lines.fetch_add(1, std::memory_order_relaxed);
+  }
 }
 
 qcore::result<void> worker_supervisor::start() {
@@ -1008,8 +1036,14 @@ qcore::result<void> worker_supervisor::stop() {
 }
 
 worker_status worker_supervisor::status() const {
-  std::lock_guard<std::mutex> lock(impl_->mutex);
-  return impl_->snapshot;
+  worker_status current;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    current = impl_->snapshot;
+  }
+  current.dropped_log_lines =
+      impl_->dropped_log_lines.load(std::memory_order_relaxed);
+  return current;
 }
 
 }  // namespace qcore::host
