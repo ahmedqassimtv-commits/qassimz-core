@@ -259,6 +259,12 @@ class worker_supervisor {
   // Current state snapshot. Safe from any thread.
   worker_status status() const;
 
+  // Test seam: requests currently in flight on the channel
+  // (sent, awaiting a reply), as last published by the pump
+  // thread. Lets a test prove a request is in flight before
+  // calling stop() instead of racing a fixed delay window.
+  std::size_t pending_requests_for_test() const;
+
  private:
   struct impl;
   explicit worker_supervisor(std::unique_ptr<impl> impl);

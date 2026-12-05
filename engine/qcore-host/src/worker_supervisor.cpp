@@ -907,6 +907,8 @@ struct worker_supervisor::impl {
         return {true, false, connected_for};
       }
       drain_mailbox_send(*chan);
+      pending_requests.store(chan->pending_count(),
+                             std::memory_order_release);
       const auto pumped = transport->pump();
       const auto connected_for =
           std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1058,6 +1060,11 @@ struct worker_supervisor::impl {
   // Log lines the sink threw on (see log()): counted so a broken
   // log path is observable state, not a silent swallow.
   std::atomic<std::uint64_t> dropped_log_lines{0};
+  // Channel pending-request count, published by the pump thread
+  // after each mailbox drain so a test can prove a request is
+  // actually in flight before calling stop(). Read through
+  // pending_requests_for_test() only.
+  std::atomic<std::size_t> pending_requests{0};
 
   mutable std::mutex mutex;
   std::condition_variable wake;
@@ -1308,6 +1315,10 @@ worker_status worker_supervisor::status() const {
   current.dropped_log_lines =
       impl_->dropped_log_lines.load(std::memory_order_relaxed);
   return current;
+}
+
+std::size_t worker_supervisor::pending_requests_for_test() const {
+  return impl_->pending_requests.load(std::memory_order_acquire);
 }
 
 }  // namespace qcore::host

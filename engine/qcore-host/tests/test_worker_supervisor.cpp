@@ -585,7 +585,30 @@ TEST(WorkerSupervisor, ShutdownWithRequestInFlight) {
   ASSERT_NE(worker_process, nullptr);
 
   call_probe probe;
-  supervisor->call("demo.delay", {9U}, probe.callback());
+  // demo.delay_ms with 30000: the request stays in flight for
+  // 30 s unless stop() cancels it, so the outcome cannot depend
+  // on machine speed (demo.delay's fixed 300 ms window could —
+  // run #192's analyzed build lost that race).
+  const std::uint32_t delay_ms = 30000;
+  supervisor->call(
+      "demo.delay_ms",
+      {static_cast<std::uint8_t>(delay_ms & 0xFFU),
+       static_cast<std::uint8_t>((delay_ms >> 8U) & 0xFFU),
+       static_cast<std::uint8_t>((delay_ms >> 16U) & 0xFFU),
+       static_cast<std::uint8_t>((delay_ms >> 24U) & 0xFFU)},
+      probe.callback());
+  // Prove the request is actually in flight (sent on the
+  // channel, awaiting its reply) before stopping: call() only
+  // enqueues, so without this wait stop() could run before
+  // anything reached the pipe and the test would prove nothing.
+  const auto inflight_deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (supervisor->pending_requests_for_test() == 0 &&
+         std::chrono::steady_clock::now() < inflight_deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  ASSERT_GE(supervisor->pending_requests_for_test(), 1U)
+      << "request never reached the channel";
   const auto started = std::chrono::steady_clock::now();
   EXPECT_TRUE(supervisor->stop().has_value());
   const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(

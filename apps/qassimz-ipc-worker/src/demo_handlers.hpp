@@ -42,6 +42,30 @@ inline qcore::result<void> register_demo_handlers(
   if (!delay_registered.has_value()) {
     return delay_registered;
   }
+  // demo.delay_ms: payload is a little-endian uint32 of
+  // milliseconds (clamped to 60000); sleeps that long, then
+  // replies with the payload unchanged. Lets a test hold a
+  // request in flight deterministically instead of racing
+  // demo.delay's fixed 300 ms window.
+  const auto delay_ms_registered = router.register_handler(
+      "demo.delay_ms",
+      [](const std::vector<std::uint8_t>& payload) {
+        std::uint32_t requested_ms = 0;
+        if (payload.size() >= sizeof(requested_ms)) {
+          requested_ms = static_cast<std::uint32_t>(payload[0]) |
+                         (static_cast<std::uint32_t>(payload[1]) << 8U) |
+                         (static_cast<std::uint32_t>(payload[2]) << 16U) |
+                         (static_cast<std::uint32_t>(payload[3]) << 24U);
+        }
+        const std::uint32_t clamped_ms =
+            requested_ms > 60000U ? 60000U : requested_ms;
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(clamped_ms));
+        return qcore::result<std::vector<std::uint8_t>>::ok(payload);
+      });
+  if (!delay_ms_registered.has_value()) {
+    return delay_ms_registered;
+  }
   const auto shutdown_registered = router.register_handler(
       "demo.shutdown",
       [&shutdown_requested](
