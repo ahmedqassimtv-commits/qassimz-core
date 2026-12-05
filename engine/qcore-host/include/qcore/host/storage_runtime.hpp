@@ -159,10 +159,11 @@ class storage_runtime {
   // guard (the D2 offline policy input for Authenticode
   // verification). Recording a check persists through the
   // guard's atomic write; Authenticode treats that record as
-  // best-effort bookkeeping.
-  qcore::security::revocation_timestamp_store& revocation_store() noexcept {
-    return *revocation_store_;
-  }
+  // best-effort bookkeeping. Defined out of line: the store
+  // type is forward-declared in this header, and dereferencing
+  // the unique_ptr inline would require the complete type in
+  // every including TU (MSVC rejects it; MinGW does not).
+  qcore::security::revocation_timestamp_store& revocation_store() noexcept;
 
   // The host identity secret: 32 random bytes stored as a
   // DPAPI-protected settings field ("host_identity"), created

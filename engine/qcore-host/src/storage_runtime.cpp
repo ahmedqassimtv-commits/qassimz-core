@@ -224,6 +224,11 @@ storage_runtime::~storage_runtime() {
   database_ = qcore::storage::database{};
 }
 
+qcore::security::revocation_timestamp_store&
+storage_runtime::revocation_store() noexcept {
+  return *revocation_store_;
+}
+
 qcore::result<std::unique_ptr<storage_runtime>> storage_runtime::open(
     const storage_runtime_options& options) {
   using runtime_result = qcore::result<std::unique_ptr<storage_runtime>>;
