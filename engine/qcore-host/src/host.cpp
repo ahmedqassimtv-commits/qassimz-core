@@ -1909,7 +1909,12 @@ host_worker_status host::worker_status() const {
   host_worker_status status;
   status.enabled = options_.enable_worker;
   if (!status.enabled) {
-    return status;  // never requested: state stays "disabled"
+    // D-27: intentionally keep "disabled" (rather than "stopped")
+    // when enable_worker is false so callers can distinguish a
+    // worker that was never requested ("disabled", enabled=false)
+    // from a requested worker whose supervisor stopped cleanly
+    // ("stopped", enabled=true).
+    return status;
   }
   if (worker_ == nullptr) {
     // Requested but absent: creation or start() failed. The

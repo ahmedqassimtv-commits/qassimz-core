@@ -1426,6 +1426,28 @@ TEST(WorkerSupervisor, D24_JobHandleExposedOnlyViaTestSeam) {
   EXPECT_EQ(supervisor->job_handle_for_test(), nullptr);
 }
 
+// D-27: an unrequested worker (enable_worker=false) reports state
+// "disabled" rather than "stopped", distinguishing "never requested"
+// from a requested worker whose supervisor stopped cleanly.
+TEST(WorkerSupervisor, D27_UnrequestedWorkerReportsDisabledState) {
+  qcore::host::host_options options;
+  options.app_id = "QASSIMZ.Test";
+  options.enable_worker = false;
+
+  auto created = qcore::host::host::create(options);
+  ASSERT_TRUE(created.has_value()) << created.error().to_string();
+  auto app_host = std::move(created).take_value();
+  ASSERT_NE(app_host, nullptr);
+
+  const qcore::host::host_worker_status status = app_host->worker_status();
+  EXPECT_FALSE(status.enabled);
+  EXPECT_EQ(status.state, "disabled");
+  EXPECT_FALSE(status.degraded);
+  EXPECT_TRUE(status.failure_reason.empty());
+  EXPECT_TRUE(status.last_error.empty());
+  EXPECT_EQ(status.worker_pid, 0U);
+}
+
 #endif  // _WIN32
 
 // D-10: stop() during a slow injected verifier returns at the
