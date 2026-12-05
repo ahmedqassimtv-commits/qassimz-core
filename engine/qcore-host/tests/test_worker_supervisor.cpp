@@ -946,7 +946,9 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
   const auto outcome_value = probe.result_or_sentinel();
   ASSERT_TRUE(outcome_value.has_value())
       << outcome_value.error().to_string();
-  const std::vector<std::uint8_t> payload = outcome_value.value();
+  // Reference into the named local above, which outlives this
+  // scope — not into a temporary.
+  const std::vector<std::uint8_t>& payload = outcome_value.value();
   const std::string answer(payload.begin(), payload.end());
   EXPECT_EQ(answer.rfind("blocked:", 0), 0U)
       << "worker spawned a child inside its job: " << answer;

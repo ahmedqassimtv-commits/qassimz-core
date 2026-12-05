@@ -470,8 +470,9 @@ TEST_F(StorageRuntimeTest, RollbackGuardOpensWithRuntime) {
       runtime->revocation_store().last_successful_revocation_check_utc();
   ASSERT_TRUE(outer.has_value()) << outer.error().to_string();
   const auto inner = outer.value();
-  ASSERT_TRUE(inner.has_value())
-      << "no last-successful revocation timestamp";
+  if (!inner.has_value()) {
+    FAIL() << "no last-successful revocation timestamp";
+  }
   EXPECT_EQ(inner.value(), 1700000000);
 #else
   // DPAPI persistence is Windows-only: the record failure must
