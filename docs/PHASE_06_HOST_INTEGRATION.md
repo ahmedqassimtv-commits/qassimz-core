@@ -1,8 +1,7 @@
 # Phase 06 — HOST INTEGRATION
 
-Status: **Steps 1–4 complete, with 4.1, 4.2 and 4.4 declared
-as gaps** (storage bring-up, worker
-supervision, security wiring, Phase 05 close-out test gaps).
+Status: **Steps 1-4 landed; 4.1, 4.2 and 4.4 remain declared
+gaps (see the Step 4 table).**
 Steps 2–3 went green on run #176 (9/9); the medium-fix batch
 that followed closed on run #180 (9/9, head `e414d31`).
 
@@ -18,7 +17,14 @@ authenticode".
 Out of scope for the whole phase: performance work (Phase 07), new
 modules/renderers/graphics, an updater, UI or bridge-protocol
 redesign, changes to Phase 01–05 public APIs, the self-hosted
-runner, code-signing certificates. Issues #33, #34, #35 (runtime
+runner, code-signing certificates. Approved exceptions to the
+public-API line, approved by the owner in this batch: the two
+`engine/qcore-ipc/include/qcore/ipc/transport.hpp` setters
+(`set_expected_peer_pid`, `set_expected_host_pid`) now return
+`qcore::result<void>` (D-11 rejects PID 0 fail-closed), the
+`process.hpp` additions (`job_object_options`,
+`active_process_count`, `native_handle`), and a comment-only
+change in `signature.hpp`. Issues #33, #34, #35 (runtime
 revocation pieces) stay open and unimplemented: all three depend on
 an update flow that does not exist yet.
 

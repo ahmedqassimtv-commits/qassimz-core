@@ -143,6 +143,25 @@ const char* process_failure_kind_name(process_failure_kind kind) noexcept {
 // the host, tracked by host::com_initialized_, and run() releases it.
 // S_OK/S_FALSE are both ok (S_FALSE: COM was already initialized on this
 // thread — the matching CoUninitialize is still required).
+// N-01 scope guard: marks degradation_delivery_active_ for the
+// duration of one on_degraded call and clears it on every exit
+// path (return, exception) so the shutdown deferral can never
+// stick. UI thread only, like the flag it owns.
+class delivery_active_guard {
+ public:
+  explicit delivery_active_guard(bool& flag) noexcept : flag_(flag) {
+    flag_ = true;
+  }
+  delivery_active_guard(const delivery_active_guard&) = delete;
+  delivery_active_guard& operator=(const delivery_active_guard&) = delete;
+  delivery_active_guard(delivery_active_guard&&) = delete;
+  delivery_active_guard& operator=(delivery_active_guard&&) = delete;
+  ~delivery_active_guard() { flag_ = false; }
+
+ private:
+  bool& flag_;
+};
+
 class com_init_guard {
  public:
   com_init_guard() = default;
@@ -685,6 +704,21 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
         if (id == kDegradationAppMessage) {
           self->deliver_degradations();
         } else if (id == kShutdownAppMessage) {
+          if (self->degradation_delivery_active_) {
+            // N-01: this dispatch came from the modal box's
+            // nested loop inside on_degraded. Running the
+            // teardown here would reset window_ under the
+            // callback, WndProc and box-owner frames still on
+            // the stack. Record the request and return;
+            // deliver_degradations() re-posts this message once
+            // the callback has returned.
+            self->shutdown_requested_.store(true,
+                                            std::memory_order_release);
+            log_host(qcore::logging::level::info,
+                     "shutdown deferred until degradation delivery "
+                     "returns");
+            return;
+          }
           // D-08: teardown runs here, in the message loop, after
           // the requesting handler has returned.
           const qcore::result<void> shutdown = self->perform_shutdown();
@@ -1533,6 +1567,15 @@ qcore::result<void> host::request_shutdown() {
   // UI-thread path: latch first, so a re-entrant on_ready or a second
   // request observes the same recorded intent.
   shutdown_requested_.store(true, std::memory_order_release);
+  if (degradation_delivery_active_) {
+    // N-01: requested from inside on_degraded (directly, or via
+    // the modal box's nested loop dispatching WM_CLOSE). The
+    // latch above is the record; do not post the teardown from
+    // here — deliver_degradations() posts kShutdownAppMessage
+    // as soon as the callback returns, so perform_shutdown()
+    // never runs under the callback frame.
+    return qcore::result<void>::ok();
+  }
   // Idempotent: the close button, Alt+F4, and host.shutdown can all fire.
   // HOST-09: a shutdown requested while `starting` is honored, not
   // swallowed: the lifecycle moves to `failed` (startup aborted by
@@ -1967,19 +2010,35 @@ void host::deliver_degradations() {
       }
     }
     if (options_.on_degraded) {
-      try {
-        options_.on_degraded(reason);
-      } catch (...) {
-        log_host(qcore::logging::level::warning,
-                 "on_degraded callback threw", {{"reason", reason}});
+      const bool shutdown_before =
+          shutdown_requested_.load(std::memory_order_acquire);
+      {
+        // N-01: while this guard is alive, the shutdown path
+        // records requests instead of running the teardown
+        // under the callback (and any modal box it shows).
+        delivery_active_guard delivery_guard(degradation_delivery_active_);
+        try {
+          options_.on_degraded(reason);
+        } catch (...) {
+          log_host(qcore::logging::level::warning,
+                   "on_degraded callback threw", {{"reason", reason}});
+        }
+      }
+      // The guard has cleared the flag and the callback frame is
+      // gone: a shutdown recorded during the callback now runs
+      // its teardown from the message loop.
+      if (!shutdown_before &&
+          shutdown_requested_.load(std::memory_order_acquire) &&
+          window_ != nullptr) {
+        window_->post_app_message(kShutdownAppMessage);
       }
     }
     // D-09: on_degraded may show a modal box whose nested loop
-    // pumps messages — a shutdown requested during the box runs
-    // its teardown inside that nested loop (D-08 posts it), so
-    // this frame can resume on a shutting-down host. Stop
-    // delivering: no second box, no event post into a closed
-    // webview.
+    // pumps messages — a shutdown requested during the box is
+    // latched (N-01 defers its teardown until the callback
+    // returns, and the teardown post above is already queued),
+    // so stop delivering: no second box, no event post into a
+    // closing webview.
     if (lifecycle_.state() != lifecycle_state::running ||
         shutdown_requested_.load(std::memory_order_acquire)) {
       log_host(qcore::logging::level::warning,

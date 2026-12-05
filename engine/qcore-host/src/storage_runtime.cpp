@@ -489,9 +489,6 @@ void storage_runtime::note_runtime_error(const qcore::error& error) {
   last_runtime_error_ = error;
   if (!same_as_last) {
     ++runtime_error_episode_;
-    // Runtime errors join the visible degraded state: a storage
-    // failure after startup must be as visible as one at open.
-    degraded_notes_.push_back("storage runtime error: " + error.message);
   }
 }
 

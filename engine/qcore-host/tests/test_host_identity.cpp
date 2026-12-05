@@ -36,6 +36,10 @@
 #include "qcore/host/webview.hpp"
 #include "qcore/host/window.hpp"
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace {
 
 using qcore::host::host_options;
@@ -543,6 +547,146 @@ TEST(HostLifecycleWin32, DegradationBoxIsSingleAndShutdownClean) {
   EXPECT_EQ(shared->exit_code.load(std::memory_order_acquire),
             qcore::host::kExitClean);
   EXPECT_EQ(shared->boxes.load(std::memory_order_acquire), 1);
+}
+
+// N-01: a shutdown requested inside on_degraded — whose modal
+// box pumps messages through a nested loop — must not run the
+// teardown under the callback frame. The callback pumps pending
+// messages itself (the box's nested loop) and requests shutdown
+// from inside; the teardown is deferred until the callback has
+// returned, then runs from the message loop. Asserted on the
+// second queued box as well: the first box queues it and pumps
+// (re-entry raises no second box), the second box requests the
+// shutdown and the same deferral holds.
+TEST(HostLifecycleWin32, DegradationDeliveryDefersShutdownUntilCallbackReturns) {
+  struct state {
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<bool> create_failed{false};
+    std::atomic<int> exit_code{-1};
+    std::atomic<bool> finished{false};
+    std::atomic<int> boxes{0};
+    std::atomic<bool> box1_exit_running{false};
+    std::atomic<bool> box2_exit_running{false};
+    std::atomic<bool> teardown_after_box2{false};
+    std::unique_ptr<qcore::host::host> retired;
+  };
+  auto shared = std::make_shared<state>();
+  std::thread runner([shared] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    options.webview.user_data_folder =
+        std::filesystem::temp_directory_path() / "qassimz-testhost-n01";
+    auto cell = std::make_shared<qcore::host::host*>(nullptr);
+    const auto pump_messages = [] {
+      const auto deadline =
+          std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+      while (std::chrono::steady_clock::now() < deadline) {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE) != 0) {
+          TranslateMessage(&msg);
+          DispatchMessageW(&msg);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+    };
+    options.on_degraded = [cell, shared, pump_messages](const std::string&) {
+      const int box = shared->boxes.fetch_add(1) + 1;
+      qcore::host::host* const host_ptr = *cell;
+      if (host_ptr == nullptr) {
+        return;
+      }
+      if (box == 1) {
+        // Queue the second box, then pump like a modal box: the
+        // degradation message dispatched here must not raise a
+        // second box while this callback is on the stack.
+        host_ptr->note_degradation_for_test("second degradation");
+        pump_messages();
+        shared->box1_exit_running.store(
+            host_ptr->current_state() ==
+                    qcore::host::lifecycle_state::running &&
+                shared->boxes.load(std::memory_order_acquire) == 1,
+            std::memory_order_release);
+      } else if (box == 2) {
+        static_cast<void>(host_ptr->request_shutdown());
+        pump_messages();
+        // Flag at callback exit: the teardown must not have run
+        // yet — the lifecycle is still running and run() has not
+        // returned.
+        shared->box2_exit_running.store(
+            host_ptr->current_state() ==
+                    qcore::host::lifecycle_state::running &&
+                shared->exit_code.load(std::memory_order_acquire) == -1,
+            std::memory_order_release);
+      }
+    };
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      shared->create_failed.store(true, std::memory_order_release);
+      shared->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto host_instance = std::move(created).take_value();
+    *cell = host_instance.get();
+    shared->published.store(host_instance.get(), std::memory_order_release);
+    shared->exit_code.store(host_instance->run(), std::memory_order_release);
+    shared->teardown_after_box2.store(
+        shared->box2_exit_running.load(std::memory_order_acquire),
+        std::memory_order_release);
+    shared->retired = std::move(host_instance);
+    shared->finished.store(true, std::memory_order_release);
+  });
+
+  std::string failure;
+  const auto wait_until = [](const auto& predicate, int seconds) {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (!predicate() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return predicate();
+  };
+  qcore::host::host* host_instance = nullptr;
+  if (!wait_until(
+          [&] {
+            host_instance = shared->published.load(std::memory_order_acquire);
+            return host_instance != nullptr ||
+                   shared->create_failed.load(std::memory_order_acquire);
+          },
+          20) ||
+      host_instance == nullptr) {
+    failure = "host was not published within 20s";
+  } else if (!wait_until(
+                 [&] {
+                   return host_instance->current_state() ==
+                          qcore::host::lifecycle_state::running;
+                 },
+                 30)) {
+    failure = "host never reached running within 30s";
+  } else {
+    host_instance->note_degradation_for_test("first degradation");
+    if (!wait_until(
+            [&] {
+              return shared->exit_code.load(std::memory_order_acquire) != -1;
+            },
+            30)) {
+      failure = "run() did not return within 30s";
+    }
+  }
+  if (shared->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    if (failure.empty()) {
+      failure = "runner thread did not finish within the bounded waits";
+    }
+    runner.detach();
+  }
+  ASSERT_TRUE(failure.empty()) << failure;
+  EXPECT_EQ(shared->exit_code.load(std::memory_order_acquire),
+            qcore::host::kExitClean);
+  EXPECT_EQ(shared->boxes.load(std::memory_order_acquire), 2);
+  EXPECT_TRUE(shared->box1_exit_running.load(std::memory_order_acquire));
+  EXPECT_TRUE(shared->box2_exit_running.load(std::memory_order_acquire));
+  EXPECT_TRUE(shared->teardown_after_box2.load(std::memory_order_acquire));
 }
 
 // D-05: a post-startup storage failure queues exactly one

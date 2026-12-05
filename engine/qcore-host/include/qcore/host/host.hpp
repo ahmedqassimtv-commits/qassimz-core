@@ -459,6 +459,13 @@ class host {
   // clears the queue. Nothing in the timer path shows UI.
   std::vector<std::string> pending_degradations_;
   bool delivering_degradations_ = false;
+  // N-01: true only while options_.on_degraded is executing
+  // (set/cleared by a scope guard in deliver_degradations()).
+  // While it is true, the shutdown path records the request and
+  // defers perform_shutdown() until the callback frame is gone:
+  // the callback may show a modal box whose nested loop would
+  // otherwise dispatch the teardown under its own stack.
+  bool degradation_delivery_active_ = false;
 #ifdef QASSIMZ_TESTING
   std::string pending_test_message_;
   std::string last_bridge_reply_for_test_;

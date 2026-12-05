@@ -316,9 +316,58 @@ TEST_F(StorageRuntimeTest, RuntimeStorageErrorSurfacesNotCrashes) {
   const auto refused = runtime->record_start();
   EXPECT_FALSE(refused.has_value());
   EXPECT_TRUE(runtime->state().last_runtime_error.has_value());
-  EXPECT_TRUE(runtime->state().degraded);
+  // Order 22 Part A: a runtime error is reported through
+  // last_runtime_error/episode only; degraded_notes_ is the
+  // open-time list, so a runtime refusal does not set degraded.
+  EXPECT_FALSE(runtime->state().degraded);
+  EXPECT_EQ(runtime->state().runtime_error_episode, 1u);
   EXPECT_FALSE(runtime->record_clean_shutdown().has_value());
   // shutdown() is idempotent even after the refusals above.
+  EXPECT_TRUE(runtime->shutdown().has_value());
+}
+
+// Order 22 Part A (F1): a transient probe failure is reported
+// through last_runtime_error/episode and clears on recovery; it
+// must not mark the runtime degraded for the rest of the session
+// (degraded_notes_ is the open-time-only list). The failure is
+// real: host_meta is dropped under the live runtime, then
+// recreated so the next probe succeeds; a second, distinct
+// failure (wrong schema) starts a new episode.
+TEST_F(StorageRuntimeTest, RuntimeErrorIsReportedAndClearsOnRecovery) {
+  auto runtime = open_default();
+  ASSERT_TRUE(runtime != nullptr);
+  ASSERT_TRUE(runtime->record_start().has_value());
+  ASSERT_TRUE(runtime->probe().has_value());
+
+  ASSERT_TRUE(runtime->database().exec("DROP TABLE host_meta").has_value());
+  EXPECT_FALSE(runtime->probe().has_value());
+  EXPECT_FALSE(runtime->state().degraded);
+  EXPECT_TRUE(runtime->state().last_runtime_error.has_value());
+  EXPECT_EQ(runtime->state().runtime_error_episode, 1u);
+
+  ASSERT_TRUE(runtime->database()
+                  .exec("CREATE TABLE host_meta (key TEXT PRIMARY KEY, "
+                        "value TEXT NOT NULL)")
+                  .has_value());
+  EXPECT_TRUE(runtime->probe().has_value());
+  EXPECT_FALSE(runtime->state().last_runtime_error.has_value());
+  EXPECT_FALSE(runtime->state().degraded);
+  EXPECT_EQ(runtime->state().runtime_error_episode, 1u);
+
+  ASSERT_TRUE(runtime->database().exec("DROP TABLE host_meta").has_value());
+  ASSERT_TRUE(runtime->database()
+                  .exec("CREATE TABLE host_meta (k TEXT)")
+                  .has_value());
+  EXPECT_FALSE(runtime->probe().has_value());
+  EXPECT_TRUE(runtime->state().last_runtime_error.has_value());
+  EXPECT_FALSE(runtime->state().degraded);
+  EXPECT_EQ(runtime->state().runtime_error_episode, 2u);
+
+  ASSERT_TRUE(runtime->database().exec("DROP TABLE host_meta").has_value());
+  ASSERT_TRUE(runtime->database()
+                  .exec("CREATE TABLE host_meta (key TEXT PRIMARY KEY, "
+                        "value TEXT NOT NULL)")
+                  .has_value());
   EXPECT_TRUE(runtime->shutdown().has_value());
 }
 

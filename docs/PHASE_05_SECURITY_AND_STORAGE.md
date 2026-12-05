@@ -253,8 +253,10 @@ have since completed on main: the SEC-05 key ceremony with pinned
 production keys (PR #37; Issue #25 closed) and the second-user
 DPAPI check (Issue #26 closed).
 
-Known open gaps, recorded as open — none of these is closed by this
-phase:
+Known open gaps, recorded as open. Two of the bullets below are
+covered since Phase 05 closed — **DLL with special imports** by
+Phase 06 Step 4.3b and **Subfolders inside the app dir** by
+`security-appdir-dll-load-subdir-negative`; the rest stay open:
 
 - **Non-admin smoke on the owner's machine — partially done**: the
   standard-user smoke (20 atomic settings writes under real
