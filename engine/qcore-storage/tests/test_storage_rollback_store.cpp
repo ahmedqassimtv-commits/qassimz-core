@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -16,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "io_backend_fake.hpp"
 #include "qcore/error.hpp"
 #include "qcore/security/errors.hpp"
 #include "qcore/security/secret_buffer.hpp"
@@ -23,6 +25,21 @@
 #include "qcore/storage/errors.hpp"
 #include "qcore/storage/rollback_store.hpp"
 #include "rollback_store_internal.hpp"
+#include "store_file_lock.hpp"
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #if defined(_WIN32)
 #include "qcore/security/dpapi.hpp"
@@ -486,5 +503,133 @@ TEST_F(RollbackStoreTest, TamperedEnvelopeFailsClosed) {
 }
 
 #endif  // _WIN32
+
+// Catches the lock-retry sequence drifting (wrong attempt budget,
+// wrong sleep, wrong error at exhaustion) — the sequence the
+// production acquire runs against a contended rollback store.
+// Asserted through the injected fake backend (Step 4.5a): no real
+// sleeping, exact attempt and sleep values.
+TEST_F(RollbackStoreTest, LockRetrySequenceThroughFakeBackend) {
+  qcore::storage::tests::fake_io_backend backend;
+  backend.lock_failures_before_success = 3;
+  auto acquired =
+      qcore::storage::detail::store_file_lock::acquire(path_, backend);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().to_string();
+  EXPECT_EQ(backend.lock_attempts, 4);
+  EXPECT_EQ(backend.sleeps_ms, (std::vector<int>{5, 5, 5}));
+}
+
+TEST_F(RollbackStoreTest, LockRetryExhaustionNamesAlreadyRunning) {
+  qcore::storage::tests::fake_io_backend backend;
+  backend.lock_contended = true;
+  auto acquired =
+      qcore::storage::detail::store_file_lock::acquire(path_, backend);
+  ASSERT_FALSE(acquired.has_value());
+  EXPECT_EQ(acquired.error().code, errors::kStorageAlreadyRunning);
+  EXPECT_EQ(backend.lock_attempts, 100);
+  ASSERT_EQ(backend.sleeps_ms.size(), 99U);
+  for (const int slept : backend.sleeps_ms) {
+    EXPECT_EQ(slept, 5);
+  }
+}
+
+// Catches cross-process exclusion silently not working (e.g. the
+// store lock degenerating to a per-process flag): a REAL second
+// process (qcore-storage-lock-holder) holds the rollback store
+// lock; this process contends it through the fake backend (real
+// try_lock underneath, recorded sleeps instead of real ones) and
+// must exhaust the retry budget with kStorageAlreadyRunning;
+// after the holder exits, acquiring succeeds. The holder is
+// stopped on every path so no orphan survives a red run.
+TEST_F(RollbackStoreTest, RollbackLockExcludesSecondProcess) {
+  const auto ready_file = dir_ / "holder-ready.txt";
+  const std::string holder = QCORE_LOCK_HOLDER_PATH;
+#if defined(_WIN32)
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+  HANDLE stdin_read = nullptr;
+  HANDLE stdin_write = nullptr;
+  ASSERT_NE(::CreatePipe(&stdin_read, &stdin_write, &sa, 0), FALSE);
+  ::SetHandleInformation(stdin_write, HANDLE_FLAG_INHERIT, 0);
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdInput = stdin_read;
+  si.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
+  si.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
+  PROCESS_INFORMATION pi{};
+  const std::wstring command =
+      L"\"" + std::filesystem::path(holder).wstring() + L"\" \"" +
+      path_.wstring() + L"\" \"" + ready_file.wstring() + L"\"";
+  std::vector<wchar_t> command_buffer(command.begin(), command.end());
+  command_buffer.push_back(L'\0');
+  const BOOL created = ::CreateProcessW(
+      nullptr, command_buffer.data(), nullptr, nullptr, TRUE, 0,
+      nullptr, nullptr, &si, &pi);
+  ::CloseHandle(stdin_read);
+  ASSERT_NE(created, FALSE) << "CreateProcessW failed: "
+                            << ::GetLastError();
+  bool holder_stopped = false;
+  const auto stop_holder = [&]() {
+    if (holder_stopped) {
+      return;
+    }
+    holder_stopped = true;
+    ::CloseHandle(stdin_write);
+    ::WaitForSingleObject(pi.hProcess, 10000);
+    ::CloseHandle(pi.hThread);
+    ::CloseHandle(pi.hProcess);
+  };
+#else
+  int pipe_fds[2];
+  ASSERT_EQ(::pipe(pipe_fds), 0);
+  const pid_t pid = ::fork();
+  ASSERT_GE(pid, 0);
+  if (pid == 0) {
+    ::dup2(pipe_fds[0], STDIN_FILENO);
+    ::close(pipe_fds[0]);
+    ::close(pipe_fds[1]);
+    ::execl(holder.c_str(), holder.c_str(), path_.c_str(),
+            ready_file.c_str(), nullptr);
+    ::_exit(127);
+  }
+  ::close(pipe_fds[0]);
+  bool holder_stopped = false;
+  const auto stop_holder = [&]() {
+    if (holder_stopped) {
+      return;
+    }
+    holder_stopped = true;
+    ::close(pipe_fds[1]);
+    int status = 0;
+    ::waitpid(pid, &status, 0);
+  };
+#endif
+  const auto ready_deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds{15};
+  while (!std::filesystem::exists(ready_file) &&
+         std::chrono::steady_clock::now() < ready_deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{25});
+  }
+  if (!std::filesystem::exists(ready_file)) {
+    stop_holder();
+    FAIL() << "lock holder never reported ready";
+  }
+  qcore::storage::tests::fake_io_backend backend;
+  auto refused =
+      qcore::storage::detail::store_file_lock::acquire(path_, backend);
+  EXPECT_FALSE(refused.has_value());
+  if (!refused.has_value()) {
+    EXPECT_EQ(refused.error().code, errors::kStorageAlreadyRunning);
+  }
+  EXPECT_EQ(backend.lock_attempts, 100);
+  EXPECT_EQ(backend.sleeps_ms.size(), 99U);
+  stop_holder();
+  auto reacquired =
+      qcore::storage::detail::store_file_lock::acquire(path_, backend);
+  ASSERT_TRUE(reacquired.has_value())
+      << reacquired.error().to_string();
+}
 
 }  // namespace

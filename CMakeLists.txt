@@ -22,6 +22,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # --- Options ----------------------------------------------------------------
 option(QASSIMZ_BUILD_TESTS "Build the qcore-base test suite" ON)
+option(QASSIMZ_STANDARD_USER_TESTS
+  "Build standard-user-only tests (need a non-admin session; hosted CI runners are administrators)" OFF)
 option(QASSIMZ_ENABLE_MSVC_ANALYZE "Enable MSVC /analyze (Windows only)" OFF)
 option(QASSIMZ_ENABLE_CLANG_TIDY "Run clang-tidy during the build" OFF)
 option(QASSIMZ_ENABLE_ASAN "Build with AddressSanitizer" OFF)

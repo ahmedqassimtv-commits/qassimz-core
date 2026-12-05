@@ -1,0 +1,4 @@
+LIBRARY qcore_probe_delayload
+EXPORTS
+    qcore_probe_delayload_value
+    qcore_probe_forwarded=KERNEL32.GetTickCount64

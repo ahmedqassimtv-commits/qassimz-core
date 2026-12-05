@@ -171,6 +171,70 @@ if(QASSIMZ_BUILD_TESTS)
         --expect-fail-subdir
       WORKING_DIRECTORY ${_appdir_sub_exe_dir})
 
+    # Phase 06 Step 4 (4.3b): delay-load + forwarded-export DLL
+    # under the hardened search order. The delay-loaded import is
+    # a property of the DLL image (/DELAYLOAD:user32.dll), bound
+    # on first use; the forwarded export goes through the
+    # loader's forwarder path. MSVC-only linker features.
+    if(MSVC)
+      add_library(qcore-probe-dll-delayload SHARED
+        tests/probe_dll_delayload.cpp
+        tests/probe_dll_delayload.def
+      )
+      set_target_properties(qcore-probe-dll-delayload PROPERTIES
+        OUTPUT_NAME qcore_probe_delayload)
+      target_link_options(qcore-probe-dll-delayload PRIVATE
+        /DELAYLOAD:user32.dll)
+      target_link_libraries(qcore-probe-dll-delayload PRIVATE delayimp)
+      qassimz_configure_test_target(qcore-probe-dll-delayload)
+      add_custom_command(TARGET qcore-security-appdir-probe POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          $<TARGET_FILE:qcore-probe-dll-delayload>
+          $<TARGET_FILE_DIR:qcore-security-appdir-probe>)
+      add_test(NAME security-appdir-dll-load-delayload
+        COMMAND qcore-security-appdir-probe --delayload)
+
+      set(_delayload_neg_exe_dir ${CMAKE_CURRENT_BINARY_DIR}/delayload-negative/exe)
+      set(_delayload_neg_cwd_dir ${CMAKE_CURRENT_BINARY_DIR}/delayload-negative/cwd)
+      add_custom_command(TARGET qcore-security-appdir-probe POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${_delayload_neg_exe_dir}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${_delayload_neg_cwd_dir}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          $<TARGET_FILE:qcore-security-appdir-probe> ${_delayload_neg_exe_dir}/
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          $<TARGET_FILE:qcore-probe-dll-delayload> ${_delayload_neg_cwd_dir}/)
+      add_test(NAME security-appdir-dll-load-delayload-negative
+        COMMAND ${_delayload_neg_exe_dir}/qcore-security-appdir-probe.exe
+          --delayload-expect-fail
+        WORKING_DIRECTORY ${_delayload_neg_cwd_dir})
+    endif()
+
+    # Phase 06 Step 4 (4.1/4.2): standard-user-only tests. Hosted
+    # runners are administrators, so these targets exist only under
+    # QASSIMZ_STANDARD_USER_TESTS=ON (a standard-user machine or a
+    # future self-hosted runner). OFF by default: not built, not
+    # registered in CTest, never a silent skip in a normal run.
+    if(QASSIMZ_STANDARD_USER_TESTS)
+      add_executable(qcore-security-standard-user-tests
+        tests/test_credential_manager_standard_user.cpp
+        tests/test_appdir_dll_standard_user.cpp
+      )
+      target_link_libraries(qcore-security-standard-user-tests PRIVATE
+        qcore-security
+        GTest::gtest
+        GTest::gtest_main
+      )
+      qassimz_configure_test_target(qcore-security-standard-user-tests)
+      qassimz_harden_executable(qcore-security-standard-user-tests
+        SYSTEM32_AND_APP_DIR)
+      add_custom_command(TARGET qcore-security-standard-user-tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          $<TARGET_FILE:qcore-probe-dll>
+          $<TARGET_FILE_DIR:qcore-security-standard-user-tests>)
+      add_test(NAME security-standard-user
+        COMMAND qcore-security-standard-user-tests)
+    endif()
+
     # Amendment 4: crash-dump secret-leak canary probe (built in all presets;
     # CTest excluded under ASan because ASan's vectored handler intercepts the
     # deliberate AV before the crash filter runs, matching

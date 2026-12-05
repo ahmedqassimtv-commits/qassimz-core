@@ -56,8 +56,26 @@ if(QASSIMZ_BUILD_TESTS)
   )
   qassimz_configure_test_target(qcore-storage-tests)
 
+  # Two-process lock test helper: a real second process holding the
+  # instance lock (Phase 06 Step 4). Same-process re-acquire cannot
+  # prove cross-process exclusion.
+  add_executable(qcore-storage-lock-holder
+    tests/lock_holder.cpp
+  )
+  target_link_libraries(qcore-storage-lock-holder PRIVATE qcore-storage)
+  target_include_directories(qcore-storage-lock-holder PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  qassimz_configure_test_target(qcore-storage-lock-holder)
+  target_compile_definitions(qcore-storage-tests PRIVATE
+    QCORE_LOCK_HOLDER_PATH="$<TARGET_FILE:qcore-storage-lock-holder>")
+
   include(GoogleTest)
   gtest_discover_tests(qcore-storage-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  # Step 4.5b named entry (same gtest case, discoverable by name).
+  add_test(NAME storage-rollback-lock-two-process
+    COMMAND qcore-storage-tests
+      --gtest_filter=RollbackStoreTest.RollbackLockExcludesSecondProcess)
 
   if(MSVC)
     add_test(NAME qcore-storage-tests-pdb-file-exists

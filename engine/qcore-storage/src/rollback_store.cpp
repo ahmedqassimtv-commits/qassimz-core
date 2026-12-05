@@ -27,6 +27,7 @@
 #endif
 
 #include "io_backend.hpp"
+#include "store_file_lock.hpp"
 #include "qcore/json/json.hpp"
 #include "qcore/resource.hpp"
 #include "qcore/security/dpapi.hpp"
@@ -359,81 +360,69 @@ qcore::result<parsed_store_state> decode_store_envelope(
   return qcore::result<parsed_store_state>::ok(std::move(state));
 }
 
-// Scoped advisory cross-process lock on <store_path>.lock using io_backend so
-// concurrent processes or separate persistent_rollback_guard instances on the
-// same file serialize reload -> merge -> atomic persist without losing
-// updates (SEC-05, SEC-06).
-class scoped_store_file_lock {
- public:
-  scoped_store_file_lock() noexcept = default;
-  scoped_store_file_lock(const scoped_store_file_lock&) = delete;
-  scoped_store_file_lock& operator=(const scoped_store_file_lock&) = delete;
-
-  scoped_store_file_lock(scoped_store_file_lock&& other) noexcept
-      : handle_(std::move(other.handle_)) {}
-
-  scoped_store_file_lock& operator=(scoped_store_file_lock&& other) noexcept {
-    if (this != &other) {
-      release();
-      handle_ = std::move(other.handle_);
-    }
-    return *this;
-  }
-
-  ~scoped_store_file_lock() noexcept { release(); }
-
-  static qcore::result<scoped_store_file_lock> acquire(
-      const std::filesystem::path& store_path) {
-    std::filesystem::path lock_path = store_path;
-    lock_path += ".lock";
-    auto& backend = detail::default_io_backend();
-    auto opened = backend.open_lock_file(lock_path);
-    if (!opened.has_value()) {
-      return qcore::result<scoped_store_file_lock>::err(opened.error());
-    }
-    auto handle = std::move(opened).take_value();
-    constexpr int kMaxLockAttempts = 100;
-    constexpr int kLockRetrySleepMs = 5;
-    for (int attempt = 0; attempt < kMaxLockAttempts; ++attempt) {
-      auto locked = backend.try_lock(handle);
-      if (locked.has_value()) {
-        scoped_store_file_lock guard;
-        guard.handle_ = std::move(handle);
-        return qcore::result<scoped_store_file_lock>::ok(std::move(guard));
-      }
-      if (locked.error().code != errors::kStorageAlreadyRunning ||
-          attempt + 1 == kMaxLockAttempts) {
-        (void)backend.close(handle);
-        return qcore::result<scoped_store_file_lock>::err(locked.error());
-      }
-      backend.sleep_ms(kLockRetrySleepMs);
-    }
-    (void)backend.close(handle);
-    return qcore::result<scoped_store_file_lock>::err(
-        io_failed("failed to acquire rollback store lock"));
-  }
-
- private:
-  void release() noexcept {
-    if (!handle_) {
-      return;
-    }
-    try {
-      auto& backend = detail::default_io_backend();
-      (void)backend.unlock(handle_);
-      (void)backend.close(handle_);
-    } catch (...) {
-      // Best-effort release in noexcept destructor/move.
-      (void)0;
-    }
-  }
-
-  qcore::security::unique_file_handle handle_;
-};
+// store_file_lock implementation (detail seam, store_file_lock.hpp).
+// The retry sequence — up to kMaxLockAttempts try_lock calls with a
+// kLockRetrySleepMs sleep between contention failures — is asserted
+// through the injected-backend overload by the Step 4 tests; the
+// production overload below is the real backend, unchanged.
 
 }  // namespace
 
 namespace detail {
+
+qcore::result<store_file_lock> store_file_lock::acquire(
+    const std::filesystem::path& store_path) {
+  return acquire(store_path, default_io_backend());
+}
+
+qcore::result<store_file_lock> store_file_lock::acquire(
+    const std::filesystem::path& store_path, io_backend& backend) {
+  std::filesystem::path lock_path = store_path;
+  lock_path += ".lock";
+  auto opened = backend.open_lock_file(lock_path);
+  if (!opened.has_value()) {
+    return qcore::result<store_file_lock>::err(opened.error());
+  }
+  auto handle = std::move(opened).take_value();
+  constexpr int kMaxLockAttempts = 100;
+  constexpr int kLockRetrySleepMs = 5;
+  for (int attempt = 0; attempt < kMaxLockAttempts; ++attempt) {
+    auto locked = backend.try_lock(handle);
+    if (locked.has_value()) {
+      store_file_lock guard;
+      guard.handle_ = std::move(handle);
+      guard.backend_ = &backend;
+      return qcore::result<store_file_lock>::ok(std::move(guard));
+    }
+    if (locked.error().code != errors::kStorageAlreadyRunning ||
+        attempt + 1 == kMaxLockAttempts) {
+      (void)backend.close(handle);
+      return qcore::result<store_file_lock>::err(locked.error());
+    }
+    backend.sleep_ms(kLockRetrySleepMs);
+  }
+  (void)backend.close(handle);
+  return qcore::result<store_file_lock>::err(
+      io_failed("failed to acquire rollback store lock"));
+}
+
+void store_file_lock::release() noexcept {
+  if (!handle_) {
+    return;
+  }
+  try {
+    io_backend& backend =
+        backend_ != nullptr ? *backend_ : default_io_backend();
+    (void)backend.unlock(handle_);
+    (void)backend.close(handle_);
+  } catch (...) {
+    // Best-effort release in noexcept destructor/move.
+    (void)0;
+  }
+  backend_ = nullptr;
+}
+
+
 
 rollback_store_hooks get_rollback_store_hooks() noexcept {
   const std::lock_guard<std::mutex> lock(hooks_mutex());
@@ -554,7 +543,7 @@ qcore::result<void> persistent_rollback_guard::record_seen(
   }
 
   const std::lock_guard<std::mutex> lock(mutex_);
-  auto file_lock = scoped_store_file_lock::acquire(path_);
+  auto file_lock = detail::store_file_lock::acquire(path_);
   if (!file_lock.has_value()) {
     return qcore::result<void>::err(file_lock.error());
   }
@@ -607,7 +596,7 @@ qcore::result<void> persistent_rollback_guard::record_revocation_check(
   }
 
   const std::lock_guard<std::mutex> lock(mutex_);
-  auto file_lock = scoped_store_file_lock::acquire(path_);
+  auto file_lock = detail::store_file_lock::acquire(path_);
   if (!file_lock.has_value()) {
     return qcore::result<void>::err(file_lock.error());
   }

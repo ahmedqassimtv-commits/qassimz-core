@@ -1,8 +1,9 @@
 # Phase 06 — HOST INTEGRATION
 
-Status: **Steps 1–3 done** (storage bring-up, worker
-supervision, security wiring). Step 4 (Phase 05 close-out test
-gaps) is pending and starts only on the owner's word.
+Status: **Steps 1–4 done** (storage bring-up, worker
+supervision, security wiring, Phase 05 close-out test gaps).
+Steps 2–3 went green on run #176 (9/9); the medium-fix batch
+that followed closed on run #180 (9/9, head `e414d31`).
 
 Phase 05 built and proved the libraries; nothing in the shipped app
 used them. Phase 06 wires them into the running host, and makes
@@ -437,3 +438,34 @@ after restart while the installed version still verifies.
   invocation, runtime key rejection, and the 30-day cap stay
   deferred to the updater phase. Authenticode revocation
   checking here is the existing Phase 05 D2 policy, not #33.
+
+## Step 4 — Phase 05 close-out test gaps (done)
+
+Phase 05 §9 recorded coverage gaps as open instead of claiming
+them. Step 4 closes the ones CI can actually execute and
+declares the rest — never a silent skip, never a weakened
+assertion. Items use the 4.1–4.6 numbering everywhere.
+
+| Item | Status | Evidence / un-defer condition |
+|---|---|---|
+| 4.1 Credential Manager, non-admin | *declared* | Hosted runners are administrators. Opt-in target `qcore-security-standard-user-tests` (`test_credential_manager_standard_user.cpp`) behind `QASSIMZ_STANDARD_USER_TESTS` (OFF by default, absent from CTest when OFF). Un-deferred by a standard-user self-hosted runner. |
+| 4.2 App-dir DLL probe, non-admin | *declared* | Same runner limitation and same opt-in target (`test_appdir_dll_standard_user.cpp`): bare-name app-dir load succeeds and the hardened order refuses a non-app-dir load, under a standard user. Un-deferred by a standard-user self-hosted runner. |
+| 4.3 Delay-load DLL + subfolder case | done | Subfolder case was already pinned by `security-appdir-dll-load-subdir-negative` (GAP-01). Delay-load: `security-appdir-dll-load-delayload` loads `qcore_probe_delayload.dll` by bare name — delay-loaded USER32 import bound on first use, forwarded export resolved to `KERNEL32.GetTickCount64`; `security-appdir-dll-load-delayload-negative` proves a CWD-only copy still fails with `ERROR_MOD_NOT_FOUND`. |
+| 4.4 Real `sleep_ms` timing | *declared* | Wall-clock timing needs the self-hosted runner (out of scope for Phase 06). No wall-clock test was added and no timing assertion loosened. The one sleep path no fake clock could reach — the rollback lock-retry sleep — is asserted through the injectable backend instead (4.5a), so 4.4 is covered-by-seam plus one declared gap. |
+| 4.5 Two-process lock test | done | 4.5a: `detail::store_file_lock::acquire(path, backend)` seam (detail namespace only, no public header change); `LockRetrySequenceThroughFakeBackend` (4 attempts, sleeps {5,5,5}) and `LockRetryExhaustionNamesAlreadyRunning` (100 attempts, 99×5 ms, `kStorageAlreadyRunning`). 4.5b: `storage-rollback-lock-two-process` — a real holder process (`qcore-storage-lock-holder`, holds until stdin EOF, 60 s safety bound) holds the rollback lock; the test process exhausts the retry budget against it and acquires after the holder exits; the holder is stopped on every path. |
+| 4.6 Mark what CI cannot run | done | This section, the Phase 05 §9 corrections (subfolder covered, special imports covered by 4.3b, `sleep_ms` kept open with its un-defer condition), and the PR body table. `QASSIMZ_STANDARD_USER_TESTS` is OFF by default so declared gaps never appear as skipped tests in a normal run. |
+
+### Judgment calls
+
+- The 4.5a seam stores the backend pointer in the lock so
+  release unlocks through the same backend that locked; the
+  production overload passes the real default backend, so
+  production behaviour is unchanged.
+- The two-process test contends through the fake backend over
+  the real `try_lock`: the retry sequence is asserted exactly
+  (100 attempts, 99 recorded 5 ms sleeps) without spending
+  500 ms of real sleeping per run.
+- The delay-load assertions check a real screen metric (>0)
+  and a non-zero forwarded tick — values a planted or
+  mis-resolved module could not produce — rather than mere
+  load success.
