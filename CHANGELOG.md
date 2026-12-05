@@ -31,10 +31,39 @@
   failures exit with the error shown, recoverable ones run in a
   visible degraded mode.
 - **Phase 06 Step 2 — worker live in the host:** `qcore-host`
-  launches and supervises `qassimz-ipc-worker` (job-object
-  containment incl. a one-process limit, verified handshake,
-  bounded restart); worker failures degrade visibly instead of
-  taking the host down.
+  launches and supervises `qassimz-ipc-worker`
+  (`worker_supervisor`: job-object containment with
+  kill-on-close and a one-process limit (the worker cannot
+  spawn children), per-launch session token, PID + SID identity
+  verification, versioned handshake proven by `worker.ping`,
+  bounded restart — 5 restarts, 250 ms doubling backoff capped
+  at 5 s, 10 s stability reset). Worker failures surface named
+  errors (`kIpcTimeout`, `kIpcUnsupportedVersion`,
+  `kIpcInvalidToken`) and degrade visibly via the
+  `host.worker_status` bridge event instead of taking the host
+  down; a post-startup worker failure
+  notifies the app once per episode (warning box); shutdown
+  is ordered channel → worker → webview →
+  storage inside the existing teardown watchdog. The worker
+  gains production `worker.ping` / `worker.shutdown` handlers
+  (`demo.*` stays testing-only).
+- **Phase 06 Step 3 — security wired into real paths:** the
+  storage runtime opens the persistent rollback guard
+  (`rollback-state.qsec`, before the database so verification
+  never depends on database availability) and exposes it plus
+  a revocation-timestamp adapter; the host identity secret is
+  a DPAPI-protected settings field (created once, never
+  silently regenerated — failures degrade visibly) and seeds
+  the worker pipe name. Before every launch the supervisor
+  verifies the worker binary: Authenticode against the pinned
+  signer thumbprint, then the signed `worker-manifest.json`
+  (Ed25519 through the pinned production keys, exe SHA-256,
+  rollback guard with launch semantics — same version
+  relaunches, lower is a rollback). Verification failure is
+  terminal: no spawn, no restart budget consumed. No signer
+  thumbprint is configured yet (no certificate), so the
+  shipped app fails the worker closed with
+  `kSecurityNotConfigured` until packaging pins one.
 
 ### Changed
 

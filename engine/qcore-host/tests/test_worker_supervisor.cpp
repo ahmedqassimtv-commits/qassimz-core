@@ -17,10 +17,19 @@
 // not hang the job.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
+#include <string>
+#include <vector>
 
+#include "qcore/json/json.hpp"
+#include "qcore/security/crypto.hpp"
+#include "qcore/security/errors.hpp"
+#include "qcore/security/signature.hpp"
+#include "signature_test_seam.hpp"
 #include "supervision_policy.hpp"
+#include "worker_manifest.hpp"
 
 namespace {
 
@@ -65,6 +74,205 @@ TEST(SupervisionPolicy, StabilityResetsFailureCount) {
   EXPECT_EQ(detail::next_failure_count(policy, 0, 0ms), 1U);
 }
 
+// ---- worker manifest verification (Phase 06 Step 3) -------------
+// Portable: the manifest gate is pure byte verification (JSON
+// shape, SHA-256, Ed25519 through the test-key seam, rollback
+// guard), so it runs on Linux and Windows alike.
+
+namespace security_errors = qcore::security::errors;
+
+std::string digest_hex(const qcore::security::sha256_digest& digest) {
+  static constexpr char kDigits[] = "0123456789abcdef";
+  std::string out;
+  out.resize(digest.size() * 2U);
+  for (std::size_t i = 0; i < digest.size(); ++i) {
+    const unsigned byte = static_cast<unsigned>(digest[i]);
+    out[2U * i] = kDigits[(byte >> 4U) & 0x0FU];
+    out[2U * i + 1U] = kDigits[byte & 0x0FU];
+  }
+  return out;
+}
+
+std::vector<std::uint8_t> manifest_bytes_for(
+    std::uint64_t version, std::span<const std::uint8_t> exe_bytes) {
+  const auto digest = qcore::security::sha256(exe_bytes);
+  const std::string text =
+      qcore::json::value::object(
+          {{"version", qcore::json::value::unsigned_integer(version)},
+           {"sha256",
+            qcore::json::value::string(digest_hex(digest.value()))}})
+          .to_string();
+  return std::vector<std::uint8_t>(text.begin(), text.end());
+}
+
+std::vector<std::uint8_t> sign_manifest(
+    const qcore::security::testing::test_keypair& keys,
+    std::uint64_t version, const std::vector<std::uint8_t>& manifest) {
+  const auto sig = qcore::security::testing::sign_test_payload(
+      keys, detail::kWorkerManifestPayloadType, version, manifest);
+  const qcore::security::ed25519_signature bytes = sig.value();
+  return std::vector<std::uint8_t>(bytes.begin(), bytes.end());
+}
+
+// Test verifier: test-key verify_and_commit over the launch
+// adapter, mirroring the production default's shape.
+detail::manifest_verifier_fn test_verifier(
+    const qcore::security::testing::test_keypair& keys,
+    qcore::security::rollback_guard& guard) {
+  return [&keys, &guard](
+             const qcore::security::signed_payload_request& request) {
+    detail::launch_rollback_guard launch_guard(guard);
+    return qcore::security::testing::verify_and_commit_with_test_key(
+        request, keys.public_key, launch_guard,
+        [] { return qcore::result<void>::ok(); });
+  };
+}
+
+constexpr std::array<std::uint8_t, 8> kExeBytes{0x4DU, 0x5AU, 0x90U,
+                                                0x00U, 0x03U, 0x00U,
+                                                0x00U, 0x00U};
+
+// Catches a manifest gate that rejects the installed worker on
+// its second launch (strict-greater rollback semantics applied
+// to launch re-verification) or that fails to commit the
+// version at all.
+TEST(WorkerManifest, ValidManifestVerifiesAndRelaunchAccepted) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  qcore::security::in_memory_rollback_guard guard;
+  const auto manifest = manifest_bytes_for(2, kExeBytes);
+  const auto sig = sign_manifest(keys, 2, manifest);
+
+  const auto first = detail::verify_worker_manifest(
+        detail::worker_manifest_inputs{manifest, sig, kExeBytes}, test_verifier(keys, guard));
+  ASSERT_TRUE(first.has_value()) << first.error().to_string();
+  EXPECT_EQ(guard.highest_seen(detail::kWorkerManifestPayloadType)
+                .value(),
+            2U);
+
+  // Same installed version, next host start: still verifies.
+  const auto second = detail::verify_worker_manifest(
+        detail::worker_manifest_inputs{manifest, sig, kExeBytes}, test_verifier(keys, guard));
+  EXPECT_TRUE(second.has_value()) << second.error().to_string();
+  EXPECT_EQ(guard.highest_seen(detail::kWorkerManifestPayloadType)
+                .value(),
+            2U);
+}
+
+// Catches a manifest gate that trusts the manifest's hash field
+// without the signature: a manifest signed by an unpinned key
+// must be rejected and must not commit its version.
+TEST(WorkerManifest, WrongManifestSignatureRejected) {
+  qcore::security::testing::test_keypair pinned;
+  qcore::security::testing::test_keypair attacker;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(pinned));
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(attacker));
+  qcore::security::in_memory_rollback_guard guard;
+  const auto manifest = manifest_bytes_for(1, kExeBytes);
+  const auto forged = sign_manifest(attacker, 1, manifest);
+
+  const auto outcome = detail::verify_worker_manifest(
+        detail::worker_manifest_inputs{manifest, forged, kExeBytes}, test_verifier(pinned, guard));
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_EQ(outcome.error().code,
+            security_errors::kSecuritySignatureInvalid);
+  EXPECT_EQ(guard.highest_seen(detail::kWorkerManifestPayloadType)
+                .value(),
+            0U);
+}
+
+// Catches a swapped worker executable passing under a genuine
+// manifest for a different binary — and a hash-mismatched
+// manifest consuming its version number.
+TEST(WorkerManifest, ManifestShaMismatchRejected) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  qcore::security::in_memory_rollback_guard guard;
+  const std::vector<std::uint8_t> other_exe{0x01U, 0x02U, 0x03U};
+  const auto manifest = manifest_bytes_for(3, other_exe);
+  const auto sig = sign_manifest(keys, 3, manifest);
+
+  const auto outcome = detail::verify_worker_manifest(
+        detail::worker_manifest_inputs{manifest, sig, kExeBytes}, test_verifier(keys, guard));
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_EQ(outcome.error().code,
+            security_errors::kSecuritySignatureInvalid);
+  EXPECT_EQ(guard.highest_seen(detail::kWorkerManifestPayloadType)
+                .value(),
+            0U)
+      << "a hash-mismatched manifest must not consume its version";
+}
+
+// Catches a downgrade attack: after version 2 launched, a
+// genuinely signed version 1 manifest (old, vulnerable worker)
+// must be refused as a rollback.
+TEST(WorkerManifest, RolledBackManifestVersionRejected) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  qcore::security::in_memory_rollback_guard guard;
+
+  const auto manifest_v2 = manifest_bytes_for(2, kExeBytes);
+  const auto sig_v2 = sign_manifest(keys, 2, manifest_v2);
+  ASSERT_TRUE(detail::verify_worker_manifest(
+                  detail::worker_manifest_inputs{manifest_v2, sig_v2,
+                                                 kExeBytes},
+                  test_verifier(keys, guard))
+                  .has_value());
+
+  const auto manifest_v1 = manifest_bytes_for(1, kExeBytes);
+  const auto sig_v1 = sign_manifest(keys, 1, manifest_v1);
+  const auto outcome = detail::verify_worker_manifest(
+      detail::worker_manifest_inputs{manifest_v1, sig_v1, kExeBytes},
+      test_verifier(keys, guard));
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_EQ(outcome.error().code,
+            security_errors::kSecurityRollbackRejected);
+}
+
+// Catches a lenient manifest parser: extra keys, missing keys,
+// version 0, fractional versions, bad hex, and short signatures
+// are all malformed for a machine-generated manifest and must
+// fail closed.
+TEST(WorkerManifest, MalformedManifestRejected) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  qcore::security::in_memory_rollback_guard guard;
+  const auto good = manifest_bytes_for(1, kExeBytes);
+  const auto sig = sign_manifest(keys, 1, good);
+  const auto verifier = test_verifier(keys, guard);
+  const auto as_bytes = [](const std::string& text) {
+    return std::vector<std::uint8_t>(text.begin(), text.end());
+  };
+
+  const std::vector<std::vector<std::uint8_t>> malformed = {
+      as_bytes(R"({"version":1,"sha256":"00","extra":true})"),
+      as_bytes(R"({"version":1})"),
+      as_bytes(R"({"sha256":"00"})"),
+      as_bytes(R"({"version":0,"sha256":"00"})"),
+      as_bytes(R"({"version":1.5,"sha256":"00"})"),
+      as_bytes(R"({"version":1,"sha256":"zzzz"})"),
+      as_bytes("not json"),
+      as_bytes(""),
+  };
+  for (const auto& bytes : malformed) {
+    const auto outcome =
+        detail::verify_worker_manifest(
+        detail::worker_manifest_inputs{bytes, sig, kExeBytes}, verifier);
+    EXPECT_FALSE(outcome.has_value());
+    EXPECT_EQ(outcome.error().code,
+              security_errors::kSecuritySignatureInvalid);
+  }
+  const std::vector<std::uint8_t> short_sig(63U, 0U);
+  const auto short_outcome = detail::verify_worker_manifest(
+        detail::worker_manifest_inputs{good, short_sig, kExeBytes}, verifier);
+  ASSERT_FALSE(short_outcome.has_value());
+  EXPECT_EQ(short_outcome.error().code,
+            security_errors::kSecuritySignatureInvalid);
+  EXPECT_EQ(guard.highest_seen(detail::kWorkerManifestPayloadType)
+                .value(),
+            0U);
+}
+
 }  // namespace
 
 #ifdef _WIN32
@@ -72,6 +280,8 @@ TEST(SupervisionPolicy, StabilityResetsFailureCount) {
 #include <atomic>
 #include <condition_variable>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -117,6 +327,10 @@ std::unique_ptr<worker_supervisor> make_supervisor(
     const std::vector<std::pair<std::string, std::string>>& extra_env) {
   worker_supervisor_options options;
   options.worker_exe = worker_exe_path();
+  // The test worker is unsigned: Step 2 tests run the
+  // pre-Step-3 posture explicitly. The signature gates have
+  // their own tests below.
+  options.require_signed_worker = false;
   options.extra_env = extra_env;
   auto made = worker_supervisor::create(std::move(options));
   if (!made.has_value()) {
@@ -250,6 +464,7 @@ TEST(WorkerSupervisor, WorkerKilledMidRequestFailsRequestAndRestarts) {
 TEST(WorkerSupervisor, WorkerNeverHandshakesTimesOut) {
   worker_supervisor_options options;
   options.worker_exe = worker_exe_path();
+  options.require_signed_worker = false;  // unsigned test worker
   options.handshake_timeout = 2000ms;
   options.max_restarts = 0;
   options.extra_env = {{"QASSIMZ_WORKER_TEST_MODE", "never-handshake"}};
@@ -271,6 +486,7 @@ TEST(WorkerSupervisor, WorkerNeverHandshakesTimesOut) {
 TEST(WorkerSupervisor, WrongVersionRejected) {
   worker_supervisor_options options;
   options.worker_exe = worker_exe_path();
+  options.require_signed_worker = false;  // unsigned test worker
   options.max_restarts = 0;
   options.extra_env = {{"QASSIMZ_WORKER_TEST_MODE", "wrong-version"}};
   auto made = worker_supervisor::create(std::move(options));
@@ -292,6 +508,7 @@ TEST(WorkerSupervisor, WrongVersionRejected) {
 TEST(WorkerSupervisor, BadTokenRejected) {
   worker_supervisor_options options;
   options.worker_exe = worker_exe_path();
+  options.require_signed_worker = false;  // unsigned test worker
   options.max_restarts = 0;
   options.extra_env = {{"QASSIMZ_WORKER_TEST_MODE", "bad-token"}};
   auto made = worker_supervisor::create(std::move(options));
@@ -313,6 +530,7 @@ TEST(WorkerSupervisor, BadTokenRejected) {
 TEST(WorkerSupervisor, CrashLoopStopsAtCap) {
   worker_supervisor_options options;
   options.worker_exe = worker_exe_path();
+  options.require_signed_worker = false;  // unsigned test worker
   options.max_restarts = 3;
   options.restart_base_delay = 50ms;
   options.restart_max_delay = 100ms;
@@ -399,6 +617,177 @@ TEST(WorkerSupervisor, SupervisorGuards) {
       << "stop() must be idempotent";
 }
 
+// ---- pre-launch binary verification (Phase 06 Step 3) ----------
+
+qcore::security::sha256_digest dummy_thumbprint() {
+  qcore::security::sha256_digest digest{};
+  digest.fill(0xA5U);
+  return digest;
+}
+
+// Catches a supervisor that launches an unsigned worker binary:
+// with a pinned thumbprint the real (unsigned) test worker must
+// be refused before spawn — terminal failed, security error,
+// no PID, no restart loop.
+TEST(WorkerSupervisor, UnsignedWorkerRejected) {
+  qcore::security::in_memory_rollback_guard guard;
+  worker_supervisor_options options;
+  options.worker_exe = worker_exe_path();
+  options.worker_signer_thumbprint = dummy_thumbprint();
+  options.rollback_guard = &guard;
+  auto made = worker_supervisor::create(std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().to_string();
+  auto supervisor = std::move(made).take_value();
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  EXPECT_EQ(outcome.value().state, worker_state::failed);
+  EXPECT_EQ(outcome.value().worker_pid, 0U);
+  EXPECT_EQ(outcome.value().restart_count, 0U);
+  const int code = last_error_code(*supervisor);
+  EXPECT_GE(code, 2000);
+  EXPECT_LE(code, 2099);
+
+  std::this_thread::sleep_for(500ms);
+  EXPECT_EQ(supervisor->status().state, worker_state::failed);
+  EXPECT_EQ(supervisor->status().restart_count, 0U)
+      << "verification failure must not consume restart budget";
+  EXPECT_TRUE(supervisor->stop().has_value());
+}
+
+// Catches a supervisor that treats a missing signer pin as
+// "no check needed": without a thumbprint the launch fails
+// closed with kSecurityNotConfigured and spawns nothing.
+TEST(WorkerSupervisor, SignerThumbprintNotConfiguredFailsClosed) {
+  qcore::security::in_memory_rollback_guard guard;
+  worker_supervisor_options options;
+  options.worker_exe = worker_exe_path();
+  options.rollback_guard = &guard;
+  auto made = worker_supervisor::create(std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().to_string();
+  auto supervisor = std::move(made).take_value();
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  EXPECT_EQ(outcome.value().state, worker_state::failed);
+  EXPECT_EQ(outcome.value().worker_pid, 0U);
+  EXPECT_EQ(last_error_code(*supervisor),
+            security_errors::kSecurityNotConfigured);
+  EXPECT_TRUE(supervisor->stop().has_value());
+}
+
+// Catches a supervisor that launches when the signed manifest
+// is absent: with Authenticode accepted (seam), the missing
+// worker-manifest.json is a terminal, named failure.
+TEST(WorkerSupervisor, ManifestMissingRejected) {
+  qcore::security::in_memory_rollback_guard guard;
+  worker_supervisor_options options;
+  options.worker_exe = worker_exe_path();
+  options.worker_signer_thumbprint = dummy_thumbprint();
+  options.rollback_guard = &guard;
+  options.authenticode_verifier =
+      [](const std::filesystem::path&) {
+        return qcore::result<void>::ok();
+      };
+  auto made = worker_supervisor::create(std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().to_string();
+  auto supervisor = std::move(made).take_value();
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  EXPECT_EQ(outcome.value().state, worker_state::failed);
+  EXPECT_EQ(outcome.value().worker_pid, 0U);
+  EXPECT_EQ(last_error_code(*supervisor), qcore::errors::kNotFound);
+  EXPECT_NE(outcome.value()
+                .last_error.value_or(qcore::error{})
+                .message.find("worker-manifest"),
+            std::string::npos);
+  EXPECT_TRUE(supervisor->stop().has_value());
+}
+
+// Catches a verification gate wired so tightly that a properly
+// signed worker cannot launch (or cannot relaunch): with a
+// test-signed manifest beside a copied worker exe and the
+// Authenticode seam accepting, the worker reaches running,
+// commits manifest version 1, and a second supervisor cycle
+// launches it again.
+TEST(WorkerSupervisor, SignedWorkerLaunches) {
+  const std::filesystem::path dir =
+      std::filesystem::temp_directory_path() /
+      ("qassimz-ws-signed-" +
+       std::to_string(
+           static_cast<unsigned long>(::GetCurrentProcessId())));
+  std::error_code ignored;
+  std::filesystem::remove_all(dir, ignored);
+  std::filesystem::create_directories(dir);
+  const std::filesystem::path exe_copy = dir / "qassimz-ipc-worker.exe";
+  std::filesystem::copy_file(worker_exe_path(), exe_copy, ignored);
+  ASSERT_FALSE(ignored) << "could not copy the worker exe";
+
+  std::vector<std::uint8_t> exe_bytes;
+  {
+    std::ifstream in(exe_copy, std::ios::binary);
+    exe_bytes.assign(std::istreambuf_iterator<char>(in),
+                     std::istreambuf_iterator<char>());
+  }
+  ASSERT_FALSE(exe_bytes.empty());
+
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  const auto manifest = manifest_bytes_for(1, exe_bytes);
+  const auto sig = sign_manifest(keys, 1, manifest);
+  {
+    std::ofstream out(dir / "worker-manifest.json",
+                      std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(manifest.data()),
+              static_cast<std::streamsize>(manifest.size()));
+    std::ofstream sig_out(dir / "worker-manifest.sig",
+                          std::ios::binary | std::ios::trunc);
+    sig_out.write(reinterpret_cast<const char*>(sig.data()),
+                  static_cast<std::streamsize>(sig.size()));
+  }
+
+  qcore::security::in_memory_rollback_guard guard;
+  const auto make_signed = [&]() {
+    worker_supervisor_options options;
+    options.worker_exe = exe_copy;
+    options.worker_signer_thumbprint = dummy_thumbprint();
+    options.authenticode_verifier =
+        [](const std::filesystem::path&) {
+          return qcore::result<void>::ok();
+        };
+    options.manifest_verifier = test_verifier(keys, guard);
+    auto made = worker_supervisor::create(std::move(options));
+    return made.has_value() ? std::move(made).take_value() : nullptr;
+  };
+
+  auto supervisor = make_signed();
+  ASSERT_NE(supervisor, nullptr);
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(15000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  ASSERT_EQ(outcome.value().state, worker_state::running)
+      << outcome.value().last_error.value_or(qcore::error{}).message;
+  EXPECT_EQ(guard.highest_seen(detail::kWorkerManifestPayloadType)
+                .value(),
+            1U);
+  EXPECT_TRUE(supervisor->stop().has_value());
+
+  auto second = make_signed();
+  ASSERT_NE(second, nullptr);
+  ASSERT_TRUE(second->start().has_value());
+  const auto second_outcome = second->wait_first_outcome(15000ms);
+  ASSERT_TRUE(second_outcome.has_value())
+      << second_outcome.error().to_string();
+  EXPECT_EQ(second_outcome.value().state, worker_state::running)
+      << "the same signed worker version must relaunch";
+  EXPECT_TRUE(second->stop().has_value());
+  std::filesystem::remove_all(dir, ignored);
+}
+
 // Catches a second host instance launching (or touching) a
 // worker before the storage instance lock refuses it, and a
 // teardown that orphans the worker process.
@@ -417,6 +806,9 @@ TEST(WorkerSupervisor, SecondInstanceRefusedBeforeWorker) {
   options.storage_root = root;
   options.enable_worker = true;
   options.worker_exe_path = worker_exe_path();
+  // Unsigned test worker: the Step 3 signature gates are
+  // covered by their own tests; this test is about the lock.
+  options.require_signed_worker = false;
 
   {
     auto lock_made =

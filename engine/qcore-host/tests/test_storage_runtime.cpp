@@ -11,6 +11,7 @@
 // as directories.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -27,9 +28,14 @@
 
 #include "qcore/error.hpp"
 #include "qcore/host/storage_runtime.hpp"
+#include "qcore/json/json.hpp"
+#include "qcore/security/crypto.hpp"
+#include "qcore/security/errors.hpp"
 #include "qcore/storage/errors.hpp"
 #include "qcore/storage/instance_lock.hpp"
 #include "qcore/storage/recovery_journal.hpp"
+#include "signature_test_seam.hpp"
+#include "worker_manifest.hpp"
 
 #ifdef _WIN32
 #include "qcore/host/host.hpp"
@@ -387,5 +393,217 @@ TEST_F(StorageRuntimeTest, HostCreateWithCorruptStorageFails) {
       << created.error().to_string();
 }
 #endif
+
+// ---- Phase 06 Step 3: storage meets security -------------------
+
+namespace security_errors = qcore::security::errors;
+namespace host_detail = qcore::host::detail;
+
+std::string digest_hex(const qcore::security::sha256_digest& digest) {
+  static constexpr char kDigits[] = "0123456789abcdef";
+  std::string out;
+  out.resize(digest.size() * 2U);
+  for (std::size_t i = 0; i < digest.size(); ++i) {
+    const unsigned byte = static_cast<unsigned>(digest[i]);
+    out[2U * i] = kDigits[(byte >> 4U) & 0x0FU];
+    out[2U * i + 1U] = kDigits[byte & 0x0FU];
+  }
+  return out;
+}
+
+std::vector<std::uint8_t> signed_manifest(
+    const qcore::security::testing::test_keypair& keys,
+    std::uint64_t version, std::span<const std::uint8_t> exe_bytes,
+    std::vector<std::uint8_t>& manifest_out) {
+  const auto digest = qcore::security::sha256(exe_bytes);
+  const std::string text =
+      qcore::json::value::object(
+          {{"version", qcore::json::value::unsigned_integer(version)},
+           {"sha256",
+            qcore::json::value::string(digest_hex(digest.value()))}})
+          .to_string();
+  manifest_out.assign(text.begin(), text.end());
+  const auto sig = qcore::security::testing::sign_test_payload(
+      keys, host_detail::kWorkerManifestPayloadType, version,
+      manifest_out);
+  const qcore::security::ed25519_signature bytes = sig.value();
+  return std::vector<std::uint8_t>(bytes.begin(), bytes.end());
+}
+
+host_detail::manifest_verifier_fn runtime_test_verifier(
+    const qcore::security::testing::test_keypair& keys,
+    qcore::security::rollback_guard& guard) {
+  return [&keys, &guard](
+             const qcore::security::signed_payload_request& request) {
+    host_detail::launch_rollback_guard launch_guard(guard);
+    return qcore::security::testing::verify_and_commit_with_test_key(
+        request, keys.public_key, launch_guard,
+        [] { return qcore::result<void>::ok(); });
+  };
+}
+
+constexpr std::array<std::uint8_t, 5> kWorkerBytes{0x4DU, 0x5AU, 0x01U,
+                                                   0x02U, 0x03U};
+
+// Catches: the runtime opening without its rollback guard (or
+// the revocation store silently inventing a timestamp). A
+// fresh root reports no versions seen and no revocation check
+// recorded — the D2 policy's fail-closed inputs.
+TEST_F(StorageRuntimeTest, RollbackGuardOpensWithRuntime) {
+  auto runtime = open_default();
+  ASSERT_NE(runtime, nullptr);
+  EXPECT_EQ(runtime->rollback_guard()
+                .highest_seen(host_detail::kWorkerManifestPayloadType)
+                .value(),
+            0U);
+  const auto last =
+      runtime->revocation_store()
+          .last_successful_revocation_check_utc();
+  ASSERT_TRUE(last.has_value()) << last.error().to_string();
+  EXPECT_FALSE(last.value().has_value());
+#ifdef _WIN32
+  ASSERT_TRUE(runtime->revocation_store()
+                  .record_successful_revocation_check_utc(1700000000)
+                  .has_value());
+  EXPECT_EQ(runtime->revocation_store()
+                .last_successful_revocation_check_utc()
+                .value()
+                .value(),
+            1700000000);
+#else
+  // DPAPI persistence is Windows-only: the record failure must
+  // surface as an error, never a silent success.
+  EXPECT_FALSE(runtime->revocation_store()
+                   .record_successful_revocation_check_utc(1700000000)
+                   .has_value());
+#endif
+}
+
+// Catches: a DPAPI/envelope failure on the host identity secret
+// being silently regenerated over (masking tampering) or
+// swallowed. The failure must surface as an error plus a
+// visible degraded note naming the identity secret, and the
+// stored bytes must stay untouched.
+TEST_F(StorageRuntimeTest, DpapiFailureSurfaces) {
+#ifdef _WIN32
+  {
+    auto runtime = open_default();
+    ASSERT_NE(runtime, nullptr);
+    auto identity = runtime->host_identity_secret();
+    ASSERT_TRUE(identity.has_value()) << identity.error().to_string();
+    EXPECT_EQ(identity.value().size(), 32U);
+    EXPECT_TRUE(notes_contain(runtime->state().info_notes,
+                              "host identity secret created"));
+    ASSERT_TRUE(runtime->shutdown().has_value());
+  }
+  // Corrupt the DPAPI envelope hex in place, keeping valid
+  // JSON and valid hex: the settings load succeeds, the
+  // unprotect must fail.
+  std::string settings_text = read_file(root_ / "settings.json");
+  const std::size_t qsec = settings_text.find("$qsec");
+  ASSERT_NE(qsec, std::string::npos) << settings_text;
+  const std::size_t hex_start = settings_text.find('"', qsec + 6U);
+  ASSERT_NE(hex_start, std::string::npos);
+  const std::size_t flip = hex_start + 40U;
+  ASSERT_LT(flip, settings_text.size());
+  settings_text[flip] = settings_text[flip] == '0' ? '1' : '0';
+  write_file(root_ / "settings.json", settings_text);
+  const std::string corrupted = read_file(root_ / "settings.json");
+
+  auto runtime = open_default();
+  ASSERT_NE(runtime, nullptr);
+  auto identity = runtime->host_identity_secret();
+  ASSERT_FALSE(identity.has_value())
+      << "a corrupt identity envelope must not regenerate";
+  EXPECT_TRUE(identity.error().code ==
+                  security_errors::kSecurityDpapiFailed ||
+              identity.error().code ==
+                  security_errors::kSecurityEnvelopeInvalid)
+      << identity.error().to_string();
+  EXPECT_TRUE(runtime->state().degraded);
+  EXPECT_TRUE(notes_contain(runtime->state().degraded_notes,
+                            "host identity secret unavailable"));
+  EXPECT_EQ(read_file(root_ / "settings.json"), corrupted)
+      << "the corrupt envelope must be left untouched";
+#else
+  auto runtime = open_default();
+  ASSERT_NE(runtime, nullptr);
+  auto identity = runtime->host_identity_secret();
+  ASSERT_FALSE(identity.has_value());
+  EXPECT_EQ(identity.error().code, qcore::errors::kUnsupported);
+  EXPECT_TRUE(runtime->state().degraded);
+  EXPECT_TRUE(notes_contain(runtime->state().degraded_notes,
+                            "host identity secret unavailable"));
+#endif
+}
+
+#ifdef _WIN32
+// Catches: rollback state living only in memory — a committed
+// worker manifest version must survive a runtime restart
+// (guard state file on disk, highest_seen preserved).
+TEST_F(StorageRuntimeTest, GuardStateSurvivesRestart) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  {
+    auto runtime = open_default();
+    ASSERT_NE(runtime, nullptr);
+    std::vector<std::uint8_t> manifest;
+    const auto sig = signed_manifest(keys, 3, kWorkerBytes, manifest);
+    const auto verified = host_detail::verify_worker_manifest(
+        host_detail::worker_manifest_inputs{manifest, sig, kWorkerBytes},
+        runtime_test_verifier(keys, runtime->rollback_guard()));
+    ASSERT_TRUE(verified.has_value()) << verified.error().to_string();
+    EXPECT_TRUE(std::filesystem::exists(root_ / "rollback-state.qsec"));
+    ASSERT_TRUE(runtime->shutdown().has_value());
+  }
+  auto reopened = open_default();
+  ASSERT_NE(reopened, nullptr);
+  EXPECT_EQ(reopened->rollback_guard()
+                .highest_seen(host_detail::kWorkerManifestPayloadType)
+                .value(),
+            3U);
+}
+
+// Catches: a downgraded worker manifest being accepted after a
+// restart because the guard forgot version 2 — the persistent
+// guard must reject version 1 while still accepting version 2
+// (the installed version relaunches).
+TEST_F(StorageRuntimeTest, RolledBackWorkerVersionRejected) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  {
+    auto runtime = open_default();
+    ASSERT_NE(runtime, nullptr);
+    std::vector<std::uint8_t> manifest_v2;
+    const auto sig_v2 =
+        signed_manifest(keys, 2, kWorkerBytes, manifest_v2);
+    ASSERT_TRUE(host_detail::verify_worker_manifest(
+        host_detail::worker_manifest_inputs{manifest_v2, sig_v2, kWorkerBytes},
+                    runtime_test_verifier(keys,
+                                          runtime->rollback_guard()))
+                    .has_value());
+    ASSERT_TRUE(runtime->shutdown().has_value());
+  }
+  auto reopened = open_default();
+  ASSERT_NE(reopened, nullptr);
+  std::vector<std::uint8_t> manifest_v1;
+  const auto sig_v1 = signed_manifest(keys, 1, kWorkerBytes, manifest_v1);
+  const auto rolled_back = host_detail::verify_worker_manifest(
+        host_detail::worker_manifest_inputs{manifest_v1, sig_v1, kWorkerBytes},
+      runtime_test_verifier(keys, reopened->rollback_guard()));
+  ASSERT_FALSE(rolled_back.has_value());
+  EXPECT_EQ(rolled_back.error().code,
+            security_errors::kSecurityRollbackRejected);
+
+  std::vector<std::uint8_t> manifest_v2;
+  const auto sig_v2 = signed_manifest(keys, 2, kWorkerBytes, manifest_v2);
+  EXPECT_TRUE(host_detail::verify_worker_manifest(
+        host_detail::worker_manifest_inputs{manifest_v2, sig_v2, kWorkerBytes},
+                  runtime_test_verifier(keys,
+                                        reopened->rollback_guard()))
+                  .has_value())
+      << "the installed version must still verify after restart";
+}
+#endif  // _WIN32
 
 }  // namespace

@@ -33,14 +33,17 @@ host that reuses the existing React/TypeScript interfaces.
   standard Windows users (Defender-lock atomic writes, DPAPI
   cross-user fail-closed) is done. Main CI is green (9/9 jobs).
   The v0.2.1 amendment waves (`docs/V0_2_1.md`) are complete and
-  merged; project version is 0.2.1. Phase 06 Step 1 is done: the
-  host opens its storage at startup, unrecoverable storage
-  failures stop startup with a visible error, and recoverable
-  ones run in a visible degraded mode. Phase 06 Step 2 is done:
-  the host launches and supervises the IPC worker process
-  (job-object containment, verified handshake, bounded restart),
-  and a worker failure degrades visibly instead of taking the
-  host down.
+  merged; project version is 0.2.1. Phase 06 Steps 1–3 are done:
+  the host opens its storage at startup (unrecoverable storage
+  failures stop startup with a visible error, recoverable ones
+  run in a visible degraded mode), launches and supervises
+  the IPC worker process (job-object containment incl. a one-process limit, verified
+  handshake, bounded restart; a worker failure degrades visibly
+  instead of taking the host down), and verifies the worker
+  binary before every launch (Authenticode with a pinned signer
+  thumbprint, signed manifest through the pinned Ed25519 keys
+  and the persistent rollback guard; until a signing
+  certificate exists the worker fails closed, visibly).
 
 ## Prerequisites (Windows)
 

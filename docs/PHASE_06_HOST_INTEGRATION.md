@@ -1,7 +1,8 @@
 # Phase 06 — HOST INTEGRATION
 
-Status: **Step 1 done** (storage bring-up in the host). Steps 2 and 3
-are pending and start only on the owner's word.
+Status: **Steps 1–3 done** (storage bring-up, worker
+supervision, security wiring). Step 4 (Phase 05 close-out test
+gaps) is pending and starts only on the owner's word.
 
 Phase 05 built and proved the libraries; nothing in the shipped app
 used them. Phase 06 wires them into the running host, and makes
@@ -302,9 +303,128 @@ after startup notifies the app exactly once per episode.
 - `host_worker_status` carries `worker_pid` for diagnostics and
   for tests that must prove no worker survives teardown.
 
-## Step 3 — security wiring into the production path (pending)
+## Step 3 — security wiring into the production path (done)
 
-Authenticode verification, pinned Ed25519 verification through the
-rollback guard, DPAPI credential store — all called from real code
-paths rather than only from tests. Rollback guard state persists
-through `qcore-storage`.
+The Phase 05 security primitives now run on real paths: the
+worker binary is verified before every launch, the rollback
+guard persists through `qcore-storage`, and the host identity
+secret lives in the DPAPI-protected settings store. Every
+failure is user-visible under the Step 1 rule.
+
+### Storage meets security
+
+`storage_runtime` opens `persistent_rollback_guard` at
+`<root>/rollback-state.qsec` after settings and before the
+database — signature verification must not depend on database
+availability (the guard is an independent DPAPI-protected file,
+Phase 05 decision D7), and a corrupt database must not take
+worker-manifest verification down with it. Guard open failure
+is unrecoverable (fail-closed): running without rollback state
+would silently accept rolled-back payloads. The runtime
+exposes `rollback_guard()` and `revocation_store()` — an
+adapter over the guard's `last_revocation_check` /
+`record_revocation_check`, so Authenticode's D2 offline policy
+reads and records through the same atomic persistence (record
+failures propagate; Authenticode treats recording as
+best-effort bookkeeping). This is the first place storage and
+security meet in production code.
+
+`host_identity_secret()` load-or-creates a 32-byte secret in
+settings under `host_identity` (DPAPI envelope via
+`set_secret`/`get_secret`; minted with CNG `BCryptGenRandom`,
+the project's production RNG). Creation records an info note;
+an envelope/DPAPI failure degrades visibly with the error code
+and is **never** silently regenerated — regeneration would
+mask tampering or profile corruption. The host derives the
+worker pipe name from the secret
+(`SHA-256(seed || launch counter)`, first 16 hex chars); when
+the secret is unavailable the supervisor falls back to a
+random pipe suffix with the degraded note in view.
+
+### Worker binary verification
+
+Before every launch (pump thread, before any process exists),
+with `require_signed_worker` at its secure default:
+
+1. **Authenticode** — `verify_authenticode_file` against the
+   pinned signer thumbprint (`host_options.worker_signer_thumbprint`)
+   with the storage revocation store feeding the D2 policy.
+   No thumbprint configured → terminal
+   `kSecurityNotConfigured`. There is no code-signing
+   certificate yet, so the shipped app currently fails the
+   worker closed with that named error in the startup warning
+   box — the honest posture until packaging pins a thumbprint.
+2. **Signed manifest** — `worker-manifest.json`
+   (`{"version": <int>, "sha256": "<hex>"}`, strict shape:
+   exactly those two keys) and `worker-manifest.sig` (raw
+   64-byte Ed25519 signature, payload type `worker-manifest`)
+   beside the exe. The exe's SHA-256 must match the manifest
+   (checked before verify-and-commit, so a hash-mismatched
+   manifest cannot consume its version), then
+   `verify_and_commit_pinned_payload` verifies against the
+   pinned production keys and commits the version through the
+   persistent rollback guard.
+
+Verification failure is **terminal**: the worker never spawns,
+no restart budget is consumed (the failure is deterministic
+for this exe/manifest pair), and the state is `failed` with
+the real security error. Launch semantics differ from update
+semantics: re-verifying the same installed version on every
+host start must succeed, so a launch adapter over the guard
+accepts version == highest committed (the signature is still
+verified on every launch), rejects lower versions as
+rollbacks, and commits higher versions through the guard's
+atomic persist. The persistent guard itself is unchanged.
+
+`require_signed_worker = false` is the explicit test/embedder
+opt-out (the unsigned test worker); the supervisor logs it
+once per cycle. The shipped app never sets it. Signed
+verification needs the storage guard: `enable_worker` with
+`require_signed_worker` but no `storage_root` leaves the
+worker down with a logged supervisor-creation failure — an
+in-memory guard would silently defeat rollback persistence.
+
+### Tests
+
+Manifest gate (portable, `test_worker_supervisor.cpp`): valid
+manifest verifies and commits; the same version relaunches;
+wrong-key signature rejected without committing; SHA mismatch
+rejected without consuming the version; rolled-back version
+rejected; malformed manifests (extra/missing keys, version 0,
+fractional version, bad hex, short signature) fail closed.
+Supervisor gates (Windows): unsigned worker rejected before
+spawn (security error, no PID, no restart loop); missing
+thumbprint fails closed with `kSecurityNotConfigured`; missing
+manifest is a terminal named failure; a test-signed worker
+launches, commits version 1, and relaunches. Storage
+(`test_storage_runtime.cpp`): guard opens with the runtime
+(no versions, no revocation timestamp on a fresh root); DPAPI
+identity failure surfaces as an error plus a visible degraded
+note with the stored envelope untouched (off Windows:
+`kUnsupported` surfaces the same way); guard state survives a
+runtime restart; a rolled-back manifest version is rejected
+after restart while the installed version still verifies.
+
+### Judgment calls
+
+- The manifest SHA-256 comparison runs before
+  verify-and-commit: a manifest whose hash does not describe
+  this executable must not burn its version number. The order
+  cannot weaken verification — the hash field is only trusted
+  after the signature verifies, and a forged manifest with a
+  matching hash still fails the signature check.
+- The launch rollback adapter lives in `qcore-host`
+  (`worker_manifest.hpp`), not in `qcore-security`: launch
+  semantics are a host policy, and the Phase 05 guard contract
+  (strictly-greater, for payload application) is unchanged.
+- Manifest file reads are bounded (manifest 64 KiB, signature
+  4 KiB, exe 256 MiB sanity cap) and missing files are named
+  in the error.
+- The identity secret's bytes are copied into the supervisor
+  options as the pipe-name seed. The seed is a name-derivation
+  input, not a credential — the pipe DACL, PID binding, and
+  session token remain the security boundary.
+- Issues #33/#34/#35 are untouched: runtime revocation
+  invocation, runtime key rejection, and the 30-day cap stay
+  deferred to the updater phase. Authenticode revocation
+  checking here is the existing Phase 05 D2 policy, not #33.
