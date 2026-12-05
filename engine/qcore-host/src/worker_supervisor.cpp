@@ -222,6 +222,40 @@ qcore::result<std::vector<std::uint8_t>> read_file_bounded(
   return qcore::result<std::vector<std::uint8_t>>::ok(std::move(bytes));
 }
 
+#ifdef QASSIMZ_TESTING
+struct deferred_delete_tracker {
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::size_t active = 0;
+};
+
+deferred_delete_tracker& deferred_tracker() {
+  static deferred_delete_tracker instance;
+  return instance;
+}
+
+void deferred_deletions_begin() {
+  deferred_delete_tracker& tracker = deferred_tracker();
+  std::lock_guard<std::mutex> lock(tracker.mutex);
+  ++tracker.active;
+}
+
+void deferred_deletions_end() noexcept {
+  try {
+    deferred_delete_tracker& tracker = deferred_tracker();
+    {
+      std::lock_guard<std::mutex> lock(tracker.mutex);
+      if (tracker.active > 0) {
+        --tracker.active;
+      }
+    }
+    tracker.cv.notify_all();
+  } catch (...) {
+    // Best effort: never terminate from cleanup notification.
+  }
+}
+#endif
+
 }  // namespace
 
 struct worker_supervisor::impl {
@@ -1029,6 +1063,8 @@ struct worker_supervisor::impl {
   }
 
   void pump_main() {
+    pump_thread_id.store(std::this_thread::get_id(),
+                         std::memory_order_release);
     try {
       run_supervision();
     } catch (...) {
@@ -1147,21 +1183,91 @@ worker_supervisor::create(worker_supervisor_options options) {
 }
 
 worker_supervisor::~worker_supervisor() {
-  // A destructor must not let an exception escape: stop() builds
-  // result/error values (allocations can throw), so contain it
-  // here. A contained failure is counted in dropped_log_lines —
-  // the same observable sink the log path uses — never silently
-  // swallowed. Callers that need the stop() error call stop()
-  // explicitly before destruction (the host does).
+  // A destructor must not let an exception escape: stop() and
+  // deferred deletion build allocating/throwing values, so contain
+  // every path here. A contained failure is counted in
+  // dropped_log_lines — the same observable sink the log path uses
+  // — never silently swallowed. Callers that need the stop() error
+  // call stop() explicitly before destruction (the host does).
   try {
+    if (impl_ != nullptr &&
+        std::this_thread::get_id() ==
+            impl_->pump_thread_id.load(std::memory_order_acquire)) {
+      // D-23: self-destruction from a call() callback on the pump
+      // thread. Request stop and post impl_ deletion to a cleanup
+      // thread that waits for pump_main() to finish, joins the pump
+      // thread, and only then releases impl_ — never detaching the
+      // pump thread into a freeing impl.
+      {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->closing = true;
+        impl_->stop_requested.store(true, std::memory_order_release);
+      }
+      impl_->wake.notify_all();
+      std::shared_ptr<impl> doomed = impl_;
+#ifdef QASSIMZ_TESTING
+      deferred_deletions_begin();
+#endif
+      try {
+        std::thread([doomed = std::move(doomed)]() mutable {
+          try {
+            {
+              std::lock_guard<std::mutex> lifecycle_lock(
+                  doomed->lifecycle_mutex);
+              {
+                std::unique_lock<std::mutex> lock(doomed->mutex);
+                doomed->wake.wait(
+                    lock, [&doomed] { return doomed->thread_done; });
+              }
+              if (doomed->thread.joinable()) {
+                doomed->thread.join();
+              }
+              doomed->pump_thread_id.store(std::thread::id{},
+                                           std::memory_order_release);
+            }
+            // lifecycle_lock is released; drop doomed now so ~impl
+            // runs on this cleanup thread after the pump thread joined.
+            doomed.reset();
+          } catch (...) {
+            if (doomed != nullptr) {
+              doomed->dropped_log_lines.fetch_add(1,
+                                                  std::memory_order_relaxed);
+            }
+          }
+#ifdef QASSIMZ_TESTING
+          deferred_deletions_end();
+#endif
+        }).detach();
+        impl_.reset();
+      } catch (...) {
+#ifdef QASSIMZ_TESTING
+        deferred_deletions_end();
+#endif
+        if (impl_ != nullptr) {
+          impl_->dropped_log_lines.fetch_add(1, std::memory_order_relaxed);
+        }
+      }
+      return;
+    }
     static_cast<void>(stop());
   } catch (...) {
-    impl_->dropped_log_lines.fetch_add(1, std::memory_order_relaxed);
+    if (impl_ != nullptr) {
+      impl_->dropped_log_lines.fetch_add(1, std::memory_order_relaxed);
+    }
   }
 }
 
 qcore::result<void> worker_supervisor::start() {
   impl& im = *impl_;
+  // D-23: self-thread check before taking lifecycle_mutex so a
+  // start() called from a worker call callback cannot deadlock
+  // against a concurrent stop() holding lifecycle_mutex across join().
+  if (std::this_thread::get_id() ==
+      im.pump_thread_id.load(std::memory_order_acquire)) {
+    return qcore::result<void>::err(supervisor_error(
+        qcore::errors::kInvalidArgument,
+        "start() must not be called from a worker call callback"));
+  }
   std::unique_lock<std::mutex> lifecycle_lock(im.lifecycle_mutex);
   if (im.thread.joinable()) {
     bool done = false;
@@ -1357,5 +1463,15 @@ worker_status worker_supervisor::status() const {
 std::size_t worker_supervisor::pending_requests_for_test() const {
   return impl_->pending_requests.load(std::memory_order_acquire);
 }
+
+#ifdef QASSIMZ_TESTING
+bool worker_supervisor::wait_deferred_deletions_for_test(
+    std::chrono::milliseconds timeout) {
+  deferred_delete_tracker& tracker = deferred_tracker();
+  std::unique_lock<std::mutex> lock(tracker.mutex);
+  return tracker.cv.wait_for(lock, timeout,
+                             [&tracker] { return tracker.active == 0; });
+}
+#endif
 
 }  // namespace qcore::host

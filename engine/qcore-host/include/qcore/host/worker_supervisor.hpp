@@ -17,7 +17,8 @@
 //
 //   * start() / stop() / status() / wait_first_outcome() are safe
 //     to call from any thread (stop() blocks until the pump thread
-//     has joined; it must not be called from a call() callback).
+//     has joined; both start() and stop() reject calls from a
+//     call() callback on the pump thread with kInvalidArgument).
 //   * call() queues the request; the callback runs ON THE PUMP
 //     THREAD when the worker answers or the request fails. Callers
 //     that need another thread (UI, disk) must hand work across
@@ -26,7 +27,9 @@
 //     the calling thread with kIpcNotConnected — there is no pump
 //     thread to run it on, and the request must still complete
 //     exactly once.
-//   * The destructor calls stop().
+//   * The destructor calls stop(), or routes destruction through a
+//     deferred cleanup thread when invoked from a call() callback
+//     on the pump thread (D-23).
 //
 // Identity checks on every connection (both directions, fail
 // closed): the pipe DACL admits the current user SID only; the
@@ -264,6 +267,13 @@ class worker_supervisor {
   // thread. Lets a test prove a request is in flight before
   // calling stop() instead of racing a fixed delay window.
   std::size_t pending_requests_for_test() const;
+#ifdef QASSIMZ_TESTING
+  // Test seam (D-23): waits until all deferred self-deletions
+  // posted by pump-thread ~worker_supervisor() calls have joined
+  // their pump threads and destroyed their impls.
+  static bool wait_deferred_deletions_for_test(
+      std::chrono::milliseconds timeout);
+#endif
 
  private:
   struct impl;

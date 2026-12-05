@@ -1308,6 +1308,99 @@ TEST(WorkerSupervisor, D21_CallDuringShutdownCompletesWithShutdownError) {
       << after_result.error().message;
 }
 
+// D-23: start() and stop() invoked from a call() callback on the
+// pump thread must reject with kInvalidArgument instead of
+// deadlocking against lifecycle_mutex or self-joining.
+TEST(WorkerSupervisor, D23_StartAndStopRejectPumpThreadCallback) {
+  auto supervisor = make_supervisor({});
+  ASSERT_NE(supervisor, nullptr);
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  ASSERT_EQ(outcome.value().state, worker_state::running);
+
+  struct callback_results {
+    std::mutex mutex;
+    std::condition_variable cv;
+    qcore::result<void> start_result = qcore::result<void>::ok();
+    qcore::result<void> stop_result = qcore::result<void>::ok();
+    bool done = false;
+  };
+  auto recorded = std::make_shared<callback_results>();
+  worker_supervisor* const raw = supervisor.get();
+
+  supervisor->call(
+      "worker.ping", {'p'},
+      [raw, recorded](const qcore::result<std::vector<std::uint8_t>>& reply) {
+        EXPECT_TRUE(reply.has_value());
+        const qcore::result<void> start_res = raw->start();
+        const qcore::result<void> stop_res = raw->stop();
+        {
+          std::lock_guard<std::mutex> lock(recorded->mutex);
+          recorded->start_result = start_res;
+          recorded->stop_result = stop_res;
+          recorded->done = true;
+        }
+        recorded->cv.notify_all();
+      });
+
+  {
+    std::unique_lock<std::mutex> lock(recorded->mutex);
+    ASSERT_TRUE(recorded->cv.wait_for(
+        lock, 5000ms, [&recorded] { return recorded->done; }))
+        << "callback did not complete (possible pump-thread deadlock)";
+  }
+  ASSERT_FALSE(recorded->start_result.has_value());
+  EXPECT_EQ(recorded->start_result.error().code,
+            qcore::errors::kInvalidArgument);
+  ASSERT_FALSE(recorded->stop_result.has_value());
+  EXPECT_EQ(recorded->stop_result.error().code,
+            qcore::errors::kInvalidArgument);
+
+  // stop() from the callback requested shutdown; calling stop()
+  // from the test thread joins cleanly.
+  EXPECT_TRUE(supervisor->stop().has_value());
+  EXPECT_EQ(supervisor->status().state, worker_state::stopped);
+}
+
+// D-23: destroying worker_supervisor from inside a call() callback
+// on the pump thread must route deletion through a deferred cleanup
+// thread that joins the pump thread cleanly instead of detaching
+// into a freeing impl.
+TEST(WorkerSupervisor, D23_SelfDestroyFromCallbackDefersCleanly) {
+  auto supervisor = make_supervisor({});
+  ASSERT_NE(supervisor, nullptr);
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  ASSERT_EQ(outcome.value().state, worker_state::running);
+  HANDLE worker_process = open_process_handle(outcome.value().worker_pid);
+  ASSERT_NE(worker_process, nullptr);
+
+  auto holder = std::make_shared<std::unique_ptr<worker_supervisor>>(
+      std::move(supervisor));
+  auto done = std::make_shared<std::promise<void>>();
+  auto done_future = done->get_future();
+
+  (*holder)->call(
+      "worker.ping", {'z'},
+      [holder, done](const qcore::result<std::vector<std::uint8_t>>& reply) {
+        EXPECT_TRUE(reply.has_value());
+        holder->reset();
+        done->set_value();
+      });
+
+  ASSERT_EQ(done_future.wait_for(5000ms), std::future_status::ready)
+      << "self-destroy callback did not finish";
+  EXPECT_EQ(*holder, nullptr);
+  EXPECT_TRUE(worker_supervisor::wait_deferred_deletions_for_test(10000ms))
+      << "deferred cleanup thread did not finish joining the pump thread";
+  EXPECT_EQ(::WaitForSingleObject(worker_process, 5000),
+            static_cast<DWORD>(WAIT_OBJECT_0))
+      << "worker process survived self-destruction";
+  ::CloseHandle(worker_process);
+}
+
 #endif  // _WIN32
 
 // D-10: stop() during a slow injected verifier returns at the
