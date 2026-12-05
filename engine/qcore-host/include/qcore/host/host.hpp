@@ -16,10 +16,16 @@
 // numbers.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 #include "qcore/error.hpp"
 #include "qcore/host/bridge.hpp"
@@ -71,6 +77,10 @@ inline int exit_code_for_startup_error(const qcore::error& error) {
   return kExitStartupFailure;
 }
 
+// User-visible worker state (defined below); forward-declared so
+// host_options can carry the failure callback by reference.
+struct host_worker_status;
+
 struct host_options {
   // Application identity (Wave 2, item 4): qcore-host carries NO
   // hardcoded app name, id, icon, or user-data path. A future app
@@ -115,7 +125,118 @@ struct host_options {
   // then unbounded, as before). The default is generous: a healthy
   // teardown finishes in well under a second.
   std::chrono::milliseconds teardown_watchdog_deadline{15000};
+  // Storage bring-up (Phase 06 Step 1): the secured data directory
+  // the host opens its storage stack under (instance lock, journal,
+  // settings, database, cache — see storage_runtime.hpp). Empty =
+  // storage disabled: an explicit opt-in for embedders/tests that
+  // run the host without persistence. The shipped app always sets
+  // it. When set, storage opens FIRST in create() (before COM and
+  // the window): an unrecoverable storage failure fails create()
+  // with the original storage error, and the single-instance lock
+  // is owned by the storage runtime, not the app.
+  std::filesystem::path storage_root;
+  // Worker supervision (Phase 06 Step 2): when true, create()
+  // starts a worker_supervisor (job-object launch of
+  // qassimz-ipc-worker, versioned handshake, bounded restart) and
+  // waits a bounded time for its first outcome. The worker is a
+  // degradable feature: a failed first outcome does not fail
+  // create() — the state is logged, exposed through
+  // worker_status(), and emitted to the UI. Storage still opens
+  // first, so a second instance fails on the instance lock before
+  // any worker launches. Default false: embedders/tests that do
+  // not opt in run without a worker, unchanged. The shipped app
+  // sets it true.
+  bool enable_worker = false;
+  // Worker executable path. Empty = qassimz-ipc-worker.exe beside
+  // the host executable (the shipped layout).
+  std::filesystem::path worker_exe_path;
+  // Worker failure notification (Phase 06 Step 2 fix): invoked on
+  // the UI thread the first time the worker state becomes
+  // `failed` after the host is running — once per failure
+  // episode, not repeatedly while it stays failed; a recovery
+  // to `running` re-arms it. A worker already failed at
+  // create()'s first outcome does NOT fire it: that failure is
+  // part of the startup state the app surfaces at create()
+  // time. A failure landing after that wait fires once the host
+  // is running. Delivery is posted through the window message
+  // loop (never inside the timer poll that detects it), so the
+  // app may show UI from the callback. Exceptions from the
+  // callback are contained and logged by the host.
+  std::function<void(const host_worker_status&)> on_worker_failed;
+  // Degradation notification (Phase 06): invoked on the UI
+  // thread, through the window message loop, once per
+  // degradation episode after startup — a worker failure
+  // episode, or a storage error recorded after the host reached
+  // `running` — with a short human-readable reason. The same
+  // episode also emits the bridge event `host.degradation`
+  // carrying the reason and the current status snapshot.
+  // Startup degradations are NOT delivered here: they are part
+  // of the startup state (storage_status()/worker_status() at
+  // create() time) and are reported exactly once there. The
+  // app owns the UI (the shipped app shows one owned warning
+  // box per episode). Exceptions are contained and logged.
+  std::function<void(const std::string& reason)> on_degraded;
+  // Worker binary verification (Phase 06 Step 3): before every
+  // launch the supervisor verifies the worker exe — Authenticode
+  // signature against this pinned signer thumbprint (SHA-256 of
+  // the signer leaf certificate DER), then the signed worker
+  // manifest through the pinned Ed25519 keys and the storage
+  // rollback guard. Unset thumbprint = not configured: the
+  // worker fails closed with kSecurityNotConfigured, visibly,
+  // until a code-signing certificate exists. Signed verification
+  // needs the storage rollback guard, so enable_worker with
+  // require_signed_worker but no storage_root leaves the worker
+  // down with a logged creation failure (rollback state must
+  // persist; an in-memory guard would silently defeat it).
+  std::optional<std::array<std::uint8_t, 32>> worker_signer_thumbprint;
+  // Secure default true. Only tests (unsigned test worker) and
+  // embedders with their own verification set this false; the
+  // shipped app never does. The supervisor logs the opt-out.
+  bool require_signed_worker = true;
 };
+
+// User-visible storage state (Phase 06 Step 1): what the bridge
+// event "host.storage_status" carries to the UI. Plain data only —
+// no storage types cross into this header.
+struct host_storage_status {
+  bool enabled = false;
+  bool degraded = false;
+  std::vector<std::string> notes;
+};
+
+// User-visible worker state (Phase 06 Step 2): what the bridge
+// event "host.worker_status" carries to the UI. Plain data only —
+// no IPC types cross into this header.
+struct host_worker_status {
+  // True when the worker was requested (host_options.enable_worker),
+  // whether or not a supervisor exists: "requested but failed to
+  // create/start" (state "failed", failure_reason set) is
+  // distinguishable from "never requested" (enabled false, state
+  // "disabled").
+  bool enabled = false;
+  // worker_state_name() value, or "disabled" when never requested.
+  std::string state = "disabled";
+  std::uint32_t restart_count = 0;
+  std::uint32_t worker_pid = 0;
+  // "failed" state only (worker_status::degraded()).
+  bool degraded = false;
+  // Why the worker is not running: the supervisor creation/start
+  // error, or the terminal failure. Empty when running or never
+  // requested.
+  std::string failure_reason;
+  // Most recent failure, "code: message" text; empty when none.
+  std::string last_error;
+  // Supervisor log lines dropped because the log sink threw
+  // (observable evidence of a broken log path; 0 when healthy).
+  std::uint64_t dropped_log_lines = 0;
+};
+
+// Forward-declared so host.hpp stays free of storage headers; the
+// definition lives in storage_runtime.hpp and host.cpp owns the
+// unique_ptr<storage_runtime> (host's destructor is out-of-line).
+class storage_runtime;
+// Same pattern for the worker supervisor (worker_supervisor.hpp).
+class worker_supervisor;
 
 class host {
  public:
@@ -166,6 +287,27 @@ class host {
   // the state machine without owning it).
   lifecycle_state current_state() const { return lifecycle_.state(); }
 
+  // Storage state for the app layer / diagnostics (Phase 06 Step
+  // 1): enabled=false when storage_root was empty; degraded with
+  // human-readable notes when a storage feature recovered or was
+  // disabled at open. The same state is emitted to the UI as the
+  // "host.storage_status" bridge event once the host is running.
+  host_storage_status storage_status() const;
+
+  // Native window handle (HWND as void*), for the app layer to
+  // own its dialogs to the host window. Null before create()
+  // finishes or after teardown. UI thread only.
+  void* window_handle() const noexcept;
+
+  // Worker state for the app layer / diagnostics (Phase 06 Step
+  // 2): enabled=false when enable_worker was false. Thread-safe
+  // (the supervisor publishes mutex-guarded snapshots), so it may
+  // be read from any thread. The same state is emitted to the UI
+  // as the "host.worker_status" bridge event at running and on
+  // every change (polled on the memory timer — no cross-thread
+  // callback into the UI thread).
+  host_worker_status worker_status() const;
+
   // App-layer extensibility (Wave 2, item 4) — the two methods through
   // which a future app customizes the host WITHOUT modifying qcore-host.
   // Both are UI-thread-only (the bridge registry and the WebView2
@@ -207,27 +349,58 @@ class host {
   // transition, no PostQuitMessage, no async work).
   void on_end_session();
 
-  host_options options_;
-  lifecycle lifecycle_;
-  recovery recovery_;
-  bridge bridge_;
+  // Posts the "host.storage_status" bridge event (Phase 06 Step 1)
+  // once the host is running: {enabled, degraded, notes} with the
+  // degraded notes joined by newlines (qcore-json has no arrays).
+  // A post failure is logged, never fatal — the state stays
+  // available through storage_status().
+  void emit_storage_status();
+
+  // Posts the "host.worker_status" bridge event (Phase 06 Step 2)
+  // and records the emitted snapshot as the change baseline for
+  // the memory-timer poll. A post failure is logged, never fatal.
+  void emit_worker_status();
+
+  // Memory-timer poll (UI thread): emits host.worker_status when
+  // the supervisor snapshot changed since the last emission. The
+  // supervisor has no UI-thread callback by design — polling the
+  // thread-safe snapshot keeps every UI touch on the UI thread.
+  // Detection only: anything that must reach the user is queued
+  // through note_degradation() and delivered by
+  // deliver_degradations() in the message loop, never from
+  // inside this timer path.
+  void poll_worker_status();
+  // Memory-timer poll (UI thread): queues a degradation when the
+  // storage runtime records a new error after startup.
+  void poll_storage_status();
+  // Queues one degradation reason for message-loop delivery
+  // (UI thread only). worker_episode marks the reason as the
+  // worker-failure episode, so delivery also invokes
+  // on_worker_failed with the current snapshot.
+  void note_degradation(std::string reason, bool worker_episode);
+  // App-message handler: emits host.degradation for every
+  // queued reason and invokes on_degraded (and on_worker_failed
+  // for a worker episode). Runs in the message loop proper.
+  void deliver_degradations();
+
+  // Member order is load-bearing twice over: destruction runs
+  // in reverse declaration order (storage_ is declared first
+  // so it destructs LAST — the instance lock and the
+  // clean-shutdown record outlive the window, the WebView2
+  // adapter, and the worker, which uses storage's rollback
+  // guard and identity secret), and the layout keeps padding
+  // minimal (clang-analyzer-optin.performance.Padding).
+  // Storage runtime (Phase 06 Step 1). Null when storage is
+  // disabled.
+  std::unique_ptr<storage_runtime> storage_;
+  // Worker supervisor (Phase 06 Step 2), declared before
+  // window_ / webview_ so it destructs after them; ordered
+  // shutdown stops it explicitly (worker_stop teardown step,
+  // run() post-loop) and the destructor stops it defensively.
+  // Null when the worker is disabled or failed to create.
+  std::unique_ptr<worker_supervisor> worker_;
   std::unique_ptr<window> window_;
   std::unique_ptr<webview> webview_;
-  // Pending process exit code (the named kExit* constants above).
-  // request_shutdown() posts it as the WM_QUIT wParam; run() returns it
-  // (or the loop's wParam, which is the same value).
-  int exit_code_ = kExitClean;
-  // True once create() has successfully initialized COM; run() releases
-  // it exactly once and clears the flag. The destructor deliberately does
-  // not CoUninitialize (see host.cpp).
-  bool com_initialized_ = false;
-  // Win32 thread id of the create() caller — the UI thread that owns
-  // the window, the WebView2 STA, and run()'s message loop. Captured
-  // in create(); read by run() (same-thread check) and by
-  // request_shutdown() (cross-thread marshal decision). Atomic because
-  // request_shutdown() may read it from any thread. Zero until create()
-  // captures it; the host is not published before then.
-  std::atomic<std::uint32_t> owner_thread_id_{0};
   // Snapshot of the window's HWND (as void*, like window::native_handle)
   // for cross-thread request_shutdown() marshaling. Set once in
   // create() and never cleared: after teardown destroys the window a
@@ -236,6 +409,56 @@ class host {
   // Atomic so the cross-thread read never races the UI thread's
   // window_ reset.
   std::atomic<void*> window_handle_{nullptr};
+  // Degradation reasons queued for message-loop delivery (UI
+  // thread only). note_degradation() appends and posts the app
+  // message; deliver_degradations() (the app-message handler)
+  // emits the bridge event and invokes the callbacks, then
+  // clears the queue. Nothing in the timer path shows UI.
+  std::vector<std::string> pending_degradations_;
+  // Last emitted worker snapshot key (UI thread only): the timer
+  // poll emits host.worker_status only when this changes.
+  std::string last_worker_event_key_;
+  // Supervisor creation/start failure text (UI thread only):
+  // non-empty when the worker was requested but no supervisor
+  // is running because creation or start() failed. Surfaced
+  // through worker_status().failure_reason so the startup
+  // surface can show it.
+  std::string worker_setup_failure_;
+  // Last post-running storage error already queued (code +
+  // message key): a new storage degradation queues only when
+  // the recorded error changes, so one episode notifies once.
+  std::string last_storage_degradation_key_;
+  bridge bridge_;
+  recovery recovery_;
+  host_options options_;
+  // Pending process exit code (the named kExit* constants above).
+  // request_shutdown() posts it as the WM_QUIT wParam; run() returns it
+  // (or the loop's wParam, which is the same value).
+  int exit_code_ = kExitClean;
+  // Win32 thread id of the create() caller — the UI thread that owns
+  // the window, the WebView2 STA, and run()'s message loop. Captured
+  // in create(); read by run() (same-thread check) and by
+  // request_shutdown() (cross-thread marshal decision). Atomic because
+  // request_shutdown() may read it from any thread. Zero until create()
+  // captures it; the host is not published before then.
+  std::atomic<std::uint32_t> owner_thread_id_{0};
+  lifecycle lifecycle_;
+  // Worker-failure notification latch (UI thread only): true once
+  // the current failure episode has been queued for delivery;
+  // re-armed when the worker is observed running again. Set at
+  // create() only when the worker was already terminally failed
+  // at the first-outcome wait (the app's startup surface reports
+  // that failure, so it must not fire again). A failure landing
+  // after that wait — even before the host reaches `running` —
+  // does NOT latch here: poll_worker_status queues it for
+  // delivery at the first poll where the host is running, so it
+  // is never swallowed.
+  bool worker_failure_notified_ = false;
+  bool pending_worker_failure_ = false;
+  // True once create() has successfully initialized COM; run() releases
+  // it exactly once and clears the flag. The destructor deliberately does
+  // not CoUninitialize (see host.cpp).
+  bool com_initialized_ = false;
   // Shutdown latch: set by request_shutdown() BEFORE it marshals the
   // request to the UI thread (and by the UI-thread path itself), so a
   // shutdown requested during startup can never be lost between the

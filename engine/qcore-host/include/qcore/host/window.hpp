@@ -144,6 +144,14 @@ class window {
       std::function<void(bool visible)> callback);
   void set_webview_focus_callback(std::function<void()> callback);
   void set_timer_callback(std::function<void()> callback);
+  // App-defined messages (Phase 06): the host posts one to move
+  // work out of the timer callback into the message loop proper
+  // (degradation delivery). post_app_message queues WM_APP + id;
+  // the callback runs on the UI thread when the loop dispatches
+  // it — never inside a timer handler.
+  void set_app_message_callback(
+      std::function<void(std::uint32_t id)> callback);
+  void post_app_message(std::uint32_t id);
   // End-of-session callback (Wave 3, item 7b): invoked from
   // handle_window_message on WM_ENDSESSION with wParam TRUE only (the
   // session really is ending; a FALSE wParam means the end was cancelled
@@ -188,6 +196,7 @@ class window {
   std::function<void(bool visible)> webview_visibility_callback_;
   std::function<void()> webview_focus_callback_;
   std::function<void()> timer_callback_;
+  std::function<void(std::uint32_t id)> app_message_callback_;
   std::function<void()> end_session_callback_;
   // Saved placement for borderless fullscreen, as a pure mirror of
   // the WINDOWPLACEMENT fields the restore path needs (Windows types

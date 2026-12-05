@@ -4,6 +4,8 @@
 # implemented: window.cpp, webview.cpp, host.cpp completion.
 add_library(qcore-host STATIC
   src/host.cpp
+  src/storage_runtime.cpp
+  src/worker_supervisor.cpp
   src/window.cpp
   src/webview.cpp
   src/webview_options.cpp
@@ -43,10 +45,31 @@ target_link_libraries(qcore-host PUBLIC
   qcore-json
 )
 
-# Phase 05 security primitives (PRIVATE: host.cpp / window.cpp route data-dir
-# creation through secure_data_directory).
+# Phase 05 security primitives (PRIVATE: the host's public
+# headers forward-declare the security types they reference —
+# rollback_guard / revocation_timestamp_store /
+# signed_payload_request — and carry the signer thumbprint as a
+# plain std::array, so consumers of qcore-host need no
+# qcore-security headers. The one value type that does cross,
+# secret_buffer in storage_runtime.hpp, reaches consumers via
+# qcore-storage's PUBLIC link of qcore-security. The test
+# target links qcore-security explicitly below.)
 target_link_libraries(qcore-host PRIVATE
   qcore-security
+)
+
+# Phase 05 storage (PUBLIC: storage_runtime.hpp includes the qcore-storage
+# public headers, so consumers of qcore-host see those types — Phase 06
+# Step 1 storage bring-up).
+target_link_libraries(qcore-host PUBLIC
+  qcore-storage
+)
+
+# Phase 04 IPC (PRIVATE: worker_supervisor.hpp exposes no IPC types —
+# plain-data status + result callbacks — so consumers do not need the
+# IPC headers; Phase 06 Step 2 worker supervision).
+target_link_libraries(qcore-host PRIVATE
+  qcore-ipc
 )
 
 # WebView2 SDK (vcpkg port `webview2` 1.0.4370.26 at the pinned baseline;
@@ -83,19 +106,51 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_host_utf8.cpp
     tests/test_host_window_geometry.cpp
     tests/test_teardown_watchdog.cpp
+    tests/test_storage_runtime.cpp
+    tests/test_worker_supervisor.cpp
   )
   # The utf8 and window-geometry suites include portable detail headers
   # directly (detail/utf8.hpp, detail/window_geometry.hpp,
   # detail/window_state.hpp); src/ is visible to the TEST target only —
   # the library itself includes its detail headers by relative path.
+  # The worker-manifest tests additionally include the Phase 05
+  # signature test seam (test-key signing, QASSIMZ_TESTING only),
+  # which reaches qcore-security's src/signature_internal.hpp —
+  # same test-only arrangement as qcore-security-tests.
   target_include_directories(qcore-host-tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/engine/qcore-security/tests
+    ${CMAKE_SOURCE_DIR}/engine/qcore-security/src
   )
   target_link_libraries(qcore-host-tests PRIVATE
     qcore-host
+    qcore-ipc
+    # Explicit: the tests use qcore-security types and the
+    # signature test seam directly. qcore-host links
+    # qcore-security PRIVATE, so the test target names it here
+    # instead of inheriting it through a public link.
+    qcore-security
     GTest::gtest
     GTest::gtest_main
   )
+  if(WIN32)
+    # Ed25519 test vectors via signature_test_seam.hpp. The
+    # unofficial-sodium target comes from the root
+    # find_package (imported targets are directory-scoped;
+    # run #169).
+    target_link_libraries(qcore-host-tests PRIVATE
+      unofficial-sodium::sodium
+    )
+  else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(LIBSODIUM REQUIRED IMPORTED_TARGET libsodium)
+    target_link_libraries(qcore-host-tests PRIVATE PkgConfig::LIBSODIUM)
+  endif()
+  # The worker-supervisor tests spawn qassimz-ipc-worker.exe: it
+  # must sit next to the test binary (same shared output dir as
+  # the IPC tests — see engine/qcore-ipc/CMakeLists).
+  set_target_properties(qcore-host-tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
   qassimz_configure_test_target(qcore-host-tests)
 
   add_custom_command(TARGET qcore-host-tests POST_BUILD

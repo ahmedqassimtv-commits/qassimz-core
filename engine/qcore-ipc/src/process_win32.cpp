@@ -126,7 +126,8 @@ struct job_object::impl {
   HANDLE job = nullptr;
 };
 
-qcore::result<std::unique_ptr<job_object>> job_object::create() {
+qcore::result<std::unique_ptr<job_object>> job_object::create(
+    job_object_options options) {
   HANDLE raw = ::CreateJobObjectW(nullptr, nullptr);
   if (raw == nullptr) {
     return qcore::result<std::unique_ptr<job_object>>::err(
@@ -141,6 +142,17 @@ qcore::result<std::unique_ptr<job_object>> job_object::create() {
   info.BasicLimitInformation.LimitFlags =
       JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
       JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+  // Phase 06 Step 2 (worker child-spawn ban): when the caller sets
+  // an active-process limit, cap the job at that many simultaneous
+  // processes. The supervisor sets 1 for the worker, so the worker
+  // itself fills the job and any CreateProcess it attempts fails.
+  // Unset keeps the pre-option flag set exactly.
+  if (options.active_process_limit.has_value()) {
+    info.BasicLimitInformation.LimitFlags |=
+        JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+    info.BasicLimitInformation.ActiveProcessLimit =
+        *options.active_process_limit;
+  }
   if (::SetInformationJobObject(raw, JobObjectExtendedLimitInformation,
                                 &info, sizeof(info)) == FALSE) {
     const DWORD error = ::GetLastError();
@@ -198,6 +210,24 @@ qcore::result<std::uint32_t> job_object::limit_flags() const {
       static_cast<std::uint32_t>(info.BasicLimitInformation.LimitFlags));
 }
 
+qcore::result<std::uint32_t> job_object::active_process_count() const {
+  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
+  DWORD returned = 0;
+  if (::QueryInformationJobObject(impl_->job,
+                                  JobObjectBasicAccountingInformation,
+                                  &info, sizeof(info),
+                                  &returned) == FALSE) {
+    return qcore::result<std::uint32_t>::err(transport_error(
+        "QueryInformationJobObject failed", ::GetLastError()));
+  }
+  return qcore::result<std::uint32_t>::ok(
+      static_cast<std::uint32_t>(info.ActiveProcesses));
+}
+
+void* job_object::native_handle() const noexcept {
+  return impl_->job;
+}
+
 void job_object::close() noexcept {
   if (impl_->job != nullptr) {
     ::CloseHandle(impl_->job);
@@ -253,11 +283,11 @@ qcore::result<std::unique_ptr<child_process>> child_process::launch(
         return qcore::result<std::unique_ptr<child_process>>::err(
             arg_wide.error());
       }
-      command_line += L" ";
+      command_line += L' ';
       command_line += detail::quote_windows_argument(arg_wide.value());
     }
   } else if (!args.value().empty()) {
-    command_line += L" ";
+    command_line += L' ';
     command_line += args.value();
   }
   STARTUPINFOW startup{};

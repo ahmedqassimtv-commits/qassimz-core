@@ -37,6 +37,7 @@
 //     1 startup failure · 2 teardown failure · 3 WebView2 Runtime
 //     missing · 4 browser-process failure). No raw exit-code literal
 //     appears in this file.
+#include "detail/log_best_effort.hpp"
 #include "detail/utf8.hpp"
 #include "detail/webview2_include.hpp"
 #include "teardown_watchdog.hpp"
@@ -45,6 +46,8 @@
 
 #include "qcore/host/diagnostics.hpp"
 #include "qcore/host/security.hpp"
+#include "qcore/host/storage_runtime.hpp"
+#include "qcore/host/worker_supervisor.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/security/process_hardening.hpp"
 
@@ -55,6 +58,7 @@
 #include <fstream>
 #include <memory>
 #include <new>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -72,6 +76,9 @@ inline constexpr const char* kLogSource = "host.host";
 // WM_TIMER id + interval for memory sampling (§2.2: every 5 s).
 inline constexpr std::uintptr_t kMemoryTimerId = 1;
 inline constexpr unsigned int kMemorySampleIntervalMs = 5000;
+// App-message id (WM_APP + this) carrying degradation delivery
+// out of the timer path into the message loop (Phase 06).
+inline constexpr std::uint32_t kDegradationAppMessage = 1;
 
 // The Debug-only renderer-crash URL (§6.3).
 inline constexpr const char* kDebugCrashUrl = "chrome://crash";
@@ -175,8 +182,53 @@ class com_init_guard {
 // init succeeded). If run() is never called after a successful create(),
 // COM stays initialized until process exit — main() always calls run(),
 // so this is only the create-without-run programming-error path, and the
-// leak is benign at process exit.
-host::~host() = default;
+// leak is benign at process exit. The worker supervisor is stopped
+// defensively: ordered shutdown already stopped it, but a host
+// destroyed without run() (create() failure paths after the worker
+// started) must not leave a worker behind — stop() is idempotent
+// and joins the pump thread before the supervisor destructs.
+host::~host() {
+  // The webview owns asynchronous WebView2 startup. Close it
+  // explicitly while the window is still alive, so the
+  // controller is shut down against a live HWND and the
+  // adapter's own teardown runs in a defined place instead
+  // of inside implicit member destruction. close() is
+  // idempotent (closed_); the ordered shutdown path already
+  // ran it, this covers a host destroyed without run().
+  if (webview_ != nullptr) {
+    try {
+      (void)webview_->close();
+    } catch (...) {
+      detail::log_best_effort_noexcept([] {
+        log_host(qcore::logging::level::warning,
+                 "webview close in host destructor threw");
+      });
+    }
+  }
+  if (worker_ != nullptr) {
+    // A destructor must not let an exception escape: stop() and
+    // the log call build allocating values, so contain both. The
+    // ordered shutdown path already stopped the worker and
+    // reported any failure; this is the defensive last resort,
+    // logged best-effort (the worker is still bounded by its job
+    // object's kill-on-close when this process exits).
+    try {
+      const qcore::result<void> stopped = worker_->stop();
+      if (!stopped.has_value()) {
+        detail::log_best_effort_noexcept([&stopped] {
+          log_host(qcore::logging::level::warning,
+                   "worker stop in host destructor failed",
+                   {{"error", stopped.error().message}});
+        });
+      }
+    } catch (...) {
+      detail::log_best_effort_noexcept([] {
+        log_host(qcore::logging::level::warning,
+                 "worker stop in host destructor threw");
+      });
+    }
+  }
+}
 
 qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // App identity is REQUIRED (Wave 2, item 4, host.hpp): a non-empty
@@ -202,6 +254,171 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
       return qcore::result<std::unique_ptr<host>>::err(
           host_error(qcore::errors::kInvalidArgument,
                      app_id_valid.error().message));
+    }
+  }
+
+  // Storage bring-up (Phase 06 Step 1) opens FIRST — before COM and
+  // the window — so an unrecoverable storage failure exits before
+  // any UI exists and the single-instance lock is held before
+  // anything else can touch the data directory. The original
+  // storage error is returned unchanged (code + path-bearing
+  // message) for main() to surface. Empty storage_root = storage
+  // explicitly disabled (host.hpp).
+  std::unique_ptr<storage_runtime> storage;
+  if (!options.storage_root.empty()) {
+    storage_runtime_options storage_options;
+    storage_options.root = options.storage_root;
+    storage_options.migrations = host_migrations();
+    storage_options.max_schema_version = 1;
+    qcore::result<std::unique_ptr<storage_runtime>> opened =
+        storage_runtime::open(storage_options);
+    if (!opened.has_value()) {
+      log_host(qcore::logging::level::fatal, "storage bring-up failed",
+               {{"error", opened.error().message},
+                {"code", std::to_string(opened.error().code)}});
+      return qcore::result<std::unique_ptr<host>>::err(opened.error());
+    }
+    storage = std::move(opened).take_value();
+    // record_start() is part of startup, not a runtime nicety: a
+    // failure here is a write failure on the authoritative database
+    // that just opened, so it is unrecoverable — the host refuses
+    // to run on storage it cannot write. (The runtime destructs on
+    // this path, releasing the lock; clean_shutdown stays 0, which
+    // is honest: this start never completed.)
+    const qcore::result<void> started = storage->record_start();
+    if (!started.has_value()) {
+      log_host(qcore::logging::level::fatal,
+               "storage start record failed",
+               {{"error", started.error().message},
+                {"code", std::to_string(started.error().code)}});
+      return qcore::result<std::unique_ptr<host>>::err(started.error());
+    }
+    const storage_state storage_now = storage->state();
+    for (const std::string& note : storage_now.degraded_notes) {
+      log_host(qcore::logging::level::warning, "storage degraded",
+               {{"note", note}});
+    }
+    if (!storage->previous_shutdown_was_clean()) {
+      log_host(qcore::logging::level::warning,
+               "previous host shutdown was not clean");
+    }
+    log_host(qcore::logging::level::info, "storage open",
+             {{"degraded", storage_now.degraded ? "true" : "false"}});
+  }
+
+  // Worker bring-up (Phase 06 Step 2) starts AFTER storage: the
+  // instance lock above is what refuses a second instance, and it
+  // must be held before any worker launches. The worker is a
+  // degradable feature — a failed first outcome (missing exe,
+  // handshake timeout, crash loop) is logged and stays visible
+  // through worker_status() / host.worker_status, but never fails
+  // create(): the host runs without its worker rather than not
+  // running at all. The bounded wait keeps startup honest: by
+  // the time create() returns, the worker is either ping-proven
+  // running or its failure is already recorded.
+  std::unique_ptr<worker_supervisor> worker;
+  bool worker_failed_at_startup = false;
+  std::string worker_setup_failure;
+  if (options.enable_worker) {
+    worker_supervisor_options worker_options;
+    worker_options.worker_exe = options.worker_exe_path;
+    worker_options.logger = &qcore::logging::logger::instance();
+    // Phase 06 Step 3: binary verification wiring. The rollback
+    // guard and revocation store come from the storage runtime
+    // (persistent across restarts); the pipe-name seed is the
+    // DPAPI-protected host identity secret. An identity failure
+    // already recorded a visible degraded note in storage state;
+    // the supervisor then falls back to a random pipe suffix
+    // with that note in view, never silently.
+    worker_options.require_signed_worker = options.require_signed_worker;
+    worker_options.worker_signer_thumbprint =
+        options.worker_signer_thumbprint;
+    if (storage != nullptr) {
+      worker_options.rollback_guard = &storage->rollback_guard();
+      worker_options.revocation_store = &storage->revocation_store();
+      qcore::result<qcore::security::secret_buffer> identity =
+          storage->host_identity_secret();
+      if (identity.has_value()) {
+        const std::span<const std::uint8_t> secret =
+            identity.value().bytes();
+        worker_options.pipe_name_seed.assign(secret.begin(),
+                                             secret.end());
+        for (const std::string& note : storage->state().info_notes) {
+          log_host(qcore::logging::level::info, "storage",
+                   {{"note", note}});
+        }
+      } else {
+        log_host(qcore::logging::level::warning,
+                 "host identity secret unavailable; worker pipe "
+                 "name uses a random suffix",
+                 {{"error", identity.error().message},
+                  {"code", std::to_string(identity.error().code)}});
+      }
+    }
+    auto worker_made = worker_supervisor::create(worker_options);
+    if (!worker_made.has_value()) {
+      // Requested but absent: record why, so worker_status()
+      // carries it and the app's startup surface shows it
+      // instead of the failure living only in this log line.
+      worker_setup_failure =
+          "worker supervisor creation failed (error " +
+          std::to_string(worker_made.error().code) +
+          "): " + worker_made.error().message;
+      log_host(qcore::logging::level::warning,
+               "worker supervisor creation failed; host continues "
+               "without a worker",
+               {{"error", worker_made.error().message},
+                {"code", std::to_string(worker_made.error().code)}});
+    } else {
+      worker = std::move(worker_made).take_value();
+      const qcore::result<void> worker_started = worker->start();
+      if (!worker_started.has_value()) {
+        worker_setup_failure =
+            "worker supervisor start failed (error " +
+            std::to_string(worker_started.error().code) +
+            "): " + worker_started.error().message;
+        log_host(qcore::logging::level::warning,
+                 "worker supervisor start failed; host continues "
+                 "without a worker",
+                 {{"error", worker_started.error().message},
+                  {"code", std::to_string(worker_started.error().code)}});
+        worker.reset();
+      } else {
+        const auto outcome = worker->wait_first_outcome(
+            worker_options.handshake_timeout +
+            std::chrono::milliseconds{2000});
+        if (!outcome.has_value()) {
+          log_host(qcore::logging::level::warning,
+                   "worker did not reach a first outcome within "
+                   "the startup budget; supervision continues in "
+                   "the background",
+                   {{"error", outcome.error().message}});
+        } else if (outcome.value().state == worker_state::running) {
+          log_host(qcore::logging::level::info, "worker running",
+                   {{"pid",
+                     std::to_string(outcome.value().worker_pid)}});
+        } else {
+          const std::string worker_error =
+              outcome.value()
+                  .last_error.value_or(qcore::error{})
+                  .message;
+          log_host(
+              qcore::logging::level::warning,
+              "worker failed its first outcome; host continues "
+              "degraded",
+              {{"state",
+                std::string(
+                    worker_state_name(outcome.value().state))},
+               {"error", worker_error}});
+          // A worker already `failed` at the first outcome is
+          // reported by the app's startup box, so the post-startup
+          // failure notification starts latched for this episode.
+          // A failure that lands later (after this wait) notifies
+          // through poll_worker_status instead.
+          worker_failed_at_startup =
+              outcome.value().state == worker_state::failed;
+        }
+      }
     }
   }
 
@@ -254,6 +471,10 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
         qcore::errors::kInternal, "out of memory creating the host"));
   }
   instance->options_ = options;
+  instance->storage_ = std::move(storage);
+  instance->worker_ = std::move(worker);
+  instance->worker_failure_notified_ = worker_failed_at_startup;
+  instance->worker_setup_failure_ = std::move(worker_setup_failure);
   // The create() caller is the UI thread: it owns the window created
   // below, the WebView2 STA, and run()'s message loop. Capture its id
   // so run() can reject a wrong-thread call and request_shutdown() can
@@ -410,7 +631,18 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // Memory sampling (WM_TIMER, every 5 s — the window owns the timer and
   // calls this callback). A sampling failure is a warning, not fatal:
   // the app keeps running without that sample.
+  instance->window_->set_app_message_callback(
+      [self](std::uint32_t id) {
+        if (id == kDegradationAppMessage) {
+          self->deliver_degradations();
+        }
+      });
   instance->window_->set_timer_callback([self] {
+    // Worker-state poll (Phase 06 Step 2) runs first and
+    // unconditionally: a memory-sampling failure below must not
+    // skip a worker state change.
+    self->poll_worker_status();
+    self->poll_storage_status();
     const qcore::result<diagnostics_snapshot> sampled =
         sample_diagnostics(self->recovery_);
     if (!sampled.has_value()) {
@@ -618,6 +850,13 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
                  {{"error", to_running.error().message}});
       } else {
         log_host(qcore::logging::level::info, "host is running");
+        // Phase 06 Step 1: the UI learns the storage state (incl.
+        // degraded mode) as soon as the host is running — degraded
+        // storage is visible state, never a silent fallback.
+        self->emit_storage_status();
+        // Phase 06 Step 2: same for the worker state; later
+        // changes arrive through the memory-timer poll.
+        self->emit_worker_status();
       }
     } else {
       log_host(qcore::logging::level::warning,
@@ -1084,10 +1323,42 @@ int host::run() {
     exit_code_ = exit_code;
   }
 
+  // Worker stop (Phase 06 Step 2): the ordered shutdown is
+  // channel -> worker -> webview -> storage. The running path
+  // already stopped the worker in its worker_stop teardown step;
+  // the startup-abort paths (shutdown during startup, startup
+  // failure) reach here with the worker possibly still running,
+  // so stop it now — idempotent, bounded, before the webview and
+  // storage teardown below.
+  if (worker_ != nullptr) {
+    const qcore::result<void> worker_stopped = worker_->stop();
+    if (!worker_stopped.has_value()) {
+      log_host(qcore::logging::level::warning,
+               "worker stop after message loop failed",
+               {{"error", worker_stopped.error().message}});
+    }
+  }
+
   // HOST-08: destroy the webview (COM objects) BEFORE releasing
   // COM — CoUninitialize with live WebView2 COM pointers still
   // held by webview_ would tear COM down under them.
   webview_.reset();
+
+  // Storage clean-shutdown record (Phase 06 Step 1): after the
+  // webview is gone (HOST-08 order preserved), before COM release.
+  // A failure is logged and recorded in the runtime state; it never
+  // blocks or changes the exit — the next start will honestly see
+  // clean_shutdown=0. The watchdog teardown path reaches this same
+  // post-loop cleanup; its steps are untouched.
+  if (storage_ != nullptr) {
+    const qcore::result<void> recorded = storage_->shutdown();
+    if (!recorded.has_value()) {
+      log_host(qcore::logging::level::warning,
+               "storage clean-shutdown record failed",
+               {{"error", recorded.error().message},
+                {"code", std::to_string(recorded.error().code)}});
+    }
+  }
 
   // COM release: exactly once, only if create() initialized it. run()
   // owns this — the destructor deliberately does not CoUninitialize.
@@ -1126,8 +1397,11 @@ int host::run() {
 // exiting — there is no state machine left to keep consistent), no
 // PostQuitMessage (nothing pumps messages anymore), no window
 // destruction (the system destroys windows at session end), no timer
-// kill (the window dies with the process), and no new async work of any
-// kind. Returns void and returns promptly: the window procedure returns
+// kill (the window dies with the process), no worker stop (Phase 06
+// Step 2: the job object's kill-on-close terminates the worker when
+// this process dies, and the bounded session-end window is better
+// spent flushing logs than on a graceful worker shutdown), and no
+// new async work of any kind. Returns void and returns promptly: the window procedure returns
 // TRUE immediately after this callback. The window only invokes this
 // when WM_ENDSESSION's wParam is TRUE; a FALSE wParam (session end
 // cancelled) never reaches it.
@@ -1300,6 +1574,27 @@ qcore::result<void> host::request_shutdown() {
     }
   });
 
+  // Stop the worker (Phase 06 Step 2): ordered shutdown is
+  // channel -> worker -> webview -> storage. The supervisor's
+  // stop() runs that order internally (worker.shutdown request
+  // with a 2 s grace, channel close, worker exit/terminate, job
+  // close, pump-thread join) and is bounded well inside the
+  // watchdog deadline; the watchdog remains the backstop if it
+  // ever wedges. A stop failure is logged but does not change
+  // the exit code: the worker is a degradable feature, and the
+  // job's kill-on-close still guarantees no orphan survives the
+  // process.
+  teardown_step("worker_stop", [this] {
+    if (worker_ != nullptr) {
+      const qcore::result<void> stopped = worker_->stop();
+      if (!stopped.has_value()) {
+        log_host(qcore::logging::level::warning,
+                 "worker stop during teardown failed",
+                 {{"error", stopped.error().message}});
+      }
+    }
+  });
+
   // Close the WebView2 controller. On failure log, record
   // kExitTeardownFailure, but CONTINUE tearing down.
   teardown_step("webview_close", [this] {
@@ -1365,6 +1660,239 @@ qcore::result<void> host::emit_event(const std::string& type,
         "emit_event: webview is not ready for event '" + type + "'"));
   }
   return webview_->post_message(bridge_.make_event(type, payload));
+}
+
+host_storage_status host::storage_status() const {
+  host_storage_status status;
+  if (storage_ == nullptr) {
+    return status;  // storage disabled (empty storage_root)
+  }
+  const storage_state current = storage_->state();
+  status.enabled = true;
+  status.degraded = current.degraded;
+  status.notes = current.degraded_notes;
+  return status;
+}
+
+void host::emit_storage_status() {
+  if (webview_ == nullptr) {
+    return;
+  }
+  const host_storage_status status = storage_status();
+  std::string notes;
+  for (const std::string& note : status.notes) {
+    if (!notes.empty()) {
+      notes += '\n';
+    }
+    notes += note;
+  }
+  const std::string event = bridge_.make_event(
+      "host.storage_status",
+      json_value::object({{"enabled", json_value::boolean(status.enabled)},
+                          {"degraded", json_value::boolean(status.degraded)},
+                          {"notes", json_value::string(notes)}}));
+  const qcore::result<void> posted = webview_->post_message(event);
+  if (!posted.has_value()) {
+    log_host(qcore::logging::level::warning,
+             "failed to post storage_status event",
+             {{"error", posted.error().message}});
+  }
+}
+
+host_worker_status host::worker_status() const {
+  host_worker_status status;
+  status.enabled = options_.enable_worker;
+  if (!status.enabled) {
+    return status;  // never requested: state stays "disabled"
+  }
+  if (worker_ == nullptr) {
+    // Requested but absent: creation or start() failed. The
+    // reason rides along so the app can show it instead of the
+    // failure living only in a log line.
+    status.state = "failed";
+    status.degraded = true;
+    status.failure_reason = worker_setup_failure_;
+    status.last_error = worker_setup_failure_;
+    return status;
+  }
+  // Qualified: the member function name worker_status hides the
+  // qcore::host::worker_status type inside this scope.
+  const ::qcore::host::worker_status current = worker_->status();
+  status.state = std::string(worker_state_name(current.state));
+  status.restart_count = current.restart_count;
+  status.worker_pid = current.worker_pid;
+  status.degraded = current.degraded();
+  status.dropped_log_lines = current.dropped_log_lines;
+  if (current.last_error.has_value()) {
+    status.last_error =
+        std::to_string(current.last_error.value().code) + ": " +
+        current.last_error.value().message;
+  }
+  if (current.state == worker_state::failed) {
+    status.failure_reason = status.last_error;
+  }
+  return status;
+}
+
+void* host::window_handle() const noexcept {
+  return window_ != nullptr ? window_->native_handle() : nullptr;
+}
+
+void host::emit_worker_status() {
+  if (webview_ == nullptr) {
+    return;  // on_ready emits once the webview exists
+  }
+  const host_worker_status status = worker_status();
+  const std::string event = bridge_.make_event(
+      "host.worker_status",
+      json_value::object(
+          {{"enabled", json_value::boolean(status.enabled)},
+           {"state", json_value::string(status.state)},
+           {"restart_count",
+            json_value::unsigned_integer(status.restart_count)},
+           {"degraded", json_value::boolean(status.degraded)},
+           {"failure_reason", json_value::string(status.failure_reason)},
+           {"dropped_log_lines",
+            json_value::unsigned_integer(status.dropped_log_lines)},
+           {"last_error", json_value::string(status.last_error)}}));
+  const qcore::result<void> posted = webview_->post_message(event);
+  if (!posted.has_value()) {
+    // Baseline deliberately NOT updated: the next timer poll
+    // retries the emission instead of swallowing the change
+    // (e.g. a poll that fired before the webview was created).
+    log_host(qcore::logging::level::warning,
+             "failed to post worker_status event",
+             {{"error", posted.error().message}});
+    return;
+  }
+  last_worker_event_key_ = status.state + "|" +
+                           std::to_string(status.restart_count) + "|" +
+                           status.last_error;
+}
+
+void host::note_degradation(std::string reason, bool worker_episode) {
+  pending_degradations_.push_back(std::move(reason));
+  if (worker_episode) {
+    pending_worker_failure_ = true;
+  }
+  if (window_ != nullptr) {
+    window_->post_app_message(kDegradationAppMessage);
+  }
+}
+
+void host::deliver_degradations() {
+  if (pending_degradations_.empty()) {
+    return;
+  }
+  std::vector<std::string> reasons;
+  reasons.swap(pending_degradations_);
+  const bool worker_episode = pending_worker_failure_;
+  pending_worker_failure_ = false;
+  const host_worker_status worker = worker_status();
+  const host_storage_status storage = storage_status();
+  std::string storage_notes;
+  for (const std::string& note : storage.notes) {
+    if (!storage_notes.empty()) {
+      storage_notes += '\n';
+    }
+    storage_notes += note;
+  }
+  for (const std::string& reason : reasons) {
+    log_host(qcore::logging::level::warning, "degradation surfaced",
+             {{"reason", reason}});
+    if (webview_ != nullptr) {
+      const std::string event = bridge_.make_event(
+          "host.degradation",
+          json_value::object(
+              {{"reason", json_value::string(reason)},
+               {"worker_state", json_value::string(worker.state)},
+               {"worker_failure_reason",
+                json_value::string(worker.failure_reason)},
+               {"storage_degraded",
+                json_value::boolean(storage.degraded)},
+               {"storage_notes", json_value::string(storage_notes)}}));
+      const qcore::result<void> posted = webview_->post_message(event);
+      if (!posted.has_value()) {
+        log_host(qcore::logging::level::warning,
+                 "failed to post degradation event",
+                 {{"error", posted.error().message}});
+      }
+    }
+    if (options_.on_degraded) {
+      try {
+        options_.on_degraded(reason);
+      } catch (...) {
+        log_host(qcore::logging::level::warning,
+                 "on_degraded callback threw", {{"reason", reason}});
+      }
+    }
+  }
+  if (worker_episode && options_.on_worker_failed) {
+    try {
+      options_.on_worker_failed(worker);
+    } catch (...) {
+      log_host(qcore::logging::level::warning,
+               "on_worker_failed callback threw",
+               {{"error", worker.last_error}});
+    }
+  }
+}
+
+void host::poll_storage_status() {
+  if (storage_ == nullptr ||
+      lifecycle_.state() != lifecycle_state::running) {
+    return;
+  }
+  const storage_state state = storage_->state();
+  if (!state.last_runtime_error.has_value()) {
+    return;
+  }
+  const qcore::error& error = state.last_runtime_error.value();
+  const std::string key =
+      std::to_string(error.code) + ": " + error.message;
+  if (key == last_storage_degradation_key_) {
+    return;
+  }
+  last_storage_degradation_key_ = key;
+  note_degradation("storage error after startup: " + key, false);
+}
+
+void host::poll_worker_status() {
+  if (worker_ == nullptr) {
+    return;
+  }
+  const host_worker_status status = worker_status();
+  // Worker failure after startup must be visible (Step 1 rule):
+  // queue the episode for message-loop delivery exactly once,
+  // at the first poll where the worker is `failed` and the host
+  // is `running`. The latch is set when the episode is queued:
+  // a failure that lands before the host reaches `running` (but
+  // after create()'s first-outcome wait, which is what the
+  // app's startup surface reports) must still surface once the
+  // host is up — latching it silently here would leave the
+  // user with no signal at all. Recovery to `running` re-arms
+  // the latch. Delivery (bridge event + callbacks + any UI)
+  // happens in deliver_degradations(), never in this timer
+  // path. This check runs before the event-key early return
+  // below so a lifecycle transition alone can queue it.
+  if (status.state == "running") {
+    worker_failure_notified_ = false;
+  } else if (status.state == "failed" && !worker_failure_notified_ &&
+             lifecycle_.state() == lifecycle_state::running) {
+    worker_failure_notified_ = true;
+    note_degradation("worker failed: " + status.failure_reason, true);
+  }
+  const std::string key = status.state + "|" +
+                          std::to_string(status.restart_count) + "|" +
+                          status.last_error;
+  if (key == last_worker_event_key_) {
+    return;
+  }
+  log_host(qcore::logging::level::info, "worker state changed",
+           {{"state", status.state},
+            {"restarts", std::to_string(status.restart_count)},
+            {"error", status.last_error}});
+  emit_worker_status();
 }
 
 }  // namespace qcore::host

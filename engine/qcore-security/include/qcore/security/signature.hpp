@@ -6,9 +6,12 @@
 //   * Signed transcript binds BOTH the domain prefix ("QASSIMZ/<type>/v1\0")
 //     AND the 8-byte little-endian version before the payload bytes.
 //   * Production pinned public keys live in src/signature.cpp as an
-//     accepted-key list (SEC-05): all-zero sentinel slots until the
-//     owner's offline key ceremony; verify_pinned_payload() fails
-//     closed with kSecurityNotConfigured and never accepts test keys.
+//     accepted-key list (SEC-05): slot 0 holds the pinned production
+//     Ed25519 public key (offline key ceremony completed 2026-12-04)
+//     and slot 1 stays all-zero, reserved for rotation overlap.
+//     verify_pinned_payload() fails closed with
+//     kSecurityNotConfigured only if every accepted slot were zero,
+//     and never accepts test keys.
 //     Rotation adds the new key to the list (overlap), then moves
 //     the old key to the revoked list. A separate offline revocation
 //     key authorizes revocation payloads; signing keys cannot.

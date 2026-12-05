@@ -14,11 +14,25 @@
 //   would mean "accept any server".
 //
 // Request types (router):
+//   worker.ping     — replies with the payload unchanged (the
+//                     supervisor's post-handshake liveness proof).
+//   worker.shutdown — replies "bye", then the worker exits 0 after
+//                     the response is flushed (the graceful-
+//                     shutdown path the supervisor drives).
 //   demo.echo     — replies with the payload unchanged.
 //   demo.delay    — sleeps 300 ms, then replies with the payload
 //                   (lets the host prove a request timeout).
 //   demo.shutdown — replies "bye", then the worker exits 0 after the
 //                   response is flushed (the graceful-shutdown path).
+// worker.* are production handlers (production_handlers.hpp, every
+// build); demo.* exist only under QASSIMZ_TESTING.
+//
+// Test modes (QASSIMZ_TESTING only, QASSIMZ_WORKER_TEST_MODE env —
+// Phase 06 Step 2 supervisor fault tests; production never reads
+// the variable): "exit-immediately" exits 3 at startup;
+// "never-handshake" connects raw and answers nothing;
+// "wrong-version" writes one raw frame with protocol version 2;
+// "bad-token" presents a flipped session token.
 //
 // On a pipe break the worker does NOT exit: it retries the connection
 // through the channel's reconnect state machine (bounded attempts +
@@ -52,6 +66,7 @@
 #include "qcore/security/secret_buffer.hpp"
 
 #include "demo_handlers.hpp"
+#include "production_handlers.hpp"
 
 namespace {
 
@@ -124,6 +139,107 @@ void scrub_env_var(const char* name) {
   }
 }
 
+#ifdef QASSIMZ_TESTING
+// Phase 06 Step 2 supervisor fault modes. The channel always
+// speaks protocol v1 and auto-answers a peer handshake, so
+// "never-handshake" and "wrong-version" cannot be produced
+// through it — the test worker speaks raw pipe bytes instead.
+// Testing builds only; production never reads
+// QASSIMZ_WORKER_TEST_MODE.
+enum class raw_test_mode : std::uint8_t { never_handshake, wrong_version };
+
+int run_raw_test_mode(const std::string& pipe_name, raw_test_mode mode) {
+  const auto name_wide = qcore::ipc::detail::utf8_to_wide(pipe_name);
+  if (!name_wide.has_value()) {
+    return 1;
+  }
+  // The supervisor launches the worker before creating the pipe
+  // instance: wait for it to appear (bounded).
+  HANDLE pipe = INVALID_HANDLE_VALUE;
+  const auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds(5000);
+  while (std::chrono::steady_clock::now() < deadline) {
+    // Same SQOS as the real transport client (IPC-08): the server
+    // may read our identity but never impersonate us.
+    pipe = ::CreateFileW(name_wide.value().c_str(),
+                         GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                         OPEN_EXISTING,
+                         SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                         nullptr);
+    if (pipe != INVALID_HANDLE_VALUE) {
+      break;
+    }
+    const DWORD error = ::GetLastError();
+    if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PIPE_BUSY) {
+      break;
+    }
+    ::Sleep(50);
+  }
+  if (pipe == INVALID_HANDLE_VALUE) {
+    return 1;
+  }
+  if (mode == raw_test_mode::wrong_version) {
+    // One frame: u32 LE length + a handshake envelope whose
+    // version byte is 2. The host's frame decoder must reject it
+    // with kIpcUnsupportedVersion.
+    std::vector<std::uint8_t> envelope;
+    const auto push32 = [&envelope](std::uint32_t value) {
+      for (unsigned i = 0; i < 4U; ++i) {
+        envelope.push_back(
+            static_cast<std::uint8_t>((value >> (8U * i)) & 0xFFU));
+      }
+    };
+    envelope.push_back('Q');
+    envelope.push_back('I');
+    envelope.push_back('P');
+    envelope.push_back('C');
+    envelope.push_back(2U);  // version (unsupported)
+    envelope.push_back(1U);  // kind = handshake
+    envelope.push_back(0U);  // flags
+    envelope.push_back(0U);  // reserved
+    push32(0U);              // correlation id (low)
+    push32(0U);              // correlation id (high)
+    envelope.push_back(13U);  // type length (low)
+    envelope.push_back(0U);   // type length (high)
+    const std::string type = "ipc.handshake";
+    envelope.insert(envelope.end(), type.begin(), type.end());
+    push32(32U);  // payload length: the session token slot
+    envelope.insert(envelope.end(), 32U, std::uint8_t{0});
+    std::vector<std::uint8_t> frame;
+    const auto frame_len =
+        static_cast<std::uint32_t>(envelope.size());
+    frame.reserve(4U + envelope.size());
+    for (unsigned i = 0; i < 4U; ++i) {
+      frame.push_back(
+          static_cast<std::uint8_t>((frame_len >> (8U * i)) & 0xFFU));
+    }
+    frame.insert(frame.end(), envelope.begin(), envelope.end());
+    DWORD written = 0;
+    static_cast<void>(::WriteFile(pipe, frame.data(),
+                                  static_cast<DWORD>(frame.size()),
+                                  &written, nullptr));
+    ::Sleep(500);
+    ::CloseHandle(pipe);
+    return 0;
+  }
+  // never-handshake: swallow whatever arrives (the host's
+  // handshake frame), answer nothing, exit when the host's
+  // handshake deadline closes the pipe.
+  std::vector<std::uint8_t> buffer(4096);
+  while (true) {
+    DWORD read = 0;
+    if (::ReadFile(pipe, buffer.data(),
+                   static_cast<DWORD>(buffer.size()), &read,
+                   nullptr) == FALSE ||
+        read == 0) {
+      break;
+    }
+  }
+  ::CloseHandle(pipe);
+  return 2;
+}
+#endif  // QASSIMZ_TESTING
+
 }  // namespace
 
 // wmain (not main): the pipe name arrives as UTF-16, so a non-Latin
@@ -161,6 +277,18 @@ int wmain(int argc, wchar_t* argv[]) {
   }
   const std::string pipe_name_utf8 = std::move(pipe_name).take_value();
 
+#ifdef QASSIMZ_TESTING
+  // Supervisor fault modes (see run_raw_test_mode). Read once;
+  // "exit-immediately" dies before any IPC setup so the
+  // supervisor's crash-loop cap is what the test measures.
+  const auto test_mode_result = read_env_utf8("QASSIMZ_WORKER_TEST_MODE");
+  const std::string test_mode =
+      test_mode_result.has_value() ? test_mode_result.value() : "";
+  if (test_mode == "exit-immediately") {
+    return 3;
+  }
+#endif
+
   // Session token (required): 64 hex chars in the environment.
   auto token_text_result = read_env_utf8(kTokenEnv);
   if (!token_text_result.has_value()) {
@@ -187,6 +315,14 @@ int wmain(int argc, wchar_t* argv[]) {
   }
   qcore::ipc::session_token token{};
   std::copy(token_bytes.begin(), token_bytes.end(), token.begin());
+#ifdef QASSIMZ_TESTING
+  if (test_mode == "bad-token") {
+    // Present a flipped token: the host must reject the handshake
+    // with kIpcInvalidToken instead of connecting.
+    token[0] = static_cast<std::uint8_t>(
+        static_cast<unsigned>(token[0]) ^ 0xFFU);
+  }
+#endif
   // APP-02: remove the token from the process environment (child
   // processes and crash dumps must not inherit it) and zeroize the
   // startup copies; the token source keeps the single live copy.
@@ -223,10 +359,29 @@ int wmain(int argc, wchar_t* argv[]) {
     return 1;
   }
 
-  // Router: demo.* handlers are testing-only (APP-01) — a
-  // production build registers none of them.
+#ifdef QASSIMZ_TESTING
+  if (test_mode == "never-handshake") {
+    return run_raw_test_mode(pipe_name_utf8,
+                             raw_test_mode::never_handshake);
+  }
+  if (test_mode == "wrong-version") {
+    return run_raw_test_mode(pipe_name_utf8,
+                             raw_test_mode::wrong_version);
+  }
+#endif
+
+  // Router: worker.* production handlers (every build) plus
+  // demo.* handlers under QASSIMZ_TESTING only (APP-01).
   bool shutdown_requested = false;
   qcore::ipc::router router;
+  const auto production_registered =
+      qassimz::worker::register_production_handlers(router,
+                                                    shutdown_requested);
+  if (!production_registered.has_value()) {
+    std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
+                 production_registered.error().to_string().c_str());
+    return 1;
+  }
   const auto demo_registered =
       qassimz::worker::register_demo_handlers(router, shutdown_requested);
   if (!demo_registered.has_value()) {
@@ -250,6 +405,50 @@ int wmain(int argc, wchar_t* argv[]) {
   if (!envcheck_registered.has_value()) {
     std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
                  envcheck_registered.error().to_string().c_str());
+    return 1;
+  }
+  // Child-spawn probe (testing builds only): attempts to launch a
+  // copy of this executable and reports whether the job object
+  // allowed it. The supervisor's job carries an active-process
+  // limit of 1 (Phase 06 Step 2), so the expected answer under
+  // supervision is "blocked:<win32 error>". A spawned child is
+  // terminated immediately — the probe measures permission, it
+  // does not leave processes behind.
+  const auto spawn_registered = router.register_handler(
+      "demo.spawn",
+      [](const std::vector<std::uint8_t>&) {
+        std::vector<wchar_t> self_path(4096, L'\0');
+        const DWORD length = ::GetModuleFileNameW(
+            nullptr, self_path.data(),
+            static_cast<DWORD>(self_path.size()));
+        std::string answer;
+        if (length == 0 || length >= self_path.size()) {
+          answer = "blocked:" + std::to_string(::GetLastError());
+        } else {
+          STARTUPINFOW startup{};
+          startup.cb = sizeof(startup);
+          PROCESS_INFORMATION child{};
+          std::wstring command(self_path.data(),
+                               static_cast<std::size_t>(length));
+          const BOOL spawned = ::CreateProcessW(
+              command.c_str(), command.data(), nullptr, nullptr,
+              FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
+              &child);
+          if (spawned == FALSE) {
+            answer = "blocked:" + std::to_string(::GetLastError());
+          } else {
+            ::TerminateProcess(child.hProcess, 1);
+            ::CloseHandle(child.hThread);
+            ::CloseHandle(child.hProcess);
+            answer = "spawned";
+          }
+        }
+        return qcore::result<std::vector<std::uint8_t>>::ok(
+            std::vector<std::uint8_t>(answer.begin(), answer.end()));
+      });
+  if (!spawn_registered.has_value()) {
+    std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
+                 spawn_registered.error().to_string().c_str());
     return 1;
   }
 #endif

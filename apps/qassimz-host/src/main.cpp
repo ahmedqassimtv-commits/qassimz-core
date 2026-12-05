@@ -4,8 +4,11 @@
 // Thin by design (plan §5.8, host.hpp): install the crash handler ->
 // host::create(options) -> on success host.run() -> return its exit code.
 // All behaviour lives in qcore-host; main only supplies the application
-// identity (app_id "QASSIMZ.Host", title "QASSIMZ Host") and the crash
-// dump directory. The window size/minimum stay at the window_options
+// identity (app_id "QASSIMZ.Host", title "QASSIMZ Host"), the crash
+// dump directory, and the storage root (Phase 06 Step 1: the host's
+// storage runtime owns the single-instance lock and the whole storage
+// stack under that root; storage startup failures are reported here
+// with a message box). The window size/minimum stay at the window_options
 // defaults (1280x800 client, 960x600 minimum — the Step 4 values), and
 // icon_resource_id stays unset (IDI_APPLICATION) until the branded .ico
 // lands from the local machine (Step 4 plan, open decision 1).
@@ -21,7 +24,6 @@
 #include "qcore/host/host.hpp"
 #include "qcore/security/process_hardening.hpp"
 #include "qcore/storage/errors.hpp"
-#include "qcore/storage/instance_lock.hpp"
 
 #include "host_paths.hpp"
 
@@ -47,10 +49,27 @@ std::optional<std::filesystem::path> local_app_data_folder() {
 // APP-04: startup failures before the window exists are reported
 // explicitly (the old code silently fell back to an
 // executable-directory crash folder and exited without a word).
+// UTF-8 -> UTF-16 via MultiByteToWideChar: storage error messages
+// carry filesystem paths, which may be non-ASCII (Arabic user
+// names) — a byte-wise widening would mangle exactly the text the
+// user needs to read.
+void report_message(const std::string& message, UINT icon,
+                    HWND owner = nullptr) {
+  std::wstring wide;
+  const int needed = ::MultiByteToWideChar(
+      CP_UTF8, 0, message.data(), static_cast<int>(message.size()),
+      nullptr, 0);
+  if (needed > 0) {
+    wide.resize(static_cast<std::size_t>(needed));
+    ::MultiByteToWideChar(CP_UTF8, 0, message.data(),
+                          static_cast<int>(message.size()), wide.data(),
+                          needed);
+  }
+  ::MessageBoxW(owner, wide.c_str(), L"QASSIMZ Host", MB_OK | icon);
+}
+
 void report_startup_failure(const std::string& message) {
-  const std::wstring wide(message.begin(), message.end());
-  ::MessageBoxW(nullptr, wide.c_str(), L"QASSIMZ Host",
-                MB_OK | MB_ICONERROR);
+  report_message(message, MB_ICONERROR);
 }
 
 }  // namespace
@@ -99,23 +118,12 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     report_startup_failure(dump_dir_secured.error().to_string());
     return qcore::host::kExitStartupFailure;
   }
-  // APP-05: single-instance lock, held for the process lifetime
-  // (the OS releases it on exit, including crashes). A second
-  // instance exits explicitly instead of racing the first over
-  // the same data directory.
-  auto instance = qcore::storage::instance_lock::acquire(
-      qassimz::host_app::instance_lock_file(data_directory.value()));
-  if (!instance.has_value()) {
-    if (instance.error().code ==
-        qcore::storage::errors::kStorageAlreadyRunning) {
-      report_startup_failure("QASSIMZ Host is already running.");
-    } else {
-      report_startup_failure(instance.error().to_string());
-    }
-    return qcore::host::kExitStartupFailure;
-  }
-  const qcore::storage::instance_lock instance_lock =
-      std::move(instance).take_value();
+  // APP-05 (Phase 06 Step 1): the single-instance lock is owned by
+  // the host's storage runtime now (storage_runtime acquires
+  // <data dir>/instance.lock before touching any other storage
+  // file), so main no longer acquires it directly. A second
+  // instance surfaces from host::create as kStorageAlreadyRunning
+  // and is reported below with the same explicit message.
   const qcore::result<void> crash_handler =
       qcore::diagnostics::install_crash_handler(
           qcore::diagnostics::crash_handler_options{dump_directory.value()});
@@ -126,6 +134,41 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   qcore::host::host_options options;
   options.app_id = "QASSIMZ.Host";
   options.window.title = "QASSIMZ Host";
+  // Storage bring-up (Phase 06 Step 1): the host opens its storage
+  // stack under the data directory (the same root the crash dumps
+  // and window state already use — one root, no scattered state).
+  options.storage_root = data_directory.value();
+  // Worker supervision (Phase 06 Step 2): the host launches and
+  // supervises qassimz-ipc-worker beside this executable. A
+  // worker failure degrades visibly (below) instead of failing
+  // startup.
+  options.enable_worker = true;
+  // Degradation after startup is visible (Phase 06): the host
+  // delivers each episode once through the message loop (never
+  // inside its timer poll); the app shows one warning box owned
+  // to the host window. A degradation already present at
+  // startup is covered by the startup box below instead, so it
+  // is reported exactly once.
+  qcore::host::host* host_ptr = nullptr;
+  options.on_degraded = [&host_ptr](const std::string& reason) {
+    const HWND owner =
+        host_ptr != nullptr
+            ? static_cast<HWND>(host_ptr->window_handle())
+            : nullptr;
+    report_message(
+        "QASSIMZ Host degraded while running.\n\n" + reason +
+            "\n\nThe host keeps running with the affected feature "
+            "disabled.",
+        MB_ICONWARNING, owner);
+  };
+  // Worker binary verification (Phase 06 Step 3) stays at its
+  // secure default (require_signed_worker = true). No signer
+  // thumbprint is configured yet — there is no code-signing
+  // certificate — so the worker fails closed with
+  // kSecurityNotConfigured and the degraded warning below says
+  // so, instead of launching an unverified binary. Pinning the
+  // thumbprint (and shipping worker-manifest.json/.sig) is the
+  // packaging step that turns the worker on.
   // Bounded teardown (Issue #28): explicit so the app's shutdown
   // bound is a visible choice, not an inherited default.
   options.teardown_watchdog_deadline = std::chrono::seconds(15);
@@ -137,14 +180,67 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   qcore::result<std::unique_ptr<qcore::host::host>> created =
       qcore::host::host::create(options);
   if (!created.has_value()) {
+    const qcore::error& error = created.error();
+    // Storage failures are user-visible (Phase 06 Step 1): the
+    // host never runs on half a storage stack, and the user sees
+    // what failed, with the path and the real error code. The
+    // classification is by origin (error category), not by code
+    // range: storage_runtime stamps every storage bring-up failure
+    // "qcore.host.storage" or "qcore.storage" — including wrapped
+    // security/argument/internal failures — so none can fall
+    // through to a silent exit. The already-running case keeps its
+    // dedicated message.
+    if (error.code == qcore::storage::errors::kStorageAlreadyRunning) {
+      report_startup_failure("QASSIMZ Host is already running.");
+      return qcore::host::kExitStartupFailure;
+    }
+    if (error.category == "qcore.host.storage" ||
+        error.category == "qcore.storage") {
+      report_startup_failure(
+          "QASSIMZ Host could not open its storage.\n\n" + error.message +
+          "\n\nError code: " + std::to_string(error.code));
+      return qcore::host::kExitStartupFailure;
+    }
     // The one startup-error -> exit-code mapping (host.hpp): a
     // missing or too-old WebView2 Runtime exits kExitRuntimeMissing,
     // every other startup failure kExitStartupFailure.
-    return qcore::host::exit_code_for_startup_error(created.error());
+    return qcore::host::exit_code_for_startup_error(error);
   }
   auto app_host = std::move(created).take_value();
   if (app_host == nullptr) {
     return qcore::host::kExitStartupFailure;
+  }
+  host_ptr = app_host.get();
+  // Degraded features are visible at startup (Phase 06 Steps 1
+  // and 2): the host runs with the affected feature disabled, and
+  // the user sees exactly what is degraded before the window
+  // opens. One warning box listing storage notes and the worker
+  // state, then run() as normal — never a silent fallback.
+  const qcore::host::host_storage_status storage_status =
+      app_host->storage_status();
+  const qcore::host::host_worker_status worker_status =
+      app_host->worker_status();
+  const bool worker_degraded =
+      worker_status.enabled &&
+      (worker_status.degraded ||
+       (worker_status.state != "running" &&
+        !worker_status.last_error.empty()));
+  if (storage_status.degraded || worker_degraded) {
+    std::string message = "QASSIMZ Host is running degraded:\n";
+    for (const std::string& note : storage_status.notes) {
+      message += "\n- storage: " + note;
+    }
+    if (worker_degraded) {
+      message += "\n- worker: " + worker_status.state + " (restarts: " +
+                 std::to_string(worker_status.restart_count) + ")";
+      if (!worker_status.failure_reason.empty()) {
+        message += ": " + worker_status.failure_reason;
+      } else if (!worker_status.last_error.empty()) {
+        message += ": " + worker_status.last_error;
+      }
+    }
+    report_message(message, MB_ICONWARNING,
+                   static_cast<HWND>(app_host->window_handle()));
   }
   return app_host->run();
 }

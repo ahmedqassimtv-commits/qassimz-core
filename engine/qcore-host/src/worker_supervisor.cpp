@@ -1,0 +1,1265 @@
+// engine/qcore-host/src/worker_supervisor.cpp — worker process
+// supervision (Phase 06 Step 2). See worker_supervisor.hpp for the
+// contract; docs/IPC_THREADING_CONTRACT.md for the threading rules
+// this file is built around.
+//
+// Shape: one pump thread runs run_supervision(): launch -> connect
+// -> handshake -> ping -> running, with bounded restart backoff
+// between launches. The channel's own reconnect machinery is
+// disabled (reconnect_max_attempts = 0): the supervisor is the
+// single restart authority, so a dead worker produces exactly one
+// restart decision, with the supervision_policy numbers.
+//
+// Launch order is forced by the transport's mandatory PID check:
+// the worker must exist before the pipe server can bind its PID,
+// so the child launches first and its client-side connect waits
+// for the pipe to appear (WaitNamedPipe slices inside the
+// worker's connect timeout).
+//
+// Every failure path records the real error (IPC code + message)
+// into the status snapshot and the log before any restart
+// decision: no silent catch, no bare return code.
+#include "qcore/host/worker_supervisor.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <windows.h>
+
+#include "detail/utf8.hpp"
+#include "qcore/error.hpp"
+#include "qcore/ipc/auth.hpp"
+#include "qcore/ipc/channel.hpp"
+#include "qcore/ipc/process.hpp"
+#include "qcore/ipc/protocol.hpp"
+#include "qcore/ipc/router.hpp"
+#include "qcore/ipc/transport.hpp"
+#include "qcore/logging.hpp"
+#include "qcore/result.hpp"
+#include "qcore/security/authenticode.hpp"
+#include "qcore/security/crypto.hpp"
+#include "qcore/security/errors.hpp"
+#include "qcore/security/secret_buffer.hpp"
+#include "qcore/security/signature.hpp"
+#include "supervision_policy.hpp"
+#include "worker_manifest.hpp"
+
+namespace qcore::host {
+
+std::string_view worker_state_name(worker_state state) noexcept {
+  switch (state) {
+    case worker_state::stopped:
+      return "stopped";
+    case worker_state::starting:
+      return "starting";
+    case worker_state::running:
+      return "running";
+    case worker_state::restarting:
+      return "restarting";
+    case worker_state::failed:
+      return "failed";
+    case worker_state::stopping:
+      return "stopping";
+  }
+  return "stopped";
+}
+
+namespace {
+
+constexpr const char* kLogSource = "host.worker";
+constexpr std::chrono::milliseconds kConnectSlice{250};
+constexpr std::chrono::milliseconds kPumpSlice{50};
+constexpr std::chrono::milliseconds kShutdownGrace{2000};
+constexpr std::chrono::milliseconds kTerminateGrace{2000};
+
+qcore::error ipc_error(int code, const std::string& message) {
+  return qcore::make_error(code, message, "qcore.ipc");
+}
+
+qcore::error supervisor_error(int code, const std::string& message) {
+  return qcore::make_error(code, message, kLogSource);
+}
+
+std::string hex_encode(const std::uint8_t* data, std::size_t size) {
+  static constexpr char kDigits[] = "0123456789abcdef";
+  std::string out;
+  out.resize(size * 2U);
+  for (std::size_t i = 0; i < size; ++i) {
+    // Cast before shifting: uint8_t promotes to signed int, and
+    // bugprone-signed-bitwise (CI gate) rejects bitwise ops on
+    // signed operands.
+    const unsigned byte = static_cast<unsigned>(data[i]);
+    out[2U * i] = kDigits[(byte >> 4U) & 0x0FU];
+    out[2U * i + 1U] = kDigits[byte & 0x0FU];
+  }
+  return out;
+}
+
+// Token source holding the per-launch token the supervisor minted
+// and handed to the worker through its environment. The channel
+// re-fetches on every handshake, so the source keeps the one
+// authoritative copy for the launch; it is wiped on destruction
+// (the channel is destroyed first — see teardown order).
+class fixed_token_source final : public qcore::ipc::token_source {
+ public:
+  explicit fixed_token_source(qcore::ipc::session_token token)
+      : token_(token) {}
+  ~fixed_token_source() override {
+    qcore::security::secure_zero(token_.data(), token_.size());
+  }
+  fixed_token_source(const fixed_token_source&) = delete;
+  fixed_token_source& operator=(const fixed_token_source&) = delete;
+  fixed_token_source(fixed_token_source&&) = delete;
+  fixed_token_source& operator=(fixed_token_source&&) = delete;
+  qcore::result<qcore::ipc::session_token> next_token() override {
+    return qcore::result<qcore::ipc::session_token>::ok(token_);
+  }
+
+ private:
+  qcore::ipc::session_token token_;
+};
+
+qcore::result<std::filesystem::path> derive_worker_exe() {
+  std::vector<wchar_t> buffer(4096, L'\0');
+  const DWORD length =
+      ::GetModuleFileNameW(nullptr, buffer.data(),
+                           static_cast<DWORD>(buffer.size()));
+  if (length == 0 || length >= buffer.size()) {
+    return qcore::result<std::filesystem::path>::err(supervisor_error(
+        qcore::errors::kInternal,
+        "could not resolve the host executable path for the worker"));
+  }
+  const std::filesystem::path exe(
+      std::wstring(buffer.data(), static_cast<std::size_t>(length)));
+  return qcore::result<std::filesystem::path>::ok(
+      exe.parent_path() / "qassimz-ipc-worker.exe");
+}
+
+qcore::result<std::string> make_pipe_name() {
+  qcore::ipc::cng_token_source cng;
+  auto token = cng.next_token();
+  if (!token.has_value()) {
+    return qcore::result<std::string>::err(token.error());
+  }
+  const qcore::ipc::session_token bytes = token.value();
+  return qcore::result<std::string>::ok(
+      "\\\\.\\pipe\\qassimz-ipc-" + hex_encode(bytes.data(), 8U));
+}
+
+// Deterministic pipe suffix from the host identity seed:
+// hex(SHA-256(seed || launch_counter_le64))[0..16]. The counter
+// makes every launch's pipe name distinct even though the seed
+// is stable across restarts; the seed keeps the name
+// unpredictable to anyone who does not hold the host identity
+// secret.
+qcore::result<std::string> make_seeded_pipe_name(
+    std::span<const std::uint8_t> seed, std::uint64_t launch_counter) {
+  std::vector<std::uint8_t> input(seed.begin(), seed.end());
+  for (unsigned int shift = 0; shift < 64U; shift += 8U) {
+    input.push_back(static_cast<std::uint8_t>(
+        (launch_counter >> shift) & 0xFFULL));
+  }
+  const qcore::result<qcore::security::sha256_digest> digest =
+      qcore::security::sha256(input);
+  if (!digest.has_value()) {
+    return qcore::result<std::string>::err(digest.error());
+  }
+  return qcore::result<std::string>::ok(
+      "\\\\.\\pipe\\qassimz-ipc-" +
+      hex_encode(digest.value().data(), 8U));
+}
+
+// Bounded whole-file read for pre-launch verification. Missing
+// files are named (the user-visible error must say WHICH file
+// the signed-worker gate needs); oversize files are rejected
+// before allocation.
+qcore::result<std::vector<std::uint8_t>> read_file_bounded(
+    const std::filesystem::path& path, std::uint64_t max_bytes,
+    const char* display_name) {
+  std::error_code ec;
+  const std::uint64_t size = std::filesystem::file_size(path, ec);
+  if (ec) {
+    return qcore::result<std::vector<std::uint8_t>>::err(supervisor_error(
+        qcore::errors::kNotFound,
+        std::string(display_name) + " is missing or unreadable"));
+  }
+  if (size > max_bytes) {
+    return qcore::result<std::vector<std::uint8_t>>::err(supervisor_error(
+        qcore::errors::kInvalidArgument,
+        std::string(display_name) + " exceeds the size limit"));
+  }
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    return qcore::result<std::vector<std::uint8_t>>::err(supervisor_error(
+        qcore::errors::kNotFound,
+        std::string(display_name) + " is missing or unreadable"));
+  }
+  std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+  if (size > 0) {
+    in.read(reinterpret_cast<char*>(bytes.data()),
+            static_cast<std::streamsize>(bytes.size()));
+    if (!in) {
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          supervisor_error(qcore::errors::kIoError,
+                           std::string("could not read ") +
+                               display_name));
+    }
+  }
+  return qcore::result<std::vector<std::uint8_t>>::ok(std::move(bytes));
+}
+
+}  // namespace
+
+struct worker_supervisor::impl {
+  struct call_command {
+    std::string type;
+    std::vector<std::uint8_t> payload;
+    call_callback callback;
+  };
+  struct pending_call {
+    enum class kind : std::uint8_t { user, ping, shutdown };
+    kind call_kind = kind::user;
+    call_callback callback;  // user calls only
+  };
+  struct launch_outcome {
+    bool stop = false;
+    // Terminal failure (pre-launch binary verification): the
+    // failure is deterministic for this exe/manifest pair, so
+    // retrying would only burn the restart budget. Supervision
+    // goes straight to failed without consuming a restart.
+    bool terminal = false;
+    // How long the connection stayed up (0 when it never
+    // connected): the policy turns this into the stability
+    // decision, keeping the arithmetic in one place.
+    std::chrono::milliseconds connected_for{0};
+  };
+
+  explicit impl(worker_supervisor_options supervisor_options)
+      : options(std::move(supervisor_options)) {
+    policy.max_restarts = options.max_restarts;
+    policy.base_delay = options.restart_base_delay;
+    policy.max_delay = options.restart_max_delay;
+    policy.stability_period = options.stability_period;
+  }
+
+  impl(const impl&) = delete;
+  impl& operator=(const impl&) = delete;
+  impl(impl&&) = delete;
+  impl& operator=(impl&&) = delete;
+
+  ~impl() {
+    // The public destructor stops first; this is the last-resort
+    // join so a thread can never outlive the impl.
+    stop_requested.store(true, std::memory_order_release);
+    wake.notify_all();
+    if (thread.joinable()) {
+      if (std::this_thread::get_id() ==
+          pump_thread_id.load(std::memory_order_acquire)) {
+        thread.detach();
+      } else {
+        thread.join();
+      }
+    }
+  }
+
+  // ---- logging (best effort, never throws into the pump loop) ----
+  void log(qcore::logging::level severity, const std::string& message,
+           std::vector<qcore::logging::field> fields = {}) {
+    if (options.logger == nullptr) {
+      return;
+    }
+    try {
+      options.logger->log(severity, message, kLogSource,
+                          std::move(fields));
+    } catch (...) {
+      // Logging must never take the pump thread down. The failure
+      // is counted, not silently swallowed: a supervisor whose
+      // log sink throws leaves evidence in dropped_log_lines.
+      dropped_log_lines.fetch_add(1, std::memory_order_relaxed);
+    }
+  }
+
+  // ---- status publication (any thread reads, pump thread writes) --
+  void publish_state(worker_state state) {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      snapshot.state = state;
+    }
+    wake.notify_all();
+  }
+
+  void publish_pid(std::uint32_t pid) {
+    std::lock_guard<std::mutex> lock(mutex);
+    snapshot.worker_pid = pid;
+  }
+
+  void publish_restart_count() {
+    std::lock_guard<std::mutex> lock(mutex);
+    snapshot.restart_count = restart_count;
+  }
+
+  // Records the failure that ended a launch: status + log, before
+  // any restart decision reads it.
+  void record_error(const qcore::error& error) {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      snapshot.last_error = error;
+    }
+    log(qcore::logging::level::warning, "worker failure",
+        {{"code", std::to_string(error.code)},
+         {"error", error.message}});
+    wake.notify_all();
+  }
+
+  // ---- mailbox ---------------------------------------------------
+  void safe_invoke(call_callback& callback,
+                   qcore::result<std::vector<std::uint8_t>> outcome) {
+    if (!callback) {
+      return;
+    }
+    try {
+      callback(std::move(outcome));
+    } catch (...) {
+      log(qcore::logging::level::warning,
+          "worker call callback threw; outcome dropped");
+    }
+  }
+
+  std::deque<call_command> take_mailbox() {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::deque<call_command> taken;
+    taken.swap(mailbox);
+    return taken;
+  }
+
+  // Calls queued while the worker is not running fail fast with a
+  // named error instead of waiting out a restart backoff.
+  void fail_queued_calls() {
+    std::deque<call_command> queued = take_mailbox();
+    for (call_command& command : queued) {
+      safe_invoke(command.callback,
+                  qcore::result<std::vector<std::uint8_t>>::err(ipc_error(
+                      qcore::ipc::errors::kIpcNotConnected,
+                      "worker is not running")));
+    }
+  }
+
+  void drain_mailbox_send(qcore::ipc::channel& chan) {
+    std::deque<call_command> queued = take_mailbox();
+    for (call_command& command : queued) {
+      auto sent = chan.send_request(std::move(command.type),
+                                    std::move(command.payload));
+      if (!sent.has_value()) {
+        safe_invoke(command.callback,
+                    qcore::result<std::vector<std::uint8_t>>::err(
+                        sent.error()));
+        continue;
+      }
+      pending[sent.value()] =
+          pending_call{pending_call::kind::user,
+                       std::move(command.callback)};
+    }
+  }
+
+  // ---- channel response routing (pump thread only) ---------------
+  // Takes the outcome by value (the channel's callback shape) and
+  // moves the payload out of it: no payload copy on the hot path.
+  void on_response(std::uint64_t id,
+                   qcore::result<qcore::ipc::envelope> outcome) {
+    try {
+      const auto found = pending.find(id);
+      if (found == pending.end()) {
+        return;  // the channel guarantees known ids; defensive
+      }
+      pending_call entry = std::move(found->second);
+      pending.erase(found);
+      switch (entry.call_kind) {
+        case pending_call::kind::ping:
+          ping_done = true;
+          if (outcome.has_value()) {
+            ping_reply = std::move(outcome).take_value().payload;
+          } else {
+            ping_error = outcome.error();
+          }
+          return;
+        case pending_call::kind::shutdown:
+          shutdown_done = true;
+          return;
+        case pending_call::kind::user:
+          if (outcome.has_value()) {
+            safe_invoke(entry.callback,
+                        qcore::result<std::vector<std::uint8_t>>::ok(
+                            std::move(outcome).take_value().payload));
+          } else {
+            safe_invoke(entry.callback,
+                        qcore::result<std::vector<std::uint8_t>>::err(
+                            outcome.error()));
+          }
+          return;
+      }
+    } catch (...) {
+      log(qcore::logging::level::warning,
+          "worker response routing failed");
+    }
+  }
+
+  // ---- failure causes --------------------------------------------
+  qcore::error worker_exit_error(qcore::ipc::child_process& child) {
+    std::string message = "worker process exited";
+    const auto exit = child.wait_for_exit(std::chrono::milliseconds{0});
+    if (exit.has_value()) {
+      message += " (exit code " + std::to_string(exit.value()) + ")";
+    }
+    return ipc_error(qcore::ipc::errors::kIpcNotConnected, message);
+  }
+
+  // ---- teardown ----------------------------------------------------
+  // Ordered: channel close (in-flight calls fail exactly once) ->
+  // transport close -> worker exit (graceful wait first when a
+  // shutdown was requested, terminate otherwise) -> pid cleared.
+  // The channel/transport objects themselves destruct after this
+  // returns, transport before channel by declaration order in
+  // run_one_launch. The job handle closes in pump_main (after the
+  // last launch), killing anything still assigned.
+  //
+  // On a failure teardown (stop not requested) `restarting` is
+  // published BEFORE the channel closes: chan->close() fires the
+  // pending callbacks synchronously, and a status() read from
+  // inside one of those callbacks must never observe the stale
+  // `running` snapshot (with the pid about to clear) — the launch
+  // has already failed at that point. The stop path publishes
+  // `stopping` itself (stop_sequence) and is exempt.
+  void teardown_launch(qcore::ipc::channel* chan,
+                       qcore::ipc::named_pipe_transport* transport,
+                       qcore::ipc::child_process* child,
+                       bool graceful_wait) {
+    if (!stop_seen()) {
+      publish_state(worker_state::restarting);
+    }
+    if (chan != nullptr) {
+      chan->close();
+    }
+    if (transport != nullptr) {
+      transport->close();
+    }
+    if (child != nullptr && child->is_running()) {
+      if (graceful_wait) {
+        const auto exit = child->wait_for_exit(kShutdownGrace);
+        if (!exit.has_value()) {
+          child->terminate();
+          static_cast<void>(child->wait_for_exit(kTerminateGrace));
+        }
+      } else {
+        child->terminate();
+        static_cast<void>(child->wait_for_exit(kTerminateGrace));
+      }
+    }
+    publish_pid(0);
+  }
+
+  // Graceful stop while connected: ask the worker to shut down
+  // (bounded grace), then the ordered teardown.
+  void stop_sequence(qcore::ipc::channel& chan,
+                     qcore::ipc::named_pipe_transport& transport,
+                     qcore::ipc::child_process& child) {
+    publish_state(worker_state::stopping);
+    if (chan.state() == qcore::ipc::channel_state::connected) {
+      shutdown_done = false;
+      auto sent = chan.send_request("worker.shutdown", {});
+      if (sent.has_value()) {
+        pending[sent.value()] =
+            pending_call{pending_call::kind::shutdown, call_callback{}};
+        const auto deadline =
+            std::chrono::steady_clock::now() + kShutdownGrace;
+        while (!shutdown_done && child.is_running() &&
+               std::chrono::steady_clock::now() < deadline) {
+          const auto pumped = transport.pump();
+          if (!pumped.has_value()) {
+            break;
+          }
+        }
+      }
+    }
+    teardown_launch(&chan, &transport, &child, true);
+  }
+
+  bool stop_seen() const noexcept {
+    return stop_requested.load(std::memory_order_acquire);
+  }
+
+  // ---- pre-launch binary verification (Phase 06 Step 3) --------
+  // Authenticode first (is this binary signed by the pinned
+  // signer at all), then the signed manifest (is this exact exe
+  // the one the pinned Ed25519 key vouched for, at a version the
+  // rollback guard accepts). Any failure is terminal for the
+  // launch: the worker never spawns. Runs on the pump thread;
+  // the exe read is bounded (256 MiB sanity cap).
+  qcore::result<void> verify_worker_before_launch() {
+    if (options.authenticode_verifier) {
+      const qcore::result<void> authenticode =
+          options.authenticode_verifier(worker_exe);
+      if (!authenticode.has_value()) {
+        return authenticode;
+      }
+    } else {
+      if (!options.worker_signer_thumbprint.has_value()) {
+        return qcore::result<void>::err(supervisor_error(
+            qcore::security::errors::kSecurityNotConfigured,
+            "worker signer thumbprint is not configured"));
+      }
+      qcore::security::authenticode_verify_options verify_options;
+      verify_options.pinned_sha256_thumbprint =
+          options.worker_signer_thumbprint.value();
+      verify_options.revocation_store = options.revocation_store;
+      const qcore::result<void> authenticode =
+          qcore::security::verify_authenticode_file(worker_exe,
+                                                    verify_options);
+      if (!authenticode.has_value()) {
+        return authenticode;
+      }
+    }
+
+    const std::filesystem::path dir = worker_exe.parent_path();
+    const auto manifest = read_file_bounded(
+        dir / "worker-manifest.json", std::uint64_t{64} * 1024U,
+        "worker manifest file (worker-manifest.json)");
+    if (!manifest.has_value()) {
+      return qcore::result<void>::err(manifest.error());
+    }
+    const auto signature = read_file_bounded(
+        dir / "worker-manifest.sig", std::uint64_t{4} * 1024U,
+        "worker manifest signature file (worker-manifest.sig)");
+    if (!signature.has_value()) {
+      return qcore::result<void>::err(signature.error());
+    }
+    const auto exe_bytes = read_file_bounded(
+        worker_exe, std::uint64_t{256} * 1024U * 1024U,
+        "worker executable");
+    if (!exe_bytes.has_value()) {
+      return qcore::result<void>::err(exe_bytes.error());
+    }
+
+    detail::manifest_verifier_fn verifier = options.manifest_verifier;
+    if (!verifier) {
+      // Production default: pinned Ed25519 keys + the persistent
+      // rollback guard through the launch-semantics adapter.
+      // create() guarantees rollback_guard is set on this path.
+      // The SHA-256 comparison already ran inside
+      // verify_worker_manifest, so apply_fn has nothing left to
+      // apply — verify_and_commit still records the version
+      // before apply_fn per amendment 5.
+      verifier = [this](
+                     const qcore::security::signed_payload_request&
+                         request) {
+        detail::launch_rollback_guard launch_guard(
+            *options.rollback_guard);
+        return qcore::security::verify_and_commit_pinned_payload(
+            request, launch_guard,
+            [] { return qcore::result<void>::ok(); });
+      };
+    }
+    return detail::verify_worker_manifest(
+        detail::worker_manifest_inputs{manifest.value(),
+                                       signature.value(),
+                                       exe_bytes.value()},
+        verifier);
+  }
+
+  // ---- one launch: connect -> handshake -> ping -> running -------
+  launch_outcome run_one_launch() {
+    // Pre-launch binary verification (Phase 06 Step 3): the
+    // worker exe must pass Authenticode + signed-manifest checks
+    // before any process exists. A failure here is terminal —
+    // deterministic for this exe/manifest pair — so it never
+    // consumes restart budget. The opt-out (tests with the
+    // unsigned test worker) is logged once per cycle, never
+    // silent.
+    if (options.require_signed_worker) {
+      const qcore::result<void> verified = verify_worker_before_launch();
+      if (!verified.has_value()) {
+        record_error(verified.error());
+        return {false, true, std::chrono::milliseconds{0}};
+      }
+    } else if (!signature_skip_logged) {
+      signature_skip_logged = true;
+      log(qcore::logging::level::warning,
+          "worker signature checks disabled by options "
+          "(require_signed_worker=false)");
+    }
+    // Per-launch pipe name: derived from the host identity seed
+    // when one is configured, else the per-cycle random name.
+    std::string launch_pipe_name = pipe_name;
+    if (!options.pipe_name_seed.empty()) {
+      auto seeded = make_seeded_pipe_name(options.pipe_name_seed,
+                                          launch_counter);
+      if (!seeded.has_value()) {
+        record_error(seeded.error());
+        return {};
+      }
+      launch_pipe_name = seeded.value();
+    }
+    ++launch_counter;
+
+    // Per-launch session token (CNG). The worker receives it via
+    // its environment; every other copy is wiped after launch.
+    qcore::ipc::cng_token_source cng;
+    auto token_made = cng.next_token();
+    if (!token_made.has_value()) {
+      record_error(token_made.error());
+      return {};
+    }
+    qcore::ipc::session_token token =
+        std::move(token_made).take_value();
+    std::string token_hex = hex_encode(token.data(), token.size());
+
+    const auto exe_utf8 = detail::path_to_utf8(worker_exe);
+    if (!exe_utf8.has_value()) {
+      qcore::security::secure_zero(token.data(), token.size());
+      qcore::security::secure_zero(token_hex.data(), token_hex.size());
+      record_error(exe_utf8.error());
+      return {};
+    }
+    qcore::ipc::child_process_options child_options;
+    child_options.exe_path = exe_utf8.value();
+    child_options.arguments_list = {launch_pipe_name};
+    child_options.env_extra = {
+        {"QASSIMZ_IPC_TOKEN", token_hex},
+        {"QASSIMZ_IPC_HOST_PID",
+         std::to_string(
+             static_cast<std::uint32_t>(::GetCurrentProcessId()))}};
+    for (const auto& entry : options.extra_env) {
+      child_options.env_extra.push_back(entry);
+    }
+    auto child_made =
+        qcore::ipc::child_process::launch(child_options, job.get());
+    for (auto& entry : child_options.env_extra) {
+      qcore::security::secure_zero(entry.second.data(),
+                                   entry.second.size());
+    }
+    qcore::security::secure_zero(token_hex.data(), token_hex.size());
+    if (!child_made.has_value()) {
+      qcore::security::secure_zero(token.data(), token.size());
+      record_error(child_made.error());
+      return {};
+    }
+    auto child = std::move(child_made).take_value();
+    publish_pid(child->pid());
+    auto tokens = std::make_shared<fixed_token_source>(token);
+    qcore::security::secure_zero(token.data(), token.size());
+
+    // Channel + transport: declared router -> channel -> transport
+    // so destruction runs transport, channel, router (the
+    // transport drives a non-owning channel*, the channel a
+    // non-owning router*).
+    qcore::ipc::router router_local(options.logger);
+    qcore::ipc::channel_options channel_options;
+    channel_options.peer_role = qcore::ipc::role::worker;
+    channel_options.timeouts.handshake_timeout =
+        options.handshake_timeout;
+    // The supervisor is the single restart authority: the
+    // channel's internal reconnect is disabled so a disconnect is
+    // terminal for this launch and the restart decision (with its
+    // backoff and cap) happens exactly once, here.
+    channel_options.timeouts.reconnect_max_attempts = 0;
+    channel_options.expected_peer_pid = child->pid();
+    auto channel_made = qcore::ipc::channel::create(
+        channel_options,
+        std::make_shared<qcore::ipc::system_clock_source>(), tokens,
+        std::make_shared<qcore::ipc::default_authorizer>(),
+        &router_local,
+        [this](std::uint64_t id,
+               qcore::result<qcore::ipc::envelope> outcome) {
+          on_response(id, std::move(outcome));
+        },
+        options.logger);
+    if (!channel_made.has_value()) {
+      record_error(channel_made.error());
+      teardown_launch(nullptr, nullptr, child.get(), false);
+      return {};
+    }
+    auto chan = std::move(channel_made).take_value();
+
+    qcore::ipc::pipe_transport_options transport_options;
+    transport_options.pipe_name = launch_pipe_name;
+    transport_options.is_server = true;
+    transport_options.connect_timeout = kConnectSlice;
+    transport_options.pump_timeout = kPumpSlice;
+    transport_options.expected_peer_pid = child->pid();
+    auto transport_made = qcore::ipc::named_pipe_transport::create(
+        transport_options, chan.get(), options.logger);
+    if (!transport_made.has_value()) {
+      record_error(transport_made.error());
+      teardown_launch(chan.get(), nullptr, child.get(), false);
+      return {};
+    }
+    auto transport = std::move(transport_made).take_value();
+
+    // -- connect phase (sliced so a dead worker or a stop request
+    //    is seen within one slice, not after the full timeout) --
+    const auto launch_started = std::chrono::steady_clock::now();
+    const auto connect_deadline =
+        launch_started + options.handshake_timeout;
+    while (true) {
+      if (stop_seen()) {
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {true, false, std::chrono::milliseconds{0}};
+      }
+      if (!child->is_running()) {
+        record_error(worker_exit_error(*child));
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {};
+      }
+      fail_queued_calls();
+      const auto connected = transport->connect();
+      if (connected.has_value()) {
+        break;
+      }
+      if (connected.error().code !=
+          qcore::ipc::errors::kIpcTimeout) {
+        record_error(connected.error());
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {};
+      }
+      transport->disconnect();
+      if (std::chrono::steady_clock::now() >= connect_deadline) {
+        record_error(ipc_error(qcore::ipc::errors::kIpcTimeout,
+                               "worker did not connect in time"));
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {};
+      }
+    }
+    const auto connected_at = std::chrono::steady_clock::now();
+
+    // -- handshake phase --
+    const auto shaken = chan->begin_handshake();
+    if (!shaken.has_value()) {
+      record_error(shaken.error());
+      teardown_launch(chan.get(), transport.get(), child.get(),
+                      false);
+      return {};
+    }
+    const auto handshake_deadline =
+        connected_at + options.handshake_timeout +
+        std::chrono::milliseconds{1000};
+    while (chan->state() != qcore::ipc::channel_state::connected) {
+      if (stop_seen()) {
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {true, false, std::chrono::milliseconds{0}};
+      }
+      fail_queued_calls();
+      const auto pumped = transport->pump();
+      if (chan->state() == qcore::ipc::channel_state::connected) {
+        break;
+      }
+      if (!child->is_running()) {
+        record_error(worker_exit_error(*child));
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {};
+      }
+      if (!pumped.has_value()) {
+        // The channel's own handshake deadline surfaces as a
+        // closed channel + kIpcNotConnected from pump(); name the
+        // timeout when the deadline is what actually expired.
+        const bool deadline_hit =
+            std::chrono::steady_clock::now() - connected_at >=
+            options.handshake_timeout;
+        if (pumped.error().code ==
+                qcore::ipc::errors::kIpcNotConnected &&
+            chan->state() == qcore::ipc::channel_state::closed &&
+            deadline_hit) {
+          record_error(ipc_error(qcore::ipc::errors::kIpcTimeout,
+                                 "handshake timed out"));
+        } else {
+          record_error(pumped.error());
+        }
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {};
+      }
+      if (chan->state() == qcore::ipc::channel_state::closed) {
+        record_error(ipc_error(qcore::ipc::errors::kIpcNotConnected,
+                               "channel closed during handshake"));
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {};
+      }
+      if (std::chrono::steady_clock::now() >= handshake_deadline) {
+        record_error(ipc_error(qcore::ipc::errors::kIpcTimeout,
+                               "handshake timed out"));
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {};
+      }
+    }
+
+    // -- liveness proof: worker.ping must echo its payload --
+    ping_done = false;
+    ping_error.reset();
+    ping_reply.clear();
+    const std::vector<std::uint8_t> ping_payload{'p', 'i', 'n', 'g'};
+    auto ping_sent = chan->send_request("worker.ping", ping_payload);
+    if (!ping_sent.has_value()) {
+      record_error(ping_sent.error());
+      teardown_launch(chan.get(), transport.get(), child.get(),
+                      false);
+      return {};
+    }
+    pending[ping_sent.value()] =
+        pending_call{pending_call::kind::ping, call_callback{}};
+    const auto ping_deadline = std::chrono::steady_clock::now() +
+                               std::chrono::milliseconds{6000};
+    while (!ping_done) {
+      if (stop_seen()) {
+        stop_sequence(*chan, *transport, *child);
+        return {true, false, std::chrono::milliseconds{0}};
+      }
+      fail_queued_calls();
+      const auto pumped = transport->pump();
+      if (ping_done) {
+        break;
+      }
+      if (!child->is_running()) {
+        record_error(worker_exit_error(*child));
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {};
+      }
+      if (!pumped.has_value()) {
+        record_error(pumped.error());
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {};
+      }
+      if (std::chrono::steady_clock::now() >= ping_deadline) {
+        record_error(ipc_error(qcore::ipc::errors::kIpcTimeout,
+                               "worker.ping timed out"));
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {};
+      }
+    }
+    if (ping_error.has_value()) {
+      record_error(ping_error.value());
+      teardown_launch(chan.get(), transport.get(), child.get(),
+                      false);
+      return {};
+    }
+    if (ping_reply != ping_payload) {
+      record_error(ipc_error(
+          qcore::ipc::errors::kIpcBadEnvelope,
+          "worker.ping reply did not echo the request payload"));
+      teardown_launch(chan.get(), transport.get(), child.get(),
+                      false);
+      return {};
+    }
+
+    // -- running --
+    publish_state(worker_state::running);
+    log(qcore::logging::level::info, "worker running",
+        {{"pid", std::to_string(child->pid())},
+         {"restarts", std::to_string(restart_count)}});
+    const auto running_since = std::chrono::steady_clock::now();
+    while (true) {
+      if (stop_seen()) {
+        stop_sequence(*chan, *transport, *child);
+        const auto connected_for =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - running_since);
+        return {true, false, connected_for};
+      }
+      drain_mailbox_send(*chan);
+      const auto pumped = transport->pump();
+      const auto connected_for =
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now() - running_since);
+      if (!child->is_running()) {
+        record_error(worker_exit_error(*child));
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {false, false, connected_for};
+      }
+      if (!pumped.has_value()) {
+        record_error(pumped.error());
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {false, false, connected_for};
+      }
+      if (chan->state() == qcore::ipc::channel_state::closed) {
+        record_error(ipc_error(qcore::ipc::errors::kIpcNotConnected,
+                               "channel closed"));
+        teardown_launch(chan.get(), transport.get(), child.get(),
+                        false);
+        return {false, false, connected_for};
+      }
+    }
+  }
+
+  // Backoff wait: wakes on stop or on a queued call (which fails
+  // fast instead of waiting out the delay).
+  void wait_interruptible(std::chrono::milliseconds delay) {
+    const auto deadline = std::chrono::steady_clock::now() + delay;
+    std::unique_lock<std::mutex> lock(mutex);
+    while (!stop_seen()) {
+      const auto remaining = deadline - std::chrono::steady_clock::now();
+      if (remaining <= std::chrono::milliseconds{0}) {
+        return;
+      }
+      wake.wait_for(lock, remaining);
+      if (!mailbox.empty()) {
+        std::deque<call_command> queued;
+        queued.swap(mailbox);
+        lock.unlock();
+        for (call_command& command : queued) {
+          safe_invoke(
+              command.callback,
+              qcore::result<std::vector<std::uint8_t>>::err(ipc_error(
+                  qcore::ipc::errors::kIpcNotConnected,
+                  "worker is not running")));
+        }
+        lock.lock();
+      }
+    }
+  }
+
+  void run_supervision() {
+    // Active-process limit 1: the worker fills the job by itself,
+    // so it cannot spawn children of its own (Phase 06 Step 2,
+    // order 2.1). Breakaway is never permitted (job_object), so
+    // there is no spawn path out of the job either.
+    qcore::ipc::job_object_options job_options;
+    job_options.active_process_limit = 1;
+    auto job_made = qcore::ipc::job_object::create(job_options);
+    if (!job_made.has_value()) {
+      record_error(job_made.error());
+      publish_state(worker_state::failed);
+      return;
+    }
+    job = std::move(job_made).take_value();
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      snapshot.job_handle = job->native_handle();
+    }
+    while (!stop_seen()) {
+      publish_state(worker_state::starting);
+      const launch_outcome outcome = run_one_launch();
+      if (stop_seen() || outcome.stop) {
+        break;
+      }
+      if (outcome.terminal) {
+        // Pre-launch verification failed: deterministic for this
+        // exe/manifest pair. Retrying cannot succeed, so the
+        // restart budget is not consumed — failed immediately,
+        // with the security error already recorded.
+        log(qcore::logging::level::error,
+            "worker binary verification failed; worker stays down");
+        publish_state(worker_state::failed);
+        return;
+      }
+      failure_count = detail::next_failure_count(
+          policy, failure_count, outcome.connected_for);
+      if (detail::restart_budget_exhausted(policy, failure_count)) {
+        log(qcore::logging::level::error,
+            "worker restart budget exhausted; worker stays down",
+            {{"restarts", std::to_string(restart_count)}});
+        publish_state(worker_state::failed);
+        return;
+      }
+      ++restart_count;
+      publish_restart_count();
+      publish_state(worker_state::restarting);
+      log(qcore::logging::level::warning, "worker restarting",
+          {{"restart", std::to_string(restart_count)},
+           {"delay_ms",
+            std::to_string(detail::restart_delay(policy, failure_count)
+                               .count())}});
+      wait_interruptible(detail::restart_delay(policy, failure_count));
+    }
+  }
+
+  void pump_main() {
+    try {
+      run_supervision();
+    } catch (...) {
+      record_error(supervisor_error(
+          qcore::errors::kInternal,
+          "worker supervisor pump thread failed unexpectedly"));
+      publish_state(worker_state::failed);
+    }
+    fail_queued_calls();
+    if (job != nullptr) {
+      job->close();
+      job.reset();
+      std::lock_guard<std::mutex> lock(mutex);
+      snapshot.job_handle = nullptr;
+    }
+    publish_pid(0);
+    if (stop_seen()) {
+      publish_state(worker_state::stopped);
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      thread_done = true;
+    }
+    wake.notify_all();
+  }
+
+  worker_supervisor_options options;
+  detail::supervision_policy policy;
+  std::string pipe_name;
+  std::filesystem::path worker_exe;
+
+  std::thread thread;
+  // Serializes start()/stop() thread management so concurrent
+  // stop() calls cannot both join() the same thread. Never taken
+  // on the pump thread (the self-thread check in stop() runs
+  // first, against pump_thread_id).
+  std::mutex lifecycle_mutex;
+  std::atomic<std::thread::id> pump_thread_id{};
+  std::atomic<bool> stop_requested{false};
+  // Log lines the sink threw on (see log()): counted so a broken
+  // log path is observable state, not a silent swallow.
+  std::atomic<std::uint64_t> dropped_log_lines{0};
+
+  mutable std::mutex mutex;
+  std::condition_variable wake;
+  std::deque<call_command> mailbox;  // guarded by mutex
+  worker_status snapshot;            // guarded by mutex
+  bool started_once = false;         // guarded by mutex
+  bool thread_done = false;          // guarded by mutex
+
+  // Pump-thread only:
+  std::unique_ptr<qcore::ipc::job_object> job;
+  std::uint32_t failure_count = 0;
+  std::uint32_t restart_count = 0;
+  // Launches attempted this cycle; feeds the seeded pipe-name
+  // derivation so each launch gets a distinct pipe name.
+  std::uint64_t launch_counter = 0;
+  // The require_signed_worker=false opt-out is logged once per
+  // cycle (reset in start()).
+  bool signature_skip_logged = false;
+  std::map<std::uint64_t, pending_call> pending;
+  bool ping_done = false;
+  std::optional<qcore::error> ping_error;
+  std::vector<std::uint8_t> ping_reply;
+  bool shutdown_done = false;
+};
+
+worker_supervisor::worker_supervisor(std::unique_ptr<impl> impl)
+    : impl_(std::move(impl)) {}
+
+qcore::result<std::unique_ptr<worker_supervisor>>
+worker_supervisor::create(worker_supervisor_options options) {
+  if (options.handshake_timeout <= std::chrono::milliseconds{0} ||
+      options.restart_base_delay < std::chrono::milliseconds{0} ||
+      options.restart_max_delay < std::chrono::milliseconds{0} ||
+      options.stability_period < std::chrono::milliseconds{0}) {
+    return qcore::result<std::unique_ptr<worker_supervisor>>::err(
+        supervisor_error(qcore::errors::kInvalidArgument,
+                         "worker supervisor timeouts/delays must be "
+                         "positive (delays may be zero)"));
+  }
+  if (options.require_signed_worker && !options.manifest_verifier &&
+      options.rollback_guard == nullptr) {
+    return qcore::result<std::unique_ptr<worker_supervisor>>::err(
+        supervisor_error(qcore::errors::kInvalidArgument,
+                         "require_signed_worker needs a rollback "
+                         "guard (or an injected manifest verifier) "
+                         "for manifest verification"));
+  }
+  auto impl = std::make_unique<worker_supervisor::impl>(
+      std::move(options));
+  return qcore::result<std::unique_ptr<worker_supervisor>>::ok(
+      std::unique_ptr<worker_supervisor>(
+          new worker_supervisor(std::move(impl))));
+}
+
+worker_supervisor::~worker_supervisor() {
+  // A destructor must not let an exception escape: stop() builds
+  // result/error values (allocations can throw), so contain it
+  // here. A contained failure is counted in dropped_log_lines —
+  // the same observable sink the log path uses — never silently
+  // swallowed. Callers that need the stop() error call stop()
+  // explicitly before destruction (the host does).
+  try {
+    static_cast<void>(stop());
+  } catch (...) {
+    impl_->dropped_log_lines.fetch_add(1, std::memory_order_relaxed);
+  }
+}
+
+qcore::result<void> worker_supervisor::start() {
+  impl& im = *impl_;
+  std::unique_lock<std::mutex> lifecycle_lock(im.lifecycle_mutex);
+  if (im.thread.joinable()) {
+    bool done = false;
+    {
+      std::lock_guard<std::mutex> lock(im.mutex);
+      done = im.thread_done;
+    }
+    if (!done) {
+      return qcore::result<void>::err(supervisor_error(
+          qcore::errors::kInvalidArgument,
+          "worker supervisor is already started"));
+    }
+    im.thread.join();
+  }
+  if (im.options.worker_exe.empty()) {
+    auto derived = derive_worker_exe();
+    if (!derived.has_value()) {
+      return qcore::result<void>::err(derived.error());
+    }
+    im.worker_exe = derived.value();
+  } else {
+    im.worker_exe = im.options.worker_exe;
+  }
+  auto pipe = make_pipe_name();
+  if (!pipe.has_value()) {
+    return qcore::result<void>::err(pipe.error());
+  }
+  im.pipe_name = pipe.value();
+  std::deque<impl::call_command> stale;
+  {
+    std::lock_guard<std::mutex> lock(im.mutex);
+    stale.swap(im.mailbox);
+    im.snapshot = worker_status{};
+    im.snapshot.state = worker_state::starting;
+    im.started_once = true;
+    im.thread_done = false;
+  }
+  im.stop_requested.store(false, std::memory_order_release);
+  im.failure_count = 0;
+  im.restart_count = 0;
+  im.launch_counter = 0;
+  im.signature_skip_logged = false;
+  try {
+    im.thread = std::thread([&im] { im.pump_main(); });
+  } catch (const std::system_error&) {
+    // No pump thread exists: mark the cycle done so call()
+    // completes on the calling thread instead of queueing into a
+    // mailbox nobody drains, and a later start() can retry.
+    {
+      std::lock_guard<std::mutex> lock(im.mutex);
+      im.thread_done = true;
+      im.snapshot.state = worker_state::stopped;
+    }
+    im.wake.notify_all();
+    return qcore::result<void>::err(supervisor_error(
+        qcore::errors::kInternal,
+        "could not spawn the worker pump thread"));
+  }
+  im.pump_thread_id.store(im.thread.get_id(),
+                          std::memory_order_release);
+  // Stale callbacks complete after the new cycle is live and
+  // outside lifecycle_mutex: a callback may itself call stop()
+  // or call(), and must not deadlock against this start().
+  lifecycle_lock.unlock();
+  for (impl::call_command& command : stale) {
+    im.safe_invoke(command.callback,
+                   qcore::result<std::vector<std::uint8_t>>::err(
+                       ipc_error(qcore::ipc::errors::kIpcNotConnected,
+                                 "worker supervisor restarted")));
+  }
+  return qcore::result<void>::ok();
+}
+
+qcore::result<worker_status> worker_supervisor::wait_first_outcome(
+    std::chrono::milliseconds timeout) {
+  impl& im = *impl_;
+  std::unique_lock<std::mutex> lock(im.mutex);
+  if (!im.started_once) {
+    return qcore::result<worker_status>::err(supervisor_error(
+        qcore::errors::kInvalidArgument,
+        "wait_first_outcome called before start()"));
+  }
+  const bool done = im.wake.wait_for(lock, timeout, [&im] {
+    return im.snapshot.state == worker_state::running ||
+           im.snapshot.state == worker_state::failed ||
+           im.snapshot.state == worker_state::stopped;
+  });
+  if (!done) {
+    return qcore::result<worker_status>::err(ipc_error(
+        qcore::ipc::errors::kIpcTimeout,
+        "worker did not reach a first outcome in time"));
+  }
+  return qcore::result<worker_status>::ok(im.snapshot);
+}
+
+void worker_supervisor::call(std::string type,
+                             std::vector<std::uint8_t> payload,
+                             call_callback callback) {
+  impl& im = *impl_;
+  {
+    std::lock_guard<std::mutex> lock(im.mutex);
+    if (im.started_once && !im.thread_done) {
+      im.mailbox.push_back(impl::call_command{std::move(type),
+                                              std::move(payload),
+                                              std::move(callback)});
+      im.wake.notify_all();
+      return;
+    }
+  }
+  // No pump thread to run the callback on: complete the call on
+  // the calling thread (documented in the header).
+  im.safe_invoke(callback,
+                 qcore::result<std::vector<std::uint8_t>>::err(
+                     ipc_error(qcore::ipc::errors::kIpcNotConnected,
+                               "worker supervisor is not running")));
+}
+
+qcore::result<void> worker_supervisor::stop() {
+  impl& im = *impl_;
+  // Self-thread check first, against the atomic id: taking
+  // lifecycle_mutex here could deadlock against a concurrent
+  // stop() that holds it across join().
+  if (std::this_thread::get_id() ==
+      im.pump_thread_id.load(std::memory_order_acquire)) {
+    im.stop_requested.store(true, std::memory_order_release);
+    im.wake.notify_all();
+    return qcore::result<void>::err(supervisor_error(
+        qcore::errors::kInvalidArgument,
+        "stop() must not be called from a worker call callback"));
+  }
+  std::lock_guard<std::mutex> lifecycle_lock(im.lifecycle_mutex);
+  if (!im.thread.joinable()) {
+    return qcore::result<void>::ok();
+  }
+  im.stop_requested.store(true, std::memory_order_release);
+  im.wake.notify_all();
+  im.thread.join();
+  im.pump_thread_id.store(std::thread::id{},
+                          std::memory_order_release);
+  return qcore::result<void>::ok();
+}
+
+worker_status worker_supervisor::status() const {
+  worker_status current;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    current = impl_->snapshot;
+  }
+  current.dropped_log_lines =
+      impl_->dropped_log_lines.load(std::memory_order_relaxed);
+  return current;
+}
+
+}  // namespace qcore::host

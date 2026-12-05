@@ -1,0 +1,262 @@
+// qcore::host::worker_supervisor — owns the IPC worker process and
+// its channel for the host (Phase 06 Step 2).
+//
+// The supervisor launches qassimz-ipc-worker inside a Job Object
+// (kill-on-close, no breakaway), connects over a per-supervisor
+// Named Pipe, performs the versioned handshake, proves liveness
+// with a worker.ping round-trip, and restarts the worker with
+// bounded backoff when it dies. A worker crash never takes the
+// host down: the supervisor degrades to a visible failed state
+// after the restart budget is spent.
+//
+// Threading (docs/IPC_THREADING_CONTRACT.md): ONE dedicated pump
+// thread owns the channel, transport, router, job object, and
+// child process for their whole lives — every call into them and
+// their destruction happens on that thread. The public API is
+// mailbox-only from other threads:
+//
+//   * start() / stop() / status() / wait_first_outcome() are safe
+//     to call from any thread (stop() blocks until the pump thread
+//     has joined; it must not be called from a call() callback).
+//   * call() queues the request; the callback runs ON THE PUMP
+//     THREAD when the worker answers or the request fails. Callers
+//     that need another thread (UI, disk) must hand work across
+//     explicitly. When no pump thread exists (never started,
+//     stopped, or terminally failed) the callback instead runs on
+//     the calling thread with kIpcNotConnected — there is no pump
+//     thread to run it on, and the request must still complete
+//     exactly once.
+//   * The destructor calls stop().
+//
+// Identity checks on every connection (both directions, fail
+// closed): the pipe DACL admits the current user SID only; the
+// transport verifies the connecting client's PID equals the
+// launched worker's PID (plus readable-token + SID inspection);
+// the worker verifies the pipe server's PID equals the host PID
+// it was given; the handshake then proves possession of the
+// per-launch 32-byte session token (delivered via the worker's
+// environment, never the command line). The worker peer is
+// authorized for nothing: empty request and event allowlists.
+//
+// Before any of that, each launch verifies the worker binary
+// itself (Phase 06 Step 3, require_signed_worker): Authenticode
+// signature with a pinned signer thumbprint, then the signed
+// worker manifest (Ed25519 through the pinned production keys,
+// SHA-256 of the exe bytes, persistent rollback guard). A
+// verification failure is terminal: the worker never spawns.
+#pragma once
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "qcore/error.hpp"
+#include "qcore/result.hpp"
+
+// qcore-security types cross this header only as pointers, a
+// std::function parameter, and a 32-byte digest value, so they
+// are forward-declared here instead of included: consumers of
+// qcore-host do not need the qcore-security headers (the link
+// stays PRIVATE in CMake). The .cpp includes the real headers.
+namespace qcore::security {
+class rollback_guard;
+class revocation_timestamp_store;
+struct signed_payload_request;
+}  // namespace qcore::security
+
+namespace qcore::logging {
+class logger;
+}  // namespace qcore::logging
+
+namespace qcore::host {
+
+enum class worker_state : std::uint8_t {
+  stopped,     // not started, or stop() completed
+  starting,    // launching / connecting / handshaking
+  running,     // connected and ping-proven
+  restarting,  // failed, waiting out the restart backoff
+  failed,      // restart budget spent (terminal until start() again)
+  stopping,    // ordered shutdown in progress
+};
+
+// Stable lowercase name for logs and the bridge event.
+std::string_view worker_state_name(worker_state state) noexcept;
+
+struct worker_supervisor_options {
+  // Worker executable. Empty = qassimz-ipc-worker.exe beside the
+  // current process executable (the shipped layout).
+  std::filesystem::path worker_exe;
+  // Budget for one launch's connect + handshake. Also the
+  // channel's handshake deadline.
+  std::chrono::milliseconds handshake_timeout{5000};
+  // Bounded restart (supervision_policy): restarts allowed after
+  // consecutive failures before the terminal failed state.
+  std::uint32_t max_restarts{5};
+  std::chrono::milliseconds restart_base_delay{250};
+  std::chrono::milliseconds restart_max_delay{5000};
+  // A connection surviving this long resets the failure count.
+  std::chrono::milliseconds stability_period{10000};
+  // Extra worker environment variables, merged over the token /
+  // host-pid pair the supervisor always sets. Production passes
+  // none; tests use it for the worker's QASSIMZ_TESTING modes.
+  std::vector<std::pair<std::string, std::string>> extra_env;
+  // Pre-launch binary verification (Phase 06 Step 3). When true
+  // (the secure default), every launch first verifies the worker
+  // executable: Authenticode signature + pinned signer thumbprint
+  // (verify_authenticode_file), then the signed worker manifest
+  // (worker-manifest.json + worker-manifest.sig beside the exe:
+  // Ed25519 signature through the pinned production keys, SHA-256
+  // of the exe bytes, rollback guard). A verification failure is
+  // terminal — the worker is never spawned, no restart budget is
+  // consumed, and the state is failed with the real security
+  // error. Tests that spawn the unsigned test worker set this
+  // false explicitly (the skip is logged, never silent); the
+  // shipped app never does.
+  bool require_signed_worker = true;
+  // SHA-256 thumbprint of the expected Authenticode signer leaf
+  // certificate (the same 32-byte digest qcore-security calls
+  // sha256_digest). Required when require_signed_worker is true
+  // and no authenticode_verifier is injected: unset fails every
+  // launch closed with kSecurityNotConfigured (the honest
+  // posture until a code-signing certificate exists).
+  std::optional<std::array<std::uint8_t, 32>> worker_signer_thumbprint;
+  // Non-owning rollback guard for manifest verification (the
+  // host passes the storage runtime's persistent guard, so
+  // rollback state survives restarts). Required when
+  // require_signed_worker is true and no manifest_verifier is
+  // injected; create() rejects the combination otherwise. Must
+  // outlive the supervisor.
+  qcore::security::rollback_guard* rollback_guard = nullptr;
+  // Non-owning revocation-check timestamp store handed to
+  // Authenticode verification (the D2 offline policy reads it).
+  // May be null: offline revocation then fails closed.
+  qcore::security::revocation_timestamp_store* revocation_store = nullptr;
+  // Manifest signature/rollback verifier seam. Empty = the
+  // production default: verify_and_commit_pinned_payload over a
+  // launch-semantics adapter on rollback_guard (re-verifying the
+  // installed version is accepted, a lower version is a
+  // rollback). Tests inject the test-key seam here.
+  std::function<qcore::result<void>(
+      const qcore::security::signed_payload_request&)>
+      manifest_verifier;
+  // Authenticode verifier seam. Empty = the production default:
+  // verify_authenticode_file with worker_signer_thumbprint and
+  // revocation_store. Tests inject accept/reject here because
+  // the test worker is unsigned.
+  std::function<qcore::result<void>(const std::filesystem::path&)>
+      authenticode_verifier;
+  // Host identity secret bytes used to derive the pipe-name
+  // suffix deterministically (SHA-256(seed || launch counter),
+  // first 16 hex chars) instead of a random suffix. Empty = the
+  // per-cycle random suffix. The host passes its DPAPI-protected
+  // identity secret; when that secret is unavailable the host
+  // passes nothing and the storage degraded note says why.
+  std::vector<std::uint8_t> pipe_name_seed;
+  // Non-owning; may be null (no supervisor logging then). The
+  // channel and transport log through it too.
+  qcore::logging::logger* logger = nullptr;
+};
+
+// Thread-safe snapshot of the supervisor's state.
+struct worker_status {
+  worker_state state = worker_state::stopped;
+  // Restarts performed since start() (cumulative; the failure
+  // budget resets on a stable connection, this counter does not).
+  std::uint32_t restart_count = 0;
+  // PID of the current worker process; 0 when none is launched.
+  std::uint32_t worker_pid = 0;
+  // Native handle of the supervisor's job object (opaque void*,
+  // non-owning; valid while the supervisor is started). Lets
+  // callers verify job limits directly (QueryInformation
+  // JobObject) instead of inferring them. Null when stopped.
+  void* job_handle = nullptr;
+  // The most recent failure (launch, handshake, disconnect, worker
+  // exit), with its real IPC error code. Cleared by start().
+  std::optional<qcore::error> last_error;
+  // Log lines the supervisor's log sink threw on (counted instead
+  // of propagated: logging must never take the pump thread down,
+  // and a broken log path must leave evidence, not silence).
+  std::uint64_t dropped_log_lines = 0;
+
+  // Degraded means exactly the terminal failed state: the worker
+  // is down and will not restart on its own. Transient starting /
+  // restarting states are visible through `state` + `last_error`
+  // but are not degradation — recovery is already in progress.
+  bool degraded() const noexcept {
+    return state == worker_state::failed;
+  }
+};
+
+class worker_supervisor {
+ public:
+  // Delivered exactly once per call(): ok(payload) with the
+  // worker's reply bytes, or err() (peer error mapped by the
+  // channel, kIpcTimeout, kIpcNotConnected when the worker died
+  // or the supervisor stopped). Runs on the pump thread (see the
+  // threading note above for the no-pump-thread case).
+  using call_callback =
+      std::function<void(qcore::result<std::vector<std::uint8_t>> outcome)>;
+
+  // Validates the options (timeouts/delays must be sane). Does
+  // not launch anything — start() does.
+  static qcore::result<std::unique_ptr<worker_supervisor>> create(
+      worker_supervisor_options options);
+
+  // stop() + join. Safe on a never-started supervisor.
+  ~worker_supervisor();
+
+  worker_supervisor(const worker_supervisor&) = delete;
+  worker_supervisor& operator=(const worker_supervisor&) = delete;
+  worker_supervisor(worker_supervisor&&) = delete;
+  worker_supervisor& operator=(worker_supervisor&&) = delete;
+
+  // Resolves the worker executable and pipe name, resets the
+  // restart counters, and spawns the pump thread (asynchronous:
+  // the first launch proceeds in the background). Returns err()
+  // when already started and not terminally failed, when the
+  // executable path cannot be derived, or when the thread cannot
+  // spawn. After a terminal failed state (or a stop()), start()
+  // may be called again for a fresh supervision cycle.
+  qcore::result<void> start();
+
+  // Blocks until the supervisor first reaches running, failed, or
+  // stopped, or the timeout expires (err kIpcTimeout; the
+  // supervisor keeps working in the background either way).
+  // err(kInvalidArgument) when never started.
+  qcore::result<worker_status> wait_first_outcome(
+      std::chrono::milliseconds timeout);
+
+  // Queues one request to the worker. See the threading note for
+  // where the callback runs. An empty callback is treated as
+  // fire-and-forget (the outcome is dropped).
+  void call(std::string type, std::vector<std::uint8_t> payload,
+            call_callback callback);
+
+  // Ordered shutdown, bounded: state -> stopping; when connected,
+  // a worker.shutdown request with a 2 s grace for the worker to
+  // exit cleanly; the channel then closes (in-flight calls fail
+  // exactly once with kIpcNotConnected), the transport closes, a
+  // still-running worker is terminated, the job handle closes
+  // (kill-on-close backstop), and the pump thread joins. Safe to
+  // call repeatedly and from any thread except a call() callback
+  // (there it only records the stop request and returns err()).
+  qcore::result<void> stop();
+
+  // Current state snapshot. Safe from any thread.
+  worker_status status() const;
+
+ private:
+  struct impl;
+  explicit worker_supervisor(std::unique_ptr<impl> impl);
+  std::unique_ptr<impl> impl_;
+};
+
+}  // namespace qcore::host
