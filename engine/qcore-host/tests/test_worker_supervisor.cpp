@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "detail/utf8.hpp"
 #include "qcore/json/json.hpp"
 #include "qcore/security/crypto.hpp"
 #include "qcore/security/errors.hpp"
@@ -1046,9 +1047,11 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
     if (!observed_text.empty()) {
       observed_text += ", ";
     }
+    const qcore::result<std::string> base_utf8 =
+        qcore::host::detail::wide_to_utf8(member.base_name);
     observed_text += std::to_string(member.pid) + " " +
-                     std::string(member.base_name.begin(),
-                                 member.base_name.end());
+                     (base_utf8.has_value() ? base_utf8.value()
+                                            : std::string{"<unconvertible>"});
   }
   EXPECT_TRUE(members_acceptable(observed))
       << "worker job members must be {worker} or {worker, "
