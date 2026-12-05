@@ -937,20 +937,6 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
   ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
   ASSERT_EQ(outcome.value().state, worker_state::running);
 
-  // Direct evidence the limit is enforced: the worker alone
-  // fills its job while it is up.
-  const void* job_handle = supervisor->status().job_handle;
-  ASSERT_NE(job_handle, nullptr);
-  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
-  DWORD returned = 0;
-  ASSERT_TRUE(::QueryInformationJobObject(
-                  const_cast<void*>(job_handle),
-                  JobObjectBasicAccountingInformation, &accounting,
-                  sizeof(accounting), &returned) != FALSE)
-      << "QueryInformationJobObject failed: " << ::GetLastError();
-  EXPECT_EQ(accounting.ActiveProcesses, 1U)
-      << "worker must be the only process in its job";
-
   call_probe probe;
   supervisor->call("demo.spawn", {}, probe.callback());
   ASSERT_TRUE(probe.wait(5000ms)) << "demo.spawn never completed";
@@ -972,6 +958,102 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
   EXPECT_EQ(answer, "blocked:1816")
       << "worker spawned a child inside its job: " << answer;
   EXPECT_EQ(probe.calls, 1) << "demo.spawn answered more than once";
+
+  // Direct evidence the limit is enforced: the identity of
+  // the job's members, not their count. The worker is a
+  // console application, so csrss creates a console host
+  // (conhost.exe) for it and that host inherits the job — the
+  // job legitimately holds two processes. conhost.exe is not
+  // spawned by the worker and is not subject to
+  // JOB_OBJECT_LIMIT_ACTIVE_PROCESS, so it does not weaken
+  // the ban; do not "tighten" this back to a process count
+  // (run #178: ActiveProcesses == 2 on real Windows). The
+  // snapshot is taken after the spawn call completed and
+  // polled, because conhost creation is asynchronous: one
+  // snapshot can see {worker} and a later one {worker,
+  // conhost.exe}, and either timing must pass.
+  const void* job_handle = supervisor->status().job_handle;
+  ASSERT_NE(job_handle, nullptr);
+  const std::uint32_t worker_pid = supervisor->status().worker_pid;
+  ASSERT_NE(worker_pid, 0U);
+  struct job_member {
+    std::uint32_t pid;
+    std::wstring base_name;
+  };
+  const auto observe_members = [&]() {
+    std::vector<job_member> members;
+    std::vector<std::uint8_t> pid_buffer(
+        sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) +
+        8 * sizeof(ULONG_PTR));
+    DWORD returned = 0;
+    if (::QueryInformationJobObject(
+            const_cast<void*>(job_handle),
+            JobObjectBasicProcessIdList, pid_buffer.data(),
+            static_cast<DWORD>(pid_buffer.size()),
+            &returned) == FALSE) {
+      return members;
+    }
+    const auto* pid_list =
+        reinterpret_cast<const JOBOBJECT_BASIC_PROCESS_ID_LIST*>(
+            pid_buffer.data());
+    for (DWORD i = 0; i < pid_list->NumberOfProcessIdsInList;
+         ++i) {
+      const auto pid =
+          static_cast<std::uint32_t>(pid_list->ProcessIdList[i]);
+      std::wstring base = L"<unresolved>";
+      HANDLE process = ::OpenProcess(
+          PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+      if (process != nullptr) {
+        wchar_t image[MAX_PATH]{};
+        DWORD image_size = MAX_PATH;
+        if (::QueryFullProcessImageNameW(process, 0, image,
+                                         &image_size) != FALSE) {
+          const std::wstring image_path(image, image_size);
+          const std::size_t slash =
+              image_path.find_last_of(L"\\/");
+          base = slash == std::wstring::npos
+                     ? image_path
+                     : image_path.substr(slash + 1);
+        }
+        ::CloseHandle(process);
+      }
+      members.push_back({pid, std::move(base)});
+    }
+    return members;
+  };
+  const auto members_acceptable =
+      [&](const std::vector<job_member>& members) {
+        bool worker_present = false;
+        for (const job_member& member : members) {
+          if (member.pid == worker_pid) {
+            worker_present = true;
+          } else if (member.base_name != L"conhost.exe") {
+            return false;
+          }
+        }
+        return worker_present;
+      };
+  std::vector<job_member> observed = observe_members();
+  const auto members_deadline =
+      std::chrono::steady_clock::now() + 2000ms;
+  while (!members_acceptable(observed) &&
+         std::chrono::steady_clock::now() < members_deadline) {
+    std::this_thread::sleep_for(50ms);
+    observed = observe_members();
+  }
+  std::string observed_text;
+  for (const job_member& member : observed) {
+    if (!observed_text.empty()) {
+      observed_text += ", ";
+    }
+    observed_text += std::to_string(member.pid) + " " +
+                     std::string(member.base_name.begin(),
+                                 member.base_name.end());
+  }
+  EXPECT_TRUE(members_acceptable(observed))
+      << "worker job members must be {worker} or {worker, "
+         "conhost.exe}; observed: "
+      << observed_text;
 
   EXPECT_TRUE(supervisor->stop().has_value());
 }

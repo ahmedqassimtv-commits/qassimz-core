@@ -188,6 +188,23 @@ class com_init_guard {
 // started) must not leave a worker behind — stop() is idempotent
 // and joins the pump thread before the supervisor destructs.
 host::~host() {
+  // The webview owns asynchronous WebView2 startup. Close it
+  // explicitly while the window is still alive, so the
+  // controller is shut down against a live HWND and the
+  // adapter's own teardown runs in a defined place instead
+  // of inside implicit member destruction. close() is
+  // idempotent (closed_); the ordered shutdown path already
+  // ran it, this covers a host destroyed without run().
+  if (webview_ != nullptr) {
+    try {
+      (void)webview_->close();
+    } catch (...) {
+      detail::log_best_effort_noexcept([] {
+        log_host(qcore::logging::level::warning,
+                 "webview close in host destructor threw");
+      });
+    }
+  }
   if (worker_ != nullptr) {
     // A destructor must not let an exception escape: stop() and
     // the log call build allocating values, so contain both. The
