@@ -176,11 +176,6 @@ struct worker_status {
   std::uint32_t restart_count = 0;
   // PID of the current worker process; 0 when none is launched.
   std::uint32_t worker_pid = 0;
-  // Native handle of the supervisor's job object (opaque void*,
-  // non-owning; valid while the supervisor is started). Lets
-  // callers verify job limits directly (QueryInformation
-  // JobObject) instead of inferring them. Null when stopped.
-  void* job_handle = nullptr;
   // The most recent failure (launch, handshake, disconnect, worker
   // exit), with its real IPC error code. Cleared by start().
   std::optional<qcore::error> last_error;
@@ -273,6 +268,10 @@ class worker_supervisor {
   // their pump threads and destroyed their impls.
   static bool wait_deferred_deletions_for_test(
       std::chrono::milliseconds timeout);
+  // Test seam (D-24): native handle of the supervisor's job object
+  // (opaque void*, non-owning; null when stopped). Kept out of the
+  // public worker_status snapshot and out of production builds.
+  void* job_handle_for_test() const;
 #endif
 
  private:

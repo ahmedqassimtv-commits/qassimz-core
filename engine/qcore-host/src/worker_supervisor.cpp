@@ -1021,10 +1021,12 @@ struct worker_supervisor::impl {
       return;
     }
     job = std::move(job_made).take_value();
+#ifdef QASSIMZ_TESTING
     {
       std::lock_guard<std::mutex> lock(mutex);
-      snapshot.job_handle = job->native_handle();
+      job_handle = job->native_handle();
     }
+#endif
     while (!stop_seen()) {
       publish_state(worker_state::starting);
       const launch_outcome outcome = run_one_launch();
@@ -1093,8 +1095,10 @@ struct worker_supervisor::impl {
     if (job != nullptr) {
       job->close();
       job.reset();
+#ifdef QASSIMZ_TESTING
       std::lock_guard<std::mutex> lock(mutex);
-      snapshot.job_handle = nullptr;
+      job_handle = nullptr;
+#endif
     }
     publish_pid(0);
     if (stop_seen()) {
@@ -1133,6 +1137,9 @@ struct worker_supervisor::impl {
   std::condition_variable wake;
   std::deque<call_command> mailbox;  // guarded by mutex
   worker_status snapshot;            // guarded by mutex
+#ifdef QASSIMZ_TESTING
+  void* job_handle = nullptr;        // guarded by mutex (D-24, test seam)
+#endif
   bool started_once = false;         // guarded by mutex
   bool closing = false;              // guarded by mutex
   bool thread_done = false;          // guarded by mutex
@@ -1302,6 +1309,9 @@ qcore::result<void> worker_supervisor::start() {
     stale.swap(im.mailbox);
     im.snapshot = worker_status{};
     im.snapshot.state = worker_state::starting;
+#ifdef QASSIMZ_TESTING
+    im.job_handle = nullptr;
+#endif
     im.started_once = true;
     im.closing = false;
     im.thread_done = false;
@@ -1471,6 +1481,11 @@ bool worker_supervisor::wait_deferred_deletions_for_test(
   std::unique_lock<std::mutex> lock(tracker.mutex);
   return tracker.cv.wait_for(lock, timeout,
                              [&tracker] { return tracker.active == 0; });
+}
+
+void* worker_supervisor::job_handle_for_test() const {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  return impl_->job_handle;
 }
 #endif
 

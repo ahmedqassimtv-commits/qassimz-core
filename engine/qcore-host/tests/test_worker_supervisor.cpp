@@ -997,7 +997,7 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
   // polled, because conhost creation is asynchronous: one
   // snapshot can see {worker} and a later one {worker,
   // conhost.exe}, and either timing must pass.
-  const void* job_handle = supervisor->status().job_handle;
+  void* const job_handle = supervisor->job_handle_for_test();
   ASSERT_NE(job_handle, nullptr);
   const std::uint32_t worker_pid = supervisor->status().worker_pid;
   ASSERT_NE(worker_pid, 0U);
@@ -1012,7 +1012,7 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
         8 * sizeof(ULONG_PTR));
     DWORD returned = 0;
     if (::QueryInformationJobObject(
-            const_cast<void*>(job_handle),
+            job_handle,
             JobObjectBasicProcessIdList, pid_buffer.data(),
             static_cast<DWORD>(pid_buffer.size()),
             &returned) == FALSE) {
@@ -1399,6 +1399,31 @@ TEST(WorkerSupervisor, D23_SelfDestroyFromCallbackDefersCleanly) {
             static_cast<DWORD>(WAIT_OBJECT_0))
       << "worker process survived self-destruction";
   ::CloseHandle(worker_process);
+}
+
+// D-24: worker_status must not publish a raw job HANDLE in the
+// public status type; the handle is available only through the
+// QASSIMZ_TESTING job_handle_for_test() seam while started.
+TEST(WorkerSupervisor, D24_JobHandleExposedOnlyViaTestSeam) {
+  constexpr bool has_public_job_handle =
+      []<typename T>(T*) {
+        return requires(const T& status) { status.job_handle; };
+      }(static_cast<const qcore::host::worker_status*>(nullptr));
+  static_assert(!has_public_job_handle,
+                "worker_status must not publish a raw job_handle");
+
+  auto supervisor = make_supervisor({});
+  ASSERT_NE(supervisor, nullptr);
+  EXPECT_EQ(supervisor->job_handle_for_test(), nullptr);
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  ASSERT_EQ(outcome.value().state, worker_state::running);
+  EXPECT_NE(supervisor->job_handle_for_test(), nullptr);
+
+  EXPECT_TRUE(supervisor->stop().has_value());
+  EXPECT_EQ(supervisor->job_handle_for_test(), nullptr);
 }
 
 #endif  // _WIN32
