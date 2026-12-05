@@ -29,6 +29,7 @@
 #include "qcore/error.hpp"
 #include "qcore/host/storage_runtime.hpp"
 #include "qcore/json/json.hpp"
+#include "qcore/security/authenticode.hpp"
 #include "qcore/security/crypto.hpp"
 #include "qcore/security/errors.hpp"
 #include "qcore/storage/errors.hpp"
