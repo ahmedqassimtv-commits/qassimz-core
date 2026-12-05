@@ -1,26 +1,9 @@
 // Instance lock + recovery journal tests (Phase 05 PR 3).
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <thread>
-#include <vector>
-
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <sys/types.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#endif
 
 #include "io_backend.hpp"
 #include "io_backend_fake.hpp"
@@ -57,7 +40,8 @@ TEST_F(LockJournalTest, SecondAcquireReportsAlreadyRunning) {
             qcore::storage::errors::kStorageAlreadyRunning);
 }
 
-TEST_F(LockJournalTest, ReleaseAllowsReacquire) {  const auto lock_file = dir_ / "instance.lock";
+TEST_F(LockJournalTest, ReleaseAllowsReacquire) {
+  const auto lock_file = dir_ / "instance.lock";
   {
     auto first = qcore::storage::instance_lock::acquire(lock_file);
     ASSERT_TRUE(first.has_value());

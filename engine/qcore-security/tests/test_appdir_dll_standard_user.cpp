@@ -3,8 +3,9 @@
 // application directory succeeds, and the hardened search order
 // still refuses a load that excludes the application directory; it
 // requires a standard-user session and is not run by the hosted CI
-// (GitHub Windows runners are administrators), so it is built only
-// under QASSIMZ_STANDARD_USER_TESTS=ON on a standard-user machine
+// (GitHub Windows runners are administrators) — CI compiles it, and
+// each test fails loudly when elevated; it runs under
+// QASSIMZ_STANDARD_USER_TESTS=ON on a standard-user machine
 // (Phase 06 Step 4, item 4.2 — declared gap on hosted CI).
 #include <gtest/gtest.h>
 
@@ -22,9 +23,28 @@ namespace {
 
 using probe_value_fn = int (*)();
 
+// A standard-user test that passes as administrator proves
+// nothing: fail loudly when the process token is elevated.
+bool process_is_elevated() {
+  HANDLE token = nullptr;
+  if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token) ==
+      FALSE) {
+    return true;  // cannot prove standard user: treat as elevated
+  }
+  TOKEN_ELEVATION elevation{};
+  DWORD returned = 0;
+  const BOOL queried = ::GetTokenInformation(
+      token, TokenElevation, &elevation, sizeof(elevation), &returned);
+  ::CloseHandle(token);
+  return queried == FALSE || elevation.TokenIsElevated != 0;
+}
+
 }  // namespace
 
 TEST(AppdirDllStandardUserTest, BareNameLoadFromAppDirSucceeds) {
+  ASSERT_FALSE(process_is_elevated())
+      << "standard-user test requires a non-elevated token; run it "
+         "from a standard-user session (QASSIMZ_STANDARD_USER_TESTS)";
   const auto hardened = qcore::security::harden_dll_loading(
       qcore::security::dll_search_scope::system32_and_application_dir);
   ASSERT_TRUE(hardened.has_value()) << hardened.error().to_string();
@@ -39,6 +59,9 @@ TEST(AppdirDllStandardUserTest, BareNameLoadFromAppDirSucceeds) {
 }
 
 TEST(AppdirDllStandardUserTest, HardenedOrderRefusesNonAppDirLoad) {
+  ASSERT_FALSE(process_is_elevated())
+      << "standard-user test requires a non-elevated token; run it "
+         "from a standard-user session (QASSIMZ_STANDARD_USER_TESTS)";
   const auto hardened = qcore::security::harden_dll_loading(
       qcore::security::dll_search_scope::system32_and_application_dir);
   ASSERT_TRUE(hardened.has_value()) << hardened.error().to_string();

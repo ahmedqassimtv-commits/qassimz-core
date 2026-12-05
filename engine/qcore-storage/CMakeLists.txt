@@ -72,10 +72,6 @@ if(QASSIMZ_BUILD_TESTS)
 
   include(GoogleTest)
   gtest_discover_tests(qcore-storage-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
-  # Step 4.5b named entry (same gtest case, discoverable by name).
-  add_test(NAME storage-rollback-lock-two-process
-    COMMAND qcore-storage-tests
-      --gtest_filter=RollbackStoreTest.RollbackLockExcludesSecondProcess)
 
   if(MSVC)
     add_test(NAME qcore-storage-tests-pdb-file-exists

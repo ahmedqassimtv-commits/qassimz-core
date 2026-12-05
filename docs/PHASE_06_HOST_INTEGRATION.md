@@ -1,6 +1,7 @@
 # Phase 06 — HOST INTEGRATION
 
-Status: **Steps 1–4 done** (storage bring-up, worker
+Status: **Steps 1–4 complete, with 4.1, 4.2 and 4.4 declared
+as gaps** (storage bring-up, worker
 supervision, security wiring, Phase 05 close-out test gaps).
 Steps 2–3 went green on run #176 (9/9); the medium-fix batch
 that followed closed on run #180 (9/9, head `e414d31`).
@@ -439,7 +440,7 @@ after restart while the installed version still verifies.
   deferred to the updater phase. Authenticode revocation
   checking here is the existing Phase 05 D2 policy, not #33.
 
-## Step 4 — Phase 05 close-out test gaps (done)
+## Step 4 — Phase 05 close-out test gaps (complete, with 4.1, 4.2 and 4.4 declared as gaps)
 
 Phase 05 §9 recorded coverage gaps as open instead of claiming
 them. Step 4 closes the ones CI can actually execute and

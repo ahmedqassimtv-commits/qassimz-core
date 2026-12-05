@@ -545,17 +545,56 @@ TEST_F(RollbackStoreTest, RollbackLockExcludesSecondProcess) {
   const auto ready_file = dir_ / "holder-ready.txt";
   const std::string holder = QCORE_LOCK_HOLDER_PATH;
 #if defined(_WIN32)
+  // RAII handle ownership: every handle this test creates is closed
+  // on every exit path (return, FAIL, exception), and no handle is
+  // used before its producing call was checked.
+  struct unique_handle {
+    HANDLE value = nullptr;
+    unique_handle() = default;
+    explicit unique_handle(HANDLE h) noexcept : value(h) {}
+    unique_handle(const unique_handle&) = delete;
+    unique_handle& operator=(const unique_handle&) = delete;
+    unique_handle(unique_handle&& other) noexcept : value(other.value) {
+      other.value = nullptr;
+    }
+    unique_handle& operator=(unique_handle&& other) noexcept {
+      if (this != &other) {
+        reset();
+        value = other.value;
+        other.value = nullptr;
+      }
+      return *this;
+    }
+    ~unique_handle() { reset(); }
+    void reset() noexcept {
+      if (value != nullptr && value != INVALID_HANDLE_VALUE) {
+        ::CloseHandle(value);
+      }
+      value = nullptr;
+    }
+    [[nodiscard]] HANDLE get() const noexcept { return value; }
+    [[nodiscard]] bool valid() const noexcept {
+      return value != nullptr && value != INVALID_HANDLE_VALUE;
+    }
+  };
   SECURITY_ATTRIBUTES sa{};
   sa.nLength = sizeof(sa);
   sa.bInheritHandle = TRUE;
-  HANDLE stdin_read = nullptr;
-  HANDLE stdin_write = nullptr;
-  ASSERT_NE(::CreatePipe(&stdin_read, &stdin_write, &sa, 0), FALSE);
-  ::SetHandleInformation(stdin_write, HANDLE_FLAG_INHERIT, 0);
+  HANDLE raw_read = nullptr;
+  HANDLE raw_write = nullptr;
+  ASSERT_NE(::CreatePipe(&raw_read, &raw_write, &sa, 0), FALSE)
+      << "CreatePipe failed: " << ::GetLastError();
+  unique_handle stdin_read(raw_read);
+  unique_handle stdin_write(raw_write);
+  ASSERT_TRUE(stdin_read.valid() && stdin_write.valid());
+  ASSERT_NE(
+      ::SetHandleInformation(stdin_write.get(), HANDLE_FLAG_INHERIT, 0),
+      FALSE)
+      << "SetHandleInformation failed: " << ::GetLastError();
   STARTUPINFOW si{};
   si.cb = sizeof(si);
   si.dwFlags = STARTF_USESTDHANDLES;
-  si.hStdInput = stdin_read;
+  si.hStdInput = stdin_read.get();
   si.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
   si.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
   PROCESS_INFORMATION pi{};
@@ -567,19 +606,30 @@ TEST_F(RollbackStoreTest, RollbackLockExcludesSecondProcess) {
   const BOOL created = ::CreateProcessW(
       nullptr, command_buffer.data(), nullptr, nullptr, TRUE, 0,
       nullptr, nullptr, &si, &pi);
-  ::CloseHandle(stdin_read);
+  stdin_read.reset();
   ASSERT_NE(created, FALSE) << "CreateProcessW failed: "
                             << ::GetLastError();
+  unique_handle process_handle(pi.hProcess);
+  unique_handle thread_handle(pi.hThread);
   bool holder_stopped = false;
   const auto stop_holder = [&]() {
     if (holder_stopped) {
       return;
     }
     holder_stopped = true;
-    ::CloseHandle(stdin_write);
-    ::WaitForSingleObject(pi.hProcess, 10000);
-    ::CloseHandle(pi.hThread);
-    ::CloseHandle(pi.hProcess);
+    stdin_write.reset();
+    if (process_handle.valid()) {
+      if (::WaitForSingleObject(process_handle.get(), 10000) ==
+          WAIT_TIMEOUT) {
+        // The holder missed stdin EOF: terminate it so it cannot
+        // survive to its own 60 s self-timeout, then wait for the
+        // termination to land.
+        ::TerminateProcess(process_handle.get(), 1);
+        ::WaitForSingleObject(process_handle.get(), 10000);
+      }
+    }
+    thread_handle.reset();
+    process_handle.reset();
   };
 #else
   int pipe_fds[2];

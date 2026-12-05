@@ -360,16 +360,15 @@ qcore::result<parsed_store_state> decode_store_envelope(
   return qcore::result<parsed_store_state>::ok(std::move(state));
 }
 
+}  // namespace
+
+namespace detail {
+
 // store_file_lock implementation (detail seam, store_file_lock.hpp).
 // The retry sequence — up to kMaxLockAttempts try_lock calls with a
 // kLockRetrySleepMs sleep between contention failures — is asserted
 // through the injected-backend overload by the Step 4 tests; the
 // production overload below is the real backend, unchanged.
-
-}  // namespace
-
-namespace detail {
-
 qcore::result<store_file_lock> store_file_lock::acquire(
     const std::filesystem::path& store_path) {
   return acquire(store_path, default_io_backend());
@@ -421,8 +420,6 @@ void store_file_lock::release() noexcept {
   }
   backend_ = nullptr;
 }
-
-
 
 rollback_store_hooks get_rollback_store_hooks() noexcept {
   const std::lock_guard<std::mutex> lock(hooks_mutex());

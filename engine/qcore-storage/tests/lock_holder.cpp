@@ -14,7 +14,9 @@
 
 #include "store_file_lock.hpp"
 
-int main(int argc, char** argv) {
+namespace {
+
+int run_holder(int argc, char** argv) {
   if (argc != 3) {
     std::fprintf(stderr, "usage: lock_holder <store-path> <ready-file>\n");
     return 1;
@@ -45,4 +47,16 @@ int main(int argc, char** argv) {
     }
   }
   return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    return run_holder(argc, argv);
+  } catch (...) {
+    // Nothing may escape main: a thrown exception here is a holder
+    // failure, reported as exit 1 like every other failure path.
+    return 1;
+  }
 }

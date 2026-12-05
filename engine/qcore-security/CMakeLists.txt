@@ -209,28 +209,28 @@ if(QASSIMZ_BUILD_TESTS)
         WORKING_DIRECTORY ${_delayload_neg_cwd_dir})
     endif()
 
-    # Phase 06 Step 4 (4.1/4.2): standard-user-only tests. Hosted
-    # runners are administrators, so these targets exist only under
-    # QASSIMZ_STANDARD_USER_TESTS=ON (a standard-user machine or a
-    # future self-hosted runner). OFF by default: not built, not
-    # registered in CTest, never a silent skip in a normal run.
+    # Phase 06 Step 4 (4.1/4.2): standard-user-only tests. The
+    # target is built ALWAYS so CI compiles these files (uncompiled
+    # code is not coverage); only the CTest registration is gated
+    # by QASSIMZ_STANDARD_USER_TESTS, because hosted runners are
+    # administrators and each test fails loudly when elevated.
+    add_executable(qcore-security-standard-user-tests
+      tests/test_credential_manager_standard_user.cpp
+      tests/test_appdir_dll_standard_user.cpp
+    )
+    target_link_libraries(qcore-security-standard-user-tests PRIVATE
+      qcore-security
+      GTest::gtest
+      GTest::gtest_main
+    )
+    qassimz_configure_test_target(qcore-security-standard-user-tests)
+    qassimz_harden_executable(qcore-security-standard-user-tests
+      SYSTEM32_AND_APP_DIR)
+    add_custom_command(TARGET qcore-security-standard-user-tests POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:qcore-probe-dll>
+        $<TARGET_FILE_DIR:qcore-security-standard-user-tests>)
     if(QASSIMZ_STANDARD_USER_TESTS)
-      add_executable(qcore-security-standard-user-tests
-        tests/test_credential_manager_standard_user.cpp
-        tests/test_appdir_dll_standard_user.cpp
-      )
-      target_link_libraries(qcore-security-standard-user-tests PRIVATE
-        qcore-security
-        GTest::gtest
-        GTest::gtest_main
-      )
-      qassimz_configure_test_target(qcore-security-standard-user-tests)
-      qassimz_harden_executable(qcore-security-standard-user-tests
-        SYSTEM32_AND_APP_DIR)
-      add_custom_command(TARGET qcore-security-standard-user-tests POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          $<TARGET_FILE:qcore-probe-dll>
-          $<TARGET_FILE_DIR:qcore-security-standard-user-tests>)
       add_test(NAME security-standard-user
         COMMAND qcore-security-standard-user-tests)
     endif()
