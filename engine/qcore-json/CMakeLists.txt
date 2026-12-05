@@ -30,12 +30,13 @@ if(QASSIMZ_BUILD_TESTS)
   qassimz_configure_test_target(qcore-json-tests)
 
   include(GoogleTest)
-  gtest_discover_tests(qcore-json-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  gtest_discover_tests(qcore-json-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT} PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
   if(MSVC)
     add_test(NAME qcore-json-tests-pdb-file-exists
       COMMAND ${CMAKE_COMMAND}
         "-DFILES=$<TARGET_PDB_FILE:qcore-json-tests>"
         -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
+    set_tests_properties(qcore-json-tests-pdb-file-exists PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
   endif()
 endif()

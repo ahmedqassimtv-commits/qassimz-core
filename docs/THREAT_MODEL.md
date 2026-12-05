@@ -149,6 +149,17 @@ test keys are never accepted by the pinned path.
 
 ### Implemented now (in code, tested)
 
+- Worker launch verification (Phase 06 Step 3): before every
+  launch the host verifies the worker binary — Authenticode
+  signature against the pinned signer thumbprint, then the
+  signed worker manifest (Ed25519 through the pinned
+  production keys, exe SHA-256) committed through the
+  persistent rollback guard in `qcore-storage`
+  (`rollback-state.qsec`). A lower manifest version than the
+  highest launched is rejected as a rollback; re-verifying
+  the installed version is accepted. No signer thumbprint is
+  configured yet (no code-signing certificate), so the worker
+  currently fails closed with `kSecurityNotConfigured`.
 - Accepted-key list with two slots for rotation overlap; a
   signature verifies under any usable accepted key.
 - Revoked-key list: a revoked key's signatures are rejected even

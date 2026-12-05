@@ -33,8 +33,18 @@ host that reuses the existing React/TypeScript interfaces.
   standard Windows users (Defender-lock atomic writes, DPAPI
   cross-user fail-closed) is done. Main CI is green (9/9 jobs).
   The v0.2.1 amendment waves (`docs/V0_2_1.md`) are complete and
-  merged; project version is 0.2.1. Next: Phase 06 — host
-  integration (IPC + worker into qcore-host), not yet started.
+  merged; project version is 0.2.1. Phase 06 Steps 1–4 are
+  complete, with 4.1, 4.2 and 4.4 declared as gaps:
+  the host opens its storage at startup (unrecoverable storage
+  failures stop startup with a visible error, recoverable ones
+  run in a visible degraded mode), launches and supervises
+  the IPC worker process (job-object containment incl. a one-process limit, verified
+  handshake, bounded restart; a worker failure degrades visibly
+  instead of taking the host down), and verifies the worker
+  binary before every launch (Authenticode with a pinned signer
+  thumbprint, signed manifest through the pinned Ed25519 keys
+  and the persistent rollback guard; until a signing
+  certificate exists the worker fails closed, visibly).
 
 ## Prerequisites (Windows)
 

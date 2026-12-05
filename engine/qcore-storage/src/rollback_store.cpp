@@ -27,6 +27,7 @@
 #endif
 
 #include "io_backend.hpp"
+#include "store_file_lock.hpp"
 #include "qcore/json/json.hpp"
 #include "qcore/resource.hpp"
 #include "qcore/security/dpapi.hpp"
@@ -301,9 +302,22 @@ qcore::result<parsed_store_state> decode_store_envelope(
   auto plaintext = unprotect_bytes(envelope);
   if (!plaintext.has_value()) {
     // Fail-closed: a store that cannot be decrypted is never reinitialized.
+    // D-20: preserve the DPAPI classification. A store written by
+    // a different Windows user, a roaming-profile copy, or a
+    // reset master key is an access problem (kSecurityAccessDenied
+    // / kSecurityEnvelopeInvalid), not corruption — reporting it
+    // as corrupt sends the user down the destructive recovery
+    // path. Only a genuine DPAPI failure maps to corrupt.
+    const qcore::error& unprotect_error = plaintext.error();
+    if (unprotect_error.code ==
+            qcore::security::errors::kSecurityAccessDenied ||
+        unprotect_error.code ==
+            qcore::security::errors::kSecurityEnvelopeInvalid) {
+      return qcore::result<parsed_store_state>::err(unprotect_error);
+    }
     return qcore::result<parsed_store_state>::err(
         corrupt("rollback store decryption failed: " +
-                plaintext.error().message));
+                unprotect_error.message));
   }
   const std::span<const std::uint8_t> bytes = plaintext.value().bytes();
   std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
@@ -359,81 +373,66 @@ qcore::result<parsed_store_state> decode_store_envelope(
   return qcore::result<parsed_store_state>::ok(std::move(state));
 }
 
-// Scoped advisory cross-process lock on <store_path>.lock using io_backend so
-// concurrent processes or separate persistent_rollback_guard instances on the
-// same file serialize reload -> merge -> atomic persist without losing
-// updates (SEC-05, SEC-06).
-class scoped_store_file_lock {
- public:
-  scoped_store_file_lock() noexcept = default;
-  scoped_store_file_lock(const scoped_store_file_lock&) = delete;
-  scoped_store_file_lock& operator=(const scoped_store_file_lock&) = delete;
-
-  scoped_store_file_lock(scoped_store_file_lock&& other) noexcept
-      : handle_(std::move(other.handle_)) {}
-
-  scoped_store_file_lock& operator=(scoped_store_file_lock&& other) noexcept {
-    if (this != &other) {
-      release();
-      handle_ = std::move(other.handle_);
-    }
-    return *this;
-  }
-
-  ~scoped_store_file_lock() noexcept { release(); }
-
-  static qcore::result<scoped_store_file_lock> acquire(
-      const std::filesystem::path& store_path) {
-    std::filesystem::path lock_path = store_path;
-    lock_path += ".lock";
-    auto& backend = detail::default_io_backend();
-    auto opened = backend.open_lock_file(lock_path);
-    if (!opened.has_value()) {
-      return qcore::result<scoped_store_file_lock>::err(opened.error());
-    }
-    auto handle = std::move(opened).take_value();
-    constexpr int kMaxLockAttempts = 100;
-    constexpr int kLockRetrySleepMs = 5;
-    for (int attempt = 0; attempt < kMaxLockAttempts; ++attempt) {
-      auto locked = backend.try_lock(handle);
-      if (locked.has_value()) {
-        scoped_store_file_lock guard;
-        guard.handle_ = std::move(handle);
-        return qcore::result<scoped_store_file_lock>::ok(std::move(guard));
-      }
-      if (locked.error().code != errors::kStorageAlreadyRunning ||
-          attempt + 1 == kMaxLockAttempts) {
-        (void)backend.close(handle);
-        return qcore::result<scoped_store_file_lock>::err(locked.error());
-      }
-      backend.sleep_ms(kLockRetrySleepMs);
-    }
-    (void)backend.close(handle);
-    return qcore::result<scoped_store_file_lock>::err(
-        io_failed("failed to acquire rollback store lock"));
-  }
-
- private:
-  void release() noexcept {
-    if (!handle_) {
-      return;
-    }
-    try {
-      auto& backend = detail::default_io_backend();
-      (void)backend.unlock(handle_);
-      (void)backend.close(handle_);
-    } catch (...) {
-      // Best-effort release in noexcept destructor/move.
-      (void)0;
-    }
-  }
-
-  qcore::security::unique_file_handle handle_;
-};
-
 }  // namespace
 
 namespace detail {
+
+// store_file_lock implementation (detail seam, store_file_lock.hpp).
+// The retry sequence — up to kMaxLockAttempts try_lock calls with a
+// kLockRetrySleepMs sleep between contention failures — is asserted
+// through the injected-backend overload by the Step 4 tests; the
+// production overload below is the real backend, unchanged.
+qcore::result<store_file_lock> store_file_lock::acquire(
+    const std::filesystem::path& store_path) {
+  return acquire(store_path, default_io_backend());
+}
+
+qcore::result<store_file_lock> store_file_lock::acquire(
+    const std::filesystem::path& store_path, io_backend& backend) {
+  std::filesystem::path lock_path = store_path;
+  lock_path += ".lock";
+  auto opened = backend.open_lock_file(lock_path);
+  if (!opened.has_value()) {
+    return qcore::result<store_file_lock>::err(opened.error());
+  }
+  auto handle = std::move(opened).take_value();
+  constexpr int kMaxLockAttempts = 100;
+  constexpr int kLockRetrySleepMs = 5;
+  for (int attempt = 0; attempt < kMaxLockAttempts; ++attempt) {
+    auto locked = backend.try_lock(handle);
+    if (locked.has_value()) {
+      store_file_lock guard;
+      guard.handle_ = std::move(handle);
+      guard.backend_ = &backend;
+      return qcore::result<store_file_lock>::ok(std::move(guard));
+    }
+    if (locked.error().code != errors::kStorageAlreadyRunning ||
+        attempt + 1 == kMaxLockAttempts) {
+      (void)backend.close(handle);
+      return qcore::result<store_file_lock>::err(locked.error());
+    }
+    backend.sleep_ms(kLockRetrySleepMs);
+  }
+  (void)backend.close(handle);
+  return qcore::result<store_file_lock>::err(
+      io_failed("failed to acquire rollback store lock"));
+}
+
+void store_file_lock::release() noexcept {
+  if (!handle_) {
+    return;
+  }
+  try {
+    io_backend& backend =
+        backend_ != nullptr ? *backend_ : default_io_backend();
+    (void)backend.unlock(handle_);
+    (void)backend.close(handle_);
+  } catch (...) {
+    // Best-effort release in noexcept destructor/move.
+    (void)0;
+  }
+  backend_ = nullptr;
+}
 
 rollback_store_hooks get_rollback_store_hooks() noexcept {
   const std::lock_guard<std::mutex> lock(hooks_mutex());
@@ -554,7 +553,7 @@ qcore::result<void> persistent_rollback_guard::record_seen(
   }
 
   const std::lock_guard<std::mutex> lock(mutex_);
-  auto file_lock = scoped_store_file_lock::acquire(path_);
+  auto file_lock = detail::store_file_lock::acquire(path_);
   if (!file_lock.has_value()) {
     return qcore::result<void>::err(file_lock.error());
   }
@@ -607,7 +606,7 @@ qcore::result<void> persistent_rollback_guard::record_revocation_check(
   }
 
   const std::lock_guard<std::mutex> lock(mutex_);
-  auto file_lock = scoped_store_file_lock::acquire(path_);
+  auto file_lock = detail::store_file_lock::acquire(path_);
   if (!file_lock.has_value()) {
     return qcore::result<void>::err(file_lock.error());
   }
@@ -616,11 +615,15 @@ qcore::result<void> persistent_rollback_guard::record_revocation_check(
     return synced;
   }
 
-  if (unix_seconds < last_revocation_check_) {
-    return qcore::result<void>::err(qcore::make_error(
-        qcore::errors::kInvalidArgument,
-        "revocation timestamp older than stored value rejected", kCategory));
-  }
+  // D-19: last-write-wins. The old monotonic rejection wedged
+  // the store permanently after one forward clock excursion:
+  // evaluate_revocation_policy fails closed while the clock
+  // precedes the stored timestamp, and the corrective write
+  // (a lower, true timestamp) was refused. The anti-grace
+  // property lives at read time (evaluate fails closed when
+  // the stored value is ahead of the clock), not in this
+  // write — a forged "now" is an increase and was always
+  // accepted anyway.
   const std::int64_t previous = last_revocation_check_;
   last_revocation_check_ = unix_seconds;
   auto persisted = persist_locked();

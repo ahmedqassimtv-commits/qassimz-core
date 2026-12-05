@@ -1566,3 +1566,78 @@ TEST(ChannelIds, UniqueAcrossPendingTable) {
 }
 
 }  // namespace
+
+// D-12: one oversized handler result must not close the channel
+// for every caller. The caller gets a handler_failed error
+// response, the channel stays connected, and a following request
+// succeeds.
+TEST(ChannelRequest, OversizeResponseBecomesErrorResponse) {
+  auto host = make_host();
+  auto worker = make_worker();
+  ASSERT_NE(host, nullptr);
+  ASSERT_NE(worker, nullptr);
+  register_worker_echo(*worker);
+  ASSERT_TRUE(worker->router_.register_handler(
+      "worker.big",
+      [](const std::vector<std::uint8_t>&) {
+        return qcore::result<std::vector<std::uint8_t>>::ok(
+            std::vector<std::uint8_t>(
+                static_cast<std::size_t>(2) * 1024 * 1024, 0xCD));
+      }).has_value());
+  connect_pair(*host, *worker);
+
+  const auto sent = host->chan->send_request("worker.big", BytesOf("x"));
+  ASSERT_TRUE(sent.has_value());
+  const std::uint64_t id = sent.value();
+  pump(*host, *worker);
+
+  const auto found = host->responses.find(id);
+  ASSERT_TRUE(found != host->responses.end());
+  ASSERT_FALSE(found->second.has_value());
+  EXPECT_EQ(found->second.error().code, errors::kIpcHandlerFailed);
+  EXPECT_EQ(host->chan->state(), channel_state::connected);
+  EXPECT_EQ(worker->chan->state(), channel_state::connected);
+
+  const auto echo = host->chan->send_request("worker.echo", BytesOf("hi"));
+  ASSERT_TRUE(echo.has_value());
+  pump(*host, *worker);
+  const auto echo_found = host->responses.find(echo.value());
+  ASSERT_TRUE(echo_found != host->responses.end());
+  ASSERT_TRUE(echo_found->second.has_value());
+  EXPECT_EQ(echo_found->second.value().payload, BytesOf("hi"));
+}
+
+// D-12, full-queue shape: a response that does not fit the
+// outbound queue becomes an outbound_full error response; the
+// channel stays connected and a following small request succeeds.
+TEST(ChannelRequest, FullOutboundQueueBecomesErrorResponse) {
+  auto host = make_host();
+  channel_options worker_options;
+  worker_options.limits.max_outbound_bytes = 100;
+  auto worker = make_endpoint_with_options(role::host, {}, worker_options);
+  ASSERT_NE(host, nullptr);
+  ASSERT_NE(worker, nullptr);
+  register_worker_echo(*worker);
+  connect_pair(*host, *worker);
+
+  const std::vector<std::uint8_t> payload(200, 0x41);
+  const auto sent = host->chan->send_request("worker.echo", payload);
+  ASSERT_TRUE(sent.has_value());
+  const std::uint64_t id = sent.value();
+  pump(*host, *worker);
+
+  const auto found = host->responses.find(id);
+  ASSERT_TRUE(found != host->responses.end());
+  ASSERT_FALSE(found->second.has_value());
+  EXPECT_EQ(found->second.error().code, errors::kIpcOutboundFull);
+  EXPECT_EQ(host->chan->state(), channel_state::connected);
+  EXPECT_EQ(worker->chan->state(), channel_state::connected);
+
+  const auto echo = host->chan->send_request("worker.echo", BytesOf("hi"));
+  ASSERT_TRUE(echo.has_value());
+  pump(*host, *worker);
+  const auto echo_found = host->responses.find(echo.value());
+  ASSERT_TRUE(echo_found != host->responses.end());
+  ASSERT_TRUE(echo_found->second.has_value());
+  EXPECT_EQ(echo_found->second.value().payload, BytesOf("hi"));
+}

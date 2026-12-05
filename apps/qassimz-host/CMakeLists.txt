@@ -11,6 +11,8 @@ target_link_libraries(qassimz-host PRIVATE
   qcore-host
   qcore-security
   qcore-storage
+  # D-15: SHGetKnownFolderPath for the one data root (host_paths).
+  shell32
 )
 
 qassimz_configure_target(qassimz-host)
@@ -43,12 +45,29 @@ add_custom_command(TARGET qassimz-host POST_BUILD
 # the exe path (resolve_ui_folder), never from the working directory.
 # Copy the whole directory at build time, like the WebView2Loader.dll
 # above, so the built exe runs standalone from its output folder.
-add_custom_command(TARGET qassimz-host POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_CURRENT_SOURCE_DIR}/ui
-    $<TARGET_FILE_DIR:qassimz-host>/ui
-  COMMENT "Copying proof UI next to qassimz-host.exe"
-)
+# D-16: a POST_BUILD copy_directory never re-runs when a UI file is
+# edited and never prunes deleted files, so the shipped UI could
+# silently differ from the source. The custom command below depends
+# on every UI source file (CONFIGURE_DEPENDS re-globs on change),
+# syncs through cmake/sync_ui.cmake (copy changed, delete stale),
+# and stamps its output so an unchanged tree is a no-op.
+file(GLOB_RECURSE QASSIMZ_UI_FILES CONFIGURE_DEPENDS
+  ${CMAKE_CURRENT_SOURCE_DIR}/ui/*)
+add_custom_command(
+  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ui-sync.stamp
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/ui
+    -DDST=$<TARGET_FILE_DIR:qassimz-host>/ui
+    -P ${CMAKE_SOURCE_DIR}/cmake/sync_ui.cmake
+  COMMAND ${CMAKE_COMMAND} -E touch
+    ${CMAKE_CURRENT_BINARY_DIR}/ui-sync.stamp
+  DEPENDS ${QASSIMZ_UI_FILES}
+    ${CMAKE_SOURCE_DIR}/cmake/sync_ui.cmake
+  COMMENT "Syncing proof UI next to qassimz-host.exe"
+  VERBATIM)
+add_custom_target(qassimz-host-ui ALL
+  DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/ui-sync.stamp)
+add_dependencies(qassimz-host-ui qassimz-host)
 
 if(QASSIMZ_BUILD_TESTS)
   add_subdirectory(tests)

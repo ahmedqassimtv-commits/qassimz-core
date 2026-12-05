@@ -41,7 +41,7 @@ if(QASSIMZ_BUILD_TESTS)
   qassimz_configure_test_target(qcore-diagnostics-tests)
 
   include(GoogleTest)
-  gtest_discover_tests(qcore-diagnostics-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  gtest_discover_tests(qcore-diagnostics-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT} PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 endif()
 
 # --- Crash-test harness -----------------------------------------------------
@@ -72,6 +72,7 @@ if(WIN32 AND NOT QASSIMZ_ENABLE_ASAN)
       "-DEXE=$<TARGET_FILE:qcore-crash-test>"
       "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/arabic-crash-test"
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/crash-test/verify_arabic_crash.cmake)
+  set_tests_properties(diagnostics-arabic-crash-path PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 endif()
 
 # --- PDB checks (MSVC only) -------------------------------------------------
@@ -84,10 +85,12 @@ if(MSVC)
     COMMAND ${CMAKE_COMMAND}
       "-DFILES=$<TARGET_PDB_FILE:qcore-crash-test>"
       -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
+  set_tests_properties(qcore-crash-test-pdb-file-exists PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
   if(QASSIMZ_BUILD_TESTS)
     add_test(NAME qcore-diagnostics-pdb-file-exists
       COMMAND ${CMAKE_COMMAND}
         "-DFILES=$<TARGET_PDB_FILE:qcore-diagnostics-tests>"
         -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
+    set_tests_properties(qcore-diagnostics-pdb-file-exists PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
   endif()
 endif()

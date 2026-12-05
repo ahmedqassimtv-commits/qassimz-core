@@ -260,6 +260,14 @@ TEST(SecurityCredentialStoreTest, PersistAndSizeLimitPinned) {
   EXPECT_TRUE(credential_erase(purpose).has_value());
 }
 
+// Coverage boundary (Phase 06 Step 4): this round-trip runs under
+// whatever token the test process has. GitHub-hosted Windows
+// runners execute as an administrator, so a NON-ADMIN Credential
+// Manager run is UNCOVERED on CI — it is a manual owner-PC smoke
+// item (Phase 05 §9), declared here rather than silently assumed.
+// The code path itself is token-agnostic (CredWriteW/CredReadW on
+// the current user's credential set); what CI cannot prove is the
+// standard-user profile behavior.
 TEST(SecurityCredentialStoreTest, StoreLoadEraseRoundTripAndArabicTarget) {
   const std::string pid_str = std::to_string(::GetCurrentProcessId());
   const std::string purpose = "test-cred-" + pid_str;

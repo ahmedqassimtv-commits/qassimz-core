@@ -64,22 +64,26 @@ TEST(SecurityIpcIdentityTest, DecidePipeClientAcceptsValidIdentity) {
 
 TEST(SecurityIpcIdentityTest,
      DecidePipeClientEnforcesTokenAndSidWhenExpectedPidIsZero) {
-  // expected_pid == 0 skips PID comparison but MUST still enforce readable
-  // token and current-user SID equality.
+  // D-11: expected_pid == 0 is a configuration failure, not a
+  // skip — it used to accept any peer. Every identity is denied
+  // with the PID-mismatch code, including an otherwise valid one.
   const pipe_client_identity valid{4242U, true, true};
-  EXPECT_TRUE(decide_pipe_client(valid, 0U).has_value());
+  const qcore::result<void> valid_res = decide_pipe_client(valid, 0U);
+  ASSERT_FALSE(valid_res.has_value());
+  EXPECT_EQ(valid_res.error().code,
+            qcore::security::errors::kSecurityPeerPidMismatch);
 
   const pipe_client_identity unreadable{4242U, false, true};
   const qcore::result<void> unreadable_res = decide_pipe_client(unreadable, 0U);
   ASSERT_FALSE(unreadable_res.has_value());
   EXPECT_EQ(unreadable_res.error().code,
-            qcore::security::errors::kSecurityPeerTokenUnreadable);
+            qcore::security::errors::kSecurityPeerPidMismatch);
 
   const pipe_client_identity wrong_sid{4242U, true, false};
   const qcore::result<void> wrong_sid_res = decide_pipe_client(wrong_sid, 0U);
   ASSERT_FALSE(wrong_sid_res.has_value());
   EXPECT_EQ(wrong_sid_res.error().code,
-            qcore::security::errors::kSecurityPeerSidMismatch);
+            qcore::security::errors::kSecurityPeerPidMismatch);
 }
 
 TEST(SecurityIpcIdentityTest, DecidePipeClientRejectsPidMismatchAndZeroPid) {

@@ -131,10 +131,12 @@ class IpcTransportTest : public ::testing::Test {
       channel::response_callback on_response, router* router,
       std::optional<std::uint32_t> expected_peer_pid = std::nullopt,
       std::chrono::milliseconds request_timeout =
-          std::chrono::milliseconds(5000)) {
+          std::chrono::milliseconds(5000),
+      qcore::ipc::timeout_policy timeouts = qcore::ipc::timeout_policy{}) {
     qcore::ipc::channel_options options;
     options.peer_role = peer_role;
     options.expected_peer_pid = expected_peer_pid;
+    options.timeouts = timeouts;
     options.timeouts.request_timeout = request_timeout;
     auto made = channel::create(
         options, std::make_shared<system_clock_source>(), tokens,
@@ -284,7 +286,7 @@ class IpcTransportTest : public ::testing::Test {
             ? std::wstring{}
             : path.substr(0, slash + 1U);
     const auto exe = qcore::ipc::detail::wide_to_utf8(
-        dir + L"qassimz-ipc-worker.exe");
+        dir + L"qassimz-ipc-worker-test.exe");
     if (!exe.has_value()) {
       return {};
     }
@@ -781,6 +783,195 @@ TEST_F(IpcTransportTest, DisconnectAndReconnect) {
   ASSERT_TRUE(responses_.front().second.has_value());
 }
 
+// D-03 prevention, test 1: the worker side goes silent (stops
+// pumping, so no heartbeats reach the host). The host channel
+// counts misses, enters reconnecting, and the host transport
+// must drop the pipe in the same pump — is_connected() false —
+// returning ok() (a teardown is not an error). Before the fix
+// is_connected() stayed true forever and the worker's reconnect
+// guard never fired.
+TEST_F(IpcTransportTest, SilentPeerHeartbeatMissTearsDownTransport) {
+  qcore::ipc::timeout_policy timeouts;
+  timeouts.heartbeat_interval = std::chrono::milliseconds(100);
+  timeouts.heartbeat_miss_threshold = 2;
+  timeouts.handshake_timeout = std::chrono::milliseconds(2000);
+  timeouts.request_timeout = std::chrono::milliseconds(5000);
+  timeouts.reconnect_base_delay = std::chrono::milliseconds(100);
+  timeouts.reconnect_max_attempts = 5;
+  timeouts.reconnect_stability_period = std::chrono::milliseconds(0);
+
+  const std::string pipe = unique_pipe_name();
+  auto tokens = std::make_shared<deterministic_token_source>(
+      deterministic_token_source::default_token());
+  auto host_channel = make_channel(role::worker, tokens,
+                                   capture_responses(), nullptr,
+                                   std::nullopt,
+                                   std::chrono::milliseconds(5000),
+                                   timeouts);
+  ASSERT_NE(host_channel, nullptr);
+  auto worker_channel = make_channel(role::host, tokens,
+                                     ignore_responses(), &worker_router_,
+                                     std::nullopt,
+                                     std::chrono::milliseconds(5000),
+                                     timeouts);
+  ASSERT_NE(worker_channel, nullptr);
+  auto host_transport =
+      make_transport(pipe, true, host_channel.get(), self_pid());
+  ASSERT_NE(host_transport, nullptr);
+  auto worker_transport =
+      make_transport(pipe, false, worker_channel.get(), std::nullopt,
+                     self_pid());
+  ASSERT_NE(worker_transport, nullptr);
+
+  connect_pair(host_transport.get(), host_channel.get(),
+               worker_transport.get(), worker_channel.get());
+  ASSERT_TRUE(pump_until(
+      [&] {
+        return host_channel->state() == channel_state::connected &&
+               worker_channel->state() == channel_state::connected;
+      },
+      std::chrono::milliseconds(5000), host_transport.get(),
+      worker_transport.get()));
+
+  // Silence from the worker: pump only the host transport.
+  qcore::result<void> last_pump = qcore::result<void>::ok();
+  const auto silence_deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (std::chrono::steady_clock::now() < silence_deadline) {
+    last_pump = host_transport->pump();
+    if (host_channel->state() == channel_state::reconnecting &&
+        !host_transport->is_connected()) {
+      break;
+    }
+  }
+  ASSERT_EQ(host_channel->state(), channel_state::reconnecting)
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "}";
+  ASSERT_FALSE(host_transport->is_connected())
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "}";
+  ASSERT_TRUE(last_pump.has_value())
+      << "teardown pump must be ok, got: " << last_pump.error().to_string();
+
+  // ~300 ms more of host-only pumping: still ok, still down.
+  const auto hold_deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+  while (std::chrono::steady_clock::now() < hold_deadline) {
+    const auto pumped = host_transport->pump();
+    ASSERT_TRUE(pumped.has_value())
+        << "idle pump after teardown must stay ok: "
+        << pumped.error().to_string();
+    ASSERT_FALSE(host_transport->is_connected());
+  }
+
+  // Both sides settle into reconnecting with transports down,
+  // then a reconnect completes and a request round-trips.
+  ASSERT_TRUE(pump_until(
+      [&] {
+        return host_channel->state() == channel_state::reconnecting &&
+               worker_channel->state() == channel_state::reconnecting &&
+               !host_transport->is_connected() &&
+               !worker_transport->is_connected();
+      },
+      std::chrono::milliseconds(5000), host_transport.get(),
+      worker_transport.get()));
+  connect_pair(host_transport.get(), host_channel.get(),
+               worker_transport.get(), worker_channel.get());
+  ASSERT_TRUE(pump_until(
+      [&] {
+        return host_channel->state() == channel_state::connected &&
+               worker_channel->state() == channel_state::connected;
+      },
+      std::chrono::milliseconds(5000), host_transport.get(),
+      worker_transport.get()));
+  const auto sent = host_channel->send_request(
+      "demo.echo", std::vector<std::uint8_t>{'z'});
+  ASSERT_TRUE(sent.has_value()) << sent.error().to_string();
+  ASSERT_TRUE(pump_until([&] { return !responses_.empty(); },
+                         std::chrono::milliseconds(5000),
+                         host_transport.get(), worker_transport.get()));
+  ASSERT_EQ(responses_.size(), 1U);
+  ASSERT_TRUE(responses_.front().second.has_value());
+  EXPECT_EQ(responses_.front().second.value().payload,
+            (std::vector<std::uint8_t>{'z'}));
+}
+
+// D-03 prevention, test 2: the server disconnects its pipe
+// instance; the client's next I/O completion reports an error
+// and the client transport must tear down (is_connected() false,
+// channel reconnecting) instead of repeating the same error on
+// every pump while claiming to be connected. The pump error
+// text is captured into the failure message so CI records which
+// Win32 code arrived (BROKEN_PIPE/NO_DATA were already mapped;
+// any other code exercises the new teardown branch).
+TEST_F(IpcTransportTest, ServerDisconnectTearsDownClientOnIoError) {
+  const std::string pipe = unique_pipe_name();
+  auto tokens = std::make_shared<deterministic_token_source>(
+      deterministic_token_source::default_token());
+  auto host_channel = make_channel(role::worker, tokens,
+                                   capture_responses(), nullptr);
+  ASSERT_NE(host_channel, nullptr);
+  auto worker_channel = make_channel(role::host, tokens,
+                                     ignore_responses(), &worker_router_);
+  ASSERT_NE(worker_channel, nullptr);
+  auto host_transport =
+      make_transport(pipe, true, host_channel.get(), self_pid());
+  ASSERT_NE(host_transport, nullptr);
+  auto worker_transport =
+      make_transport(pipe, false, worker_channel.get(), std::nullopt,
+                     self_pid());
+  ASSERT_NE(worker_transport, nullptr);
+
+  connect_pair(host_transport.get(), host_channel.get(),
+               worker_transport.get(), worker_channel.get());
+  ASSERT_TRUE(pump_until(
+      [&] {
+        return host_channel->state() == channel_state::connected &&
+               worker_channel->state() == channel_state::connected;
+      },
+      std::chrono::milliseconds(5000), host_transport.get(),
+      worker_transport.get()));
+
+  host_transport->disconnect();
+
+  std::string last_error;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (std::chrono::steady_clock::now() < deadline) {
+    const auto pumped = worker_transport->pump();
+    if (!pumped.has_value()) {
+      last_error = pumped.error().to_string();
+    }
+    if (!worker_transport->is_connected() &&
+        worker_channel->state() == channel_state::reconnecting) {
+      break;
+    }
+  }
+  ASSERT_FALSE(worker_transport->is_connected())
+      << "last pump error: " << last_error << " worker{"
+      << describe(worker_channel.get(), worker_transport.get()) << "}";
+  ASSERT_EQ(worker_channel->state(), channel_state::reconnecting)
+      << "last pump error: " << last_error;
+
+  connect_pair(host_transport.get(), host_channel.get(),
+               worker_transport.get(), worker_channel.get());
+  ASSERT_TRUE(pump_until(
+      [&] {
+        return host_channel->state() == channel_state::connected &&
+               worker_channel->state() == channel_state::connected;
+      },
+      std::chrono::milliseconds(5000), host_transport.get(),
+      worker_transport.get()));
+  const auto sent = host_channel->send_request(
+      "demo.echo", std::vector<std::uint8_t>{'z'});
+  ASSERT_TRUE(sent.has_value()) << sent.error().to_string();
+  ASSERT_TRUE(pump_until([&] { return !responses_.empty(); },
+                         std::chrono::milliseconds(5000),
+                         host_transport.get(), worker_transport.get()));
+  ASSERT_EQ(responses_.size(), 1U);
+  ASSERT_TRUE(responses_.front().second.has_value());
+}
+
 // Scenario 5a — malformed message over a real pipe: a bare client
 // (no transport, no channel) writes garbage bytes; the host channel
 // closes on the frame violation. Pure-logic part already covered by
@@ -1017,11 +1208,11 @@ TEST_F(IpcTransportTest, MissingPidRejected) {
   EXPECT_EQ(client_connected.error().code, qcore::errors::kInvalidArgument);
 
   const std::uint32_t self = self_pid();
-  server_transport->set_expected_peer_pid(self);
+  ASSERT_TRUE(server_transport->set_expected_peer_pid(self).has_value());
   const auto server_waited = server_transport->connect();
   ASSERT_FALSE(server_waited.has_value());
   EXPECT_EQ(server_waited.error().code, qcore::ipc::errors::kIpcTimeout);
-  client_transport->set_expected_host_pid(self);
+  ASSERT_TRUE(client_transport->set_expected_host_pid(self).has_value());
   // A client with no listening server must time out on the PID-bound path.
   // Use a FRESH pipe name: the server transport above still owns an instance
   // of `pipe`, so a client on that name would connect.
@@ -1423,3 +1614,182 @@ TEST_F(IpcTransportTest, ProcessArgsEscapingAndEnvValidation) {
 }  // namespace
 
 #endif  // _WIN32
+
+// D-11: PID 0 is not a pin. The setters reject it, connect() stays
+// rejected on both roles, and construction with a 0 pin fails.
+TEST_F(IpcTransportTest, ZeroPidRejected) {
+  const std::string pipe = unique_pipe_name();
+  auto tokens = std::make_shared<deterministic_token_source>(
+      deterministic_token_source::default_token());
+  auto server_channel = make_channel(role::worker, tokens,
+                                     capture_responses(), nullptr);
+  ASSERT_NE(server_channel, nullptr);
+  auto server_transport = make_transport(
+      pipe, true, server_channel.get(), std::nullopt, std::nullopt,
+      std::chrono::milliseconds(200));
+  ASSERT_NE(server_transport, nullptr);
+  const auto server_set = server_transport->set_expected_peer_pid(0);
+  ASSERT_FALSE(server_set.has_value());
+  EXPECT_EQ(server_set.error().code, qcore::errors::kInvalidArgument);
+  const auto server_connected = server_transport->connect();
+  ASSERT_FALSE(server_connected.has_value());
+  EXPECT_EQ(server_connected.error().code, qcore::errors::kInvalidArgument);
+
+  auto client_channel = make_channel(role::host, tokens,
+                                     ignore_responses(), &worker_router_);
+  ASSERT_NE(client_channel, nullptr);
+  auto client_transport = make_transport(
+      pipe, false, client_channel.get(), std::nullopt, std::nullopt,
+      std::chrono::milliseconds(200));
+  ASSERT_NE(client_transport, nullptr);
+  const auto client_set = client_transport->set_expected_host_pid(0);
+  ASSERT_FALSE(client_set.has_value());
+  EXPECT_EQ(client_set.error().code, qcore::errors::kInvalidArgument);
+  const auto client_connected = client_transport->connect();
+  ASSERT_FALSE(client_connected.has_value());
+  EXPECT_EQ(client_connected.error().code, qcore::errors::kInvalidArgument);
+
+  // Construction with a 0 pin is rejected outright.
+  auto zero_channel = make_channel(role::worker, tokens,
+                                   capture_responses(), nullptr);
+  ASSERT_NE(zero_channel, nullptr);
+  pipe_transport_options zero_options;
+  zero_options.pipe_name = unique_pipe_name();
+  zero_options.is_server = true;
+  zero_options.expected_peer_pid = 0;
+  const auto zero_created = named_pipe_transport::create(
+      zero_options, zero_channel.get());
+  ASSERT_FALSE(zero_created.has_value());
+  EXPECT_EQ(zero_created.error().code, qcore::errors::kInvalidArgument);
+}
+
+// D-13 (covered by test, not verified: the Win32 instance-state
+// semantics behind it were not run): a client that connects and
+// closes before the server's connect() completes must not wedge
+// the single pipe instance — a second client connects and the
+// handshake succeeds.
+TEST_F(IpcTransportTest, EarlyClientCloseLeavesInstanceReusable) {
+  const std::string pipe = unique_pipe_name();
+  const std::uint32_t self = self_pid();
+  auto tokens = std::make_shared<deterministic_token_source>(
+      deterministic_token_source::default_token());
+  auto server_channel = make_channel(role::worker, tokens,
+                                     capture_responses(), nullptr);
+  ASSERT_NE(server_channel, nullptr);
+  auto server_transport = make_transport(
+      pipe, true, server_channel.get(), self, std::nullopt,
+      std::chrono::milliseconds(3000));
+  ASSERT_NE(server_transport, nullptr);
+
+  bool first_connected = false;
+  std::thread server_thread([&] {
+    first_connected = server_transport->connect().has_value();
+  });
+  // Raw client: connect as soon as the instance exists, close at
+  // once — the server's accept races this close.
+  const std::wstring wide_pipe(pipe.begin(), pipe.end());
+  // WaitNamedPipeW does not wait for a pipe to be created — it
+  // fails immediately with ERROR_FILE_NOT_FOUND until the server
+  // thread creates the instance. Poll for the instance, then
+  // connect (run #189: the single call raced instance creation).
+  HANDLE raw = INVALID_HANDLE_VALUE;
+  const auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds(3000);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (::WaitNamedPipeW(wide_pipe.c_str(), 100) != 0) {
+      raw = ::CreateFileW(wide_pipe.c_str(), GENERIC_READ | GENERIC_WRITE,
+                          0, nullptr, OPEN_EXISTING, 0, nullptr);
+      if (raw != INVALID_HANDLE_VALUE) {
+        break;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  ASSERT_NE(raw, INVALID_HANDLE_VALUE);
+  ::CloseHandle(raw);
+  server_thread.join();
+  if (first_connected) {
+    // The accept won the race; drop the dead peer explicitly.
+    server_transport->disconnect();
+  }
+
+  auto client_channel = make_channel(role::host, tokens,
+                                     ignore_responses(), &worker_router_);
+  ASSERT_NE(client_channel, nullptr);
+  auto client_transport = make_transport(
+      pipe, false, client_channel.get(), std::nullopt, self,
+      std::chrono::milliseconds(3000));
+  ASSERT_NE(client_transport, nullptr);
+  connect_pair(server_transport.get(), server_channel.get(),
+               client_transport.get(), client_channel.get());
+  ASSERT_TRUE(pump_until(
+      [&] {
+        return server_channel->state() == channel_state::connected &&
+               client_channel->state() == channel_state::connected;
+      },
+      std::chrono::milliseconds(5000), server_transport.get(),
+      client_transport.get()));
+  EXPECT_TRUE(server_transport->is_connected());
+  EXPECT_TRUE(client_transport->is_connected());
+}
+
+// D-14: destroying a connected transport fires NO channel
+// callbacks; the pending call is completed exactly once by the
+// channel's own close path afterwards. close()/disconnect() are
+// idempotent: repeats neither re-fire callbacks nor re-enter the
+// channel's reconnecting state.
+TEST_F(IpcTransportTest, TeardownFiresNoCallbacksAndCloseIsIdempotent) {
+  const std::string pipe = unique_pipe_name();
+  const std::uint32_t self = self_pid();
+  auto tokens = std::make_shared<deterministic_token_source>(
+      deterministic_token_source::default_token());
+  auto server_channel = make_channel(role::worker, tokens,
+                                     capture_responses(), nullptr);
+  ASSERT_NE(server_channel, nullptr);
+  auto client_channel = make_channel(role::host, tokens,
+                                     ignore_responses(), &worker_router_);
+  ASSERT_NE(client_channel, nullptr);
+  auto server_transport = make_transport(pipe, true, server_channel.get(),
+                                         self);
+  ASSERT_NE(server_transport, nullptr);
+  auto client_transport = make_transport(pipe, false, client_channel.get(),
+                                         std::nullopt, self);
+  ASSERT_NE(client_transport, nullptr);
+  connect_pair(server_transport.get(), server_channel.get(),
+               client_transport.get(), client_channel.get());
+  ASSERT_TRUE(pump_until(
+      [&] {
+        return server_channel->state() == channel_state::connected &&
+               client_channel->state() == channel_state::connected;
+      },
+      std::chrono::milliseconds(5000), server_transport.get(),
+      client_transport.get()));
+
+  const auto sent =
+      server_channel->send_request("demo.echo", std::vector<std::uint8_t>{'x'});
+  ASSERT_TRUE(sent.has_value()) << sent.error().to_string();
+  EXPECT_EQ(server_channel->pending_count(), 1U);
+
+  // Destroy the transport with the call still pending: no
+  // callback inside the destructor.
+  server_transport.reset();
+  EXPECT_TRUE(responses_.empty());
+  EXPECT_EQ(server_channel->pending_count(), 1U);
+
+  // The channel's own close path completes it exactly once.
+  server_channel->close();
+  ASSERT_EQ(responses_.size(), 1U);
+  EXPECT_EQ(server_channel->pending_count(), 0U);
+  server_channel->close();
+  EXPECT_EQ(responses_.size(), 1U);
+
+  // disconnect() twice on the surviving side: the second call is
+  // a no-op (no re-entry, no second notification).
+  client_transport->disconnect();
+  const channel_state after_first = client_channel->state();
+  client_transport->disconnect();
+  EXPECT_EQ(client_channel->state(), after_first);
+  client_transport->close();
+  client_transport->close();
+  EXPECT_EQ(client_channel->state(), channel_state::closed);
+}

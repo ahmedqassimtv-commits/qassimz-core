@@ -53,7 +53,7 @@ std::string worker_exe_path() {
   const std::wstring dir =
       slash == std::wstring::npos ? std::wstring{} : path.substr(0, slash + 1U);
   const auto exe =
-      qcore::ipc::detail::wide_to_utf8(dir + L"qassimz-ipc-worker.exe");
+      qcore::ipc::detail::wide_to_utf8(dir + L"qassimz-ipc-worker-test.exe");
   return exe.has_value() ? exe.value() : std::string{};
 }
 

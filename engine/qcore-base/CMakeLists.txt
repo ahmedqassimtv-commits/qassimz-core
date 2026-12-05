@@ -57,7 +57,7 @@ if(QASSIMZ_BUILD_TESTS)
   qassimz_configure_test_target(qcore-base-tests)
 
   include(GoogleTest)
-  gtest_discover_tests(qcore-base-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  gtest_discover_tests(qcore-base-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT} PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
   add_executable(qcore-foundation-tests tests/test_qcore_foundation.cpp)
   target_link_libraries(qcore-foundation-tests PRIVATE
@@ -67,7 +67,7 @@ if(QASSIMZ_BUILD_TESTS)
   )
   qassimz_configure_test_target(qcore-foundation-tests)
 
-  gtest_discover_tests(qcore-foundation-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  gtest_discover_tests(qcore-foundation-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT} PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
   if(MSVC)
     # PDBs must exist next to the test binaries (Debug produces them by
@@ -76,5 +76,6 @@ if(QASSIMZ_BUILD_TESTS)
       COMMAND ${CMAKE_COMMAND}
         "-DFILES=$<TARGET_PDB_FILE:qcore-base-tests>|$<TARGET_PDB_FILE:qcore-foundation-tests>"
         -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
+    set_tests_properties(qcore-base-pdb-files-exist PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
   endif()
 endif()

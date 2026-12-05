@@ -22,6 +22,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # --- Options ----------------------------------------------------------------
 option(QASSIMZ_BUILD_TESTS "Build the qcore-base test suite" ON)
+option(QASSIMZ_STANDARD_USER_TESTS
+  "Build standard-user-only tests (need a non-admin session; hosted CI runners are administrators)" OFF)
 option(QASSIMZ_ENABLE_MSVC_ANALYZE "Enable MSVC /analyze (Windows only)" OFF)
 option(QASSIMZ_ENABLE_CLANG_TIDY "Run clang-tidy during the build" OFF)
 option(QASSIMZ_ENABLE_ASAN "Build with AddressSanitizer" OFF)
@@ -57,6 +59,24 @@ message(STATUS
   "QASSIMZ_GTEST_DISCOVERY_TIMEOUT=${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}")
 message(STATUS
   "CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT=${CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_TIMEOUT}")
+
+# D-17: one shared per-test TIMEOUT for every gtest target, so a
+# hung test fails by name in minutes instead of burning the CI
+# job (run #130 burned six hours). Every gtest_discover_tests call
+# site passes PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT}; the
+# check_timeouts gate fails if any discovered test lacks it.
+set(QASSIMZ_TEST_TIMEOUT 180 CACHE STRING
+  "Per-test CTest TIMEOUT in seconds for every gtest target")
+message(STATUS "QASSIMZ_TEST_TIMEOUT=${QASSIMZ_TEST_TIMEOUT}")
+
+if(WIN32)
+  # unofficial-sodium is found once, here at the root: imported
+  # targets are directory-scoped, and qcore-security's STATIC
+  # PRIVATE link surfaces as $<LINK_ONLY:...> in consumers, so
+  # per-directory find_package calls kept multiplying (run
+  # #169). One root call makes the target visible everywhere.
+  find_package(unofficial-sodium CONFIG REQUIRED)
+endif()
 
 add_subdirectory(engine/qcore-base)
 add_subdirectory(engine/qcore-logging)

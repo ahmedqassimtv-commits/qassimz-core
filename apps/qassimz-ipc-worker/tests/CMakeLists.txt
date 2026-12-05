@@ -19,7 +19,7 @@ target_link_libraries(qassimz-ipc-worker-tests PRIVATE
 )
 qassimz_configure_test_target(qassimz-ipc-worker-tests)
 if(WIN32)
-  add_dependencies(qassimz-ipc-worker-tests qassimz-ipc-worker)
+  add_dependencies(qassimz-ipc-worker-tests qassimz-ipc-worker-test)
   set_target_properties(qassimz-ipc-worker-tests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
   target_include_directories(qassimz-ipc-worker-tests PRIVATE
@@ -27,15 +27,36 @@ if(WIN32)
 endif()
 include(GoogleTest)
 gtest_discover_tests(qassimz-ipc-worker-tests
-  DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}
+  PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
 add_executable(qassimz-ipc-worker-prod-tests
   test_worker_prod_handlers.cpp
 )
+# On non-Windows the worker app directory is not added (the exes
+# are Win32-only), so the production object library does not
+# exist yet; define it here with the same sources and settings
+# so the prod test links shipped registration code on Linux too.
+if(NOT TARGET qassimz-ipc-worker-prod-objects)
+  add_library(qassimz-ipc-worker-prod-objects OBJECT
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/registration.cpp)
+  target_link_libraries(qassimz-ipc-worker-prod-objects PUBLIC
+    qcore-ipc
+    qcore-security
+  )
+  target_include_directories(qassimz-ipc-worker-prod-objects PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+  )
+  qassimz_configure_target(qassimz-ipc-worker-prod-objects)
+endif()
 target_include_directories(qassimz-ipc-worker-prod-tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_libraries(qassimz-ipc-worker-prod-tests PRIVATE
   qcore-ipc
+  # D-04: the shipped registration objects themselves, so
+  # ProductionRegistrationHasNoDemoSurface exercises the code the
+  # production exe links, not a header-only stand-in.
+  qassimz-ipc-worker-prod-objects
   GTest::gtest
   GTest::gtest_main
 )
@@ -43,4 +64,5 @@ target_link_libraries(qassimz-ipc-worker-prod-tests PRIVATE
 # must stay undefined so the production gating is what runs.
 qassimz_configure_target(qassimz-ipc-worker-prod-tests)
 gtest_discover_tests(qassimz-ipc-worker-prod-tests
-  DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT})
+  DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}
+  PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})

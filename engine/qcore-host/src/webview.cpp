@@ -13,15 +13,20 @@
 // via webview_options::on_startup_failed.
 //
 // Callback lifetime: every Microsoft::WRL::Callback below captures `this`.
-// That is safe ONLY because (a) the completion handlers are one-shot —
+// That is safe because (a) the completion handlers are one-shot —
 // WebView2 releases them after they fire; (b) the event handlers are
 // removed in close() before the controller is closed and the com_ptrs are
-// released; and (c) every handler checks closed_ first, so a callback that
-// fires after close() (object still alive) is a no-op. The remaining host
-// contract, which this file cannot enforce: the host must not DESTROY the
-// adapter while its async startup is still pending — i.e. destruction
-// happens after on_ready / on_startup_failed has fired, via close() at
-// shutdown. Each capture site carries a short comment pointing here.
+// released; (c) every handler checks closed_ first, so a callback that
+// fires after close() (object still alive) is a no-op; and (d) the two
+// one-shot creation completions also capture the shared alive_ flag,
+// which release_resources() clears before anything else: a completion
+// delivered after the adapter is destroyed sees !*alive and releases
+// what WebView2 handed it without touching the adapter. (d) is what
+// covers a host destroyed while async startup is still pending —
+// closed_ alone cannot, because it lives inside the freed object
+// (run #178 asan). The host still closes the webview explicitly in
+// ~host, while the window is alive, so teardown runs in a defined
+// place. Each capture site carries a short comment pointing here.
 //
 // No exceptions cross a COM boundary: every callback is noexcept and wraps
 // its body in try/catch(...) (log and swallow). Messages are data only —
@@ -254,6 +259,7 @@ class webview_adapter : public webview {
     // One-shot completion handler; `this` capture is bounded as documented
     // in the file header (host destroys the adapter only after startup
     // settles; closed_ guards the close-before-completion case).
+    const auto alive = alive_;
     const HRESULT hr = ::CreateCoreWebView2EnvironmentWithOptions(
         nullptr,
         user_data_folder.c_str(),
@@ -261,8 +267,15 @@ class webview_adapter : public webview {
                   // ever (§7 rule 15)
         Microsoft::WRL::Callback<
             ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-            [this](HRESULT error_code,
-                   ICoreWebView2Environment* environment) -> HRESULT {
+            [this, alive](HRESULT error_code,
+                          ICoreWebView2Environment* environment) -> HRESULT {
+              if (!*alive) {
+                // The adapter is gone: do not touch it. The
+                // environment reference WebView2 handed us is
+                // released by the callback's own interface
+                // handling; nothing here may dereference this.
+                return S_OK;
+              }
               return on_environment_created(error_code, environment);
             })
             .Get());
@@ -489,12 +502,22 @@ class webview_adapter : public webview {
       environment_ = environment;
       // One-shot completion handler; `this` capture bounded as documented
       // in the file header.
+      const auto alive = alive_;
       const HRESULT hr = environment_->CreateCoreWebView2Controller(
           parent_,
           Microsoft::WRL::Callback<
               ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-              [this](HRESULT controller_error,
-                     ICoreWebView2Controller* controller) -> HRESULT {
+              [this, alive](HRESULT controller_error,
+                            ICoreWebView2Controller* controller) -> HRESULT {
+                if (!*alive) {
+                  // The adapter is gone: release what WebView2
+                  // just handed us instead of calling into
+                  // freed memory.
+                  if (controller != nullptr) {
+                    controller->Close();
+                  }
+                  return S_OK;
+                }
                 return on_controller_created(controller_error, controller);
               })
               .Get());
@@ -1390,6 +1413,12 @@ class webview_adapter : public webview {
       // Set first: any callback that fires during teardown sees closed_
       // and returns immediately.
       closed_ = true;
+      // From here on, no pending one-shot completion may touch
+      // this object: the shared flag outlives the adapter, so
+      // a completion delivered after destruction sees false
+      // and releases what WebView2 handed it instead of
+      // calling into freed memory (run #178 asan).
+      *alive_ = false;
       if (core_ != nullptr) {
         if (navigation_starting_token_.value != 0) {
           core_->remove_NavigationStarting(navigation_starting_token_);
@@ -1475,6 +1504,15 @@ class webview_adapter : public webview {
 
   bool started_ = false;
   bool closed_ = false;
+  // WebView2's CreateCoreWebView2Environment /
+  // CreateCoreWebView2Controller completions are one-shot,
+  // untokenised and uncancellable, and they capture this.
+  // The flag below is shared with those callbacks so a
+  // completion that fires after this object is gone can see
+  // that before it touches anything. WebView2 delivers them
+  // on the thread that created the environment, which is
+  // the host thread, so a plain bool is sufficient.
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
   bool ready_signalled_ = false;
   bool startup_failed_signalled_ = false;
   bool fallback_attempted_ = false;

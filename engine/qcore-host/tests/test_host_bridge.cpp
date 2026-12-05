@@ -1118,3 +1118,51 @@ TEST(BridgeJsonValue, ToStringPreservesInsertionOrder) {
 }
 
 }  // namespace
+
+// D-06: the three host event types the UI consumes are produced
+// as id-less events whose type names the UI matches before its
+// pending-id lookup. Pin the exact names + payload fields the
+// renderers read, so a rename on either side fails here.
+TEST(BridgeEvents, HostEventNamesAndPayloadFieldsArePinned) {
+  bridge b;
+  const std::string storage = b.make_event(
+      "host.storage_status",
+      json_value::object({{"enabled", json_value::boolean(true)},
+                          {"degraded", json_value::boolean(true)},
+                          {"notes", json_value::string("cache disabled")}}));
+  EXPECT_NE(storage.find("\"type\":\"host.storage_status\""),
+            std::string::npos);
+  EXPECT_NE(storage.find("\"degraded\":true"), std::string::npos);
+  EXPECT_NE(storage.find("\"notes\":\"cache disabled\""),
+            std::string::npos);
+  EXPECT_EQ(storage.find("\"id\""), std::string::npos);
+
+  const std::string worker = b.make_event(
+      "host.worker_status",
+      json_value::object(
+          {{"enabled", json_value::boolean(true)},
+           {"state", json_value::string("running")},
+           {"restart_count", json_value::unsigned_integer(2)},
+           {"degraded", json_value::boolean(false)},
+           {"failure_reason", json_value::string("")},
+           {"dropped_log_lines", json_value::unsigned_integer(3)},
+           {"last_error", json_value::string("")}}));
+  EXPECT_NE(worker.find("\"type\":\"host.worker_status\""),
+            std::string::npos);
+  EXPECT_NE(worker.find("\"dropped_log_lines\":3"), std::string::npos);
+  EXPECT_EQ(worker.find("\"id\""), std::string::npos);
+
+  const std::string degradation = b.make_event(
+      "host.degradation",
+      json_value::object(
+          {{"reason", json_value::string("worker failed")},
+           {"worker_state", json_value::string("failed")},
+           {"worker_failure_reason", json_value::string("timeout")},
+           {"storage_degraded", json_value::boolean(false)},
+           {"storage_notes", json_value::string("")}}));
+  EXPECT_NE(degradation.find("\"type\":\"host.degradation\""),
+            std::string::npos);
+  EXPECT_NE(degradation.find("\"reason\":\"worker failed\""),
+            std::string::npos);
+  EXPECT_EQ(degradation.find("\"id\""), std::string::npos);
+}

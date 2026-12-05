@@ -36,11 +36,15 @@ class fake_io_backend final : public detail::io_backend {
   int replace_failures_before_success = -1;
   // try_lock() reports contention when true.
   bool lock_contended = false;
+  // try_lock() reports contention this many times, then delegates
+  // to the real backend (retry-sequence assertions, Step 4.5a).
+  int lock_failures_before_success = 0;
   // remove() fails for this exact path when set.
   std::filesystem::path fail_remove_for;
 
   // --- observations -------------------------------------------------------
   int replace_attempts = 0;
+  int lock_attempts = 0;
   std::vector<int> sleeps_ms;
   std::vector<std::filesystem::path> removed;
 
@@ -61,6 +65,13 @@ class fake_io_backend final : public detail::io_backend {
 
   qcore::result<void> try_lock(
       const qcore::security::unique_file_handle& handle) override {
+    ++lock_attempts;
+    if (lock_failures_before_success > 0) {
+      --lock_failures_before_success;
+      return qcore::result<void>::err(qcore::error{
+          errors::kStorageAlreadyRunning, "injected lock contention",
+          "storage.test_fake"});
+    }
     if (lock_contended) {
       return qcore::result<void>::err(qcore::error{
           errors::kStorageAlreadyRunning, "injected lock contention",

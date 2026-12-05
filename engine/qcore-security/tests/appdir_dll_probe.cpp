@@ -173,6 +173,80 @@ int run(bool expect_fail, bool expect_fail_subdir) {
   return 0;
 }
 
+// Delay-load mode (Phase 06 Step 4, item 4.3b): loads
+// qcore_probe_delayload.dll by bare name and asserts both
+// special-import properties bound under the hardened order: the
+// delay-loaded USER32 call returns a real screen metric, and the
+// forwarded export resolves to KERNEL32.GetTickCount64. With
+// expect_fail, the DLL exists only in the CWD and the bare-name
+// load must fail with ERROR_MOD_NOT_FOUND — a delay-loaded image
+// must not become a way around the search order.
+int run_delayload(bool expect_fail) {
+  const auto hardened = qcore::security::harden_dll_loading(
+      qcore::security::dll_search_scope::system32_and_application_dir);
+  if (!hardened.has_value()) {
+    std::printf("FAIL: harden_dll_loading: %s\n",
+                hardened.error().to_string().c_str());
+    return 1;
+  }
+  HMODULE module = ::LoadLibraryW(L"qcore_probe_delayload.dll");
+  const DWORD load_error = ::GetLastError();
+  if (expect_fail) {
+    if (module != nullptr) {
+      std::printf("FAIL: delay-load DLL loaded from CWD-only copy\n");
+      ::FreeLibrary(module);
+      return 1;
+    }
+    if (load_error != ERROR_MOD_NOT_FOUND) {
+      std::printf(
+          "FAIL: delay-load DLL load failed with error %lu, "
+          "expected ERROR_MOD_NOT_FOUND (126)\n",
+          static_cast<unsigned long>(load_error));
+      return 1;
+    }
+    std::printf("PASS: delay-load DLL correctly refused (error %lu)\n",
+                static_cast<unsigned long>(load_error));
+    return 0;
+  }
+  if (module == nullptr) {
+    std::printf("FAIL: LoadLibraryW delay-load DLL failed (error %lu)\n",
+                static_cast<unsigned long>(load_error));
+    return 1;
+  }
+  using delayload_value_fn = int (*)();
+  const delayload_value_fn value_fn =
+      reinterpret_cast<delayload_value_fn>(
+          ::GetProcAddress(module, "qcore_probe_delayload_value"));
+  if (value_fn == nullptr) {
+    std::printf("FAIL: qcore_probe_delayload_value not exported\n");
+    ::FreeLibrary(module);
+    return 1;
+  }
+  // First call binds the delay-loaded USER32 import; a real screen
+  // metric (>0) proves the delay-load helper resolved the genuine
+  // System32 USER32 under the hardened order, not a planted copy.
+  const int metric = value_fn();
+  using forwarded_fn = unsigned long long (*)();
+  const forwarded_fn forwarded = reinterpret_cast<forwarded_fn>(
+      ::GetProcAddress(module, "qcore_probe_forwarded"));
+  // The forwarded export resolves through the loader's forwarder
+  // path to KERNEL32.GetTickCount64; a non-zero tick proves the
+  // forwarder bound and ran.
+  const bool forwarded_ok = forwarded != nullptr && forwarded() != 0;
+  ::FreeLibrary(module);
+  if (metric <= 0) {
+    std::printf("FAIL: delay-loaded call returned %d\n", metric);
+    return 1;
+  }
+  if (!forwarded_ok) {
+    std::printf("FAIL: forwarded export missing or returned 0\n");
+    return 1;
+  }
+  std::printf("PASS: delay-load + forwarded export bound (metric %d)\n",
+              metric);
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -184,6 +258,13 @@ int main(int argc, char** argv) {
         argc > 1 && std::strcmp(argv[1], "--expect-fail") == 0;
     const bool expect_fail_subdir =
         argc > 1 && std::strcmp(argv[1], "--expect-fail-subdir") == 0;
+    const bool delayload =
+        argc > 1 && std::strcmp(argv[1], "--delayload") == 0;
+    const bool delayload_fail =
+        argc > 1 && std::strcmp(argv[1], "--delayload-expect-fail") == 0;
+    if (delayload || delayload_fail) {
+      return run_delayload(delayload_fail);
+    }
     return run(expect_fail, expect_fail_subdir);
   } catch (const std::exception& e) {
     std::printf("FAIL: exception escaped probe body: %s\n", e.what());

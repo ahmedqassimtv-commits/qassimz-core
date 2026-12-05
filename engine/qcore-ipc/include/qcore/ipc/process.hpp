@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,6 +32,17 @@
 
 namespace qcore::ipc {
 
+// Options for job_object::create(). Defaulted so existing callers
+// keep the exact pre-option behavior.
+struct job_object_options {
+  // JOB_OBJECT_LIMIT_ACTIVE_PROCESS cap: the maximum number of
+  // processes that may be active in the job at once. Unset (the
+  // default) = no active-process limit, as before. A limit of 1
+  // means the single assigned process cannot spawn children of
+  // its own (CreateProcess fails once the job is full).
+  std::optional<std::uint32_t> active_process_limit;
+};
+
 // RAII Windows Job Object with KILL_ON_JOB_CLOSE. Assignment is by
 // PID: assign() opens the process (PROCESS_SET_QUOTA |
 // PROCESS_TERMINATE) and assigns it. Fails closed (err
@@ -38,8 +50,11 @@ namespace qcore::ipc {
 // caller decides whether to skip or fail (see the transport tests).
 class job_object {
  public:
-  // Creates the job and sets JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
-  static qcore::result<std::unique_ptr<job_object>> create();
+  // Creates the job and sets JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+  // (plus JOB_OBJECT_LIMIT_ACTIVE_PROCESS when
+  // options.active_process_limit is set).
+  static qcore::result<std::unique_ptr<job_object>> create(
+      job_object_options options = {});
 
   ~job_object();
 
@@ -63,6 +78,19 @@ class job_object {
   // KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION, breakaway never
   // permitted.
   qcore::result<std::uint32_t> limit_flags() const;
+
+  // The job's current active-process count, read back via
+  // QueryInformationJobObject (JobObjectBasicAccounting
+  // Information). Lets callers/tests verify an
+  // active_process_limit is actually enforced (a worker alone
+  // in its job reports 1), instead of inferring enforcement
+  // from a failed spawn.
+  qcore::result<std::uint32_t> active_process_count() const;
+
+  // Native job handle (opaque void* matching Win32 HANDLE),
+  // non-owning: valid while this job_object lives. Lets
+  // callers run their own QueryInformationJobObject checks.
+  void* native_handle() const noexcept;
 
   // Closes the job handle. When the last handle closes, Windows kills
   // every assigned process (KILL_ON_JOB_CLOSE). Idempotent.

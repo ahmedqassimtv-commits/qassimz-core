@@ -253,8 +253,10 @@ have since completed on main: the SEC-05 key ceremony with pinned
 production keys (PR #37; Issue #25 closed) and the second-user
 DPAPI check (Issue #26 closed).
 
-Known open gaps, recorded as open — none of these is closed by this
-phase:
+Known open gaps, recorded as open. Two of the bullets below are
+covered since Phase 05 closed — **DLL with special imports** by
+Phase 06 Step 4.3b and **Subfolders inside the app dir** by
+`security-appdir-dll-load-subdir-negative`; the rest stay open:
 
 - **Non-admin smoke on the owner's machine — partially done**: the
   standard-user smoke (20 atomic settings writes under real
@@ -271,12 +273,20 @@ phase:
   the Issue #26 manual smoke.)
 - **Real `sleep_ms` timing**: retry backoff timing is verified by attempt
   counts and fake-clock sums only; wall-clock timing on a real machine
-  is unverified.
-- **DLL with special imports**: the 0xA00 side-by-side probe covers a
-  plain DLL; a DLL with delay-load or forwarded imports is untested.
-- **Subfolders inside the app dir**: the side-by-side check covers DLLs
-  beside the exe; DLLs in subfolders of the application directory are
-  not covered by the probe.
+  is unverified. Closing it needs the self-hosted runner, which is
+  out of scope for Phase 06 — a declared gap, not a pending task.
+  (Phase 06 Step 4.5a asserts the one sleep path no fake clock
+  could reach — the rollback lock-retry sequence — through an
+  injectable backend instead of timing it.)
+- **DLL with special imports**: covered by Phase 06 Step 4.3b —
+  `security-appdir-dll-load-delayload` and its negative control
+  `security-appdir-dll-load-delayload-negative` load a DLL carrying
+  a delay-loaded USER32 import and a forwarded export under the
+  hardened search order.
+- **Subfolders inside the app dir**: covered by
+  `security-appdir-dll-load-subdir-negative` — `APPLICATION_DIR`
+  is the executable directory only; subdirectories are not
+  searched (see `docs/THREAT_MODEL.md` § DLL search order).
 - **Host does not use `qcore-storage` yet**: wiring storage into the host
   is Phase 06; storage startup failures must surface to the user there,
   never continue with recovery silently skipped.
