@@ -967,6 +967,12 @@ TEST(WorkerSupervisor, WorkerFailureAfterStartupNotifiesOnce) {
   options.storage_root = root;
   options.enable_worker = true;
   options.worker_exe_path = root / "no-such-worker.exe";
+  // Signature gates off: with them on, the missing thumbprint
+  // fails the worker terminally at create()'s first outcome,
+  // which the startup box (not this callback) reports. This
+  // test needs the failure to arrive after startup, through
+  // the restart budget.
+  options.require_signed_worker = false;
   options.on_worker_failed =
       [&notifications](const qcore::host::host_worker_status& status) {
         EXPECT_EQ(status.state, "failed");
