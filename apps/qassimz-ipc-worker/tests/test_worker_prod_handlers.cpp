@@ -43,7 +43,6 @@ TEST(WorkerDemoHandlers, ProductionBuildRejectsDemoHandlers) {
   EXPECT_EQ(code, "unknown_type");
   EXPECT_FALSE(shutdown_requested);
 }
-#pragma warning(pop)
 
 // D-04: the shipped registration entry point itself (linked from
 // qassimz-ipc-worker-prod-objects, the same objects the
@@ -62,3 +61,4 @@ TEST(WorkerDemoHandlers, ProductionRegistrationHasNoDemoSurface) {
   EXPECT_FALSE(router.has_handler("demo.shutdown"));
   EXPECT_FALSE(shutdown_requested);
 }
+#pragma warning(pop)

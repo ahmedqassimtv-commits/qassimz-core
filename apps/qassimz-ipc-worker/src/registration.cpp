@@ -7,7 +7,7 @@ namespace qassimz::worker {
 
 qcore::result<void> register_worker_handlers(qcore::ipc::router& router,
                                              bool& shutdown_requested) {
-  const auto production =
+  auto production =
       register_production_handlers(router, shutdown_requested);
   if (!production.has_value()) {
     return production;
