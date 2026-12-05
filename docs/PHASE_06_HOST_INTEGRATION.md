@@ -142,14 +142,149 @@ database fails with the storage error before any window exists.
 
 ---
 
-## Step 2 — IPC and worker into the host (pending)
+## Step 2 — IPC and worker into the host (done)
 
-Job-object launch of `qassimz-ipc-worker`, versioned handshake,
-client identity check, router, channel and transport confined to
-the pump thread per `docs/IPC_THREADING_CONTRACT.md`, bounded
-worker restart with backoff, ordered shutdown with the existing
-watchdog extended rather than duplicated, worker crash surviving
-in the host with the state visible.
+The host launches and supervises `qassimz-ipc-worker` for real:
+job-object-contained process, versioned handshake with client
+identity verification, bounded restart with backoff, and ordered
+shutdown inside the existing teardown watchdog. A worker crash
+never takes the host down; the worker state is visible at startup
+and on every change.
+
+### Design
+
+`qcore::host::worker_supervisor` (new) owns a dedicated pump
+thread; every channel, transport, router, job-object and
+child-process call happens on that thread, per
+`docs/IPC_THREADING_CONTRACT.md`. Other threads talk to it only
+through a mutex-guarded mailbox (commands) and a mutex-guarded
+status snapshot — no channel or transport call ever crosses
+threads. `stop()` joins the pump thread before any member
+destructs; within a launch the transport is destroyed before the
+channel, as the contract requires.
+
+Per launch (pump thread): a fresh session token is minted
+(`cng_token_source`), hex-encoded into the worker's environment
+(`QASSIMZ_IPC_TOKEN`, scrubbed by the worker after reading; never
+on the command line), together with `QASSIMZ_IPC_HOST_PID`. The
+worker is launched suspended into a job object
+(`KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION`, breakaway
+never permitted — the flags are pinned by
+`IpcTransportTest.JobLimitFlagsHardened`), assigned, then
+resumed. The worker must exist before the pipe server can bind
+its PID, so launch precedes pipe creation; the worker's client
+connect waits for the pipe. A fresh channel + transport pair is
+created per launch: `peer_role = worker`, a `default_authorizer`
+with **empty allowlists** (the worker may call no host request
+types and send no events — the production posture), a fixed token
+source holding the launch token (wiped on destruction), and
+`expected_peer_pid` set to the worker PID. Identity verification
+on every connection is the transport's: the server reads the
+client PID and SID through pipe impersonation and rejects
+anything but the expected worker PID (`kIpcPeerMismatch`), so a
+different process that finds the pipe name cannot impersonate
+the worker; the session token then proves the peer is the
+process this launch started (a squatter with the right PID
+window still cannot know the token). After the handshake
+completes, the supervisor sends `worker.ping` and requires its
+payload echoed back before declaring the worker `running` — a
+handshake alone is not liveness.
+
+Supervision policy (`src/supervision_policy.hpp`, pure and
+unit-tested): at most **5 restarts** after consecutive failures;
+backoff **250 ms × 2^(failures−1), capped at 5000 ms**; a
+connection that stays up **≥ 10000 ms** resets the failure
+count. States: `stopped`, `starting`, `running`, `restarting`,
+`failed`, `stopping`. Exhausting the budget enters the terminal
+`failed` state (until an explicit `start()` begins a fresh
+cycle): the host keeps running with the failure visible — never
+a silent crash loop, never a host exit. Handshake failures
+surface named errors in the status: deadline expiry →
+`kIpcTimeout`, wrong protocol version →
+`kIpcUnsupportedVersion`, wrong token → `kIpcInvalidToken`,
+worker death → `kIpcNotConnected` with the exit code. Calls
+issued while the worker is not running fail fast with
+`kIpcNotConnected` instead of waiting out a backoff; a call in
+flight when the worker dies completes exactly once with
+`kIpcNotConnected`.
+
+### Host wiring
+
+`host_options.enable_worker` (default false; the shipped app
+sets it true) starts the supervisor inside `host::create`
+**after** storage opens — the instance lock refuses a second
+instance before any worker launches. `create()` waits a bounded
+time (handshake timeout + 2 s) for the first outcome; `running`
+proceeds, anything else logs and proceeds degraded (the worker
+is a degradable feature; storage failures still refuse startup).
+`host::worker_status()` exposes the state; the UI receives
+`host.worker_status` at running and on every change (polled on
+the existing memory timer — no cross-thread callback into the UI
+thread). The app's startup warning box lists worker degradation
+next to storage notes.
+
+Ordered shutdown is **channel → worker → webview → storage**:
+a new `worker_stop` step in the existing teardown watchdog runs
+before `webview_close`; the supervisor sends `worker.shutdown`,
+waits a bounded 2 s for exit, terminates if still running,
+closes the job, and joins its thread. The startup-abort paths
+stop the worker in `run()`'s post-loop cleanup at the same
+relative position; the host destructor stops it defensively.
+`WM_ENDSESSION` deliberately does not stop the worker: the
+job's kill-on-close terminates it when the process dies, and
+the bounded session-end window is better spent flushing logs.
+
+### Worker app
+
+`worker.ping` (echo payload) and `worker.shutdown` (reply
+"bye", drain, exit 0) are production handlers, registered in
+every build (`production_handlers.hpp`); `demo.*` stays
+testing-only. Testing builds accept
+`QASSIMZ_WORKER_TEST_MODE` fault modes for the supervisor tests:
+`exit-immediately`, `never-handshake`, `wrong-version` (raw
+pipe frame with version byte 2 — the channel cannot produce
+one, it always speaks v1 and auto-answers), and `bad-token`.
+Production builds never read the variable.
+
+### Tests
+
+`engine/qcore-host/tests/test_worker_supervisor.cpp` — every
+test names the failure it catches: pure policy arithmetic
+(backoff sequence + cap, budget exhaustion, stability reset);
+worker killed mid-request fails the request exactly once and
+restarts to a working ping; never-handshake worker times out
+with `kIpcTimeout` instead of hanging; wrong version rejected
+with `kIpcUnsupportedVersion`; wrong token rejected with
+`kIpcInvalidToken`; crash loop stops at exactly the restart cap
+and a fresh `start()` begins a new cycle; shutdown with a
+request in flight is bounded, completes the callback once, and
+leaves no worker process; API misuse (stop/call/wait before
+start, double start) fails fast; and a second host instance is
+refused by the storage lock before any worker launches, then
+succeeds without the lock, runs its worker, and tears it down
+without orphaning the process.
+
+### Judgment calls
+
+- The channel's built-in reconnect is disabled
+  (`reconnect_max_attempts = 0`): the supervisor is the single
+  restart authority, so backoff, cap and state live in exactly
+  one place. A closed channel is a launch failure like any
+  other.
+- Launch precedes pipe creation because the transport's
+  mandatory PID check needs the worker PID before the server
+  accepts a client; the worker's connect waits for the pipe.
+- `call()` callbacks run on the pump thread (documented in the
+  header); when no pump thread exists the callback runs on the
+  calling thread with `kIpcNotConnected` — the only
+  caller-thread completion, and it never blocks.
+- The handshake-timeout rename: when the channel closes at its
+  handshake deadline the transport reports `kIpcNotConnected`;
+  the supervisor surfaces `kIpcTimeout` when the close happened
+  at or after the deadline, so the named error matches the
+  cause.
+- `host_worker_status` carries `worker_pid` for diagnostics and
+  for tests that must prove no worker survives teardown.
 
 ## Step 3 — security wiring into the production path (pending)
 

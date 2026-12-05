@@ -35,6 +35,20 @@
   surfaced via the `host.storage_status` bridge event. The
   single-instance lock moved from the app into the storage
   runtime (second-instance behavior unchanged).
+- **Phase 06 Step 2 — worker live in the host:** `qcore-host`
+  launches and supervises `qassimz-ipc-worker`
+  (`worker_supervisor`: job-object containment with
+  kill-on-close, per-launch session token, PID + SID identity
+  verification, versioned handshake proven by `worker.ping`,
+  bounded restart — 5 restarts, 250 ms doubling backoff capped
+  at 5 s, 10 s stability reset). Worker failures surface named
+  errors (`kIpcTimeout`, `kIpcUnsupportedVersion`,
+  `kIpcInvalidToken`) and degrade visibly via the
+  `host.worker_status` bridge event instead of taking the host
+  down; shutdown is ordered channel → worker → webview →
+  storage inside the existing teardown watchdog. The worker
+  gains production `worker.ping` / `worker.shutdown` handlers
+  (`demo.*` stays testing-only).
 
 ### Changed
 
