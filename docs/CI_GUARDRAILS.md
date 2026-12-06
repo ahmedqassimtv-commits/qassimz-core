@@ -448,3 +448,35 @@ suites. Win32-only code is not compiled there and remains
 Windows-CI territory (Win32 coverage rule). The same
 GTEST_SKIP gate applies. `vcpkg.json` gates `webview2` to the
 windows platform so the manifest installs on Linux.
+
+## 12. إصدار `clang-tidy` المثبّت وانجراف الإصدار التالي (F-08)
+
+وظائف `clang-tidy` الحاكمة في `ci.yml` تستخدم LLVM **22.1.8**
+مثبّتًا بالـ SHA-256 (`df0e1ecf...6384`، خطوة
+`Download LLVM 22.1.8 (pinned, Linux)` ونظيرتها على Windows).
+هذا التثبيت **تبعية بوابة (gate dependency)**: تغييره تغييرٌ
+في البوابة نفسها، لا ترقية أداة عابرة — يُراجَع كتغيير مقصود
+بأرقام انجراف معروفة قبل أن يتحرك.
+
+الانجراف المقاس عند LLVM **23.1.6** (الإصدار الرئيسي التالي،
+قيس محليًا 2026-12-06 بنفس `.clang-tidy` وقاعدة
+`linux-gcc-debug`):
+
+- `bugprone-signed-bitwise`: ‏16 تشخيصًا في
+  `engine/qcore-ipc/src/framing.cpp` و7 في
+  `crash_format.hpp` (عبر TU الـ diagnostics).
+- `performance-prefer-single-char-overloads`: ‏9 تشخيصات في
+  `engine/qcore-diagnostics/src/diagnostics.cpp`.
+- `clang-analyzer-unix.BlockInCriticalSection`: تشخيص واحد في
+  `rollback_store.cpp:270` — عولج في F-09 (انظر §10 و
+  BASE_AUDIT #7).
+
+المراقبة المستمرة: `.github/workflows/tidy-next.yml` يشغّل
+23.1.6 على قاعدة Linux ويطبع عدد التشخيصات — **warn-only**
+بالكامل (جدولة أسبوعية + `workflow_dispatch` فقط، لا
+`pull_request` أبدًا لأن المستودع عام؛ كل خطوة
+`continue-on-error`؛ و`WarningsAsErrors` يُلغى من سطر الأوامر).
+الوظائف المثبّتة في `ci.yml` و`.clang-tidy` لا تُلمس. عند
+الانتقال إلى إصدار رئيسي أحدث: حدّث رقم الإصدار في
+`tidy-next.yml` ليبقى دائمًا على «التالي»، وراجع أرقام
+الانجراف قبل تحريك التثبيت.

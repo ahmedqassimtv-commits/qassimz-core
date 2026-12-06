@@ -1,0 +1,86 @@
+# Warn-only drift watch for the NEXT LLVM major (Order 49 F-08).
+#
+# The gating clang-tidy jobs in ci.yml use a pinned LLVM 22.1.8.
+# This workflow runs the next major (23.1.6) over the Linux
+# database and reports the diagnostic count. It NEVER gates:
+# schedule + manual dispatch only (never pull_request — the repo
+# is public), every step is continue-on-error, and
+# WarningsAsErrors is overridden off on the command line. The
+# pinned jobs in ci.yml and .clang-tidy are untouched.
+#
+# Purpose: measure drift (new checks, changed diagnostics) before
+# the pin moves, so a pin bump is a reviewed change with known
+# numbers instead of a surprise red run.
+name: tidy-next (warn-only)
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tidy-next:
+    name: tidy-next (LLVM 23.1.6, warn-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Bootstrap vcpkg
+        continue-on-error: true
+        run: |
+          if [ ! -x third_party/vcpkg/vcpkg ]; then
+            ./third_party/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          fi
+      - name: Install build tools
+        continue-on-error: true
+        run: sudo apt-get update && sudo apt-get install -y autoconf autoconf-archive automake libtool ninja-build
+      - name: Restore vcpkg binary cache
+        continue-on-error: true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Install clang-tidy 23.1.6 (next major, warn-only)
+        continue-on-error: true
+        run: |
+          pip install --user clang-tidy==23.1.6
+          ~/.local/bin/clang-tidy --version
+      - name: Configure (linux-gcc-debug)
+        continue-on-error: true
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite
+        run: cmake --preset linux-gcc-debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+      - name: Run clang-tidy 23.1.6 (warn-only, count diagnostics)
+        continue-on-error: true
+        run: |
+          set +e
+          python3 - <<'PY'
+          import json, subprocess, collections, pathlib
+          db = json.loads(pathlib.Path("out/build/linux-gcc-debug/compile_commands.json").read_text())
+          files = sorted({e["file"] for e in db if e["file"].endswith((".cpp", ".cc", ".cxx"))})
+          counts = collections.Counter()
+          total = 0
+          for f in files:
+              r = subprocess.run(
+                  [str(pathlib.Path.home() / ".local/bin/clang-tidy"),
+                   "-p", "out/build/linux-gcc-debug",
+                   "--warnings-as-errors=", f],
+                  capture_output=True, text=True)
+              for line in r.stdout.splitlines():
+                  if ": warning:" in line or ": error:" in line:
+                      total += 1
+                      if "[" in line and line.rstrip().endswith("]"):
+                          counts[line.rstrip().rsplit("[", 1)[1].rstrip("]")] += 1
+          print(f"tidy-next: {total} diagnostics over {len(files)} TUs (LLVM 23.1.6, warn-only)")
+          for check, n in counts.most_common():
+              print(f"  {n:4d}  {check}")
+          PY
