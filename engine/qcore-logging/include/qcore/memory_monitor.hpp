@@ -18,6 +18,9 @@ struct memory_snapshot {
 // Current-process memory usage. On Linux private_bytes is reported as
 // VmRSS: /proc/self/status exposes no per-process private-bytes counter,
 // so VmRSS is the documented approximation for that field.
+// peak_working_set_bytes is the peak resident set on both
+// platforms: PeakWorkingSetSize on Windows, VmHWM on Linux
+// (F-20 — VmPeak is peak virtual memory, a different quantity).
 qcore::result<memory_snapshot> current_process_memory();
 
 }  // namespace qcore

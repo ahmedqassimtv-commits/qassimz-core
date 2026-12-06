@@ -92,7 +92,10 @@ qcore::result<memory_snapshot> current_process_memory() {
       // documented approximation (see memory_monitor.hpp).
       snapshot.private_bytes = kilobytes * 1024U;
       saw_rss = true;
-    } else if (parse_status_kilobytes(line, "VmPeak", kilobytes)) {
+    } else if (parse_status_kilobytes(line, "VmHWM", kilobytes)) {
+      // F-20: VmHWM is the peak resident set size — the Linux
+      // counterpart of Windows PeakWorkingSetSize. VmPeak is
+      // peak *virtual* memory and overstates the working set.
       snapshot.peak_working_set_bytes = kilobytes * 1024U;
       saw_peak = true;
     }
@@ -100,7 +103,7 @@ qcore::result<memory_snapshot> current_process_memory() {
   if (!saw_rss || !saw_peak) {
     return qcore::result<memory_snapshot>::err(qcore::make_error(
         qcore::errors::kInternal,
-        "VmRSS/VmPeak missing from /proc/self/status", "diagnostics"));
+        "VmRSS/VmHWM missing from /proc/self/status", "diagnostics"));
   }
   return qcore::result<memory_snapshot>::ok(snapshot);
 #else

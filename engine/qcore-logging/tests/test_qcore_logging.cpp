@@ -413,6 +413,33 @@ TEST(MemoryMonitor, CurrentProcessMemoryOk) {
 #endif
 }
 
+#if defined(__linux__)
+// F-20: peak_working_set_bytes must be VmHWM (peak resident),
+// not VmPeak (peak virtual). Bracket the snapshot between two
+// direct /proc reads: VmHWM only grows, so the snapshot value
+// must lie between them. VmPeak would exceed the upper bracket
+// by the process's virtual reservations.
+TEST(MemoryMonitor, F20_PeakWorkingSetIsVmHWM) {
+  const auto read_vmhwm = []() -> std::uint64_t {
+    std::ifstream status("/proc/self/status");
+    std::string line;
+    while (std::getline(status, line)) {
+      if (line.rfind("VmHWM:", 0) == 0) {
+        return std::stoull(line.substr(6)) * 1024ULL;
+      }
+    }
+    return 0;
+  };
+  const std::uint64_t before = read_vmhwm();
+  ASSERT_GT(before, 0ULL);
+  const auto memory = qcore::current_process_memory();
+  ASSERT_TRUE(memory.has_value());
+  const std::uint64_t after = read_vmhwm();
+  EXPECT_GE(memory.value().peak_working_set_bytes, before);
+  EXPECT_LE(memory.value().peak_working_set_bytes, after);
+}
+#endif
+
 TEST(Logging, LevelNameDefaultsToInfoForUnknownValue) {
   // level_name's default arm returns "info" for out-of-range values.
   EXPECT_EQ(level_name(static_cast<level>(99)), std::string_view{"info"});
