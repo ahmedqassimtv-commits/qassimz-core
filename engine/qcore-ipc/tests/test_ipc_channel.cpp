@@ -697,6 +697,56 @@ TEST(ChannelAuth, D46_WipeSessionTokenZeroesBytes) {
   EXPECT_GE(wipes_after_process, wipes_after_begin + 2);
 }
 
+TEST(ChannelAuth, D46_PeerFirstHandshakeWipesFetchedTokenCopy) {
+  // C5b: when the peer's handshake arrives before begin_handshake
+  // (session_token_ still empty), process_handshake takes its
+  // fetch branch: fetch a token, store it, wipe the by-value
+  // fetched copy, then wipe the received copy after comparing.
+  // Exactly two wipes happen inside that one call. Removing the
+  // fetched-copy wipe drops the delta to one and this fails.
+  struct counting_source final : token_source {
+    int fetches = 0;
+    qcore::result<session_token> next_token() override {
+      ++fetches;
+      return qcore::result<session_token>::ok(
+          deterministic_token_source::default_token());
+    }
+  };
+  auto host_source = std::make_shared<counting_source>();
+  // Host endpoint on the counting source: the fetch branch must
+  // be provably taken (fetches == 1), not the begin_handshake
+  // path.
+  auto host = [&] {
+    auto ep = std::make_unique<endpoint>();
+    ep->authorizer = std::make_shared<default_authorizer>();
+    endpoint* raw = ep.get();
+    channel_options options;
+    options.peer_role = role::worker;
+    auto created = channel::create(
+        options, ep->clock, host_source, ep->authorizer, &ep->router_,
+        [raw](std::uint64_t id, qcore::result<envelope> outcome) {
+          raw->responses.emplace(id, std::move(outcome));
+        });
+    EXPECT_TRUE(created.has_value()) << created.error().to_string();
+    ep->chan = std::move(created).take_value();
+    return ep;
+  }();
+  auto worker = make_endpoint(role::host);
+  ASSERT_TRUE(host->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+  // The peer beats the host to it: only the worker begins.
+  ASSERT_TRUE(worker->chan->begin_handshake().has_value());
+  const std::uint64_t wipes_before = wipe_session_token_count_for_test();
+  pump_one_way(*worker, *host);
+  const std::uint64_t wipes_after = wipe_session_token_count_for_test();
+  EXPECT_EQ(host_source->fetches, 1);
+  EXPECT_EQ(host->chan->state(), channel_state::connected);
+  EXPECT_TRUE(host->chan->test_session_token_engaged());
+  // Fetched-copy wipe + received-copy wipe, both inside the
+  // host's process_handshake call.
+  EXPECT_EQ(wipes_after, wipes_before + 2);
+}
+
 TEST(ChannelReconnect, D32_TokenWipedAndRefetchedOnReconnect) {
   // D-32: disconnect wipes the stored session token; the next
   // connection must fetch a fresh one from the source instead of
