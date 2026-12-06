@@ -368,17 +368,30 @@ random pipe suffix with the degraded note in view.
 ### Worker binary verification
 
 Before every launch (pump thread, before any process exists),
-with `require_signed_worker` at its secure default:
+with `require_signed_worker` at its secure default, the worker
+is trusted by **either** of two roots (Order 52), then the
+signed manifest is verified:
 
-1. **Authenticode** — `verify_authenticode_file` against the
-   pinned signer thumbprint (`host_options.worker_signer_thumbprint`)
-   with the storage revocation store feeding the D2 policy.
-   No thumbprint configured → terminal
-   `kSecurityNotConfigured`. There is no code-signing
-   certificate yet, so the shipped app currently fails the
-   worker closed with that named error in the startup warning
-   box — the honest posture until packaging pins a thumbprint.
-2. **Signed manifest** — `worker-manifest.json`
+1. **Content hash pin** — the build computes the SHA-256 of
+   the worker executable it just built and writes it into the
+   generated header `qassimz_worker_digest.h`, which the host
+   compiles in. The pin is a build output of the worker target
+   itself, so it can never go stale against the shipped worker,
+   and the host cannot build before the pin exists. At launch
+   the host hashes the worker file on disk and compares in
+   constant time. **Releases ship unsigned and are trusted by
+   this content hash** — no code-signing certificate is needed
+   to ship.
+2. **Authenticode (alternative)** — `verify_authenticode_file`
+   against the pinned signer thumbprint
+   (`host_options.worker_signer_thumbprint`) with the storage
+   revocation store feeding the D2 policy. A certificate is
+   optional: buying one later needs no code change, and it only
+   affects the Windows unknown-publisher prompt, not trust. No
+   thumbprint configured → the Authenticode root simply does
+   not vouch (terminal `kSecurityNotConfigured` when no pin is
+   configured either).
+3. **Signed manifest** — `worker-manifest.json`
    (`{"version": <int>, "sha256": "<hex>"}`, strict shape:
    exactly those two keys) and `worker-manifest.sig` (raw
    64-byte Ed25519 signature, payload type `worker-manifest`)
@@ -388,6 +401,20 @@ with `require_signed_worker` at its secure default:
    `verify_and_commit_pinned_payload` verifies against the
    pinned production keys and commits the version through the
    persistent rollback guard.
+
+If the digest does not match the pin and no approved signature
+vouches for the file, the launch fails with
+`kSecurityWorkerIntegrityMismatch` (2020) and the log records
+the expected and actual digests. A missing or unreadable worker
+file is rejected before either root is consulted.
+
+Development override: building with
+`QASSIMZ_ALLOW_UNSIGNED_WORKER=ON` makes the host start the
+worker without either trust root, logging one loud warning
+containing `UNSIGNED`. It exists for local development only:
+the release presets force it OFF and configuring it ON in a
+release configuration fails the build, so it is never present
+in a release artifact.
 
 Verification failure is **terminal**: the worker never spawns,
 no restart budget is consumed (the failure is deterministic
@@ -418,9 +445,15 @@ rejected; malformed manifests (extra/missing keys, version 0,
 fractional version, bad hex, short signature) fail closed.
 Supervisor gates (Windows): unsigned worker rejected before
 spawn (security error, no PID, no restart loop); missing
-thumbprint fails closed with `kSecurityNotConfigured`; missing
-manifest is a terminal named failure; a test-signed worker
-launches, commits version 1, and relaunches. Storage
+thumbprint with no digest pin fails closed with
+`kSecurityNotConfigured`; missing manifest is a terminal named
+failure; a test-signed worker launches, commits version 1, and
+relaunches. Order 52 gates (Windows): a worker matching the
+digest pin launches with no thumbprint configured; one flipped
+byte is rejected with `kSecurityWorkerIntegrityMismatch`; a
+missing worker file is rejected; an Authenticode-approved
+worker launches when the pin does not match; the unsigned
+override is compiled out in release builds. Storage
 (`test_storage_runtime.cpp`): guard opens with the runtime
 (no versions, no revocation timestamp on a fresh root); DPAPI
 identity failure surfaces as an error plus a visible degraded
