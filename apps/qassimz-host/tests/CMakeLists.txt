@@ -6,11 +6,16 @@
 find_package(GTest CONFIG REQUIRED)
 add_executable(qassimz-host-tests
   test_host_paths.cpp
+  test_crash_notice.cpp
+  ../src/crash_notice.cpp
 )
 target_include_directories(qassimz-host-tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_libraries(qassimz-host-tests PRIVATE
   qcore-storage
+  # crash_notice.hpp reads the dump prefix from the diagnostics
+  # options struct, so the test target needs its headers.
+  qcore-diagnostics
   GTest::gtest
   GTest::gtest_main
 )
