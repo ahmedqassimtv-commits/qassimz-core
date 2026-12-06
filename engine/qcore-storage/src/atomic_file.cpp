@@ -180,6 +180,27 @@ qcore::result<void> write_file_atomic_with_backend(
       // ACL-denied parent is reported as access-denied, not as a
       // missing directory.
       if (ec == std::errc::no_such_file_or_directory) {
+        // Windows reports ERROR_PATH_NOT_FOUND both for a missing
+        // parent and for a parent under a regular file (Linux:
+        // ENOTDIR). Walk up to the nearest existing ancestor: if
+        // it is not a directory, this is a stat failure, not a
+        // missing directory.
+        std::filesystem::path ancestor = parent.parent_path();
+        while (!ancestor.empty()) {
+          std::error_code ancestor_ec;
+          const bool ancestor_is_directory =
+              std::filesystem::is_directory(ancestor, ancestor_ec);
+          if (!ancestor_ec) {
+            if (!ancestor_is_directory) {
+              return qcore::result<void>::err(storage_error(
+                  errors::kStorageIoFailed,
+                  "atomic write parent directory check failed: " +
+                      path_to_utf8(parent) + ": " + ec.message()));
+            }
+            break;
+          }
+          ancestor = ancestor.parent_path();
+        }
         return qcore::result<void>::err(storage_error(
             qcore::errors::kInvalidArgument,
             "atomic write parent directory does not exist: " +
