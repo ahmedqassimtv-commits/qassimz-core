@@ -143,9 +143,6 @@ jobs:
             Write-Output "CFG+CET verified: $exe"
           }
 
-  # D-04: build the configuration that ships, and prove it
-  # carries none of the test surface. Runs on the same runner
-  # and caches as build-test.
       # Phase 06 Step 4 (4.1/4.2): hosted runners are administrators with UAC
       # disabled, so the standard-user suites run under a throwaway local
       # standard account instead of being declared gaps. The suites assert
@@ -158,6 +155,10 @@ jobs:
           -ExePath out/build/windows-msvc-release/engine/qcore-security/qcore-security-standard-user-tests.exe
           -GTestFilter 'CredentialManagerStandardUserTest.*:AppdirDllStandardUserTest.*'
           -ExpectedPassed 3
+
+  # D-04: build the configuration that ships, and prove it
+  # carries none of the test surface. Runs on the same runner
+  # and caches as build-test.
 
   prod-worker:
     name: production worker (no test surface)
