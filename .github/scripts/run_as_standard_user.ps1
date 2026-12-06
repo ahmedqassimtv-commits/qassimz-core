@@ -40,7 +40,16 @@ $alphabet = (48..57) + (65..90) + (97..122) + (35, 42, 43, 45, 61, 63, 64)
 $password = -join ($alphabet | Get-Random -Count 32 | ForEach-Object { [char]$_ })
 
 function Remove-StandardUser {
-  & net.exe user $account /delete 2>&1 | Out-Null
+  # net.exe writes "The user name could not be found" to stderr when the
+  # account does not exist (the normal case on a fresh runner), and under
+  # $ErrorActionPreference = 'Stop' a redirected stderr line becomes a
+  # terminating NativeCommandError. Only delete when the account exists,
+  # discard stderr, and ignore the exit code: a missing account is not a
+  # failure.
+  if (Get-LocalUser -Name $account -ErrorAction SilentlyContinue) {
+    & net.exe user $account /delete 2>$null | Out-Null
+    $global:LASTEXITCODE = 0
+  }
 }
 
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
@@ -80,6 +89,18 @@ try {
   $exeDir = Split-Path -Parent $resolvedExe
   & icacls.exe $exeDir /grant '*S-1-5-32-545:(OI)(CI)RX' /T /Q | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "icacls failed with $LASTEXITCODE" }
+
+  # Diagnostic (read-only): the child needs traverse (execute) on every
+  # ancestor of the exe path, but the grant above covers $exeDir only.
+  # Print each ancestor's ACL so a traverse failure is visible in the log.
+  $ancestor = $exeDir
+  while ($ancestor) {
+    Write-Output "ancestor ACL: $ancestor"
+    & icacls.exe $ancestor
+    $parent = Split-Path -Parent $ancestor
+    if ($parent -eq $ancestor) { break }
+    $ancestor = $parent
+  }
 
   # 4. Start the suite as that user, with the profile loaded.
   $secure = ConvertTo-SecureString $password -AsPlainText -Force
