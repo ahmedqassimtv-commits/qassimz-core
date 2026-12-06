@@ -127,21 +127,15 @@ jobs:
         env:
           EXPECTED_COUNTS_MANIFEST: tests/expected_counts.json
         run: python .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
-      - name: Verify CFG/CET in shipped binaries (release)
+      # D-29: CFG/CET alone is not the hardening set — the check
+      # also pins /DEPENDENTLOADFLAG per binary and covers
+      # qcore-crash-test, which the old inline step never looked at.
+      - name: Verify hardening in shipped binaries (release)
         if: matrix.preset == 'windows-msvc-release'
         run: |
-          foreach ($exe in @(
-            "out/build/windows-msvc-release/apps/qassimz-host/qassimz-host.exe",
-            "out/build/windows-msvc-release/bin/qassimz-ipc-worker.exe")) {
-            $headers = & dumpbin /headers $exe | Out-String
-            if ($headers -notmatch 'Control Flow Guard|Guard CF') {
-              throw "CFG markers missing in $exe"
-            }
-            if ($headers -notmatch 'CET compatible|CETCOMPAT') {
-              throw "CETCOMPAT missing in $exe"
-            }
-            Write-Output "CFG+CET verified: $exe"
-          }
+          & .github/scripts/check_hardening.ps1 -ExePath out/build/windows-msvc-release/apps/qassimz-host/qassimz-host.exe -ExpectedDependentLoadFlags 2560
+          & .github/scripts/check_hardening.ps1 -ExePath out/build/windows-msvc-release/bin/qassimz-ipc-worker.exe -ExpectedDependentLoadFlags 2048
+          & .github/scripts/check_hardening.ps1 -ExePath out/build/windows-msvc-release/engine/qcore-diagnostics/qcore-crash-test.exe -ExpectedDependentLoadFlags 2048
 
       # Phase 06 Step 4 (4.1/4.2): hosted runners are administrators with UAC
       # disabled, so the standard-user suites run under a throwaway local
@@ -185,17 +179,9 @@ jobs:
         run: cmake --preset windows-msvc-release-prod
       - name: Build production worker
         run: cmake --build --preset windows-msvc-release-prod --target qassimz-ipc-worker
-      - name: Verify CFG/CET in the shipped worker
+      - name: Verify hardening in the shipped worker
         run: |
-          $exe = "out/build/windows-msvc-release-prod/bin/qassimz-ipc-worker.exe"
-          $headers = & dumpbin /headers $exe | Out-String
-          if ($headers -notmatch 'Control Flow Guard|Guard CF') {
-            throw "CFG markers missing in $exe"
-          }
-          if ($headers -notmatch 'CET compatible|CETCOMPAT') {
-            throw "CETCOMPAT missing in $exe"
-          }
-          Write-Output "CFG+CET verified: $exe"
+          & .github/scripts/check_hardening.ps1 -ExePath out/build/windows-msvc-release-prod/bin/qassimz-ipc-worker.exe -ExpectedDependentLoadFlags 2048
       - name: Reject test surface in the shipped worker
         run: python .github/scripts/check_prod_worker.py out/build/windows-msvc-release-prod/bin/qassimz-ipc-worker.exe
   # CI-02 (defect sweep Commit 11): portable units on Linux. The
