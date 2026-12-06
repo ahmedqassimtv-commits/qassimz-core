@@ -14,6 +14,12 @@
 # (native PowerShell via vswhere + vcvars64.bat, no Node.js at all, so
 # no Node.js deprecation warnings from it). actions/checkout v7.0.1,
 # actions/cache v6.1.0 and upload-artifact v7.0.2 all run on node24.
+# Windows jobs pin runs-on to the versioned windows-2025 label (F-07):
+# windows-latest migrates to a new OS image without a commit here,
+# which would change /analyze and /W4 results between runs. The
+# toolset is pinned separately by setup-msvc (-vcvars_ver=14.52 with
+# a version assert). The image build inside the label still rolls;
+# each run's log records the resolved image version.
 name: CI
 
 on:
@@ -55,7 +61,7 @@ env:
 jobs:
   build-test:
     name: build+test (${{ matrix.preset }})
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -156,7 +162,7 @@ jobs:
 
   prod-worker:
     name: production worker (no known demo strings)
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -281,7 +287,7 @@ jobs:
   #   "static-analysis (MSVC /analyze)"
   static-analysis-tidy:
     name: static-analysis (clang-tidy shard ${{ matrix.shard }})
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -403,7 +409,7 @@ jobs:
 
   static-analysis-tidy-coverage:
     name: static-analysis (clang-tidy coverage)
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 10
     needs: static-analysis-tidy
     if: always()
@@ -421,7 +427,7 @@ jobs:
 
   static-analysis-analyze:
     name: static-analysis (MSVC /analyze shard ${{ matrix.shard }})
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -484,7 +490,7 @@ jobs:
 
   static-analysis-analyze-link:
     name: static-analysis (MSVC /analyze)
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 20
     needs: static-analysis-analyze
     steps:
@@ -568,7 +574,7 @@ jobs:
     # verify_crash.ps1 (the llvm-symbolizer cross-check is soft-only).
     # The dump, report, PDB and manifest are uploaded as an artifact.
     name: crash-test (release, no ASan)
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - name: Check out
