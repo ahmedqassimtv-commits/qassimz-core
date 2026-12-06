@@ -190,9 +190,22 @@ request type على الـ host ولا إرسال أي event.
    `bulk.progress` بالضبط (قائمة أحداث من عنصر واحد في
    `worker_event_allowlist`)؛ أي نوع حدث آخر يُرفض.
 4. **الـ payload كائن JSON فقط** (لا arrays — بارسر الـ bridge
-   يرفضها أصلًا، `engine/qcore-json/src/json.cpp:183`) بحقول:
-   `transfer_id`، `job_id`، `seq`، `phase`، `bytes_done`،
-   `bytes_total`.
+   يرفضها أصلًا، `engine/qcore-json/src/json.cpp:183`).
+   المخطط الدقيق (ORDER 53) — ستة حقول بالضبط، لا حقول
+   اختيارية غير مذكورة هنا:
+   - `transfer_id`: سلسلة يولّدها الـ host، حد أقصى 64 حرفًا،
+     ASCII-safe، بلا أي دلالة مسار (path semantics).
+   - `job_id`: سلسلة معروفة عند الـ host، حد أقصى 64 حرفًا.
+   - `seq`: عدد صحيح غير سالب، متزايد باطراد لكل نقل،
+     ومحدود (bounded).
+   - `phase`: قيمة من enum ثابت فقط: `opening`، `reading`،
+     `writing`، `finalizing`.
+   - `bytes_done`: عدد صحيح، `0 <= bytes_done <= bytes_total`.
+   - `bytes_total`: عدد صحيح، يطابق حجم النقل المسجل عند
+     الـ host بالضبط.
+   يُرفض الحدث عند: حقل ناقص، نوع خاطئ، قيمة غير صحيحة
+   (non-integer)، حقل زائد غير مذكور، أو قيمة `phase`
+   غير معروفة.
 5. **محظور في الـ payload**: مسارات ملفات، handles، أسماء
    ملفات، نص من المستخدم، أو أي تعليمات قابلة للتنفيذ —
    أرقام ومعرّفات فقط.
@@ -208,6 +221,22 @@ request type على الـ host ولا إرسال أي event.
 8. **best-effort**: فشل أحداث التقدم لا يوقف النقل أبدًا؛
    التقدم للواجهة فقط، وحالة النقل الحقيقية عند الـ host من
    مسار البيانات نفسه.
+
+**ما هو عمل تنفيذي جديد فعلًا (ORDER 53 — بلا مبالغة):**
+أنابيب أحداث الـ worker→host موجودة أصلًا في المحرك:
+`channel::send_event` (`channel.hpp:266`) يرسل، والـ
+`channel::process_event` الوارد يصرّح عبر الـ authorizer ثم
+ينادي `router_->deliver_event` (`channel.cpp:1160-1171`)،
+والـ router عنده `subscribe` و`deliver_event`
+(`router.hpp:101`، `router.hpp:111`). ما لا يوجد اليوم هو
+`worker_event_allowlist` غير فارغة ومشترك (subscriber) —
+لذلك كل حدث من الـ worker يُسقَط اليوم مع تحذير
+(`ipc: unauthorized event rejected`). فتح المسار هو: عنصر
+واحد في الـ allowlist + استدعاء `subscribe` واحد + تحقق
+وتجميع (validation/coalescing) عند الـ host + توصيل الـ
+supervisor. وصراحةً: **لا يوجد أي مسار مباشر من الـ worker
+إلى الواجهة** — الـ host يستقبل الحدث، يتحقق منه، يجمّعه،
+وعندها فقط قد يبث تقدم واجهة صغيرًا عبر الـ bridge.
 
 **التعديل الأمني للمالك (أحمد، 2026-12-06) — الـ host هو
 السلطة الوحيدة لحدود النقل والحجم المتوقع:**
@@ -342,7 +371,13 @@ descriptor كـ request؛ والبيانات العائدة تصل كـ response
   المُعَيَّن فتمر الصور كـ `<img>` عادية، والـ bridge يحمل الـ
   URL والبيانات الوصفية فقط (أقل من 64 KiB). الاعتراض يقتصر
   على بادئة `/results/` وبمعرّفات نقل معروفة عند الـ host؛ أي
-  معرّف مجهول يُرفض.
+  معرّف مجهول يُرفض. هذا الطريق **UNCOVERED** اليوم (لا واجهة
+  GUI في CI). Not required to approve BULK-01 design, but
+  blocks the first image-viewer UI implementation until covered
+  by a Windows smoke test or explicit owner exception. ولا
+  تعبر أي بكسلات الـ bridge في أي حال: الـ bridge يحمل الـ
+  URL والبيانات الوصفية فقط، والبايتات تصل الـ renderer عبر
+  اعتراض الموارد الفرعية وحده.
 
 تنفيذ الاعتراض يحتاج أمره الخاص؛ هذا القسم يثبّت الاتجاه فقط.
 
@@ -357,10 +392,22 @@ descriptor كـ request؛ والبيانات العائدة تصل كـ response
 | الحد | القيمة المقترحة | سلوك التجاوز |
 |---|---|---|
 | أقصى حجم نقل واحد (v1) | `kBulkMaxTransferBytes = 2 GiB` (2,147,483,648 بايت، `uint64_t` عند الـ host؛ قرار المالك 2026-12-06) | رفض صريح قبل تكرار الـ handle أو إنشاء الـ mapping؛ 2 GiB بالضبط مسموح، الأعلى مرفوض بلا clamp |
-| نقلات متزامنة | 2 عند الـ host كحد أقصى إجمالي، وبحد أقصى واحدة في كل اتجاه | رفض أي طلب ثالث (أو ثانٍ في اتجاه مشغول) بـ `kBulkQuotaExceeded` فورًا، لا انتظار ولا طابور صامت |
-| quota ذاكرة الـ sections | 256 MiB إجمالي commit | رفض إنشاء section جديد |
-| حجم section واحد | 64 MiB (نوافذ منزلقة لما فوقه) | تقسيم نوافذ، لا section أكبر |
-| مهلة خمول نقل | 30 ثانية بلا تقدم | إلغاء وتحرير |
+| نقلات متزامنة | 2 عند الـ host كحد أقصى إجمالي، وبحد أقصى واحدة في كل اتجاه — **OWNER-PENDING DEFAULT PROPOSAL** (ليس قرارًا معتمدًا) | رفض أي طلب ثالث (أو ثانٍ في اتجاه مشغول) بـ `kBulkQuotaExceeded` فورًا، لا انتظار ولا طابور صامت |
+| quota ذاكرة الـ sections | 256 MiB إجمالي commit — **OWNER-PENDING DEFAULT PROPOSAL** (ليس قرارًا معتمدًا) | رفض إنشاء section جديد |
+| حجم section واحد | 64 MiB (نوافذ منزلقة لما فوقه) — **OWNER-PENDING DEFAULT PROPOSAL** (ليس قرارًا معتمدًا) | تقسيم نوافذ، لا section أكبر |
+| مهلة خمول نقل | 30 ثانية — **OWNER-PENDING DEFAULT PROPOSAL** (ليس قرارًا معتمدًا) | إلغاء وتحرير |
+
+الأربعة أعلاه مقترحات افتراضية بانتظار قرار المالك
+(OWNER-PENDING DEFAULT PROPOSALS)، لا قرارات معتمدة؛ حد
+2 GiB وحده قرار مالك معتمد ولا يتغير هنا.
+
+**مهلة الخمول (ORDER 53):** تُقاس على نشاط النقل الذي
+يلاحظه الـ host نفسه، لا على أحداث تقدم الواجهة. النشاط
+يعني: نافذة قراءة أو كتابة مكتملة، أو استخدام descriptor
+مُقَرّ به (acknowledged)، أو تسليم section مكتمل. حدث
+`bulk.progress` مرفوض أو مُسقَط لا يجوز أبدًا أن يلغي نقلًا
+نشطًا في ما عداه؛ أحداث تقدم الواجهة best-effort ولا
+تُصفِّر مهلة الخمول ولا تتحكم في عمر النقل.
 
 رفض حدث `bulk.progress` (القسم 4) يعني إسقاط الحدث وتسجيله
 فقط — لا يفشل النقل ولا يغيّر حالته؛ التقدم best-effort
@@ -395,6 +442,18 @@ deterministic على الـ queue والـ rate-limit/coalescing (حالات
 timeout في هذه الاختبارات فشل صريح — لا skip، لا retry صامت،
 ولا seam يخفيه.
 
+قيود تنفيذ خطة الاختبار (ORDER 53):
+
+- اختبار 500 MB على Windows CI يستخدم ملفًا مؤقتًا مولّدًا
+  وhash متدفقًا (streaming)، لا buffer بذاكرة 500 MB أبدًا.
+- اختبارات حدود 2 GiB تستخدم size seam أو ملفًا sparse،
+  لا تخصيصًا حقيقيًا بحجم 2 GiB أبدًا.
+- اختبارات مهلة الخمول تستخدم fake clock أو seam مهلة
+  قصيرة مضبوطة، لا انتظارًا حقيقيًا 30 ثانية لكل اختبار.
+- يبقى اختبار تكامل flood واحد بالضبط على Windows CI
+  بمهلة واسعة موثّقة؛ أي timeout فشل — لا skip ولا retry
+  أبدًا.
+
 | البند | الحالة | كيف |
 |---|---|---|
 | نقل ناجح 500 MB | منفَّذ على Windows CI | ملف مولّد في temp، نقل كامل، مقارنة hash عند الطرفين |
@@ -416,7 +475,7 @@ timeout في هذه الاختبارات فشل صريح — لا skip، لا re
 | `bytes_total` مخالف للسجل يُرفض | منفَّذ (unit) | قيمة مختلفة عن المسجلة عند الـ host (أكبر أو أصغر أو متغيرة بين الأحداث) → إسقاط؛ الـ worker لا يستطيع إعلان الحجم ولا تكبيره |
 | coalescing/rate-limit | منفَّذ (unit، deterministic) | دفعة أحداث محسوبة العدد داخل نافذة واحدة → تحديثات واجهة ≤ 10/ثانية، آخر قيمة تفوز، بلا assertions زمنية ضيقة |
 | flood لا يجوّع التحكم | منفَّذ على Windows CI (تكامل) | flood من `bulk.progress` أثناء نقل؛ رسالة تحكم (`worker.ping`) تصل وتُجاب داخل مهلة واسعة موثّقة في الاختبار؛ أي timeout = فشل، لا skip ولا retry |
-| طريق العودة للواجهة (`WebResourceRequested`) | غير منفَّذ | واجهة GUI لا تعمل في CI؛ فحص يدوي على جهاز المالك، ويُعلن UNCOVERED حتى يتم |
+| طريق العودة للواجهة (`WebResourceRequested`) | غير منفَّذ (UNCOVERED) | واجهة GUI لا تعمل في CI؛ فحص يدوي على جهاز المالك، ويُعلن UNCOVERED حتى يتم. Not required to approve BULK-01 design, but blocks the first image-viewer UI implementation until covered by a Windows smoke test or explicit owner exception. |
 
 ## القسم 9 — ما لا يغطيه هذا التصميم
 
