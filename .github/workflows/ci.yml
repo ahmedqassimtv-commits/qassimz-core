@@ -121,6 +121,8 @@ jobs:
         run: python .github/scripts/sync_ui.py check apps/qassimz-host/ui out/build/${{ matrix.preset }}/bin/ui
       - name: UI events render (D-06)
         run: node .github/scripts/check_ui_events.js
+      - name: Crash dialog renders (D-06)
+        run: node .github/scripts/check_crash_dialog.js
       - name: Timeout gates (D-17)
         run: |
           python .github/scripts/check_timeouts.py ci .github/workflows/ci.yml

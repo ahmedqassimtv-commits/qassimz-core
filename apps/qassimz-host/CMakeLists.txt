@@ -3,6 +3,7 @@
 # WebView2Loader.dll deployment copy. The real main() lands in Step 4.
 add_executable(qassimz-host WIN32
   src/main.cpp
+  src/crash_notice.cpp
   qassimz-host.manifest
   qassimz-host.rc
 )
