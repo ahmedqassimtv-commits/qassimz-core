@@ -533,6 +533,31 @@ TEST(SecurityAuthenticodeWin32Test, NestedSignersAllMustMatchPin) {
   }
 }
 
+TEST(SecurityAuthenticodeWin32Test, D41_DualSignedRejectionNamesSingleSignerPin) {
+  // D-41 (chosen option: keep the SEC-10 all-signers rule, document
+  // the single-signer constraint, and name it in the error): a
+  // dual-signed binary whose second signer carries a different leaf
+  // is rejected, and the error says why.
+  const std::vector<std::uint8_t> der_a = {0x30, 0x03, 0x02, 0x01, 0x05};
+  const std::vector<std::uint8_t> der_b = {0x30, 0x03, 0x02, 0x01, 0x07};
+  const sha256_digest pin = thumb_of(der_a);
+
+  fake_provider provider;
+  provider.signers.resize(2);
+  provider.signers[0].certs.emplace_back(der_a);
+  provider.signers[0].build(0);
+  provider.signers[1].certs.emplace_back(der_b);
+  provider.signers[1].build(0);
+  provider.build();
+  const auto res = qcore::security::detail::verify_signers_against_pin(
+      &provider.prov, pin);
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.error().code,
+            qcore::security::errors::kSecurityThumbprintMismatch);
+  EXPECT_NE(res.error().message.find("single-signer pin"),
+            std::string::npos);
+}
+
 TEST(SecurityAuthenticodeWin32Test, CountersignerMustBeErrorFreeNotPinned) {
   const std::vector<std::uint8_t> der_a = {0x30, 0x03, 0x02, 0x01, 0x05};
   const std::vector<std::uint8_t> der_tsa = {0x30, 0x03, 0x02, 0x01, 0x09};
