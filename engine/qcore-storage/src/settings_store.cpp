@@ -215,10 +215,17 @@ qcore::result<std::string> read_text_file(const std::filesystem::path& path) {
   }
   const std::filesystem::path parent = path.parent_path();
   if (!parent.empty()) {
-    std::error_code canon_ec;
-    const auto canon_parent = std::filesystem::canonical(parent, canon_ec);
-    const auto canon_file = std::filesystem::canonical(path, canon_ec);
-    if (canon_ec ||
+    std::error_code parent_ec;
+    const auto canon_parent = std::filesystem::canonical(parent, parent_ec);
+    if (parent_ec) {
+      (void)::close(fd);
+      return qcore::result<std::string>::err(settings_error(
+          errors::kStorageIoFailed,
+          "cannot stat settings parent directory: " + parent_ec.message()));
+    }
+    std::error_code file_ec;
+    const auto canon_file = std::filesystem::canonical(path, file_ec);
+    if (file_ec ||
         !qcore::security::is_path_within({canon_parent, canon_file})) {
       (void)::close(fd);
       return qcore::result<std::string>::err(qcore::error{
@@ -544,6 +551,12 @@ qcore::result<void> settings_store::save() {
 
   // Preserve the current good file as .bak before replacing it (STO-09),
   // rejecting symlinks and refusing to overwrite a newer-schema file.
+  // Accepted risk (THREAT_MODEL.md §5): the read path is protected by
+  // O_NOFOLLOW / no-reparse and containment, but symlink_status(),
+  // read_text_file(), and the final write_file_atomic() are separate in
+  // time. A same-user attacker (A2) who can swap the path in that window
+  // already owns the data directory; this TOCTOU window is accepted under
+  // the single-user threat model rather than eliminated.
   std::error_code ec;
   const auto status = std::filesystem::symlink_status(path_, ec);
   if (!ec && std::filesystem::is_symlink(status)) {

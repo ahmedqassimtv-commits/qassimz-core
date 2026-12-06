@@ -5,11 +5,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 #include <limits>
-#include <sstream>
 #include <system_error>
 
+#include "io_backend.hpp"
 #include "qcore/error.hpp"
 #include "qcore/json/json.hpp"
 #include "qcore/security/crypto.hpp"
@@ -65,14 +64,7 @@ std::string to_hex(std::span<const std::uint8_t> data) {
 
 qcore::result<std::vector<std::uint8_t>> read_file_bytes(
     const std::filesystem::path& path) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) {
-    return qcore::result<std::vector<std::uint8_t>>::err(
-        cache_error(errors::kStorageIoFailed, "cannot read cache entry"));
-  }
-  std::vector<std::uint8_t> data((std::istreambuf_iterator<char>(in)),
-                                 std::istreambuf_iterator<char>());
-  return qcore::result<std::vector<std::uint8_t>>::ok(std::move(data));
+  return detail::default_io_backend().read_all(path);
 }
 
 struct parsed_entry {
@@ -177,22 +169,27 @@ qcore::result<cache> cache::open(const std::filesystem::path& directory,
   // persisted access days when the index file is readable.
   std::vector<std::pair<std::string, std::int64_t>> saved_days;
   const std::filesystem::path index_file = directory / "index.json";
-  if (std::filesystem::exists(index_file, ec)) {
-    std::ifstream in(index_file, std::ios::binary);
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    auto parsed = qcore::json::parse(buffer.str());
-    if (parsed.has_value() && parsed.value().is_object()) {
-      const qcore::json::value* entries = parsed.value().find("entries");
-      if (entries != nullptr && entries->is_object()) {
-        constexpr double kMaxSafeDay = 9007199254740991.0;
-        for (const auto& member : entries->as_object()) {
-          if (member.second.is_number()) {
-            const double d = member.second.as_number();
-            if (std::isfinite(d) && std::trunc(d) == d && d >= 0.0 &&
-                d <= kMaxSafeDay) {
-              saved_days.emplace_back(member.first,
-                                      static_cast<std::int64_t>(d));
+  auto& backend = detail::default_io_backend();
+  const auto index_present = backend.exists(index_file);
+  if (index_present.has_value() && index_present.value()) {
+    auto index_bytes = backend.read_all(index_file);
+    if (index_bytes.has_value()) {
+      const std::string index_text(
+          reinterpret_cast<const char*>(index_bytes.value().data()),
+          index_bytes.value().size());
+      auto parsed = qcore::json::parse(index_text);
+      if (parsed.has_value() && parsed.value().is_object()) {
+        const qcore::json::value* entries = parsed.value().find("entries");
+        if (entries != nullptr && entries->is_object()) {
+          constexpr double kMaxSafeDay = 9007199254740991.0;
+          for (const auto& member : entries->as_object()) {
+            if (member.second.is_number()) {
+              const double d = member.second.as_number();
+              if (std::isfinite(d) && std::trunc(d) == d && d >= 0.0 &&
+                  d <= kMaxSafeDay) {
+                saved_days.emplace_back(member.first,
+                                        static_cast<std::int64_t>(d));
+              }
             }
           }
         }

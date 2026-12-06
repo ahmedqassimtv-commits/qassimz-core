@@ -37,51 +37,70 @@ qcore::result<crash_notice_state> read_crash_notice(
   crash_notice_state state;
   state.language = language_from_primary(primary_language);
 
-  std::error_code ec;
-  if (!std::filesystem::is_directory(dump_directory, ec)) {
+  std::error_code dir_ec;
+  if (!std::filesystem::is_directory(dump_directory, dir_ec)) {
     // No dump directory yet means no crash was ever recorded —
     // a normal first run, not an error.
+    // Note: an unreadable dump directory currently reads the same as "no crash".
     return qcore::result<crash_notice_state>::ok(state);
   }
 
   const std::filesystem::path marker = app_data_root / kMarkerFileName;
-  const bool marker_present = std::filesystem::exists(marker, ec);
+  std::error_code marker_ec;
+  const bool marker_present = std::filesystem::exists(marker, marker_ec);
   std::filesystem::file_time_type marker_time{};
   if (marker_present) {
-    marker_time = std::filesystem::last_write_time(marker, ec);
-    if (ec) {
+    marker_time = std::filesystem::last_write_time(marker, marker_ec);
+    if (marker_ec) {
       return qcore::result<crash_notice_state>::err(qcore::make_error(
           qcore::errors::kInternal,
-          "could not stat the crash-notice marker: " + ec.message(),
+          "could not stat the crash-notice marker: " + marker_ec.message(),
           kCategory));
     }
   }
 
   std::uint32_t unacknowledged = 0;
-  for (const auto& entry :
-       std::filesystem::directory_iterator(dump_directory, ec)) {
+  std::error_code iter_ec;
+  std::filesystem::directory_iterator it(dump_directory, iter_ec);
+  if (iter_ec) {
+    return qcore::result<crash_notice_state>::err(qcore::make_error(
+        qcore::errors::kInternal,
+        "could not scan the dump directory: " + iter_ec.message(),
+        kCategory));
+  }
+  const std::filesystem::directory_iterator end;
+  for (; it != end; it.increment(iter_ec)) {
+    if (iter_ec) {
+      return qcore::result<crash_notice_state>::err(qcore::make_error(
+          qcore::errors::kInternal,
+          "could not scan the dump directory: " + iter_ec.message(),
+          kCategory));
+    }
     if (unacknowledged >= kMaxCountedReports) {
       break;
     }
-    if (!entry.is_regular_file(ec) || !is_report_file(entry.path())) {
+    const auto& entry = *it;
+    std::error_code entry_ec;
+    if (!entry.is_regular_file(entry_ec) || entry_ec ||
+        !is_report_file(entry.path())) {
       continue;
     }
     if (!marker_present) {
       ++unacknowledged;
       continue;
     }
-    const auto written = entry.last_write_time(ec);
-    if (ec) {
+    const auto written = entry.last_write_time(entry_ec);
+    if (entry_ec) {
       continue;
     }
     if (written > marker_time) {
       ++unacknowledged;
     }
   }
-  if (ec) {
+  if (iter_ec) {
     return qcore::result<crash_notice_state>::err(qcore::make_error(
         qcore::errors::kInternal,
-        "could not scan the dump directory: " + ec.message(),
+        "could not scan the dump directory: " + iter_ec.message(),
         kCategory));
   }
 

@@ -132,4 +132,31 @@ TEST_F(CrashNoticeTest, LanguageFromPrimary) {
   EXPECT_EQ(arabic.value().language, "ar");
 }
 
+#if !defined(_WIN32)
+TEST_F(CrashNoticeTest, TransientStatErrorOnOneEntryDoesNotAbortNotice) {
+  write_report(dump_prefix() + "-20261206-010101-1234");
+  // A self-referencing symlink inside the dump directory causes
+  // entry.is_regular_file(ec) to fail with ELOOP. Ensure a bad entry
+  // lands last in directory iteration order so the pre-fix shared-ec
+  // leak cannot be accidentally cleared by a subsequent valid entry.
+  for (int i = 0; i < 64; ++i) {
+    const auto loop_link =
+        dumps_ / (dump_prefix() + "-20261206-999999-" + std::to_string(i) +
+                  std::string(kDumpSuffix));
+    std::filesystem::create_symlink(loop_link, loop_link);
+    std::filesystem::path last_path;
+    for (const auto& entry : std::filesystem::directory_iterator(dumps_)) {
+      last_path = entry.path();
+    }
+    if (std::filesystem::is_symlink(std::filesystem::symlink_status(last_path))) {
+      break;
+    }
+  }
+  const auto state = read_crash_notice(dumps_, app_data_, 0x09);
+  ASSERT_TRUE(state.has_value()) << state.error().to_string();
+  EXPECT_TRUE(state.value().present);
+  EXPECT_EQ(state.value().unacknowledged, 1U);
+}
+#endif
+
 }  // namespace
