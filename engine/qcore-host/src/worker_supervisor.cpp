@@ -679,6 +679,26 @@ struct worker_supervisor::impl {
     if (const auto bail = stop_bail(); !bail.has_value()) {
       return bail;
     }
+    // The signed manifest is conditional on the trust source.
+    // A digest-pinned build vouches for its own worker bytes, so
+    // a build that ships no manifest launches on the pin alone;
+    // a manifest that is present is always verified, the
+    // Authenticode path always requires one, and an injected
+    // verifier always runs. Only the pin-matched, no-verifier,
+    // no-manifest case skips the manifest gate.
+    std::error_code exists_ec;
+    const bool manifest_present =
+        std::filesystem::exists(dir / "worker-manifest.json",
+                                exists_ec) ||
+        std::filesystem::exists(dir / "worker-manifest.sig",
+                                exists_ec);
+    if (digest_match && !options.manifest_verifier &&
+        !manifest_present) {
+      log(qcore::logging::level::info,
+          "worker trusted by the build-generated digest pin; no "
+          "signed manifest shipped, manifest gate skipped");
+      return qcore::result<void>::ok();
+    }
     const auto manifest = read_file_bounded(
         dir / "worker-manifest.json", std::uint64_t{64} * 1024U,
         "worker manifest file (worker-manifest.json)");
