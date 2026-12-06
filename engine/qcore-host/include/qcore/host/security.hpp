@@ -8,8 +8,10 @@
 // `about:blank`. Everything else is denied — `file://`, external http(s),
 // `data:`, `chrome://` (except the Debug-only `chrome://crash` URL, allowed
 // only in non-NDEBUG builds for the renderer-crash operational test).
-// Origin rule (§7 rule 12 / §6.2 step 1): the message origin must equal the
-// mapped host origin exactly (`https://<allowed_host>`, no path, no port).
+// Origin rule (§7 rule 12 / §6.2 step 1): the message source's scheme +
+// authority must be `https://<allowed_host>` (no userinfo, no port);
+// WebView2 reports the sender's document URI, so path/query/fragment
+// after the authority are ignored.
 // Permission rule (§7 rule 4): v1 denies ALL permissions, always.
 #pragma once
 

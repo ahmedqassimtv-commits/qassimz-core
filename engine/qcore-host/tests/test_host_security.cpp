@@ -113,30 +113,45 @@ TEST(SecurityNavigation, ChromeCrashIsDebugOnly) {
 }
 
 // ---------------------------------------------------------------------------
-// Origin (§7 rule 12): the message origin must equal the mapped host
-// origin — no path, no port. Scheme and host are ASCII case-insensitive,
-// per URL rules (like the navigation check above); WebView2 reports the
-// origin lowercased, so this only matters for robustness.
+// Origin (§7 rule 12): the message source's scheme + authority must be
+// https://<allowed_host> — no userinfo, no port. WebView2's get_Source
+// returns the sender's document URI (https://app.qassimz.local/,
+// .../fallback.html), not a serialized origin, so path, query, and
+// fragment after the authority are ignored. Scheme and host are ASCII
+// case-insensitive, per URL rules (like the navigation check above);
+// WebView2 reports the source lowercased, so this only matters for
+// robustness.
 // ---------------------------------------------------------------------------
 
-TEST(SecurityOrigin, ExactMappedOriginIsAllowed) {
+TEST(SecurityOrigin, MappedHostDocumentUrisAreAllowed) {
   const security_policy policy;
-  EXPECT_TRUE(qcore::host::is_message_origin_allowed(
-      policy, "https://app.qassimz.local"));
-  // Uppercase scheme/host denotes the same origin.
-  EXPECT_TRUE(qcore::host::is_message_origin_allowed(
-      policy, "HTTPS://APP.QASSIMZ.LOCAL"));
+  const std::vector<std::string> allowed = {
+      "https://app.qassimz.local",
+      // Uppercase scheme/host denotes the same origin.
+      "HTTPS://APP.QASSIMZ.LOCAL",
+      // The document URIs get_Source actually returns.
+      "https://app.qassimz.local/",
+      "https://app.qassimz.local/fallback.html",
+      // Path, query, and fragment do not change the origin.
+      "https://app.qassimz.local/index.html?x=1#top",
+  };
+  for (const std::string& origin : allowed) {
+    EXPECT_TRUE(qcore::host::is_message_origin_allowed(policy, origin))
+        << origin;
+  }
 }
 
 TEST(SecurityOrigin, NearMissOriginsAreDenied) {
   const security_policy policy;
   const std::vector<std::string> denied = {
-      "https://app.qassimz.local/",  // trailing slash
-      "http://app.qassimz.local",    // wrong scheme
+      "http://app.qassimz.local",              // wrong scheme
       "https://evil.com",
-      "",                                     // empty
+      "",                                      // empty
       "https://app.qassimz.local:443",         // port
       "https://app.qassimz.local.evil.com",    // suffix host
+      "https://user@app.qassimz.local",        // userinfo
+      "https://app.qassimz.local\\@evil.com",  // backslash + userinfo
+      "https:\\\\app.qassimz.local",           // backslash separator
   };
   for (const std::string& origin : denied) {
     EXPECT_FALSE(qcore::host::is_message_origin_allowed(policy, origin))

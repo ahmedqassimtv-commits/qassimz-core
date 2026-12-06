@@ -7,8 +7,10 @@
 // Navigation rule (§7 rule 2): allow ONLY `https://<allowed_host>/*` and
 // `about:blank` (plus the Debug-only `chrome://crash` URL, allowed only
 // in non-NDEBUG builds for the renderer-crash operational test).
-// Origin rule (§7 rule 12): the message origin must equal the mapped host
-// origin exactly (`https://<allowed_host>`, no path, no port).
+// Origin rule (§7 rule 12): the message source's scheme + authority must
+// be `https://<allowed_host>` (no userinfo, no port). WebView2 reports
+// the sender's document URI, so any path/query/fragment after the
+// authority is ignored.
 // Permission rule (§7 rule 4): v1 denies ALL permissions, always.
 
 #include "qcore/host/security.hpp"
@@ -180,10 +182,25 @@ std::string url_origin_for_log(const std::string& url) {
 
 bool is_message_origin_allowed(const security_policy& policy,
                                const std::string& origin) {
-  // Exact match only: "https://<allowed_host>" — no trailing slash, no
-  // path, no port, no http scheme, no other host. Scheme and host are
-  // compared case-insensitively.
-  return equals_ignore_case_ascii(origin, mapped_origin(policy));
+  // WebView2's get_Source returns the sender's document URI
+  // (https://<allowed_host>/, .../fallback.html), not a serialized
+  // origin, so the comparison is on scheme + authority only: the
+  // scheme must be https and the authority must equal the allowed
+  // host (ASCII case-insensitive); path, query, and fragment are
+  // ignored. An empty authority, userinfo ('@'), or a port (':')
+  // never matches — the mapped host has neither.
+  std::string scheme;
+  std::string_view authority;
+  if (!split_scheme_authority(origin, scheme, authority)) {
+    return false;
+  }
+  if (scheme != "https" || authority.empty()) {
+    return false;
+  }
+  if (authority.find_first_of("@:") != std::string_view::npos) {
+    return false;
+  }
+  return equals_ignore_case_ascii(authority, policy.allowed_host);
 }
 
 bool is_permission_allowed(const security_policy& policy,
