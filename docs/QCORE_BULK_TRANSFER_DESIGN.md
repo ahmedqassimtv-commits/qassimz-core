@@ -28,8 +28,13 @@
 حدود مصاحبة تضغط في الاتجاه نفسه: طابور الإخراج الافتراضي 4 MiB
 بحد صلب 16 MiB (`kDefaultMaxOutboundBytes` / `kHardMaxOutboundBytes`،
 `protocol.hpp:47-48`)، والطلبات المعلقة 64 افتراضيًا بحد صلب 1024
-(`protocol.hpp:45-46`). تجاوز أي حد يُرفض صراحة ولا يُقرَّب بصمت
-(`framing.cpp:67-71`).
+(`protocol.hpp:45-46`). تجاوز حد الـ frame يُرفض لكل رسالة على
+حدة بـ `kIpcFrameTooLarge = 1003` (`protocol.hpp:117`) عند
+`framing.cpp:118` و`framing.cpp:198`، وامتلاء طابور الإخراج
+يُرفض بـ `kIpcOutboundFull = 1017`؛ أما `framing.cpp:67-71`
+فهو `validate_ipc_options` — رفض لقيم الخيارات نفسها عند
+الإنشاء، لا رفض لكل رسالة. لا حد يُقرَّب بصمت في أيٍّ من
+المسارين.
 
 ثلاث حالات استخدام واقعية بأحجامها التقريبية:
 
@@ -44,8 +49,8 @@
   مصاحبة.
 
 الخلاصة: لا يوجد اليوم مسار مصمم لأيٍّ من هذه الأحجام؛ الـ frame
-الصلب 16 MiB سقف مطلق، والـ bridge 64 KiB يمنع حتى إرجاع صورة
-thumbnail واحدة عبره.
+الصلب 16 MiB سقف مطلق، والـ bridge يفرض سقف 64 KiB على أي
+نتيجة واحدة تُرجع عبره إلى الواجهة.
 
 ## القسم 2 — الخيارات الثلاثة، بمقارنة صريحة
 
@@ -54,13 +59,35 @@ thumbnail واحدة عبره.
 أنواع جديدة فقط: `bulk.begin` / `bulk.chunk` / `bulk.end` للاتجاه
 host → worker، ونموذج سحب (pull) للاتجاه العكسي: الـ host يطلب
 `bulk.read {transfer_id, offset, length}` والـ worker يرد بقطعة
-بيانات كـ response. كل قطعة frame واحد ضمن الحد الحالي.
+بيانات كـ response. كل قطعة frame واحد.
+
+حجم القطعة مقيد بالحدود الفعلية لا بالحد الصلب: الـ
+`worker_supervisor` لا يحدد حدود `ipc_options` اليوم
+(`worker_supervisor.cpp:759-770` يضبط الدور والمهلات والـ pid
+فقط)، فالـ channel يعمل بالافتراضي: `max_frame_bytes = 1 MiB`
+(`kDefaultMaxFrameBytes`، `protocol.hpp:38`) وطابور إخراج
+4 MiB (`kDefaultMaxOutboundBytes`، `protocol.hpp:47`). قطعة
+أكبر من 1 MiB تُرفض اليوم بـ `kIpcFrameTooLarge` عند
+`framing.cpp:118` و`:198`، وقطع متتابعة تملأ الطابور تُرفض
+بـ `kIpcOutboundFull = 1017`.
+
+من يرفع الحدود: مالكا إنشاء الـ channel عند الطرفين —
+`worker_supervisor` عند الـ host ونقطة دخول الـ worker عند
+الطرف الآخر — لأن حد الـ frame يُفحص عند المستقبِل، فرفع طرف
+واحد لا يكفي. التصميم: ثوابت مشتركة جديدة في `protocol.hpp`
+(بلا تغيير wire) ترفع `max_frame_bytes` إلى 4 MiB
+و`max_outbound_bytes` إلى 16 MiB (الحد الصلب القائم) عند
+إنشاء قناة قادرة على bulk. حجم القطعة ≤ 1 MiB، وبحد أقصى
+4 قطع في الطيران لكل نقل: ≤ 4 MiB من ميزانية إخراج 16 MiB،
+فيبقى هامش ≥ 12 MiB لترافيك التحكم (`worker.ping` ورسائل
+الـ bridge) لا تزاحمه البيانات. `kIpcOutboundFull` يبقى خطأ
+الضغط الصريح عند أي تجاوز.
 
 - **Throughput المتوقع**: محدود بسرعة الـ named pipe وبنسخ كل قطعة
   مرتين على الأقل (تجهيز الـ envelope وكتابته). كافٍ لعشرات الـ MB،
   ومؤلم عند مئات الـ MB.
-- **استهلاك الذاكرة**: قطعة واحدة في كل جهة (حتى 16 MiB بالحد
-  الصلب)، ثابت لا ينمو مع حجم النقل.
+- **استهلاك الذاكرة**: قطعة واحدة في كل جهة (≤ 1 MiB بالتصميم
+  أعلاه)، ثابت لا ينمو مع حجم النقل.
 - **تأثيره على الـ pump thread**: كل قطعة تمر عبر الـ pump (هو مالك
   الـ channel)، فزمن نسخ القطع يتنافس مع رسائل التحكم؛ القطعة
   الكبيرة تؤخر `worker.ping` بمقدار زمن نسخها.
@@ -103,9 +130,10 @@ host → worker، ونموذج سحب (pull) للاتجاه العكسي: الـ
   يختاره هو؛ لا ذاكرة نقل عند الـ host.
 - **تأثيره على الـ pump thread**: رسالة descriptor واحدة لكل نقل؛
   لا بيانات تمر بالـ pump.
-- **تعقيد التنفيذ**: منخفض–متوسط — يتطلب أن يحمل الـ supervisor
-  handle للعملية الابنة بصلاحية `PROCESS_DUP_HANDLE` (يُتحقق منه
-  عند التنفيذ، لا يُفترض)، ومتابعة الـ handles المفتوحة حتى
+- **تعقيد التنفيذ**: منخفض–متوسط — يتطلب عملية تكرار handle
+  جديدة على `child_process` في qcore-ipc (لا accessor موجود
+  اليوم، `process.hpp:129-175`) ينفّذها الـ pump thread مالك
+  العملية الابنة (القسم 5)، ومتابعة الـ handles المفتوحة حتى
   إغلاقها أو موت الـ worker.
 - **سطح الهجوم الجديد**: الـ worker يقرأ بالضبط الملف الذي اختاره
   الـ host (قدرة محدودة النطاق، أقل صلاحية ممكنة)، لكن الـ handle
@@ -172,10 +200,30 @@ section أنشأه الـ host وطلب ملأه. لا يوجد أي مسار ي
 (`engine/qcore-host/include/qcore/host/worker_supervisor.hpp:12-15`).
 نقل 500 MB لا يجوز أن يحجب هذا الخيط، لذلك:
 
-- **مستوى البيانات خارج الـ pump تمامًا**: خيط نقل مخصص عند الـ host
-  (transfer thread) يملك فتح الملفات، كتابة الـ sections، وقراءة
-  النتائج. الـ pump يتبادل envelopes تحكم صغيرة فقط عبر الـ mailbox
-  القائم (`call()` وcallbacks على الـ pump كما اليوم).
+- **مستوى البيانات خارج الـ pump في المسارين الأساسي والثانوي**:
+  خيط نقل مخصص عند الـ host (transfer thread) يملك فتح
+  الملفات، كتابة الـ sections، وقراءة النتائج. الـ pump يتبادل
+  envelopes تحكم صغيرة فقط عبر الـ mailbox القائم (`call()`
+  وcallbacks على الـ pump كما اليوم). مسار الـ fallback
+  (chunked، الخيار أ) استثناء معلن من هذه القاعدة: كل chunk
+  يمر بالـ pump بطبيعته لأنه مالك الـ channel، ويُحدّ أثره
+  بحجم القطعة (≤ 1 MiB) وعدد القطع في الطيران (القسم 2أ)،
+  لا بإخراجه من الـ pump.
+- **من ينادي `DuplicateHandle`**: الـ pump thread نفسه، لأنه
+  مالك العملية الابنة وhandleها
+  (`worker_supervisor.hpp:12-15`)؛ لا استخدام cross-thread
+  للـ child handle. الـ transfer thread يفتح الملف (handle
+  عند الـ host يملكه هو)، ثم يطلب عبر الـ mailbox من الـ pump
+  تكراره إلى الـ worker بصلاحيات القراءة الدنيا؛ الـ pump
+  ينفّذ `DuplicateHandle` ويعيد قيمة الـ handle عند الـ
+  worker، فيرسل الـ transfer thread الـ descriptor عبر
+  `call()` كالمعتاد. اليوم لا يوجد أي وصول إلى handle العملية
+  الابنة: سطح `child_process` هو
+  `launch/pid/wait_for_exit/is_running/terminate/close` فقط
+  (`engine/qcore-ipc/include/qcore/ipc/process.hpp:129-175`).
+  إضافة عملية تكرار على `child_process` (تُبقي الـ handle
+  الخام محبوسًا داخل qcore-ipc) تغيير في موديول qcore-ipc،
+  ومذكورة في قائمة ملفات التنفيذ أدناه.
 - **ملكية الـ buffer**: الـ transfer thread يملك الـ section أو
   buffer التجميع من الإنشاء حتى تأكيد `bulk.end` من الـ worker أو
   الإلغاء؛ التحرير يحدث على الخيط نفسه (unmap + إغلاق handles)
@@ -190,53 +238,81 @@ section أنشأه الـ host وطلب ملأه. لا يوجد أي مسار ي
   إلا بعد `bulk.end` ناجح. موت الـ worker يقتل handlesه تلقائيًا
   (job object kill-on-close)، فلا تسريب عند الـ worker.
 
+ملفات يتطلبها التنفيذ (تُذكر حتى لا يُفترض أنها موجودة اليوم):
+
+- `engine/qcore-ipc/include/qcore/ipc/process.hpp` +
+  `process_win32.cpp`: عملية تكرار handle على `child_process`
+  (تغيير موديول qcore-ipc؛ لا accessor خام للـ handle).
+- `engine/qcore-ipc/include/qcore/ipc/protocol.hpp`: ثوابت
+  حدود bulk المشتركة ورموز أخطاء bulk (القسم 7) — بلا تغيير
+  في الـ wire format.
+- `engine/qcore-host/src/worker_supervisor.cpp`: ضبط حدود
+  `ipc_options` عند إنشاء الـ channel، وطلب التكرار عبر
+  الـ mailbox على الـ pump thread، وسجل النقلات بأجيالها.
+- نقطة دخول الـ worker: ضبط حدود `ipc_options` نفسها،
+  ومعالجات أنواع `bulk.*` الجديدة.
+- `engine/qcore-host/src/webview.cpp`: اعتراض
+  `WebResourceRequested` لبادئة `/results/` (القسم 6).
+
 ## القسم 6 — طريق العودة إلى الواجهة
 
 الـ bridge محدود بـ 64 KiB، فلا يمكن إرجاع صورة عبره. الخيارات:
 
-- **ملف مؤقت + `file://`**: مرفوض. سياسة التنقل تسمح فقط بـ
-  `https://<allowed_host>/*` وترفض `file://`
-  (`security.cpp`، قاعدة §7 rule 2)، وأي تحميل `file://` سيُحجب.
+- **ملف مؤقت + `file://`**: مرفوض. سياسة التنقل
+  (`is_navigation_allowed`، `security.cpp:72-109`، قاعدة
+  §7 rule 2) تحكم التنقل الرئيسي فقط: تسمح بـ
+  `https://<allowed_host>/*` وترفض ما عداه. تحميل الموارد
+  الفرعية (`<img>` وغيرها) ليس تنقلًا ولا تحكمه هذه السياسة؛
+  تحكمه خدمة الـ virtual host واعتراض `WebResourceRequested`.
+  طلب `file://` فرعي لا يقع تحت الـ host المُعَيَّن فلا يُخدَم
+  بأيٍّ منهما، وتعريض مسارات ملفات خام للـ renderer يسرّب
+  بنية نظام الملفات بلا داعٍ.
 - **الـ virtual host الحالي**: الـ UI تُقدَّم فقط عبر
   `SetVirtualHostNameToFolderMapping` على مجلد `ui/`
   (`webview.cpp:782-810`)، بـ CORS مرفوض. كتابة النتائج داخل مجلد
   `ui/` نفسه تخلط المحتوى المشحون ببيانات المستخدم، وتربط النتائج
   بمجلد exe-relative.
 - **اعتراض `WebResourceRequested` (المقترح)**: الـ host يعترض
-  طلبات `https://<allowed_host>/results/<transfer_id>` ويبث
+  طلبات الموارد الفرعية
+  `https://<allowed_host>/results/<transfer_id>` ويبث
   البايتات من الـ section أو من ملف النتيجة المؤقت مباشرة. يبقى
-  الـ mapping الواحد كما هو، والتنقل داخل `https://<allowed_host>/*`
-  فتمر الصور كـ `<img>` عادية، والـ bridge يحمل الـ URL والبيانات
-  الوصفية فقط (أقل من 64 KiB). الاعتراض يقتصر على بادئة
-  `/results/` وبمعرّفات نقل معروفة عند الـ host؛ أي معرّف مجهول
-  يُرفض.
+  الـ mapping الواحد كما هو، والموارد الفرعية تحت نفس الـ host
+  المُعَيَّن فتمر الصور كـ `<img>` عادية، والـ bridge يحمل الـ
+  URL والبيانات الوصفية فقط (أقل من 64 KiB). الاعتراض يقتصر
+  على بادئة `/results/` وبمعرّفات نقل معروفة عند الـ host؛ أي
+  معرّف مجهول يُرفض.
 
 تنفيذ الاعتراض يحتاج أمره الخاص؛ هذا القسم يثبّت الاتجاه فقط.
 
 ## القسم 7 — الحدود والفشل
 
 كل تجاوز يُرفض صراحة ولا يُقرَّب بصمت — نفس قاعدة max frame
-الحالية (`framing.cpp:67-71`: خارج `[1, 16 MiB]` يعني خطأ).
+الحالية: قيمة خيار خارج `[1, 16 MiB]` تُرفض عند الإنشاء
+(`validate_ipc_options`، `framing.cpp:67-71`)، وframe متجاوز
+للحد يُرفض لكل رسالة بـ `kIpcFrameTooLarge`
+(`framing.cpp:118` و`:198`).
 
 | الحد | القيمة المقترحة | سلوك التجاوز |
 |---|---|---|
 | أقصى حجم نقل واحد | 2 GiB (حد صلب) | رفض قبل البدء |
-| نقلات متزامنة | 2 عند الـ host (واحدة لكل اتجاه) | رفض الثالثة، لا انتظار صامت |
+| نقلات متزامنة | 2 عند الـ host كحد أقصى إجمالي، وبحد أقصى واحدة في كل اتجاه | رفض أي طلب ثالث (أو ثانٍ في اتجاه مشغول) بـ `kBulkQuotaExceeded` فورًا، لا انتظار ولا طابور صامت |
 | quota ذاكرة الـ sections | 256 MiB إجمالي commit | رفض إنشاء section جديد |
 | حجم section واحد | 64 MiB (نوافذ منزلقة لما فوقه) | تقسيم نوافذ، لا section أكبر |
 | مهلة خمول نقل | 30 ثانية بلا تقدم | إلغاء وتحرير |
 
 رموز خطأ مقترحة في نطاق IPC الحالي (1000+)، بعد آخر رمز مستخدم
-1018 (`protocol.hpp:115-132`):
+1018 (`protocol.hpp:115-132`)، ومعها رموزها النصية التي تحملها
+حمولات ردود الخطأ على نمط `kCode*` القائم
+(`protocol.hpp:134-152`):
 
-| الرمز | المعنى |
-|---|---|
-| `kBulkTooLarge = 1019` | حجم النقل فوق الحد الصلب |
-| `kBulkQuotaExceeded = 1020` | quota الذاكرة أو التزامن ممتلئة |
-| `kBulkPeerGone = 1021` | مات الـ worker أو انقطع أثناء النقل |
-| `kBulkCancelled = 1022` | أُلغي النقل (مستخدم أو مهلة خمول) |
-| `kBulkInvalidDescriptor = 1023` | descriptor مجهول أو handle غير صالح |
-| `kBulkIoFailed = 1024` | فشل قراءة/كتابة ملف أو section |
+| الرمز الرقمي | الرمز النصي | المعنى |
+|---|---|---|
+| `kBulkTooLarge = 1019` | `kCodeBulkTooLarge = "bulk_too_large"` | حجم النقل فوق الحد الصلب |
+| `kBulkQuotaExceeded = 1020` | `kCodeBulkQuotaExceeded = "bulk_quota_exceeded"` | quota الذاكرة أو التزامن ممتلئة |
+| `kBulkPeerGone = 1021` | `kCodeBulkPeerGone = "bulk_peer_gone"` | مات الـ worker أو انقطع أثناء النقل |
+| `kBulkCancelled = 1022` | `kCodeBulkCancelled = "bulk_cancelled"` | أُلغي النقل (مستخدم أو مهلة خمول) |
+| `kBulkInvalidDescriptor = 1023` | `kCodeBulkInvalidDescriptor = "bulk_invalid_descriptor"` | descriptor مجهول أو handle غير صالح |
+| `kBulkIoFailed = 1024` | `kCodeBulkIoFailed = "bulk_io_failed"` | فشل قراءة/كتابة ملف أو section |
 
 ## القسم 8 — خطة الاختبار
 
@@ -250,7 +326,10 @@ Windows CI. «منفَّذ» يعني اختبارًا يعمل في CI على �
 | نقل ناجح 500 MB | منفَّذ على Windows CI | ملف مولّد في temp، نقل كامل، مقارنة hash عند الطرفين |
 | موت الـ worker في المنتصف | منفَّذ على Windows CI | قتل العملية أثناء النقل؛ توقع `kBulkPeerGone` وتحرير الموارد وعدم تقديم نتيجة جزئية |
 | تجاوز الحد (2 GiB / quota) | منفَّذ (unit + CI) | رفض صريح قبل أي بايت؛ حد منخفض عبر seam للاختبار |
-| نقلان متزامنان | منفَّذ على Windows CI | نقلان باتجاهين متعاكسين؛ كلاهما يكتمل بلا خلط بيانات |
+| نقلان متزامنان | منفَّذ على Windows CI | نقلان باتجاهين متعاكسين؛ كلاهما يكتمل بلا خلط بيانات؛ طلب ثالث أثناءهما يُرفض بـ `kBulkQuotaExceeded` |
+| إلغاء في المنتصف | منفَّذ على Windows CI | إلغاء host لنقل جارٍ؛ توقع `kBulkCancelled`، تحرير الـ section والـ handles، وعدم تقديم نتيجة جزئية |
+| مهلة خمول 30 ثانية | منفَّذ على Windows CI | worker متوقف عن التقدم (seam إيقاف)؛ النقل يُلغى بعد المهلة ويُحرَّر، والـ pump يبقى حيًا (`worker.ping` يرد) |
+| نافذة منزلقة فوق 64 MiB | منفَّذ على Windows CI | نقل 500 MB عبر نوافذ 64 MiB؛ hash مطابق، وصحة البيانات عند حدود النوافذ بالضبط |
 | مسار عربي | منفَّذ على Windows CI | ملف داخل مجلد باسم عربي عبر wide APIs؛ نقل وقراءة ناجحان |
 | descriptor غير صالح | جزئي (seam) | unit tests على التحقق من الـ descriptor؛ الـ handle الحقيقي التالف لا يُصنع في CI |
 | الـ pump لا يُحجب | منفَّذ على Windows CI | زمن `worker.ping` أثناء نقل 500 MB تحت حد معلن (مع إعلان خطر flake التوقيت) |
