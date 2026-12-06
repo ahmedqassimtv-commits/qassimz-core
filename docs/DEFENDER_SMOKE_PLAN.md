@@ -4,7 +4,7 @@ Status: **Second-user DPAPI check performed 2026-12-05** — user A (`adred`, st
 
 ## Why this exists
 
-Two behaviors cannot be proven on hosted CI runners:
+One behavior cannot be proven on hosted CI runners:
 
 1. **Real Defender locking.** `atomic_file` retries `replace`
    against sharing violations with a bounded budget (10 attempts,
@@ -14,9 +14,14 @@ Two behaviors cannot be proven on hosted CI runners:
    is unit-tested against `io_backend_fake`
    (`engine/qcore-storage/tests/io_backend_fake.hpp`); the real
    lock is not.
-2. **Non-admin DPAPI / credential behavior.** DPAPI CurrentUser
-   envelopes and the credential store behave differently under
-   a non-admin, non-elevated token. Hosted runners run as admin.
+2. **Non-admin DPAPI / credential behavior.** Now proven on hosted
+   CI: the standard-user suites run under a throwaway local
+   standard account with a loaded profile (Phase 06 Step 4 items
+   4.1/4.2). What that run proves is a fresh standard profile —
+   profile load, vault creation, first-logon DPAPI master key;
+   the credential store itself is per-user
+   (`CRED_PERSIST_LOCAL_MACHINE`), not per-privilege. This plan's
+   remaining manual scope is item 1, the real Defender lock.
 
 ## Manual smoke (release checklist)
 

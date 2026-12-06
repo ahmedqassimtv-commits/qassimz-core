@@ -1,8 +1,7 @@
 # Phase 06 — HOST INTEGRATION
 
-Status: **Steps 1-4 landed; 4.1 and 4.2 closed on hosted CI
-(standard-user run); 4.4 remains a declared gap (see the Step 4
-table).**
+Status: **Steps 1-4 landed; all Step 4 items closed on hosted CI
+except GAP-02 (real Defender lock, owner's PC / Issue #26).**
 Steps 2–3 went green on run #176 (9/9); the medium-fix batch
 that followed closed on run #180 (9/9, head `e414d31`).
 
@@ -466,7 +465,7 @@ assertion. Items use the 4.1–4.6 numbering everywhere.
 | 4.1 Credential Manager, non-admin | done | Hosted runners are administrators with UAC disabled, so CI creates a throwaway local standard account and runs `qcore-security-standard-user-tests` under its token with a loaded profile (`.github/scripts/run_as_standard_user.ps1`, `Start-Process -Credential -LoadUserProfile` = CreateProcessWithLogonW + LOGON_WITH_PROFILE). The suite asserts `!process_is_elevated()` and pins write/read/delete plus the `kNotFound` failure path; the step pins the exact pass count because this run is outside ctest and produces no JUnit. |
 | 4.2 App-dir DLL probe, non-admin | done | Same standard-user run as 4.1 (`AppdirDllStandardUserTest.*`, two tests): with the process non-elevated and `harden_dll_loading(system32_and_application_dir)` applied, the bare-name app-dir load of `qcore_probe_dll.dll` succeeds and returns 42, and `LoadLibraryExW(..., LOAD_LIBRARY_SEARCH_SYSTEM32)` still fails with `ERROR_MOD_NOT_FOUND`. The exe directory is granted `BUILTIN\Users:(OI)(CI)RX` by SID so the probe DLL is readable by the test account. |
 | 4.3 Delay-load DLL + subfolder case | done | Subfolder case was already pinned by `security-appdir-dll-load-subdir-negative` (GAP-01). Delay-load: `security-appdir-dll-load-delayload` loads `qcore_probe_delayload.dll` by bare name — delay-loaded USER32 import bound on first use, forwarded export resolved to `KERNEL32.GetTickCount64`; `security-appdir-dll-load-delayload-negative` proves a CWD-only copy still fails with `ERROR_MOD_NOT_FOUND`. |
-| 4.4 Real `sleep_ms` timing | *declared* | Wall-clock timing needs the self-hosted runner (out of scope for Phase 06). No wall-clock test was added and no timing assertion loosened. The one sleep path no fake clock could reach — the rollback lock-retry sleep — is asserted through the injectable backend instead (4.5a), so 4.4 is covered-by-seam plus one declared gap. |
+| 4.4 Real `sleep_ms` timing | done | Two wall-clock tests on the production backend (`test_storage_sleep_timing.cpp`): `ProductionBackendSleepWaitsAtLeastTheRequest` (5 x 100 ms, every sample >= request - 2 ms, median <= 3x as a sanity ceiling only) and `AtomicReplaceRetrySleepsRealTimeUnderARealLock` (a holder refusing FILE_SHARE_DELETE forces real replace retries; elapsed >= first_backoff_ms). Lower bounds only: precision/accuracy claims stay out, and the real Defender lock stays GAP-02. Windows-only, so Linux counts do not move. |
 | 4.5 Two-process lock test | done | 4.5a: `detail::store_file_lock::acquire(path, backend)` seam (detail namespace only, no public header change); `LockRetrySequenceThroughFakeBackend` (4 attempts, sleeps {5,5,5}) and `LockRetryExhaustionNamesAlreadyRunning` (100 attempts, 99×5 ms, `kStorageAlreadyRunning`). 4.5b: `RollbackStoreTest.RollbackLockExcludesSecondProcess` (runs once, through gtest discovery) — a real holder process (`qcore-storage-lock-holder`, holds until stdin EOF, 60 s safety bound) holds the rollback lock; the test process exhausts the retry budget against it and acquires after the holder exits; the holder is stopped on every path. |
 | 4.6 Mark what CI cannot run | done | This section, the Phase 05 §9 corrections (subfolder covered, special imports covered by 4.3b, `sleep_ms` kept open with its un-defer condition), and the PR body table. `QASSIMZ_STANDARD_USER_TESTS` is OFF by default so the declared gaps' tests are compiled but not registered in a normal run — never a skipped test. |
 

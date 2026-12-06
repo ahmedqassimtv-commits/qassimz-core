@@ -3,8 +3,8 @@
 
 The Windows compile_commands.json can never contain the sources
 CMake gates behind $<$<NOT:$<BOOL:${WIN32}>>:...> (the POSIX/stub
-implementations), so the six Windows tidy shards prove 101 of the
-108 tracked C++ sources and the remaining 7 would escape analysis
+implementations), so the six Windows tidy shards prove 102 of the
+109 tracked C++ sources and the remaining 7 would escape analysis
 silently. This gate closes that hole on the Linux runner:
 
   * the non-Windows set is derived from the CMake genex lines
@@ -19,7 +19,7 @@ silently. This gate closes that hole on the Linux runner:
 Together with the tracked-union guard in tidy_shard.ps1 (tracked
 == Windows DB union non-Windows set, disjoint), the two gates
 prove every tracked C++ source is tidy-analyzed exactly once:
-101 on Windows shards + 7 here = 108.
+102 on Windows shards + 7 here = 109.
 """
 
 import argparse

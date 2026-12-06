@@ -283,17 +283,17 @@ Phase 06 Step 4.3b and **Subfolders inside the app dir** by
   under a throwaway local standard account with a loaded profile
   (Phase 06 Step 4 items 4.1/4.2).
 - **Self-hosted runner**: the plan exists
-  (`qassimz-self-hosted-runner-plan.md`); until it runs, real
-  `sleep_ms` timing remains a declared coverage gap, not a CI
-  claim. (The real Defender lock on `MoveFileExW` was exercised by
-  the Issue #26 manual smoke.)
-- **Real `sleep_ms` timing**: retry backoff timing is verified by attempt
-  counts and fake-clock sums only; wall-clock timing on a real machine
-  is unverified. Closing it needs the self-hosted runner, which is
-  out of scope for Phase 06 — a declared gap, not a pending task.
-  (Phase 06 Step 4.5a asserts the one sleep path no fake clock
-  could reach — the rollback lock-retry sequence — through an
-  injectable backend instead of timing it.)
+  (`qassimz-self-hosted-runner-plan.md`); it now covers the real
+  Defender lock only. Real `sleep_ms` timing and the standard-user
+  suites (4.1/4.2) are closed on hosted CI. (The real Defender lock
+  on `MoveFileExW` was exercised by the Issue #26 manual smoke.)
+- **Real `sleep_ms` timing**: covered by two wall-clock tests on the
+  production backend (Phase 06 Step 4.4):
+  `ProductionBackendSleepWaitsAtLeastTheRequest` and
+  `AtomicReplaceRetrySleepsRealTimeUnderARealLock`. Lower bounds
+  only — precision/accuracy claims stay out, and the real Defender
+  lock stays GAP-02. (Phase 06 Step 4.5a additionally asserts the
+  rollback lock-retry sequence through an injectable backend.)
 - **DLL with special imports**: covered by Phase 06 Step 4.3b —
   `security-appdir-dll-load-delayload` and its negative control
   `security-appdir-dll-load-delayload-negative` load a DLL carrying

@@ -247,7 +247,7 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
       # Order 39 coverage completion: the Windows database can never
       # hold the NOT-WIN32 genex sources (POSIX/stub implementations),
-      # so the six Windows shards prove 101 of 108 tracked C++
+      # so the six Windows shards prove 102 of 109 tracked C++
       # sources. This gate tidy-analyzes the remaining 7 here, on
       # the Linux database, with the same pinned clang-tidy and the
       # same .clang-tidy. tidy_shard.ps1's tracked-union guard proves

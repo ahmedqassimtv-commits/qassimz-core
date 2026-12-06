@@ -49,7 +49,7 @@
     genex-derived non-Windows set, disjoint — and the Linux gate
     (.github/scripts/tidy_nonwindows.py) tidy-analyzes that
     non-Windows set, so the two gates together cover every
-    tracked source (101 + 7 = 108 at the time of writing).
+    tracked source (102 + 7 = 109 at the time of writing).
 #>
 param(
     [Parameter(Mandatory = $true)][ValidateSet('full', 'changed', 'skip')][string]$Mode,
@@ -264,7 +264,7 @@ function Invoke-TrackedUnionGuard {
         disjoint and their union must equal the tracked C++ source
         set (git ls-files). The Windows shards analyze the first
         set; the Linux gate analyzes the second. Without this
-        guard the coverage sum proves 101/101 database entries
+        guard the coverage sum proves 102/102 database entries
         while 7 tracked sources are analyzed nowhere.
     #>
     param([string[]]$WindowsRelative)
