@@ -39,6 +39,10 @@ bool is_all_zero_digest(const sha256_digest& digest) noexcept {
 }
 
 std::int64_t resolve_now_utc(std::int64_t override_utc) noexcept {
+  // D-39: 0 is the documented system-clock sentinel; negatives are
+  // rejected by the caller before this point, so a non-positive
+  // value here means exactly the sentinel — never a silently
+  // substituted clock for a malformed override.
   if (override_utc > 0) {
     return override_utc;
   }
@@ -298,6 +302,14 @@ qcore::result<void> verify_authenticode_handle(
     return qcore::result<void>::err(auth_error(
         qcore::errors::kInvalidArgument,
         "max_offline_age_seconds must be >= 0"));
+  }
+  if (options.now_utc_seconds < 0) {
+    // D-39: reject a negative clock override instead of silently
+    // substituting the system clock. 0 remains the documented
+    // system-clock sentinel, with the same meaning on both paths.
+    return qcore::result<void>::err(auth_error(
+        qcore::errors::kInvalidArgument,
+        "now_utc_seconds must be >= 0 (0 = system clock)"));
   }
 
   auto canonical_res = final_path_of_handle(handle);
