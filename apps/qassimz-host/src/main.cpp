@@ -261,80 +261,107 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     auto session = std::make_shared<crash_notice_session>();
     const std::uint16_t primary_language = static_cast<std::uint16_t>(
         PRIMARYLANGID(::GetUserDefaultUILanguage()));
-    const std::filesystem::path dumps = dump_directory.value();
-    const std::filesystem::path app_data = data_directory.value();
     const auto registered_get = app_host->register_handler(
         "host.get_crash_notice",
-        [session, dumps, app_data, primary_language](
+        [session, dumps = dump_directory.value(),
+         app_data = data_directory.value(), primary_language](
             const qcore::host::json_value& /*payload*/) {
-          bool present = false;
-          std::uint32_t unacknowledged = 0;
-          std::string language =
-              qassimz::host_app::language_from_primary(primary_language);
-          if (!session->suppressed) {
-            const auto state = qassimz::host_app::read_crash_notice(
-                dumps, app_data, primary_language);
-            if (state.has_value()) {
-              present = state.value().present;
-              unacknowledged = state.value().unacknowledged;
-              language = state.value().language;
-            } else {
-              qcore::logging::logger::instance().warning(
-                  "crash notice could not be read: " +
-                      state.error().message,
-                  "qassimz.host.crash_notice");
+          // No handler throws: any failure degrades to the
+          // no-notice payload, and the UI branches on the boolean.
+          try {
+            bool present = false;
+            std::uint32_t unacknowledged = 0;
+            std::string language =
+                qassimz::host_app::language_from_primary(primary_language);
+            if (!session->suppressed) {
+              const auto state = qassimz::host_app::read_crash_notice(
+                  dumps, app_data, primary_language);
+              if (state.has_value()) {
+                present = state.value().present;
+                unacknowledged = state.value().unacknowledged;
+                language = state.value().language;
+              } else {
+                qcore::logging::logger::instance().warning(
+                    "crash notice could not be read: " +
+                        state.error().message,
+                    "qassimz.host.crash_notice");
+              }
             }
+            return qcore::result<qcore::host::json_value>::ok(
+                qcore::host::json_value::object(
+                    {{"present", qcore::host::json_value::boolean(present)},
+                     {"unacknowledged",
+                      qcore::host::json_value::integer(
+                          static_cast<std::int64_t>(unacknowledged))},
+                     {"language",
+                      qcore::host::json_value::string(language)}}));
+          } catch (...) {
+            return qcore::result<qcore::host::json_value>::ok(
+                qcore::host::json_value::object(
+                    {{"present", qcore::host::json_value::boolean(false)},
+                     {"unacknowledged",
+                      qcore::host::json_value::integer(0)},
+                     {"language",
+                      qcore::host::json_value::string(
+                          qassimz::host_app::language_from_primary(
+                              primary_language))}}));
           }
-          return qcore::result<qcore::host::json_value>::ok(
-              qcore::host::json_value::object(
-                  {{"present", qcore::host::json_value::boolean(present)},
-                   {"unacknowledged",
-                    qcore::host::json_value::integer(
-                        static_cast<std::int64_t>(unacknowledged))},
-                   {"language",
-                    qcore::host::json_value::string(language)}}));
         },
         qcore::host::validate_empty_payload);
     const auto registered_open = app_host->register_handler(
         "host.open_crash_folder",
-        [dumps](const qcore::host::json_value& /*payload*/) {
-          SHELLEXECUTEINFOW info{};
-          info.cbSize = sizeof(info);
-          info.fMask = SEE_MASK_ASYNCOK;
-          info.lpVerb = L"open";
-          info.lpFile = dumps.c_str();
-          info.nShow = SW_SHOWNORMAL;
-          const BOOL started = ::ShellExecuteExW(&info);
-          if (started == FALSE) {
-            qcore::logging::logger::instance().warning(
-                "crash folder could not be opened",
-                "qassimz.host.crash_notice");
+        [dumps = dump_directory.value()](
+            const qcore::host::json_value& /*payload*/) {
+          bool opened = false;
+          try {
+            SHELLEXECUTEINFOW info{};
+            info.cbSize = sizeof(info);
+            info.fMask = SEE_MASK_ASYNCOK;
+            info.lpVerb = L"open";
+            info.lpFile = dumps.c_str();
+            info.nShow = SW_SHOWNORMAL;
+            opened = ::ShellExecuteExW(&info) != FALSE;
+            if (!opened) {
+              qcore::logging::logger::instance().warning(
+                  "crash folder could not be opened",
+                  "qassimz.host.crash_notice");
+            }
+          } catch (...) {
+            opened = false;
           }
           return qcore::result<qcore::host::json_value>::ok(
               qcore::host::json_value::object(
-                  {{"opened", qcore::host::json_value::boolean(
-                                  started != FALSE)}}));
+                  {{"opened",
+                    qcore::host::json_value::boolean(opened)}}));
         },
         qcore::host::validate_empty_payload);
     const auto registered_ack = app_host->register_handler(
         "host.ack_crash_notice",
-        [session, app_data](const qcore::host::json_value& /*payload*/) {
-          const auto acked =
-              qassimz::host_app::acknowledge_crash_notice(app_data);
-          if (!acked.has_value()) {
-            // The marker could not be written: log it and
-            // suppress the notice for this session only, so the
-            // dialog never loops on an unwritable marker.
+        [session, app_data = data_directory.value()](
+            const qcore::host::json_value& /*payload*/) {
+          bool acknowledged = false;
+          try {
+            const auto acked =
+                qassimz::host_app::acknowledge_crash_notice(app_data);
+            acknowledged = acked.has_value();
+            if (!acknowledged) {
+              // The marker could not be written: log it and
+              // suppress the notice for this session only, so the
+              // dialog never loops on an unwritable marker.
+              session->suppressed = true;
+              qcore::logging::logger::instance().warning(
+                  "crash notice could not be acknowledged: " +
+                      acked.error().message,
+                  "qassimz.host.crash_notice");
+            }
+          } catch (...) {
             session->suppressed = true;
-            qcore::logging::logger::instance().warning(
-                "crash notice could not be acknowledged: " +
-                    acked.error().message,
-                "qassimz.host.crash_notice");
+            acknowledged = false;
           }
           return qcore::result<qcore::host::json_value>::ok(
               qcore::host::json_value::object(
-                  {{"acknowledged", qcore::host::json_value::boolean(
-                                        acked.has_value())}}));
+                  {{"acknowledged",
+                    qcore::host::json_value::boolean(acknowledged)}}));
         },
         qcore::host::validate_empty_payload);
     if (!registered_get.has_value() || !registered_open.has_value() ||
