@@ -205,8 +205,14 @@ function Test-IsFallbackTrigger {
     # CMake scripts.
     if ($ext -eq '.cmake') { return $true }
     if ($Path.StartsWith('cmake/', [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
-    # Anything under .github/.
-    if ($Path.StartsWith('.github/', [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    # Anything under .github/ EXCEPT .github/scripts/: CI helper
+    # scripts are not build config, so a scripts-only change (e.g.
+    # expected_counts.json) must not force full mode (Order 39
+    # item 3). Workflows and actions still force full.
+    if ($Path.StartsWith('.github/', [System.StringComparison]::OrdinalIgnoreCase) -and
+        -not $Path.StartsWith('.github/scripts/', [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
     # The vcpkg submodule pointer (a change to third_party/vcpkg itself).
     if ($Path -eq 'third_party/vcpkg' -or
         $Path.StartsWith('third_party/vcpkg/', [System.StringComparison]::OrdinalIgnoreCase)) {
