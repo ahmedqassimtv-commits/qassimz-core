@@ -58,6 +58,7 @@
 
 #include "detail/win32_util.hpp"
 #include "registration.hpp"
+#include "token_load.hpp"
 #include "qcore/error.hpp"
 #include "qcore/ipc/auth.hpp"
 #include "qcore/ipc/channel.hpp"
@@ -314,24 +315,19 @@ int wmain(int argc, wchar_t* argv[]) {
     return 1;
   }
   std::string token_text = std::move(token_text_result).take_value();
-  auto token_bytes_result = qcore::ipc::detail::hex_decode(token_text);
-  if (!token_bytes_result.has_value()) {
-    qcore::security::secure_zero(token_text.data(), token_text.size());
-    std::fprintf(stderr, "qassimz-ipc-worker: %s is not valid hex\n",
-                 kTokenEnv);
-    return 1;
-  }
-  std::vector<std::uint8_t> token_bytes =
-      std::move(token_bytes_result).take_value();
-  if (token_bytes.size() != qcore::ipc::kSessionTokenBytes) {
+  std::vector<std::uint8_t> token_bytes;
+  qcore::ipc::session_token token{};
+  // F-19: parse_session_token wipes token_text and token_bytes
+  // on every path (invalid hex, wrong length, success).
+  const auto token_parsed =
+      qcore::worker::parse_session_token(token_text, token_bytes, token);
+  if (!token_parsed.has_value()) {
     std::fprintf(stderr, "qassimz-ipc-worker: %s must be %u hex chars\n",
                  kTokenEnv,
                  static_cast<unsigned int>(
                      2U * qcore::ipc::kSessionTokenBytes));
     return 1;
   }
-  qcore::ipc::session_token token{};
-  std::copy(token_bytes.begin(), token_bytes.end(), token.begin());
 #ifdef QASSIMZ_TESTING
   if (test_mode == "bad-token") {
     // Present a flipped token: the host must reject the handshake
