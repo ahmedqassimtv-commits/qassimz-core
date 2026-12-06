@@ -400,15 +400,18 @@ checks، لأن PR توثيقيًا عندها سيعلق بلا نتائج فح
 `grep -rn NOLINT engine/ apps/` returns exactly these lines —
 any new `NOLINT` must update this list in the same change:
 
-Production (6, each line-scoped and justified in
+Production (7, each line-scoped and justified in
 `docs/BASE_AUDIT.md`):
 
 - `engine/qcore-base/include/qcore/config.hpp:31` —
   `NOLINTNEXTLINE(bugprone-exception-escape)`
 - `engine/qcore-base/include/qcore/result.hpp:48` —
   `NOLINT(bugprone-exception-escape)`
-- `engine/qcore-storage/src/rollback_store.cpp:294` —
+- `engine/qcore-storage/src/rollback_store.cpp:295` —
   `NOLINT(bugprone-exception-escape)`
+- `engine/qcore-storage/src/rollback_store.cpp:270` —
+  `NOLINT(clang-analyzer-unix.BlockInCriticalSection)` (F-09:
+  verified-regular-file read under `mutex_`; see BASE_AUDIT #7)
 - MSVC /analyze: `apps/qassimz-ipc-worker/tests/test_worker_prod_handlers.cpp`
   disables C6326 around its single test — the production gating
   it pins is compile-time, so constant expectations are the
@@ -421,8 +424,6 @@ Production (6, each line-scoped and justified in
   suppression itself)
 - `engine/qcore-host/include/qcore/host/bridge.hpp:146` —
   `NOLINTNEXTLINE(bugprone-exception-escape)`
-- `engine/qcore-storage/src/rollback_store.cpp:292` —
-  `NOLINT(bugprone-exception-escape)`
 
 Tests (3, intentional moved-from-state probes):
 
@@ -448,3 +449,35 @@ suites. Win32-only code is not compiled there and remains
 Windows-CI territory (Win32 coverage rule). The same
 GTEST_SKIP gate applies. `vcpkg.json` gates `webview2` to the
 windows platform so the manifest installs on Linux.
+
+## 12. إصدار `clang-tidy` المثبّت وانجراف الإصدار التالي (F-08)
+
+وظائف `clang-tidy` الحاكمة في `ci.yml` تستخدم LLVM **22.1.8**
+مثبّتًا بالـ SHA-256 (`df0e1ecf...6384`، خطوة
+`Download LLVM 22.1.8 (pinned, Linux)` ونظيرتها على Windows).
+هذا التثبيت **تبعية بوابة (gate dependency)**: تغييره تغييرٌ
+في البوابة نفسها، لا ترقية أداة عابرة — يُراجَع كتغيير مقصود
+بأرقام انجراف معروفة قبل أن يتحرك.
+
+الانجراف المقاس عند LLVM **23.1.6** (الإصدار الرئيسي التالي،
+قيس محليًا 2026-12-06 بنفس `.clang-tidy` وقاعدة
+`linux-gcc-debug`):
+
+- `bugprone-signed-bitwise`: ‏16 تشخيصًا في
+  `engine/qcore-ipc/src/framing.cpp` و7 في
+  `crash_format.hpp` (عبر TU الـ diagnostics).
+- `performance-prefer-single-char-overloads`: ‏9 تشخيصات في
+  `engine/qcore-diagnostics/src/diagnostics.cpp`.
+- `clang-analyzer-unix.BlockInCriticalSection`: تشخيص واحد في
+  `rollback_store.cpp:270` — عولج في F-09 (انظر §10 و
+  BASE_AUDIT #7).
+
+المراقبة المستمرة: `.github/workflows/tidy-next.yml` يشغّل
+23.1.6 على قاعدة Linux ويطبع عدد التشخيصات — **warn-only**
+بالكامل (جدولة أسبوعية + `workflow_dispatch` فقط، لا
+`pull_request` أبدًا لأن المستودع عام؛ كل خطوة
+`continue-on-error`؛ و`WarningsAsErrors` يُلغى من سطر الأوامر).
+الوظائف المثبّتة في `ci.yml` و`.clang-tidy` لا تُلمس. عند
+الانتقال إلى إصدار رئيسي أحدث: حدّث رقم الإصدار في
+`tidy-next.yml` ليبقى دائمًا على «التالي»، وراجع أرقام
+الانجراف قبل تحريك التثبيت.
