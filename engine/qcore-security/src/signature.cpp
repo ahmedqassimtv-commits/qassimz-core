@@ -110,8 +110,12 @@ qcore::result<void> verify_signature_only(
         qcore::errors::kInvalidArgument, "invalid payload_type identifier"));
   }
   if (request.version == 0ULL) {
+    // D-40: version 0 is a malformed request, not a rollback
+    // attack; report it as invalid argument. The rollback code
+    // stays reserved for a genuine regression (version <=
+    // highest_seen on a well-formed request).
     return qcore::result<void>::err(sig_error(
-        errors::kSecurityRollbackRejected, "payload version must be > 0"));
+        qcore::errors::kInvalidArgument, "payload version must be > 0"));
   }
   if (request.signature.size() != kEd25519SignatureBytes) {
     return qcore::result<void>::err(sig_error(
