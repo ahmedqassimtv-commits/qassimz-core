@@ -1501,6 +1501,8 @@ TEST(WorkerSupervisor, D28_DegradationCarriesQueueTimeSnapshotAcrossRecovery) {
 
   struct shared_state {
     std::mutex mutex;
+    std::filesystem::path root;
+    std::filesystem::path exe_copy;
     std::string delivered_state;
     std::string delivered_failure_reason;
     std::string delivered_last_error;
@@ -1515,17 +1517,19 @@ TEST(WorkerSupervisor, D28_DegradationCarriesQueueTimeSnapshotAcrossRecovery) {
     std::atomic<bool> worker_failed_delivered{false};
   };
   auto shared = std::make_shared<shared_state>();
+  shared->root = root;
+  shared->exe_copy = exe_copy;
 
-  std::thread runner([shared, root, exe_copy] {
+  std::thread runner([shared] {
     auto cell = std::make_shared<qcore::host::host*>(nullptr);
     qcore::host::host_options options;
     options.app_id = "QASSIMZ.Test";
-    options.webview.user_data_folder = root / "wv2";
-    options.storage_root = root / "store";
+    options.webview.user_data_folder = shared->root / "wv2";
+    options.storage_root = shared->root / "store";
     options.enable_worker = true;
-    options.worker_exe_path = exe_copy;
+    options.worker_exe_path = shared->exe_copy;
     options.require_signed_worker = false;
-    options.on_degraded = [cell, shared, exe_copy](const std::string& reason) {
+    options.on_degraded = [cell, shared](const std::string& reason) {
       qcore::host::host* const host_ptr = *cell;
       if (host_ptr == nullptr) {
         return;
@@ -1549,8 +1553,8 @@ TEST(WorkerSupervisor, D28_DegradationCarriesQueueTimeSnapshotAcrossRecovery) {
             std::chrono::steady_clock::now() + 2000ms;
         while (std::chrono::steady_clock::now() < remove_deadline) {
           std::error_code ec;
-          std::filesystem::remove(exe_copy, ec);
-          if (!std::filesystem::exists(exe_copy, ec)) {
+          std::filesystem::remove(shared->exe_copy, ec);
+          if (!std::filesystem::exists(shared->exe_copy, ec)) {
             removed = true;
             break;
           }
@@ -1586,7 +1590,8 @@ TEST(WorkerSupervisor, D28_DegradationCarriesQueueTimeSnapshotAcrossRecovery) {
         }
         // Recover the worker BEFORE the queued degradation is delivered.
         std::error_code copy_ec;
-        std::filesystem::copy_file(worker_exe_path(), exe_copy, copy_ec);
+        std::filesystem::copy_file(worker_exe_path(), shared->exe_copy,
+                                   copy_ec);
         if (copy_ec || !ws->start().has_value()) {
           std::lock_guard<std::mutex> lock(shared->mutex);
           shared->hold_failure = "could not restore and restart worker";
@@ -1743,7 +1748,8 @@ TEST(WorkerSupervisor, D44_ConnectTimeoutReportsTimeoutNotExit) {
     ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
     EXPECT_EQ(outcome.value().state, worker_state::failed);
     ASSERT_TRUE(outcome.value().last_error.has_value());
-    const qcore::error& err = outcome.value().last_error.value();
+    const qcore::error err =
+        outcome.value().last_error.value_or(qcore::error{});
     EXPECT_EQ(err.code, ipc_errors::kIpcTimeout);
     EXPECT_NE(err.message.find("timeout"), std::string::npos) << err.message;
     EXPECT_EQ(err.message.find("exited"), std::string::npos) << err.message;
@@ -1766,7 +1772,8 @@ TEST(WorkerSupervisor, D44_ConnectTimeoutReportsTimeoutNotExit) {
     ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
     EXPECT_EQ(outcome.value().state, worker_state::failed);
     ASSERT_TRUE(outcome.value().last_error.has_value());
-    const qcore::error& err = outcome.value().last_error.value();
+    const qcore::error err =
+        outcome.value().last_error.value_or(qcore::error{});
     EXPECT_EQ(err.code, ipc_errors::kIpcNotConnected);
     EXPECT_NE(err.message.find("exited during connect"), std::string::npos)
         << err.message;
@@ -1791,7 +1798,8 @@ TEST(WorkerSupervisor, D44_ConnectTimeoutReportsTimeoutNotExit) {
     ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
     EXPECT_EQ(outcome.value().state, worker_state::failed);
     ASSERT_TRUE(outcome.value().last_error.has_value());
-    const qcore::error& err = outcome.value().last_error.value();
+    const qcore::error err =
+        outcome.value().last_error.value_or(qcore::error{});
     EXPECT_NE(err.message.find("launch failed"), std::string::npos)
         << err.message;
     EXPECT_EQ(err.message.find("exited"), std::string::npos) << err.message;

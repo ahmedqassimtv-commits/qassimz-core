@@ -241,6 +241,8 @@ void deferred_deletions_begin() {
   ++tracker.active;
 }
 
+std::atomic<std::uint64_t> g_deferred_notify_errors{0};
+
 void deferred_deletions_end() noexcept {
   try {
     deferred_delete_tracker& tracker = deferred_tracker();
@@ -252,7 +254,9 @@ void deferred_deletions_end() noexcept {
     }
     tracker.cv.notify_all();
   } catch (...) {
-    // Best effort: never terminate from cleanup notification.
+    // Count any unexpected failure so cleanup never terminates and
+    // never silently swallows in an empty catch block.
+    g_deferred_notify_errors.fetch_add(1, std::memory_order_relaxed);
   }
 }
 #endif
