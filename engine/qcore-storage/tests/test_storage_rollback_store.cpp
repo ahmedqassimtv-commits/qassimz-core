@@ -321,6 +321,29 @@ TEST_F(RollbackStoreTest, PersistentRestartRejectsOlderVersionSec06) {
   EXPECT_EQ(guard->last_revocation_check(), 1700000000LL);
 }
 
+TEST_F(RollbackStoreTest, D35_VerifySeesCommittedVersion) {
+  // D-35: highest_seen must observe a version another live instance
+  // committed, without reopening. Before the fix the verify-only
+  // instance answered from its stale in-memory counter.
+  rollback_store_hooks hooks;
+  hooks.protect_fn = &fake_protect;
+  hooks.unprotect_fn = &fake_unprotect;
+  const scoped_rollback_store_hooks scoped(hooks);
+
+  auto opened_a = persistent_rollback_guard::open(path_);
+  ASSERT_TRUE(opened_a.has_value());
+  auto guard_a = std::move(opened_a).take_value();
+  auto opened_b = persistent_rollback_guard::open(path_);
+  ASSERT_TRUE(opened_b.has_value());
+  auto guard_b = std::move(opened_b).take_value();
+
+  ASSERT_TRUE(guard_a->record_seen("manifest", 5U).has_value());
+
+  auto seen = guard_b->highest_seen("manifest");
+  ASSERT_TRUE(seen.has_value());
+  EXPECT_EQ(seen.value(), 5U);
+}
+
 TEST_F(RollbackStoreTest, ConcurrentThreadsAndTwoInstancesLoseNoUpdatesSec05Sec06) {
   // SEC-05 extension & SEC-06: concurrent threads on one guard AND two
   // separate guard instances on the same file must not lose updates.

@@ -56,9 +56,11 @@ States: `disconnected → connecting → handshaking → connected →
 reconnecting → connecting … → closed` (terminal).
 
 - `on_transport_connected()` moves disconnected/reconnecting to
-  connecting. `begin_handshake()` generates the session token (cached
-  for the session — a reconnect reuses it, because the worker was given
-  that token out-of-band) and queues the handshake frame.
+  connecting. `begin_handshake()` fetches the session token from
+  the token source and queues the handshake frame. The token
+  rotates per connection (IPC-12): disconnect wipes the stored
+  token and the next handshake re-fetches a fresh one, matching
+  `channel.cpp` and `docs/IPC_THREADING_CONTRACT.md`.
 - Connected requires BOTH sides sent AND received a valid handshake.
   A peer that sends its handshake first is answered, not rejected:
   the channel sends its own handshake and completes immediately

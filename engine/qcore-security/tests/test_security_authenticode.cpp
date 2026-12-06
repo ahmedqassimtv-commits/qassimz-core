@@ -439,6 +439,38 @@ sha256_digest thumb_of(const std::vector<std::uint8_t>& der) {
 
 }  // namespace
 
+TEST(SecurityAuthenticodeWin32Test, D39_NegativeNowRejectedZeroIsSentinel) {
+  // D-39: a negative now_utc_seconds override is rejected with
+  // kInvalidArgument instead of silently substituting the system
+  // clock; 0 remains the system-clock sentinel and proceeds past
+  // validation (proven by reaching the pin check).
+  const std::optional<std::filesystem::path> sys_bin =
+      find_embedded_signed_system_binary();
+  if (!sys_bin.has_value()) {
+    ADD_FAILURE() << "no embedded-signed Windows system binary found in System32";
+    return;
+  }
+  auto thumb_res = extract_signer_sha256_thumbprint(*sys_bin);
+  ASSERT_TRUE(thumb_res.has_value()) << thumb_res.error().to_string();
+  const sha256_digest real_thumb = std::move(thumb_res).take_value();
+
+  authenticode_verify_options negative_opts{};
+  negative_opts.pinned_sha256_thumbprint = real_thumb;
+  negative_opts.now_utc_seconds = -1;
+  const auto negative = verify_authenticode_file(*sys_bin, negative_opts);
+  ASSERT_FALSE(negative.has_value());
+  EXPECT_EQ(negative.error().code, qcore::errors::kInvalidArgument);
+
+  authenticode_verify_options zero_opts = negative_opts;
+  zero_opts.now_utc_seconds = 0;
+  zero_opts.pinned_sha256_thumbprint[0] = static_cast<std::uint8_t>(
+      zero_opts.pinned_sha256_thumbprint[0] ^ 0xFFU);
+  const auto zero = verify_authenticode_file(*sys_bin, zero_opts);
+  ASSERT_FALSE(zero.has_value());
+  EXPECT_EQ(zero.error().code,
+            qcore::security::errors::kSecurityThumbprintMismatch);
+}
+
 TEST(SecurityAuthenticodeWin32Test, NestedSignersAllMustMatchPin) {
   const std::vector<std::uint8_t> der_a = {0x30, 0x03, 0x02, 0x01, 0x05};
   const std::vector<std::uint8_t> der_b = {0x30, 0x03, 0x02, 0x01, 0x07};
@@ -499,6 +531,31 @@ TEST(SecurityAuthenticodeWin32Test, NestedSignersAllMustMatchPin) {
     EXPECT_EQ(res.error().code,
               qcore::security::errors::kSecurityAuthenticodeInvalid);
   }
+}
+
+TEST(SecurityAuthenticodeWin32Test, D41_DualSignedRejectionNamesSingleSignerPin) {
+  // D-41 (chosen option: keep the SEC-10 all-signers rule, document
+  // the single-signer constraint, and name it in the error): a
+  // dual-signed binary whose second signer carries a different leaf
+  // is rejected, and the error says why.
+  const std::vector<std::uint8_t> der_a = {0x30, 0x03, 0x02, 0x01, 0x05};
+  const std::vector<std::uint8_t> der_b = {0x30, 0x03, 0x02, 0x01, 0x07};
+  const sha256_digest pin = thumb_of(der_a);
+
+  fake_provider provider;
+  provider.signers.resize(2);
+  provider.signers[0].certs.emplace_back(der_a);
+  provider.signers[0].build(0);
+  provider.signers[1].certs.emplace_back(der_b);
+  provider.signers[1].build(0);
+  provider.build();
+  const auto res = qcore::security::detail::verify_signers_against_pin(
+      &provider.prov, pin);
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.error().code,
+            qcore::security::errors::kSecurityThumbprintMismatch);
+  EXPECT_NE(res.error().message.find("single-signer pin"),
+            std::string::npos);
 }
 
 TEST(SecurityAuthenticodeWin32Test, CountersignerMustBeErrorFreeNotPinned) {

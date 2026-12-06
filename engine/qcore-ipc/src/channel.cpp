@@ -5,6 +5,7 @@
 
 #include "detail/ipc_log.hpp"
 #include "qcore/error.hpp"
+#include "qcore/security/secret_buffer.hpp"
 
 namespace qcore::ipc {
 namespace {
@@ -13,6 +14,16 @@ constexpr const char* kLogSource = "qcore.ipc";
 
 qcore::error ipc_error(int code, const std::string& message) {
   return qcore::make_error(code, message, "qcore.ipc");
+}
+
+// D-32: wipe the session token's bytes before the optional drops
+// them, so the secret does not linger in freed/plain memory for
+// the process lifetime.
+void wipe_session_token(std::optional<session_token>& token) noexcept {
+  if (token.has_value()) {
+    qcore::security::secure_zero(token->data(), token->size());
+    token.reset();
+  }
 }
 
 std::string_view kind_name(message_kind kind) {
@@ -207,6 +218,10 @@ channel::~channel() {
   state_ = channel_state::closed;
   pending_.clear();
   outbound_.clear();
+  // D-32: the session token must not outlive the channel in plain
+  // memory; wipe it on destruction (secret_buffer semantics at
+  // every exit, applied to the member this TU owns).
+  wipe_session_token(session_token_);
 }
 
 qcore::result<void> channel::on_transport_connected() {
@@ -276,8 +291,9 @@ void channel::on_transport_disconnected() noexcept {
       handshake_deadline_.reset();
       // IPC-12: rotate the session token per connection — the next
       // handshake fetches a fresh token from the token source
-      // instead of reusing this session's.
-      session_token_.reset();
+      // instead of reusing this session's. D-32: wipe the bytes
+      // before dropping the optional.
+      wipe_session_token(session_token_);
       if (stable) {
         reconnect_attempts_ = 0;
         consecutive_failures_ = 0;

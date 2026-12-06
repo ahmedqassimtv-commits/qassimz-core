@@ -193,6 +193,35 @@ TEST(SecuritySignatureTest, RollbackAndCrashBeforeApplyOrderingEnforced) {
             qcore::security::errors::kSecurityRollbackRejected);
 }
 
+TEST(SecuritySignatureTest, D40_VersionZeroIsInvalidArgumentNotRollback) {
+  // D-40: version 0 is a malformed request (kInvalidArgument), not
+  // a rollback attack; a genuine regression keeps the rollback code.
+  test_keypair keys;
+  ASSERT_TRUE(generate_test_keypair(keys));
+  const std::vector<std::uint8_t> payload{'v', '0'};
+  in_memory_rollback_guard guard;
+
+  auto sig0_res = sign_test_payload(keys, "manifest", 0ULL, payload);
+  ASSERT_TRUE(sig0_res.has_value());
+  const ed25519_signature sig0 = std::move(sig0_res).take_value();
+  const auto zero = verify_payload_with_test_key(
+      signed_payload_request{"manifest", payload, sig0, 0ULL},
+      keys.public_key, guard);
+  ASSERT_FALSE(zero.has_value());
+  EXPECT_EQ(zero.error().code, qcore::errors::kInvalidArgument);
+
+  auto sig5_res = sign_test_payload(keys, "manifest", 5ULL, payload);
+  ASSERT_TRUE(sig5_res.has_value());
+  const ed25519_signature sig5 = std::move(sig5_res).take_value();
+  ASSERT_TRUE(guard.record_seen("manifest", 5ULL).has_value());
+  const auto regression = verify_payload_with_test_key(
+      signed_payload_request{"manifest", payload, sig5, 5ULL},
+      keys.public_key, guard);
+  ASSERT_FALSE(regression.has_value());
+  EXPECT_EQ(regression.error().code,
+            qcore::security::errors::kSecurityRollbackRejected);
+}
+
 TEST(SecuritySignatureTest, ConcurrentVerifyAndCommitAcceptsVersionExactlyOnce) {
   // SEC-06: verify + record_seen must be atomic under the guard's mutex so
   // concurrent callers presenting the same valid signed version cannot both

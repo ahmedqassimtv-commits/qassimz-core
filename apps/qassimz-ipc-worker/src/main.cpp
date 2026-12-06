@@ -123,16 +123,30 @@ qcore::result<std::string> read_env_utf8(const char* name) {
 // source keeps the one authoritative copy; every other copy made
 // during startup (hex text, decoded bytes, wide buffers) is
 // zeroized, and the environment variable itself is removed.
+// D-32: the authoritative copy lives in secret_buffer (heap-backed,
+// wiped on destruction) instead of a plain array member.
 class fixed_token_source final : public qcore::ipc::token_source {
  public:
-  explicit fixed_token_source(qcore::ipc::session_token token)
-      : token_(token) {}
+  explicit fixed_token_source(qcore::ipc::session_token token) {
+    auto stored = qcore::security::secret_buffer::from_bytes(token);
+    if (stored.has_value()) {
+      token_ = std::move(stored).take_value();
+    }
+    qcore::security::secure_zero(token.data(), token.size());
+  }
   qcore::result<qcore::ipc::session_token> next_token() override {
-    return qcore::result<qcore::ipc::session_token>::ok(token_);
+    if (token_.size() != qcore::ipc::kSessionTokenBytes) {
+      return qcore::result<qcore::ipc::session_token>::err(qcore::make_error(
+          qcore::errors::kIoError, "session token storage failed",
+          "qassimz.worker"));
+    }
+    qcore::ipc::session_token out{};
+    std::copy(token_.bytes().begin(), token_.bytes().end(), out.begin());
+    return qcore::result<qcore::ipc::session_token>::ok(out);
   }
 
  private:
-  qcore::ipc::session_token token_;
+  qcore::security::secret_buffer token_;
 };
 
 void scrub_env_var(const char* name) {

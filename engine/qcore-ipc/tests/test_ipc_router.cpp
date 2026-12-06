@@ -128,6 +128,32 @@ TEST(RouterDispatch, HappyPathEchoesCorrelationId) {
   EXPECT_EQ(StringOf(response.payload), "hello");
 }
 
+TEST(RouterDispatch, D34_LoggerFailureNeverEscapesDispatch) {
+  // D-34: the two dispatch log sites that were unwrapped (unknown
+  // type, handler failed) now go through a noexcept best-effort
+  // guard. qcore::logging::logger is concrete and non-virtual, so
+  // a throwing logger cannot be injected through the public API;
+  // this test pins the observable contract — with a logger
+  // attached, both paths return their error response instead of
+  // propagating anything out of dispatch.
+  qcore::logging::logger_options options;
+  options.console_sink = false;
+  options.debugger_sink = false;
+  qcore::logging::logger log(options);
+  router router(&log);
+  ASSERT_TRUE(router.register_handler("demo.fail", [](const std::vector<std::uint8_t>&) {
+                return qcore::result<std::vector<std::uint8_t>>::err(
+                    qcore::make_error(qcore::errors::kIoError, "boom",
+                                      "qcore.ipc.test"));
+              }).has_value());
+
+  const auto unknown = MustDispatch(router, MakeRequest(1, "demo.missing"));
+  EXPECT_EQ(StringOf(unknown.payload), std::string(kCodeUnknownType));
+
+  const auto failed = MustDispatch(router, MakeRequest(2, "demo.fail"));
+  EXPECT_EQ(StringOf(failed.payload), std::string(kCodeHandlerFailed));
+}
+
 TEST(RouterDispatch, UnknownType) {
   router router;
   const envelope response = MustDispatch(router, MakeRequest(5, "nope"));
