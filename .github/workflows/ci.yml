@@ -14,6 +14,12 @@
 # (native PowerShell via vswhere + vcvars64.bat, no Node.js at all, so
 # no Node.js deprecation warnings from it). actions/checkout v7.0.1,
 # actions/cache v6.1.0 and upload-artifact v7.0.2 all run on node24.
+# Windows jobs pin runs-on to the versioned windows-2025 label (F-07):
+# windows-latest migrates to a new OS image without a commit here,
+# which would change /analyze and /W4 results between runs. The
+# toolset is pinned separately by setup-msvc (-vcvars_ver=14.52 with
+# a version assert). The image build inside the label still rolls;
+# each run's log records the resolved image version.
 name: CI
 
 on:
@@ -55,7 +61,7 @@ env:
 jobs:
   build-test:
     name: build+test (${{ matrix.preset }})
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -125,7 +131,7 @@ jobs:
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         if: matrix.run-tests
         env:
-          EXPECTED_COUNTS_MANIFEST: tests/expected_counts.json
+          EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
         run: python .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
       # D-29: CFG/CET alone is not the hardening set — the check
       # also pins /DEPENDENTLOADFLAG per binary and covers
@@ -155,8 +161,8 @@ jobs:
   # and caches as build-test.
 
   prod-worker:
-    name: production worker (no test surface)
-    runs-on: windows-latest
+    name: production worker (no known demo strings)
+    runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -182,7 +188,7 @@ jobs:
       - name: Verify hardening in the shipped worker
         run: |
           & .github/scripts/check_hardening.ps1 -ExePath out/build/windows-msvc-release-prod/bin/qassimz-ipc-worker.exe -ExpectedDependentLoadFlags 2048
-      - name: Reject test surface in the shipped worker
+      - name: Reject known demo strings in the shipped worker (ASCII or UTF-16LE)
         run: python .github/scripts/check_prod_worker.py out/build/windows-msvc-release-prod/bin/qassimz-ipc-worker.exe
   # CI-02 (defect sweep Commit 11): portable units on Linux. The
   # Windows matrix proves the Win32 surface; this job proves the
@@ -266,7 +272,7 @@ jobs:
         run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         env:
-          EXPECTED_COUNTS_MANIFEST: tests/expected_counts.json
+          EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
         run: python3 .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
 
   # Static analysis (Order 39): full clang-tidy is sharded into 6
@@ -281,7 +287,7 @@ jobs:
   #   "static-analysis (MSVC /analyze)"
   static-analysis-tidy:
     name: static-analysis (clang-tidy shard ${{ matrix.shard }})
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -403,7 +409,7 @@ jobs:
 
   static-analysis-tidy-coverage:
     name: static-analysis (clang-tidy coverage)
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 10
     needs: static-analysis-tidy
     if: always()
@@ -421,7 +427,7 @@ jobs:
 
   static-analysis-analyze:
     name: static-analysis (MSVC /analyze shard ${{ matrix.shard }})
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -484,7 +490,7 @@ jobs:
 
   static-analysis-analyze-link:
     name: static-analysis (MSVC /analyze)
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 20
     needs: static-analysis-analyze
     steps:
@@ -557,7 +563,7 @@ jobs:
         run: ctest --preset windows-msvc-analyze --output-on-failure --output-junit junit-windows-msvc-analyze.xml
       - name: GTEST_SKIP gate (analyzed build)
         env:
-          EXPECTED_COUNTS_MANIFEST: tests/expected_counts.json
+          EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
         run: python .github/scripts/check_gtest_skips.py out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
 
   crash-test:
@@ -568,7 +574,7 @@ jobs:
     # verify_crash.ps1 (the llvm-symbolizer cross-check is soft-only).
     # The dump, report, PDB and manifest are uploaded as an artifact.
     name: crash-test (release, no ASan)
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - name: Check out

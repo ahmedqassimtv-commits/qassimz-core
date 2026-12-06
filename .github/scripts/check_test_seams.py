@@ -191,6 +191,7 @@ def check(root: Path) -> int:
                 definitions.setdefault(name, guard)
                 def_where.setdefault(name, source.name)
         rel = header.relative_to(root)
+        print(f"header {rel}: {len(declarations)} declared seam(s)")
         for name in sorted(declarations):
             checked += 1
             decl_guard = declarations[name]
