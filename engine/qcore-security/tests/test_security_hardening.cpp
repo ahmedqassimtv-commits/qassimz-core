@@ -87,10 +87,21 @@ TEST(SecurityHardeningTest, PathWithinRejectsRelativeAndEmptyPaths) {
 }
 
 TEST(SecurityHardeningTest, PathWithinHandlesArabicSegments) {
+  // Same names on both platforms, built natively: wide literals
+  // on Windows (path::value_type is wchar_t); UTF-8 on POSIX,
+  // where constructing a path from wchar_t goes through codecvt
+  // and throws on libstdc++ 11 (F-02).
+#ifdef _WIN32
   const std::filesystem::path arabic_dir(
       L"\u0627\u0644\u0627\u062E\u062A\u0628\u0627\u0631");
   const std::filesystem::path arabic_file(
       L"\u0645\u0644\u0641_\u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A.txt");
+#else
+  const std::filesystem::path arabic_dir(std::u8string(
+      u8"\u0627\u0644\u0627\u062E\u062A\u0628\u0627\u0631"));
+  const std::filesystem::path arabic_file(std::u8string(
+      u8"\u0645\u0644\u0641_\u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A.txt"));
+#endif
   const std::filesystem::path root = portable_abs("root") / arabic_dir;
   EXPECT_TRUE(
       is_path_within(path_containment_query{root, root / arabic_file}));

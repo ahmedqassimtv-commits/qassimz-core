@@ -77,7 +77,10 @@ function(qassimz_configure_target target)
       target_link_options(${target} PRIVATE /fsanitize=address)
     endif()
   else()
-    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    # F-06: warnings are fatal here too, matching MSVC /WX. The
+    # Linux legs previously collected warnings and passed, which
+    # is how F-01/F-02 stayed invisible.
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
     if(QASSIMZ_ENABLE_ASAN)
       # CI-02: the Linux ASan preset runs ASan+UBSan (GCC supports
       # both; MSVC has no UBSan, so the Windows branch stays ASan).
