@@ -119,6 +119,15 @@ implementation deltas at every security-relevant PR).
    (0xA00) covers the executable directory only; DLLs in
    subdirectories are not loaded by bare name. Pinned by the
    `security-appdir-dll-load-subdir-negative` probe.
+10. **`settings_store::save()` check-to-write TOCTOU window:**
+    `save()` runs `symlink_status()`, `exists()`, `read_text_file()`
+    for the `.bak` copy, and then `write_file_atomic()` as separate
+    operations. The read path is protected by `O_NOFOLLOW` / no-reparse
+    and containment, but the check and the final atomic replace are
+    separate in time. Under the single-user threat model, any actor
+    able to race the data directory between those calls is already a
+    same-user attacker (A2, item 1 above), so this TOCTOU window is an
+    explicitly accepted residual risk.
 
 ## 6. Signing key ceremony, custody, rotation, revocation (SEC-05)
 

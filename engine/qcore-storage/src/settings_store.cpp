@@ -544,6 +544,12 @@ qcore::result<void> settings_store::save() {
 
   // Preserve the current good file as .bak before replacing it (STO-09),
   // rejecting symlinks and refusing to overwrite a newer-schema file.
+  // Accepted risk (THREAT_MODEL.md §5): the read path is protected by
+  // O_NOFOLLOW / no-reparse and containment, but symlink_status(),
+  // read_text_file(), and the final write_file_atomic() are separate in
+  // time. A same-user attacker (A2) who can swap the path in that window
+  // already owns the data directory; this TOCTOU window is accepted under
+  // the single-user threat model rather than eliminated.
   std::error_code ec;
   const auto status = std::filesystem::symlink_status(path_, ec);
   if (!ec && std::filesystem::is_symlink(status)) {
