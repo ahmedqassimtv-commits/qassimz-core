@@ -447,4 +447,16 @@ TEST_F(DatabaseTest, ArabicPathEndToEnd) {
   EXPECT_TRUE(backup_found);
 }
 
+TEST_F(DatabaseTest, OpenFailsWhenPathComponentIsAFile) {
+  const std::filesystem::path blocker = dir_ / "not-a-dir";
+  {
+    std::ofstream out(blocker, std::ios::binary);
+    out << "blocking regular file";
+  }
+  const std::filesystem::path blocked_db = blocker / "app.db";
+  auto opened = database::open(blocked_db, 1);
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_TRUE(std::filesystem::is_regular_file(blocker));
+}
+
 }  // namespace

@@ -345,9 +345,24 @@ qcore::result<database> database::open(
     const std::filesystem::path& path,
     std::uint32_t max_supported_schema_version) {
   const std::string utf8_path = path_to_utf8(path);
-  std::error_code ec;
-  const bool exists = std::filesystem::exists(path, ec) &&
-                      std::filesystem::file_size(path, ec) > 0;
+  bool exists = false;
+  std::error_code stat_ec;
+  const auto status = std::filesystem::status(path, stat_ec);
+  if (stat_ec && stat_ec != std::errc::no_such_file_or_directory) {
+    return qcore::result<database>::err(qcore::make_error(
+        errors::kStorageIoFailed,
+        "cannot stat database path: " + stat_ec.message(), kCategory));
+  }
+  if (!stat_ec && std::filesystem::exists(status)) {
+    std::error_code size_ec;
+    const auto file_bytes = std::filesystem::file_size(path, size_ec);
+    if (size_ec && size_ec != std::errc::no_such_file_or_directory) {
+      return qcore::result<database>::err(qcore::make_error(
+          errors::kStorageIoFailed,
+          "cannot read database size: " + size_ec.message(), kCategory));
+    }
+    exists = !size_ec && file_bytes > 0;
+  }
 
   if (exists) {
     // Probe read-only first: a too-new database must be rejected with the
