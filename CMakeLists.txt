@@ -27,6 +27,18 @@ option(QASSIMZ_STANDARD_USER_TESTS
 option(QASSIMZ_ENABLE_MSVC_ANALYZE "Enable MSVC /analyze (Windows only)" OFF)
 option(QASSIMZ_ENABLE_CLANG_TIDY "Run clang-tidy during the build" OFF)
 option(QASSIMZ_ENABLE_ASAN "Build with AddressSanitizer" OFF)
+option(QASSIMZ_ALLOW_UNSIGNED_WORKER
+  "Development override: host starts the worker without trust checks (loud UNSIGNED warning). Never in a release build." OFF)
+# Order 52: the unsigned-worker override must be impossible in a
+# release artifact. The release presets force it OFF (default);
+# configuring it ON in a release configuration fails the build.
+if(QASSIMZ_ALLOW_UNSIGNED_WORKER AND
+   CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
+  message(FATAL_ERROR
+    "QASSIMZ_ALLOW_UNSIGNED_WORKER is a development override and "
+    "must never be ON in a release configuration "
+    "(CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE})")
+endif()
 
 # --- Shared compiler helpers (warnings, /analyze, ASan, clang-tidy) ---------
 include(cmake/QassimzCompiler.cmake)

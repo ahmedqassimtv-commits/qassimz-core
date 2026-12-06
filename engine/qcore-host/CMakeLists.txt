@@ -101,6 +101,17 @@ if(QASSIMZ_BUILD_TESTS)
   target_compile_definitions(qcore-host PRIVATE QASSIMZ_TESTING)
 endif()
 
+# Order 52: the host consumes the build-generated worker digest
+# pin. The dependency makes the pin a build prerequisite: the
+# host library cannot compile before the worker was built and
+# its digest pinned in this same build.
+add_dependencies(qcore-host qassimz-worker-digest)
+target_include_directories(qcore-host PRIVATE ${CMAKE_BINARY_DIR}/generated)
+target_compile_definitions(qcore-host PRIVATE QASSIMZ_HAVE_WORKER_DIGEST=1)
+if(QASSIMZ_ALLOW_UNSIGNED_WORKER)
+  target_compile_definitions(qcore-host PRIVATE QASSIMZ_ALLOW_UNSIGNED_WORKER=1)
+endif()
+
 # --- Tests ------------------------------------------------------------------
 if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
