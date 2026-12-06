@@ -37,6 +37,7 @@ foreach(worker_target qassimz-ipc-worker qassimz-ipc-worker-test)
   qassimz_harden_executable(${worker_target} SYSTEM32_ONLY)
 endforeach()
 
+
 set_target_properties(qassimz-ipc-worker-test PROPERTIES
   OUTPUT_NAME qassimz-ipc-worker-test)
 target_compile_definitions(qassimz-ipc-worker-test PRIVATE QASSIMZ_TESTING)

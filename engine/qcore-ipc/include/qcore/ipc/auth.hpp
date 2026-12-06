@@ -91,9 +91,22 @@ bool tokens_equal(const session_token& a, const session_token& b) noexcept;
 void wipe_session_token(session_token& token) noexcept;
 
 #ifdef QASSIMZ_TESTING
-// TEST ONLY — D-46 proof seam: how many times wipe_session_token
-// has run. Lets the D-46 test fail if a production wipe call is
-// removed (the wiped bytes themselves are not observable).
+// TEST ONLY declaration — D-46 proof seam: how many times
+// wipe_session_token has run. Lets the D-46 test fail if a
+// production wipe call is removed (the wiped bytes themselves
+// are not observable).
+//
+// Guard story (C5a): only this declaration is test-only. The
+// counter and its definition in auth.cpp are ALWAYS compiled,
+// because the qcore-ipc library must never be built with
+// QASSIMZ_TESTING (auth.cpp #errors on it): test targets define
+// the macro and link the production library, so guarding the
+// definition would leave this declaration dangling at link
+// time (the run #188 shape). The always-compiled cost is one
+// relaxed atomic increment per wipe. Declaration guarded +
+// definition unguarded is the consistent pairing here: the
+// definition is compiled in every configuration where this
+// declaration is visible.
 std::uint64_t wipe_session_token_count_for_test() noexcept;
 #endif
 

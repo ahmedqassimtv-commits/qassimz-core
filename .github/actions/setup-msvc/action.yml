@@ -61,11 +61,15 @@ runs:
         }
 
         # Generate the temp .bat that calls vcvars64.bat and dumps `set`.
+        # D-30: the toolset is pinned (-vcvars_ver=14.52, cl 19.52.x)
+        # instead of floating with the runner image; the assert step
+        # below fails loudly if the image stops carrying it. The
+        # runner image itself stays floating (windows-latest).
         $tempDir = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
         $tmpBat = Join-Path $tempDir 'qassimz-vcvars64.bat'
         $batLines = @(
           '@echo off'
-          "call `"$vcvars`" >nul"
+          "call `"$vcvars`" -vcvars_ver=14.52 >nul"
           'if errorlevel 1 exit /b 1'
           'set'
         )
@@ -125,3 +129,18 @@ runs:
 
         Write-Output "MSVC setup: Visual Studio at $installPath"
         Write-Output "MSVC setup: exported $exportedVars environment variable(s), added $addedPathEntries PATH entr(ies)"
+    - name: Assert MSVC toolset version (D-30)
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        # cmd merges cl's stderr banner into stdout before pwsh can
+        # turn it into a NativeCommandError under 'Stop'.
+        $banner = (& cmd /c "cl 2>&1" | Out-String)
+        Write-Output $banner
+        if ($banner -notmatch 'Version 19\.52\.') {
+          throw 'MSVC toolset drift: expected cl 19.52.x (toolset 14.52, pinned via -vcvars_ver)'
+        }
+        if ($env:VCToolsVersion -and -not $env:VCToolsVersion.StartsWith('14.52')) {
+          throw "MSVC toolset drift: VCToolsVersion is $env:VCToolsVersion, expected 14.52.x"
+        }
+        Write-Output 'MSVC toolset asserted: cl 19.52.x (toolset 14.52)'
