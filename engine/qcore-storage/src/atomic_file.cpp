@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
-#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -249,31 +248,25 @@ qcore::result<void> write_file_atomic_with_backend(
   // collision (the temp path exists after the failed create) is
   // retried — any other create failure returns immediately.
   constexpr int kMaxTempCreateAttempts = 8;
-  std::filesystem::path temp;
-  // F-06: no synthetic pre-loop error — the loop always assigns
-  // `created` before any read (attempt 0 runs unconditionally), so
-  // an optional states the real invariant.
-  std::optional<qcore::result<qcore::security::unique_file_handle>> created;
-  for (int attempt = 0; attempt < kMaxTempCreateAttempts; ++attempt) {
-    temp = temp_path_for(backend, path);
-    created = backend.create_new(temp);
-    if (created->has_value()) {
-      break;
-    }
+  std::filesystem::path temp = temp_path_for(backend, path);
+  auto created = backend.create_new(temp);
+  for (int attempt = 1; !created.has_value() && attempt < kMaxTempCreateAttempts;
+       ++attempt) {
     // F-04: collision detection goes through the backend — a
     // backend that does not touch the real filesystem would
     // otherwise always report non-collision here.
     auto temp_exists = backend.exists(temp);
     if (!temp_exists.has_value() || !temp_exists.value()) {
-      return qcore::result<void>::err(created->error());
+      return qcore::result<void>::err(created.error());
     }
+    temp = temp_path_for(backend, path);
+    created = backend.create_new(temp);
   }
-  if (!created->has_value()) {
-    return qcore::result<void>::err(created->error());
+  if (!created.has_value()) {
+    return qcore::result<void>::err(created.error());
   }
   auto cleanup_temp = [&backend, &temp]() { (void)backend.remove(temp); };
-  qcore::security::unique_file_handle handle =
-      std::move(created).value().take_value();
+  qcore::security::unique_file_handle handle = std::move(created).take_value();
 
   auto written = backend.write_all(handle, data);
   if (!written.has_value()) {
