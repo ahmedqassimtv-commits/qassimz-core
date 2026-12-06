@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 #include "io_backend.hpp"
@@ -25,8 +26,29 @@ std::string path_to_utf8(const std::filesystem::path& path) {
 }
 
 bool is_temp_name(const std::filesystem::path& name) {
+  // D-36: match only the exact temp shape this module creates,
+  // <target>.qtmp-<pid>-<counter>, anchored at the end of the
+  // filename. A substring match deleted lookalike user files such
+  // as notes.qtmp-final.txt during the startup sweep.
   const std::u8string text = name.filename().u8string();
-  return text.find(u8".qtmp-") != std::u8string::npos;
+  const std::size_t marker = text.rfind(u8".qtmp-");
+  if (marker == std::u8string::npos || marker == 0) {
+    return false;
+  }
+  const std::u8string_view tail(text.data() + marker + 6,
+                                text.size() - marker - 6);
+  const std::size_t dash = tail.find(u8'-');
+  if (dash == std::u8string_view::npos || dash == 0 ||
+      dash + 1 >= tail.size()) {
+    return false;
+  }
+  const auto all_digits = [](std::u8string_view part) {
+    return std::all_of(part.begin(), part.end(), [](char8_t c) {
+      return c >= u8'0' && c <= u8'9';
+    });
+  };
+  return all_digits(tail.substr(0, dash)) &&
+         all_digits(tail.substr(dash + 1));
 }
 
 bool valid_options(const atomic_write_options& options) {

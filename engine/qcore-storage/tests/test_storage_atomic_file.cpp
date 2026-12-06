@@ -238,6 +238,23 @@ TEST_F(AtomicFileTest, CleanupRemovesOnlyOwnTemps) {
   EXPECT_TRUE(std::filesystem::exists(lookalike));
 }
 
+TEST_F(AtomicFileTest, D36_LookalikeTempNameSurvivesSweep) {
+  // D-36: a user file whose name merely contains ".qtmp-" is not a
+  // temp this module created and must survive the startup sweep;
+  // a real temp (exact .qtmp-<pid>-<counter> shape) must not.
+  const auto lookalike = dir_ / "notes.qtmp-final.txt";
+  const auto real_temp = dir_ / "settings.json.qtmp-4242-0";
+  const auto trailing = dir_ / "data.bin.qtmp-4242-7.bak";
+  for (const auto& p : {lookalike, real_temp, trailing}) {
+    std::ofstream(p) << "x";
+  }
+  auto result = cleanup_orphan_temps_with_backend(fake_, dir_);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_TRUE(std::filesystem::exists(lookalike));
+  EXPECT_FALSE(std::filesystem::exists(real_temp));
+  EXPECT_TRUE(std::filesystem::exists(trailing));
+}
+
 TEST_F(AtomicFileTest, CleanupContinuesPastOneFailure) {
   const auto orphan_a = dir_ / "a.bin.qtmp-1-1";
   const auto orphan_b = dir_ / "b.bin.qtmp-1-2";
