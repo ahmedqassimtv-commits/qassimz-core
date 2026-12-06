@@ -232,6 +232,34 @@ jobs:
         run: cmake --preset ${{ matrix.preset }}
       - name: Build (${{ matrix.preset }})
         run: cmake --build --preset ${{ matrix.preset }}
+      # Order 39 coverage completion: the Windows database can never
+      # hold the NOT-WIN32 genex sources (POSIX/stub implementations),
+      # so the six Windows shards prove 101 of 108 tracked C++
+      # sources. This gate tidy-analyzes the remaining 7 here, on
+      # the Linux database, with the same pinned clang-tidy and the
+      # same .clang-tidy. tidy_shard.ps1's tracked-union guard proves
+      # tracked == Windows DB union this set, disjoint.
+      - name: Restore LLVM archive cache (Linux)
+        if: matrix.preset == 'linux-gcc-debug'
+        id: cache-llvm-linux
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.llvm-cache/LLVM-22.1.8-Linux-X64.tar.xz
+          key: llvm-22.1.8-${{ runner.os }}
+      - name: Download LLVM 22.1.8 (pinned, Linux)
+        if: matrix.preset == 'linux-gcc-debug' && steps.cache-llvm-linux.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ${{ github.workspace }}/.llvm-cache
+          curl -L -o ${{ github.workspace }}/.llvm-cache/LLVM-22.1.8-Linux-X64.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-Linux-X64.tar.xz"
+          echo "df0e1ecf16caf3489a272a5eea4eec9b0d82878f6477fa309504f918a0006384  ${{ github.workspace }}/.llvm-cache/LLVM-22.1.8-Linux-X64.tar.xz" | sha256sum -c -
+      - name: Non-Windows tidy gate (7 TUs)
+        if: matrix.preset == 'linux-gcc-debug'
+        run: |
+          mkdir -p ${{ github.workspace }}/.llvm-22.1.8
+          tar -xf ${{ github.workspace }}/.llvm-cache/LLVM-22.1.8-Linux-X64.tar.xz -C ${{ github.workspace }}/.llvm-22.1.8 --strip-components=1
+          ${{ github.workspace }}/.llvm-22.1.8/bin/clang-tidy --version
+          cmake --preset linux-gcc-debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          python3 .github/scripts/tidy_nonwindows.py --build-dir out/build/linux-gcc-debug --clang-tidy ${{ github.workspace }}/.llvm-22.1.8/bin/clang-tidy
       - name: Timeout gate (D-17)
         run: python3 .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})

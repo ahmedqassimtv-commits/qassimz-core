@@ -42,6 +42,14 @@
     "shard never reported". In full mode, total/expected are the
     distinct C++ translation-unit count, so the coverage sum
     proves every C++ TU in the database was analyzed exactly once.
+    The database alone is not the whole repo: sources CMake gates
+    behind NOT-WIN32 genexes (POSIX/stub implementations) can
+    never appear in it. The tracked-union guard therefore also
+    proves tracked C++ sources == Windows database union the
+    genex-derived non-Windows set, disjoint — and the Linux gate
+    (.github/scripts/tidy_nonwindows.py) tidy-analyzes that
+    non-Windows set, so the two gates together cover every
+    tracked source (101 + 7 = 108 at the time of writing).
 #>
 param(
     [Parameter(Mandatory = $true)][ValidateSet('full', 'changed', 'skip')][string]$Mode,
@@ -221,6 +229,72 @@ function Read-DatabaseTuSet {
     }
 }
 
+function Get-NonWindowsTuSet {
+    <#
+    .SYNOPSIS
+        Derives the non-Windows translation-unit set from the CMake
+        genex lines ($<$<NOT:$<BOOL:${WIN32}>>:src/...>) — never a
+        hand-kept list, so a new NOT-WIN32 source extends the set
+        automatically. These TUs cannot appear in the Windows
+        database; they are tidy-analyzed by the Linux gate
+        (.github/scripts/tidy_nonwindows.py).
+    #>
+    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $lists = @(Get-ChildItem -Path (Join-Path $workspace 'engine') -Filter CMakeLists.txt -Recurse -Depth 1 -ErrorAction SilentlyContinue) +
+             @(Get-ChildItem -Path (Join-Path $workspace 'apps') -Filter CMakeLists.txt -Recurse -Depth 1 -ErrorAction SilentlyContinue)
+    foreach ($list in $lists) {
+        $base = ConvertTo-WorkspaceRelative $list.Directory.FullName
+        $text = [System.IO.File]::ReadAllText($list.FullName)
+        foreach ($m in [regex]::Matches($text, '\$<\$<NOT:\$<BOOL:\$\{WIN32\}>>:([^>]+)>')) {
+            $rel = $m.Groups[1].Value.Trim()
+            $ext = [System.IO.Path]::GetExtension($rel).ToLowerInvariant()
+            if ($script:CppExtensions -contains $ext) {
+                [void]$set.Add("$base/$rel")
+            }
+        }
+    }
+    return $set
+}
+
+function Invoke-TrackedUnionGuard {
+    <#
+    .SYNOPSIS
+        Proves no tracked C++ source escapes tidy analysis: the
+        Windows database set and the non-Windows genex set must be
+        disjoint and their union must equal the tracked C++ source
+        set (git ls-files). The Windows shards analyze the first
+        set; the Linux gate analyzes the second. Without this
+        guard the coverage sum proves 101/101 database entries
+        while 7 tracked sources are analyzed nowhere.
+    #>
+    param([string[]]$WindowsRelative)
+
+    $trackedRaw = Invoke-GitRaw @('ls-files', '-z', '--', '*.c', '*.cc', '*.cpp', '*.cxx')
+    if ($trackedRaw.ExitCode -ne 0) {
+        throw "tidy_shard: git ls-files failed; tracked-union guard cannot run."
+    }
+    $tracked = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($p in @(Split-NulBytes $trackedRaw.StdoutBytes)) { [void]$tracked.Add($p) }
+
+    $windows = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($p in $WindowsRelative) { [void]$windows.Add($p) }
+
+    $nonWindows = Get-NonWindowsTuSet
+    $overlap = @($nonWindows | Where-Object { $windows.Contains($_) })
+    if ($overlap.Count -gt 0) {
+        throw "tidy_shard: non-Windows TUs present in the Windows database (genex drift): $($overlap -join ', ')"
+    }
+    $missing = @($tracked | Where-Object { -not $windows.Contains($_) -and -not $nonWindows.Contains($_) })
+    if ($missing.Count -gt 0) {
+        throw "tidy_shard: $($missing.Count) tracked C++ source(s) in neither the Windows database nor the non-Windows genex set — they would escape tidy analysis: $($missing -join ', ')"
+    }
+    $extra = @($windows | Where-Object { -not $tracked.Contains($_) })
+    if ($extra.Count -gt 0) {
+        throw "tidy_shard: Windows database holds C++ TUs git does not track: $($extra -join ', ')"
+    }
+    Write-Output "tidy_shard: tracked-union guard OK (tracked=$($tracked.Count), windows-db=$($windows.Count), non-windows=$($nonWindows.Count), union=$($windows.Count + $nonWindows.Count))."
+}
+
 function Invoke-ChangedTuGuard {
     <#
     .SYNOPSIS
@@ -253,12 +327,15 @@ function Invoke-ChangedTuGuard {
         return
     }
     $changed = @(Split-NulBytes $diff.StdoutBytes)
+    $nonWindows = Get-NonWindowsTuSet
     $offenders = @()
     foreach ($rel in $changed) {
         $ext = [System.IO.Path]::GetExtension($rel).ToLowerInvariant()
         if ($script:CppExtensions -notcontains $ext) { continue }
         $full = [System.IO.Path]::GetFullPath((Join-Path $workspace $rel))
         if (-not [System.IO.File]::Exists($full)) { continue }
+        # Non-Windows TUs are analyzed by the Linux gate, not here.
+        if ($nonWindows.Contains($rel)) { continue }
         if (-not $TuSet.Contains($full)) { $offenders += $rel }
     }
     if ($offenders.Count -gt 0) {
@@ -316,6 +393,7 @@ if ($mine.Count -eq 0) {
 [System.IO.File]::WriteAllBytes($listPath, (Join-NulBytes $mine))
 Write-Output "tidy_shard: database $($db.EntryCount) entries, $($sorted.Count) distinct C++ TUs, $($db.NonCpp) non-C++ entries skipped."
 Write-Counts -Analyzed $mine.Count -Total $sorted.Count -Expected $sorted.Count
-# Guard runs after counts are written so the coverage job still
-# proves slicing; the guard reds this shard on its own.
+# Guards run after counts are written so the coverage job still
+# proves slicing; each guard reds this shard on its own.
+Invoke-TrackedUnionGuard $sorted
 Invoke-ChangedTuGuard $db.TuSet
