@@ -215,10 +215,17 @@ qcore::result<std::string> read_text_file(const std::filesystem::path& path) {
   }
   const std::filesystem::path parent = path.parent_path();
   if (!parent.empty()) {
-    std::error_code canon_ec;
-    const auto canon_parent = std::filesystem::canonical(parent, canon_ec);
-    const auto canon_file = std::filesystem::canonical(path, canon_ec);
-    if (canon_ec ||
+    std::error_code parent_ec;
+    const auto canon_parent = std::filesystem::canonical(parent, parent_ec);
+    if (parent_ec) {
+      (void)::close(fd);
+      return qcore::result<std::string>::err(settings_error(
+          errors::kStorageIoFailed,
+          "cannot stat settings parent directory: " + parent_ec.message()));
+    }
+    std::error_code file_ec;
+    const auto canon_file = std::filesystem::canonical(path, file_ec);
+    if (file_ec ||
         !qcore::security::is_path_within({canon_parent, canon_file})) {
       (void)::close(fd);
       return qcore::result<std::string>::err(qcore::error{
