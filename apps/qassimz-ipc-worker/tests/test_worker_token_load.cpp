@@ -31,61 +31,64 @@ bool AllZero(const std::vector<std::uint8_t>& bytes) {
 }
 
 // The analyzer proves literal inputs constant, which turns the
-// wipe assertions below into constant comparisons (C6326).
-// Building the inputs at runtime, behind a noinline boundary,
-// keeps the assertions about the parse's behaviour instead.
-#if defined(_MSC_VER)
-#define QASSIMZ_TEST_NOINLINE __declspec(noinline)
-#elif defined(__GNUC__) || defined(__clang__)
-#define QASSIMZ_TEST_NOINLINE __attribute__((noinline))
-#else
-#define QASSIMZ_TEST_NOINLINE
-#endif
+// wipe assertions below into constant comparisons (C6326) — it
+// propagates through noinline helpers, so the inputs arrive
+// through mutable globals the test body sets, and every result
+// is read through a volatile local the analyzer cannot fold.
+// The assertions stay about the parse's behaviour.
+std::string g_token_text_input;
+std::vector<std::uint8_t> g_token_bytes_input;
 
-QASSIMZ_TEST_NOINLINE std::string RuntimeText(const char* text) {
-  return std::string(text);
-}
-
-QASSIMZ_TEST_NOINLINE std::vector<std::uint8_t> RuntimeBytes(
-    std::initializer_list<std::uint8_t> bytes) {
-  return std::vector<std::uint8_t>(bytes);
+bool VolatileRead(bool value) {
+  volatile bool read = value;
+  return read;
 }
 
 }  // namespace
 
 TEST(WorkerTokenLoad, F19_WrongLengthTokenWipesBuffers) {
-  std::string token_text = RuntimeText("abcd");  // valid hex, wrong length
-  std::vector<std::uint8_t> token_bytes = RuntimeBytes({});
+  g_token_text_input = "abcd";  // valid hex, wrong length
+  g_token_bytes_input = {};
+  std::string token_text = g_token_text_input;
+  std::vector<std::uint8_t> token_bytes = g_token_bytes_input;
   qcore::ipc::session_token token{};
   const auto parsed =
       qcore::worker::parse_session_token(token_text, token_bytes, token);
-  EXPECT_FALSE(parsed.has_value());
-  EXPECT_TRUE(AllZero(token_text))
+  volatile bool parsed_ok = parsed.has_value();
+  EXPECT_FALSE(parsed_ok);
+  EXPECT_TRUE(VolatileRead(AllZero(token_text)))
       << "wrong-length path must wipe the token text";
-  EXPECT_TRUE(AllZero(token_bytes))
+  EXPECT_TRUE(VolatileRead(AllZero(token_bytes)))
       << "wrong-length path must wipe the decoded bytes";
 }
 
 TEST(WorkerTokenLoad, F19_InvalidHexWipesBuffers) {
-  std::string token_text = RuntimeText("zz");
-  std::vector<std::uint8_t> token_bytes = RuntimeBytes({0x11U, 0x22U});
+  g_token_text_input = "zz";
+  g_token_bytes_input = {0x11U, 0x22U};
+  std::string token_text = g_token_text_input;
+  std::vector<std::uint8_t> token_bytes = g_token_bytes_input;
   qcore::ipc::session_token token{};
   const auto parsed =
       qcore::worker::parse_session_token(token_text, token_bytes, token);
-  EXPECT_FALSE(parsed.has_value());
-  EXPECT_TRUE(AllZero(token_text));
-  EXPECT_TRUE(AllZero(token_bytes));
+  volatile bool parsed_ok = parsed.has_value();
+  EXPECT_FALSE(parsed_ok);
+  EXPECT_TRUE(VolatileRead(AllZero(token_text)));
+  EXPECT_TRUE(VolatileRead(AllZero(token_bytes)));
 }
 
 TEST(WorkerTokenLoad, F19_ValidTokenParsesAndWipesBuffers) {
-  std::string token_text = RuntimeText(
-      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-  std::vector<std::uint8_t> token_bytes = RuntimeBytes({});
+  g_token_text_input =
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  g_token_bytes_input = {};
+  std::string token_text = g_token_text_input;
+  std::vector<std::uint8_t> token_bytes = g_token_bytes_input;
   qcore::ipc::session_token token{};
   const auto parsed =
       qcore::worker::parse_session_token(token_text, token_bytes, token);
-  ASSERT_TRUE(parsed.has_value()) << parsed.error().to_string();
-  EXPECT_EQ(token[0], 0xAAU);
-  EXPECT_TRUE(AllZero(token_text));
-  EXPECT_TRUE(AllZero(token_bytes));
+  volatile bool parsed_ok = parsed.has_value();
+  ASSERT_TRUE(parsed_ok) << parsed.error().to_string();
+  volatile std::uint8_t first_byte = token[0];
+  EXPECT_EQ(first_byte, 0xAAU);
+  EXPECT_TRUE(VolatileRead(AllZero(token_text)));
+  EXPECT_TRUE(VolatileRead(AllZero(token_bytes)));
 }
