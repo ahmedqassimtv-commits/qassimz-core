@@ -35,7 +35,10 @@ if ($headers -notmatch 'CET compatible|CETCOMPAT') {
 
 $loadconfig = & dumpbin /loadconfig $ExePath | Out-String
 
-$match = [regex]::Match($loadconfig, 'Dependent Load Flags:\s*([0-9A-Fa-f]+)')
+$match = [regex]::Match($loadconfig, '(?m)^\s*([0-9A-Fa-f]+)\s+Dependent Load Flags?')
+if (-not $match.Success) {
+    $match = [regex]::Match($loadconfig, 'Dependent Load Flags?:\s*([0-9A-Fa-f]+)')
+}
 
 if (-not $match.Success) {
   throw "Dependent Load Flags missing in $ExePath (no /DEPENDENTLOADFLAG?)"

@@ -32,12 +32,11 @@ foreach(worker_target qassimz-ipc-worker qassimz-ipc-worker-test)
   set_target_properties(${worker_target} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
   qassimz_configure_target(${worker_target})
+  # No side-by-side DLLs ship beside either worker exe
+  # (Instinct amendment 2).
+  qassimz_harden_executable(${worker_target} SYSTEM32_ONLY)
 endforeach()
 
-# No side-by-side DLLs ship beside either worker exe
-# (Instinct amendment 2).
-target_link_options(qassimz-ipc-worker PRIVATE /DEPENDENTLOADFLAG:0x800)
-target_link_options(qassimz-ipc-worker-test PRIVATE /DEPENDENTLOADFLAG:0x800)
 
 set_target_properties(qassimz-ipc-worker-test PROPERTIES
   OUTPUT_NAME qassimz-ipc-worker-test)
