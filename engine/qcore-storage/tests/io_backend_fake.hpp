@@ -41,6 +41,10 @@ class fake_io_backend final : public detail::io_backend {
   int lock_failures_before_success = 0;
   // remove() fails for this exact path when set.
   std::filesystem::path fail_remove_for;
+  // D-37: create_new "collides" this many times first: the file is
+  // created on disk (a stale temp occupying the name) and an error
+  // is returned, exercising the bounded retry.
+  int create_new_collisions = 0;
 
   // --- observations -------------------------------------------------------
   int replace_attempts = 0;
@@ -50,6 +54,17 @@ class fake_io_backend final : public detail::io_backend {
 
   qcore::result<qcore::security::unique_file_handle> create_new(
       const std::filesystem::path& path) override {
+    if (create_new_collisions > 0) {
+      --create_new_collisions;
+      auto occupied = real().create_new(path);
+      if (occupied.has_value()) {
+        auto handle = std::move(occupied).take_value();
+        (void)real().close(handle);
+      }
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          qcore::error{errors::kStorageIoFailed,
+                       "open temp file: File exists", "storage.test_fake"});
+    }
     return real().create_new(path);
   }
 

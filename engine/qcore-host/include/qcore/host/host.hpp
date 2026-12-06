@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -378,19 +379,37 @@ class host {
   // Memory-timer poll (UI thread): queues a degradation when the
   // storage runtime records a new error after startup.
   void poll_storage_status();
+  // One queued degradation episode (D-28): snapshots worker and
+  // storage state at queue time so deliver_degradations() reports
+  // the state that caused the episode rather than re-reading live
+  // state after an intervening recovery or state change.
+  struct queued_degradation {
+    std::string reason;
+    host_worker_status worker;
+    host_storage_status storage;
+    bool worker_episode = false;
+  };
+
   // Queues one degradation reason for message-loop delivery
   // (UI thread only). worker_episode marks the reason as the
-  // worker-failure episode, so delivery also invokes
-  // on_worker_failed with the current snapshot.
-  void note_degradation(std::string reason, bool worker_episode);
+  // worker-failure episode; worker_snapshot carries the exact
+  // queue-time snapshot when already observed by the caller.
+  void note_degradation(
+      std::string reason, bool worker_episode,
+      const host_worker_status* worker_snapshot = nullptr);
   // App-message handler: emits host.degradation for every
-  // queued reason and invokes on_degraded (and on_worker_failed
-  // for a worker episode). Runs in the message loop proper.
+  // queued reason using its queue-time snapshot and invokes
+  // on_degraded (and on_worker_failed for a worker episode).
+  // Runs in the message loop proper.
   void deliver_degradations();
   // D-08: the shutdown teardown body, run only from the posted
   // kShutdownAppMessage in the message loop (never inside a
   // handler the teardown destroys).
   qcore::result<void> perform_shutdown();
+  // D-22: clears window_handle_ and destroys window_ under
+  // window_handle_mutex_ so cross-thread request_shutdown() can
+  // never post WM_CLOSE to a destroyed or recycled HWND.
+  void release_window();
   // One incoming web message: bridge dispatch + reply post. The
   // webview message callback forwards here.
   void handle_web_message(const std::string& raw);
@@ -411,9 +430,23 @@ class host {
   // Test seam (D-05): access to the storage runtime so a test
   // can break and repair the database under a running host.
   storage_runtime* storage_for_test() { return storage_.get(); }
+  // Test seam (D-28): access to the worker supervisor so a test
+  // can drive a failure-and-recovery transition under a running host.
+  worker_supervisor* worker_for_test() { return worker_.get(); }
+  // Test seam (D-26 / D-28): runs poll_worker_status() directly on
+  // the UI thread without waiting for the 5 s WM_TIMER interval.
+  void poll_worker_status_for_test();
   // Test seam: runs `action` on the UI thread (posted), so a
   // test can touch UI-thread-only state without racing the loop.
   void run_on_ui_for_test(std::function<void()> action);
+  // Test seam (D-22): reads the cached cross-thread window_handle_
+  // under window_handle_mutex_ so tests can verify it is cleared
+  // on release.
+  void* cached_window_handle_for_test() const;
+  // Test seam (D-25): exact error code from worker supervisor
+  // creation/start failure (0 when none), so tests assert the
+  // error code instead of prose fragments in failure_reason.
+  int worker_setup_error_code_for_test() const;
 
  private:
 #endif
@@ -445,19 +478,20 @@ class host {
   std::unique_ptr<window> window_;
   std::unique_ptr<webview> webview_;
   // Snapshot of the window's HWND (as void*, like window::native_handle)
-  // for cross-thread request_shutdown() marshaling. Set once in
-  // create() and never cleared: after teardown destroys the window a
-  // stale handle makes PostMessageW fail, and the marshal then falls
-  // back to PostThreadMessageW(WM_QUIT) with the shutdown latch set.
-  // Atomic so the cross-thread read never races the UI thread's
-  // window_ reset.
-  std::atomic<void*> window_handle_{nullptr};
-  // Degradation reasons queued for message-loop delivery (UI
-  // thread only). note_degradation() appends and posts the app
-  // message; deliver_degradations() (the app-message handler)
-  // emits the bridge event and invokes the callbacks, then
-  // clears the queue. Nothing in the timer path shows UI.
-  std::vector<std::string> pending_degradations_;
+  // for cross-thread request_shutdown() marshaling. Guarded by
+  // window_handle_mutex_: set in create(), cleared alongside window_
+  // destruction in release_window(), and read + posted under the same
+  // lock in request_shutdown() so a cross-thread shutdown can never
+  // post WM_CLOSE to a destroyed or recycled HWND (D-22). Lock order:
+  // leaf mutex (no other host mutex exists; WM_DESTROY/WM_NCDESTROY
+  // never re-enter host).
+  mutable std::mutex window_handle_mutex_;
+  void* window_handle_ = nullptr;
+  // Degradation episodes queued for message-loop delivery (UI
+  // thread only). note_degradation() snapshots worker/storage
+  // state and appends; deliver_degradations() emits the bridge
+  // event and invokes callbacks using each entry's snapshot.
+  std::vector<queued_degradation> pending_degradations_;
   bool delivering_degradations_ = false;
   // N-01: true only while options_.on_degraded is executing
   // (set/cleared by a scope guard in deliver_degradations()).
@@ -499,6 +533,9 @@ class host {
   // request_shutdown() may read it from any thread. Zero until create()
   // captures it; the host is not published before then.
   std::atomic<std::uint32_t> owner_thread_id_{0};
+#ifdef QASSIMZ_TESTING
+  int worker_setup_error_code_ = 0;
+#endif
   lifecycle lifecycle_;
   // Worker-failure notification latch (UI thread only): true once
   // the current failure episode has been queued for delivery;
@@ -511,7 +548,6 @@ class host {
   // delivery at the first poll where the host is running, so it
   // is never swallowed.
   bool worker_failure_notified_ = false;
-  bool pending_worker_failure_ = false;
   // True once create() has successfully initialized COM; run() releases
   // it exactly once and clears the flag. The destructor deliberately does
   // not CoUninitialize (see host.cpp).

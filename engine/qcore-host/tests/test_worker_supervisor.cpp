@@ -997,7 +997,7 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
   // polled, because conhost creation is asynchronous: one
   // snapshot can see {worker} and a later one {worker,
   // conhost.exe}, and either timing must pass.
-  const void* job_handle = supervisor->status().job_handle;
+  void* const job_handle = supervisor->job_handle_for_test();
   ASSERT_NE(job_handle, nullptr);
   const std::uint32_t worker_pid = supervisor->status().worker_pid;
   ASSERT_NE(worker_pid, 0U);
@@ -1012,7 +1012,7 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
         8 * sizeof(ULONG_PTR));
     DWORD returned = 0;
     if (::QueryInformationJobObject(
-            const_cast<void*>(job_handle),
+            job_handle,
             JobObjectBasicProcessIdList, pid_buffer.data(),
             static_cast<DWORD>(pid_buffer.size()),
             &returned) == FALSE) {
@@ -1085,12 +1085,12 @@ TEST(WorkerSupervisor, WorkerCannotSpawnChildren) {
   EXPECT_TRUE(supervisor->stop().has_value());
 }
 
-// Catches a worker failure after startup that stays invisible
+// D-26: catches a worker failure after startup that stays invisible
 // (log + bridge event only) or a notification that refires on
-// every poll while the state stays failed. The worker exe does
-// not exist, so every launch fails fast and the supervisor
-// exhausts its restart budget after startup.
-TEST(WorkerSupervisor, WorkerFailureAfterStartupNotifiesOnce) {
+// repeated polls while the state stays failed. Drives
+// poll_worker_status_for_test() directly on the UI thread with no
+// wall-clock sleep against the 5 s timer.
+TEST(WorkerSupervisor, D26_WorkerFailureAfterStartupNotifiesOnce) {
   const std::filesystem::path root =
       std::filesystem::temp_directory_path() /
       ("qassimz-ws-notify-once-" +
@@ -1173,21 +1173,54 @@ TEST(WorkerSupervisor, WorkerFailureAfterStartupNotifiesOnce) {
   EXPECT_TRUE(reached_running)
       << "host did not reach running within 10 s";
 
-  bool notified = false;
-  const auto notify_deadline =
+  // Wait for the worker to exhaust its restart budget and reach
+  // `failed`, then drive poll_worker_status() directly on the UI
+  // thread instead of sleeping against the 5 s timer.
+  bool worker_failed = false;
+  const auto fail_deadline =
       std::chrono::steady_clock::now() + 30000ms;
-  while (std::chrono::steady_clock::now() < notify_deadline) {
-    if (notifications.load() >= 1) {
-      notified = true;
+  while (std::chrono::steady_clock::now() < fail_deadline) {
+    if (app_host->worker_status().state == "failed") {
+      worker_failed = true;
       break;
     }
-    std::this_thread::sleep_for(50ms);
+    std::this_thread::sleep_for(20ms);
   }
-  EXPECT_TRUE(notified)
+  EXPECT_TRUE(worker_failed)
+      << "worker did not reach failed within 30 s";
+
+  const auto drive_poll_and_drain = [app_host]() {
+    auto polled = std::make_shared<std::promise<void>>();
+    auto polled_future = polled->get_future();
+    app_host->run_on_ui_for_test([app_host, polled] {
+      app_host->poll_worker_status_for_test();
+      polled->set_value();
+    });
+    if (polled_future.wait_for(10000ms) != std::future_status::ready) {
+      return false;
+    }
+    // Second UI round-trip barrier: posted AFTER any
+    // kDegradationAppMessage queued by the poll, so FIFO dispatch
+    // guarantees delivery has completed before this returns.
+    auto drained = std::make_shared<std::promise<void>>();
+    auto drained_future = drained->get_future();
+    app_host->run_on_ui_for_test([drained] { drained->set_value(); });
+    return drained_future.wait_for(10000ms) == std::future_status::ready;
+  };
+
+  EXPECT_TRUE(drive_poll_and_drain())
+      << "initial direct worker poll did not complete";
+  EXPECT_EQ(notifications.load(), 1)
       << "on_worker_failed never fired for a post-startup failure";
-  // At least one more memory-timer poll cycle (5 s) with the
-  // state still failed: the latch must not refire.
-  std::this_thread::sleep_for(6000ms);
+  EXPECT_EQ(degradations.load(), 1)
+      << "on_degraded must fire once for the post-startup failure";
+
+  // Drive three additional polls directly while the state remains
+  // failed: the latch must not refire.
+  for (int round = 0; round < 3; ++round) {
+    EXPECT_TRUE(drive_poll_and_drain())
+        << "direct worker poll round " << round << " did not complete";
+  }
   EXPECT_EQ(notifications.load(), 1)
       << "on_worker_failed refired while the state stayed failed";
   EXPECT_EQ(degradations.load(), 1)
@@ -1201,12 +1234,13 @@ TEST(WorkerSupervisor, WorkerFailureAfterStartupNotifiesOnce) {
   std::filesystem::remove_all(root, ignored);
 }
 
-// Catches a requested worker whose supervisor cannot even be
+// D-25: catches a requested worker whose supervisor cannot even be
 // created staying invisible: worker_status must say enabled +
-// failed with the reason, distinguishable from never requested
-// (disabled). Storage is off here, so no rollback guard exists
-// and the signed-worker gate makes supervisor creation fail.
-TEST(WorkerSupervisor, WorkerCreationFailureSurfacesInStatus) {
+// failed with a non-empty reason, and the recorded setup error code
+// must be kInvalidArgument (asserted via the test seam instead of
+// matching prose fragments). Storage is off here, so no rollback
+// guard exists and the signed-worker gate makes creation fail.
+TEST(WorkerSupervisor, D25_WorkerCreationFailureSurfacesInStatus) {
   qcore::host::host_options options;
   options.app_id = "QASSIMZ.Test";
   options.enable_worker = true;
@@ -1224,10 +1258,553 @@ TEST(WorkerSupervisor, WorkerCreationFailureSurfacesInStatus) {
       << "a requested worker must not read as disabled";
   EXPECT_EQ(status.state, "failed");
   EXPECT_TRUE(status.degraded);
-  EXPECT_NE(status.failure_reason.find("creation failed"),
-            std::string::npos)
-      << status.failure_reason;
+  EXPECT_FALSE(status.failure_reason.empty());
+  EXPECT_EQ(app_host->worker_setup_error_code_for_test(),
+            qcore::errors::kInvalidArgument);
   EXPECT_EQ(status.worker_pid, 0U);
+}
+
+// D-21: calls enqueued while stop() is closing the supervisor
+// (including calls racing the pump thread's final drain) must
+// reject with a shutdown error and never hang their caller.
+TEST(WorkerSupervisor, D21_CallDuringShutdownCompletesWithShutdownError) {
+  auto supervisor = make_supervisor({});
+  ASSERT_NE(supervisor, nullptr);
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  ASSERT_EQ(outcome.value().state, worker_state::running);
+
+  call_probe inflight;
+  const std::uint32_t delay_ms = 30000;
+  const std::vector<std::uint8_t> delay_payload{
+      static_cast<std::uint8_t>(delay_ms & 0xFFU),
+      static_cast<std::uint8_t>((delay_ms >> 8U) & 0xFFU),
+      static_cast<std::uint8_t>((delay_ms >> 16U) & 0xFFU),
+      static_cast<std::uint8_t>((delay_ms >> 24U) & 0xFFU)};
+  supervisor->call("demo.delay_ms", delay_payload, inflight.callback());
+  const auto inflight_deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (supervisor->pending_requests_for_test() == 0 &&
+         std::chrono::steady_clock::now() < inflight_deadline) {
+    std::this_thread::sleep_for(5ms);
+  }
+  ASSERT_GE(supervisor->pending_requests_for_test(), 1U)
+      << "request never reached the channel";
+
+  constexpr std::size_t kBurstCount = 32;
+  std::vector<std::unique_ptr<call_probe>> burst;
+  burst.reserve(kBurstCount);
+  for (std::size_t i = 0; i < kBurstCount; ++i) {
+    burst.push_back(std::make_unique<call_probe>());
+  }
+
+  std::atomic<bool> stop_ok{false};
+  std::thread stopper([&supervisor, &stop_ok] {
+    stop_ok.store(supervisor->stop().has_value(), std::memory_order_release);
+  });
+
+  // Enqueue calls across the full stop transition (closing flag,
+  // stop_sequence, final drain, and thread exit). Using a 30 s
+  // delay guarantees none can answer before stop() cancels it.
+  for (std::size_t i = 0; i < kBurstCount; ++i) {
+    supervisor->call("demo.delay_ms", delay_payload, burst[i]->callback());
+  }
+  stopper.join();
+  EXPECT_TRUE(stop_ok.load(std::memory_order_acquire));
+
+  ASSERT_TRUE(inflight.wait(5000ms)) << "in-flight call never completed";
+  EXPECT_EQ(inflight.calls, 1);
+  const auto inflight_result = inflight.result_or_sentinel();
+  ASSERT_FALSE(inflight_result.has_value());
+  EXPECT_EQ(inflight_result.error().code, ipc_errors::kIpcNotConnected);
+
+  for (std::size_t i = 0; i < kBurstCount; ++i) {
+    ASSERT_TRUE(burst[i]->wait(5000ms))
+        << "burst call " << i << " hung during shutdown";
+    EXPECT_EQ(burst[i]->calls, 1);
+    const auto result = burst[i]->result_or_sentinel();
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ipc_errors::kIpcNotConnected);
+  }
+
+  // Once closing is latched, a subsequent call completes right
+  // away with a shutdown error instead of queuing.
+  call_probe after_stop;
+  supervisor->call("worker.ping", {'x'}, after_stop.callback());
+  ASSERT_TRUE(after_stop.wait(1000ms));
+  EXPECT_EQ(after_stop.calls, 1);
+  const auto after_result = after_stop.result_or_sentinel();
+  ASSERT_FALSE(after_result.has_value());
+  EXPECT_EQ(after_result.error().code, ipc_errors::kIpcNotConnected);
+  EXPECT_NE(after_result.error().message.find("shutting down"),
+            std::string::npos)
+      << after_result.error().message;
+}
+
+// D-23: start() and stop() invoked from a call() callback on the
+// pump thread must reject with kInvalidArgument instead of
+// deadlocking against lifecycle_mutex or self-joining.
+TEST(WorkerSupervisor, D23_StartAndStopRejectPumpThreadCallback) {
+  auto supervisor = make_supervisor({});
+  ASSERT_NE(supervisor, nullptr);
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  ASSERT_EQ(outcome.value().state, worker_state::running);
+
+  struct callback_results {
+    std::mutex mutex;
+    std::condition_variable cv;
+    qcore::result<void> start_result = qcore::result<void>::ok();
+    qcore::result<void> stop_result = qcore::result<void>::ok();
+    bool done = false;
+  };
+  auto recorded = std::make_shared<callback_results>();
+  worker_supervisor* const raw = supervisor.get();
+
+  supervisor->call(
+      "worker.ping", {'p'},
+      [raw, recorded](const qcore::result<std::vector<std::uint8_t>>& reply) {
+        EXPECT_TRUE(reply.has_value());
+        const qcore::result<void> start_res = raw->start();
+        const qcore::result<void> stop_res = raw->stop();
+        {
+          std::lock_guard<std::mutex> lock(recorded->mutex);
+          recorded->start_result = start_res;
+          recorded->stop_result = stop_res;
+          recorded->done = true;
+        }
+        recorded->cv.notify_all();
+      });
+
+  {
+    std::unique_lock<std::mutex> lock(recorded->mutex);
+    ASSERT_TRUE(recorded->cv.wait_for(
+        lock, 5000ms, [&recorded] { return recorded->done; }))
+        << "callback did not complete (possible pump-thread deadlock)";
+  }
+  ASSERT_FALSE(recorded->start_result.has_value());
+  EXPECT_EQ(recorded->start_result.error().code,
+            qcore::errors::kInvalidArgument);
+  ASSERT_FALSE(recorded->stop_result.has_value());
+  EXPECT_EQ(recorded->stop_result.error().code,
+            qcore::errors::kInvalidArgument);
+
+  // stop() from the callback requested shutdown; calling stop()
+  // from the test thread joins cleanly.
+  EXPECT_TRUE(supervisor->stop().has_value());
+  EXPECT_EQ(supervisor->status().state, worker_state::stopped);
+}
+
+// D-23: destroying worker_supervisor from inside a call() callback
+// on the pump thread must route deletion through a deferred cleanup
+// thread that joins the pump thread cleanly instead of detaching
+// into a freeing impl.
+TEST(WorkerSupervisor, D23_SelfDestroyFromCallbackDefersCleanly) {
+  auto supervisor = make_supervisor({});
+  ASSERT_NE(supervisor, nullptr);
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  ASSERT_EQ(outcome.value().state, worker_state::running);
+  HANDLE worker_process = open_process_handle(outcome.value().worker_pid);
+  ASSERT_NE(worker_process, nullptr);
+
+  auto holder = std::make_shared<std::unique_ptr<worker_supervisor>>(
+      std::move(supervisor));
+  auto done = std::make_shared<std::promise<void>>();
+  auto done_future = done->get_future();
+
+  (*holder)->call(
+      "worker.ping", {'z'},
+      [holder, done](const qcore::result<std::vector<std::uint8_t>>& reply) {
+        EXPECT_TRUE(reply.has_value());
+        holder->reset();
+        done->set_value();
+      });
+
+  ASSERT_EQ(done_future.wait_for(5000ms), std::future_status::ready)
+      << "self-destroy callback did not finish";
+  EXPECT_EQ(*holder, nullptr);
+  EXPECT_TRUE(worker_supervisor::wait_deferred_deletions_for_test(10000ms))
+      << "deferred cleanup thread did not finish joining the pump thread";
+  EXPECT_EQ(::WaitForSingleObject(worker_process, 5000),
+            static_cast<DWORD>(WAIT_OBJECT_0))
+      << "worker process survived self-destruction";
+  ::CloseHandle(worker_process);
+}
+
+// D-24: worker_status must not publish a raw job HANDLE in the
+// public status type; the handle is available only through the
+// QASSIMZ_TESTING job_handle_for_test() seam while started.
+TEST(WorkerSupervisor, D24_JobHandleExposedOnlyViaTestSeam) {
+  constexpr bool has_public_job_handle =
+      []<typename T>(T*) {
+        return requires(const T& status) { status.job_handle; };
+      }(static_cast<const qcore::host::worker_status*>(nullptr));
+  static_assert(!has_public_job_handle,
+                "worker_status must not publish a raw job_handle");
+
+  auto supervisor = make_supervisor({});
+  ASSERT_NE(supervisor, nullptr);
+  EXPECT_EQ(supervisor->job_handle_for_test(), nullptr);
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  ASSERT_EQ(outcome.value().state, worker_state::running);
+  EXPECT_NE(supervisor->job_handle_for_test(), nullptr);
+
+  EXPECT_TRUE(supervisor->stop().has_value());
+  EXPECT_EQ(supervisor->job_handle_for_test(), nullptr);
+}
+
+// D-27: an unrequested worker (enable_worker=false) reports state
+// "disabled" rather than "stopped", distinguishing "never requested"
+// from a requested worker whose supervisor stopped cleanly.
+TEST(WorkerSupervisor, D27_UnrequestedWorkerReportsDisabledState) {
+  qcore::host::host_options options;
+  options.app_id = "QASSIMZ.Test";
+  options.enable_worker = false;
+
+  auto created = qcore::host::host::create(options);
+  ASSERT_TRUE(created.has_value()) << created.error().to_string();
+  auto app_host = std::move(created).take_value();
+  ASSERT_NE(app_host, nullptr);
+
+  const qcore::host::host_worker_status status = app_host->worker_status();
+  EXPECT_FALSE(status.enabled);
+  EXPECT_EQ(status.state, "disabled");
+  EXPECT_FALSE(status.degraded);
+  EXPECT_TRUE(status.failure_reason.empty());
+  EXPECT_TRUE(status.last_error.empty());
+  EXPECT_EQ(status.worker_pid, 0U);
+}
+
+// D-28: deliver_degradations() must deliver the worker snapshot
+// captured at queue time rather than re-reading live state at
+// delivery time. Hold delivery via the D-09 re-entry guard while
+// the worker fails, queues the degradation, and recovers to running
+// before delivery runs.
+TEST(WorkerSupervisor, D28_DegradationCarriesQueueTimeSnapshotAcrossRecovery) {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() /
+      ("qassimz-ws-d28-" +
+       std::to_string(static_cast<unsigned long>(::GetCurrentProcessId())));
+  std::error_code ignored;
+  std::filesystem::remove_all(root, ignored);
+  std::filesystem::create_directories(root);
+  const std::filesystem::path exe_copy = root / "qassimz-ipc-worker-test.exe";
+  std::filesystem::copy_file(worker_exe_path(), exe_copy, ignored);
+  ASSERT_FALSE(ignored) << "could not copy worker exe for D-28 test";
+
+  struct shared_state {
+    std::mutex mutex;
+    std::filesystem::path root;
+    std::filesystem::path exe_copy;
+    std::string delivered_state;
+    std::string delivered_failure_reason;
+    std::string delivered_last_error;
+    std::string live_state_at_delivery;
+    std::string hold_failure;
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<int> exit_code{-1};
+    std::atomic<int> worker_degradations{0};
+    std::atomic<bool> create_failed{false};
+    std::atomic<bool> finished{false};
+    std::atomic<bool> recovered_before_delivery{false};
+    std::atomic<bool> worker_failed_delivered{false};
+  };
+  auto shared = std::make_shared<shared_state>();
+  shared->root = root;
+  shared->exe_copy = exe_copy;
+
+  std::thread runner([shared] {
+    auto cell = std::make_shared<qcore::host::host*>(nullptr);
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.Test";
+    options.webview.user_data_folder = shared->root / "wv2";
+    options.storage_root = shared->root / "store";
+    options.enable_worker = true;
+    options.worker_exe_path = shared->exe_copy;
+    options.require_signed_worker = false;
+    options.on_degraded = [cell, shared](const std::string& reason) {
+      qcore::host::host* const host_ptr = *cell;
+      if (host_ptr == nullptr) {
+        return;
+      }
+      if (reason == "d28-hold") {
+        worker_supervisor* const ws = host_ptr->worker_for_test();
+        if (ws == nullptr) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "worker_for_test returned null";
+          return;
+        }
+        if (!ws->stop().has_value()) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "worker stop failed";
+          return;
+        }
+        // Remove the copied worker exe (bounded retry for transient
+        // handle release) so the next cycle exhausts restarts -> failed.
+        bool removed = false;
+        const auto remove_deadline =
+            std::chrono::steady_clock::now() + 2000ms;
+        while (std::chrono::steady_clock::now() < remove_deadline) {
+          std::error_code ec;
+          std::filesystem::remove(shared->exe_copy, ec);
+          if (!std::filesystem::exists(shared->exe_copy, ec)) {
+            removed = true;
+            break;
+          }
+          std::this_thread::sleep_for(20ms);
+        }
+        if (!removed) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "could not remove worker exe copy";
+          return;
+        }
+        if (!ws->start().has_value()) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "worker restart into failure failed";
+          return;
+        }
+        const auto failed_outcome = ws->wait_first_outcome(25000ms);
+        if (!failed_outcome.has_value() ||
+            failed_outcome.value().state != worker_state::failed) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "worker did not reach failed state";
+          return;
+        }
+        // Queue the worker-failure degradation while delivering_degradations_
+        // is true, so delivery is deferred until after this callback returns.
+        host_ptr->poll_worker_status_for_test();
+
+        // Join the finished pump thread before restarting so start()
+        // cannot race pump_main() setting thread_done = true.
+        if (!ws->stop().has_value()) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "worker stop before recovery failed";
+          return;
+        }
+        // Recover the worker BEFORE the queued degradation is delivered.
+        std::error_code copy_ec;
+        std::filesystem::copy_file(worker_exe_path(), shared->exe_copy,
+                                   copy_ec);
+        if (copy_ec || !ws->start().has_value()) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "could not restore and restart worker";
+          return;
+        }
+        const auto recovered = ws->wait_first_outcome(15000ms);
+        if (!recovered.has_value() ||
+            recovered.value().state != worker_state::running) {
+          std::lock_guard<std::mutex> lock(shared->mutex);
+          shared->hold_failure = "worker did not recover to running";
+          return;
+        }
+        shared->recovered_before_delivery.store(
+            host_ptr->worker_status().state == "running",
+            std::memory_order_release);
+        return;
+      }
+      if (reason.find("worker failed") != std::string::npos) {
+        shared->worker_degradations.fetch_add(1, std::memory_order_relaxed);
+      }
+    };
+    options.on_worker_failed =
+        [cell, shared](const qcore::host::host_worker_status& status) {
+          qcore::host::host* const host_ptr = *cell;
+          {
+            std::lock_guard<std::mutex> lock(shared->mutex);
+            shared->delivered_state = status.state;
+            shared->delivered_failure_reason = status.failure_reason;
+            shared->delivered_last_error = status.last_error;
+            if (host_ptr != nullptr) {
+              shared->live_state_at_delivery = host_ptr->worker_status().state;
+            }
+          }
+          shared->worker_failed_delivered.store(true,
+                                                std::memory_order_release);
+        };
+
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      shared->create_failed.store(true, std::memory_order_release);
+      shared->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto app_host = std::move(created).take_value();
+    *cell = app_host.get();
+    shared->published.store(app_host.get(), std::memory_order_release);
+    shared->exit_code.store(app_host->run(), std::memory_order_release);
+    shared->finished.store(true, std::memory_order_release);
+  });
+
+  std::string failure;
+  const auto wait_until = [](const auto& predicate, int seconds) {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (!predicate() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(10ms);
+    }
+    return predicate();
+  };
+  qcore::host::host* app_host = nullptr;
+  if (!wait_until(
+          [&] {
+            app_host = shared->published.load(std::memory_order_acquire);
+            return app_host != nullptr ||
+                   shared->create_failed.load(std::memory_order_acquire);
+          },
+          20) ||
+      app_host == nullptr) {
+    failure = "host::create did not succeed";
+  } else if (!wait_until(
+                 [&] {
+                   return app_host->current_state() ==
+                          qcore::host::lifecycle_state::running;
+                 },
+                 30)) {
+    failure = "host never reached running";
+  } else {
+    app_host->run_on_ui_for_test(
+        [app_host] { app_host->note_degradation_for_test("d28-hold"); });
+    if (!wait_until(
+            [&] {
+              if (shared->worker_failed_delivered.load(
+                      std::memory_order_acquire)) {
+                return true;
+              }
+              std::lock_guard<std::mutex> lock(shared->mutex);
+              return !shared->hold_failure.empty();
+            },
+            45)) {
+      failure = "worker-failure degradation was never delivered";
+    }
+    static_cast<void>(app_host->request_shutdown());
+    if (!wait_until(
+            [&] {
+              return shared->exit_code.load(std::memory_order_acquire) != -1;
+            },
+            30)) {
+      if (failure.empty()) {
+        failure = "run() did not return after shutdown";
+      }
+    }
+  }
+  if (shared->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    if (failure.empty()) {
+      failure = "runner thread did not finish";
+    }
+    runner.detach();
+  }
+  std::filesystem::remove_all(root, ignored);
+
+  ASSERT_TRUE(failure.empty()) << failure;
+  {
+    std::lock_guard<std::mutex> lock(shared->mutex);
+    ASSERT_TRUE(shared->hold_failure.empty()) << shared->hold_failure;
+    EXPECT_TRUE(
+        shared->recovered_before_delivery.load(std::memory_order_acquire));
+    EXPECT_EQ(shared->live_state_at_delivery, "running")
+        << "worker must already be running when delivery runs";
+    EXPECT_EQ(shared->delivered_state, "failed")
+        << "delivery must carry the queue-time failed snapshot";
+    EXPECT_FALSE(shared->delivered_failure_reason.empty());
+    EXPECT_FALSE(shared->delivered_last_error.empty());
+  }
+  EXPECT_EQ(shared->worker_degradations.load(std::memory_order_relaxed), 1);
+  EXPECT_EQ(shared->exit_code.load(std::memory_order_acquire),
+            qcore::host::kExitClean);
+}
+
+// D-44: connect timeouts, launch failures, and handshake timeouts
+// must be distinguished from a real worker exit, and a connect
+// timeout message must explicitly name the timeout.
+TEST(WorkerSupervisor, D44_ConnectTimeoutReportsTimeoutNotExit) {
+  // 1. Connect timeout: point the child worker at a nonexistent pipe
+  // while the supervisor waits on its own pipe with a short timeout
+  // (500 ms < worker's 5 s client connect budget).
+  {
+    worker_supervisor_options options;
+    options.worker_exe = worker_exe_path();
+    options.require_signed_worker = false;
+    options.handshake_timeout = 500ms;
+    options.max_restarts = 0;
+    auto made = worker_supervisor::create(std::move(options));
+    ASSERT_TRUE(made.has_value()) << made.error().to_string();
+    auto supervisor = std::move(made).take_value();
+    supervisor->set_worker_pipe_arg_override_for_test(
+        "\\\\.\\pipe\\qassimz-d44-nonexistent-" +
+        std::to_string(
+            static_cast<unsigned long>(::GetCurrentProcessId())));
+
+    ASSERT_TRUE(supervisor->start().has_value());
+    const auto outcome = supervisor->wait_first_outcome(10000ms);
+    ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+    EXPECT_EQ(outcome.value().state, worker_state::failed);
+    ASSERT_TRUE(outcome.value().last_error.has_value());
+    const qcore::error err =
+        outcome.value().last_error.value_or(qcore::error{});
+    EXPECT_EQ(err.code, ipc_errors::kIpcTimeout);
+    EXPECT_NE(err.message.find("timeout"), std::string::npos) << err.message;
+    EXPECT_EQ(err.message.find("exited"), std::string::npos) << err.message;
+    EXPECT_TRUE(supervisor->stop().has_value());
+  }
+
+  // 2. Real exit during connect: must report the phase and exit code.
+  {
+    worker_supervisor_options options;
+    options.worker_exe = worker_exe_path();
+    options.require_signed_worker = false;
+    options.max_restarts = 0;
+    options.extra_env = {{"QASSIMZ_WORKER_TEST_MODE", "exit-immediately"}};
+    auto made = worker_supervisor::create(std::move(options));
+    ASSERT_TRUE(made.has_value()) << made.error().to_string();
+    auto supervisor = std::move(made).take_value();
+
+    ASSERT_TRUE(supervisor->start().has_value());
+    const auto outcome = supervisor->wait_first_outcome(10000ms);
+    ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+    EXPECT_EQ(outcome.value().state, worker_state::failed);
+    ASSERT_TRUE(outcome.value().last_error.has_value());
+    const qcore::error err =
+        outcome.value().last_error.value_or(qcore::error{});
+    EXPECT_EQ(err.code, ipc_errors::kIpcNotConnected);
+    EXPECT_NE(err.message.find("exited during connect"), std::string::npos)
+        << err.message;
+    EXPECT_NE(err.message.find("exit code 3"), std::string::npos)
+        << err.message;
+    EXPECT_TRUE(supervisor->stop().has_value());
+  }
+
+  // 3. Launch failure: must report launch failure, not an exit.
+  {
+    worker_supervisor_options options;
+    options.worker_exe = std::filesystem::temp_directory_path() /
+                         "qassimz-d44-no-such-worker.exe";
+    options.require_signed_worker = false;
+    options.max_restarts = 0;
+    auto made = worker_supervisor::create(std::move(options));
+    ASSERT_TRUE(made.has_value()) << made.error().to_string();
+    auto supervisor = std::move(made).take_value();
+
+    ASSERT_TRUE(supervisor->start().has_value());
+    const auto outcome = supervisor->wait_first_outcome(10000ms);
+    ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+    EXPECT_EQ(outcome.value().state, worker_state::failed);
+    ASSERT_TRUE(outcome.value().last_error.has_value());
+    const qcore::error err =
+        outcome.value().last_error.value_or(qcore::error{});
+    EXPECT_NE(err.message.find("launch failed"), std::string::npos)
+        << err.message;
+    EXPECT_EQ(err.message.find("exited"), std::string::npos) << err.message;
+    EXPECT_TRUE(supervisor->stop().has_value());
+  }
 }
 
 #endif  // _WIN32

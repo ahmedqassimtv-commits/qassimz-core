@@ -663,6 +663,60 @@ TEST(ChannelRateLimit, ExcessInboundFramesDropped) {
 // Phase 2: only the host rotates -> the handshake must FAIL (the
 // host now presents the new token, the worker still expects the
 // previous one). Pre-fix the cached token made phase 2 succeed.
+TEST(ChannelReconnect, D32_TokenWipedAndRefetchedOnReconnect) {
+  // D-32: disconnect wipes the stored session token; the next
+  // connection must fetch a fresh one from the source instead of
+  // reusing bytes kept in plain memory.
+  struct counting_source final : token_source {
+    int fetches = 0;
+    qcore::result<session_token> next_token() override {
+      ++fetches;
+      return qcore::result<session_token>::ok(
+          deterministic_token_source::default_token());
+    }
+  };
+  auto host_source = std::make_shared<counting_source>();
+  auto worker_source = std::make_shared<counting_source>();
+  auto make = [](role peer, const std::shared_ptr<counting_source>& source) {
+    auto ep = std::make_unique<endpoint>();
+    ep->authorizer = std::make_shared<default_authorizer>();
+    endpoint* raw = ep.get();
+    channel_options options;
+    options.peer_role = peer;
+    auto created = channel::create(
+        options, ep->clock, source, ep->authorizer, &ep->router_,
+        [raw](std::uint64_t id, qcore::result<envelope> outcome) {
+          raw->responses.emplace(id, std::move(outcome));
+        });
+    EXPECT_TRUE(created.has_value()) << created.error().to_string();
+    ep->chan = std::move(created).take_value();
+    return ep;
+  };
+  auto host = make(role::worker, host_source);
+  auto worker = make(role::host, worker_source);
+  auto connect_pair = [&] {
+    ASSERT_TRUE(host->chan->on_transport_connected().has_value());
+    ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+    ASSERT_TRUE(host->chan->begin_handshake().has_value());
+    ASSERT_TRUE(worker->chan->begin_handshake().has_value());
+    pump(*host, *worker);
+  };
+  connect_pair();
+  ASSERT_EQ(host->chan->state(), channel_state::connected);
+  const int fetches_first = host_source->fetches;
+  EXPECT_GE(fetches_first, 1);
+
+  host->chan->on_transport_disconnected();
+  worker->chan->on_transport_disconnected();
+  host->clock->advance(std::chrono::milliseconds{1000});
+  worker->clock->advance(std::chrono::milliseconds{1000});
+  host->chan->tick();
+  worker->chan->tick();
+  connect_pair();
+  EXPECT_EQ(host->chan->state(), channel_state::connected);
+  EXPECT_GT(host_source->fetches, fetches_first);
+}
+
 TEST(ChannelReconnect, TokenRotatedOnReconnect) {
   struct rotating_source final : token_source {
     session_token current{};

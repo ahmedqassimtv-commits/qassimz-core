@@ -39,6 +39,10 @@ bool is_all_zero_digest(const sha256_digest& digest) noexcept {
 }
 
 std::int64_t resolve_now_utc(std::int64_t override_utc) noexcept {
+  // D-39: 0 is the documented system-clock sentinel; negatives are
+  // rejected by the caller before this point, so a non-positive
+  // value here means exactly the sentinel — never a silently
+  // substituted clock for a malformed override.
   if (override_utc > 0) {
     return override_utc;
   }
@@ -229,6 +233,10 @@ qcore::result<void> verify_signers_against_pin(const void* prov_data_ptr,
   // error-free and pin-matched. Checking only signer 0 let an
   // appended attacker signature ride along unexamined — appending a
   // nested signature does not invalidate the primary one.
+  // D-41: this is a deliberate single-signer constraint — a
+  // legitimately dual-signed binary (second signer under a
+  // different leaf) is rejected by design, and the error names the
+  // constraint so the rejection is not mistaken for tampering.
   for (DWORD signer_index = 0; signer_index < prov_data->csSigners;
        ++signer_index) {
     CRYPT_PROVIDER_SGNR* signer = ::WTHelperGetProvSignerFromChain(
@@ -241,7 +249,10 @@ qcore::result<void> verify_signers_against_pin(const void* prov_data_ptr,
       return qcore::result<void>::err(auth_error(
           errors::kSecurityThumbprintMismatch,
           "Authenticode signer " + std::to_string(signer_index) +
-              " leaf thumbprint does not match pin"));
+              " leaf thumbprint does not match pin (single-signer "
+              "pin: every signer, nested included, must match the "
+              "pinned thumbprint; dual-signed binaries are rejected "
+              "by design)"));
     }
     // Countersigners are timestamp authorities: their chains must be
     // error-free, but their leaf is the TSA certificate, never the
@@ -298,6 +309,14 @@ qcore::result<void> verify_authenticode_handle(
     return qcore::result<void>::err(auth_error(
         qcore::errors::kInvalidArgument,
         "max_offline_age_seconds must be >= 0"));
+  }
+  if (options.now_utc_seconds < 0) {
+    // D-39: reject a negative clock override instead of silently
+    // substituting the system clock. 0 remains the documented
+    // system-clock sentinel, with the same meaning on both paths.
+    return qcore::result<void>::err(auth_error(
+        qcore::errors::kInvalidArgument,
+        "now_utc_seconds must be >= 0 (0 = system clock)"));
   }
 
   auto canonical_res = final_path_of_handle(handle);

@@ -17,7 +17,8 @@
 //
 //   * start() / stop() / status() / wait_first_outcome() are safe
 //     to call from any thread (stop() blocks until the pump thread
-//     has joined; it must not be called from a call() callback).
+//     has joined; both start() and stop() reject calls from a
+//     call() callback on the pump thread with kInvalidArgument).
 //   * call() queues the request; the callback runs ON THE PUMP
 //     THREAD when the worker answers or the request fails. Callers
 //     that need another thread (UI, disk) must hand work across
@@ -26,7 +27,9 @@
 //     the calling thread with kIpcNotConnected — there is no pump
 //     thread to run it on, and the request must still complete
 //     exactly once.
-//   * The destructor calls stop().
+//   * The destructor calls stop(), or routes destruction through a
+//     deferred cleanup thread when invoked from a call() callback
+//     on the pump thread (D-23).
 //
 // Identity checks on every connection (both directions, fail
 // closed): the pipe DACL admits the current user SID only; the
@@ -173,11 +176,6 @@ struct worker_status {
   std::uint32_t restart_count = 0;
   // PID of the current worker process; 0 when none is launched.
   std::uint32_t worker_pid = 0;
-  // Native handle of the supervisor's job object (opaque void*,
-  // non-owning; valid while the supervisor is started). Lets
-  // callers verify job limits directly (QueryInformation
-  // JobObject) instead of inferring them. Null when stopped.
-  void* job_handle = nullptr;
   // The most recent failure (launch, handshake, disconnect, worker
   // exit), with its real IPC error code. Cleared by start().
   std::optional<qcore::error> last_error;
@@ -264,6 +262,21 @@ class worker_supervisor {
   // thread. Lets a test prove a request is in flight before
   // calling stop() instead of racing a fixed delay window.
   std::size_t pending_requests_for_test() const;
+#ifdef QASSIMZ_TESTING
+  // Test seam (D-23): waits until all deferred self-deletions
+  // posted by pump-thread ~worker_supervisor() calls have joined
+  // their pump threads and destroyed their impls.
+  static bool wait_deferred_deletions_for_test(
+      std::chrono::milliseconds timeout);
+  // Test seam (D-24): native handle of the supervisor's job object
+  // (opaque void*, non-owning; null when stopped). Kept out of the
+  // public worker_status snapshot and out of production builds.
+  void* job_handle_for_test() const;
+  // Test seam (D-44): overrides the pipe-name argument passed to the
+  // child worker without changing the server pipe name, so a test can
+  // exercise a real connect timeout deterministically.
+  void set_worker_pipe_arg_override_for_test(std::string pipe_arg);
+#endif
 
  private:
   struct impl;

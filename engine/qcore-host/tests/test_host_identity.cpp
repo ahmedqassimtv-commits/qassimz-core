@@ -840,3 +840,102 @@ TEST(HostLifecycleWin32, StorageProbeFailureQueuesOneDegradation) {
   ASSERT_TRUE(failure.empty()) << failure;
   EXPECT_EQ(shared->degradations.load(std::memory_order_acquire), 2);
 }
+
+// D-22: window_handle_ must be cleared under window_handle_mutex_
+// when the window is released during teardown, so a cross-thread
+// request_shutdown() after destruction sees nullptr instead of a
+// stale/recycled HWND.
+TEST(HostLifecycleWin32,
+     D22_WindowHandleClearedOnReleaseAndPostDestructionShutdownSafe) {
+  struct state {
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::unique_ptr<qcore::host::host> retired;
+    std::atomic<int> exit_code{-1};
+    std::atomic<bool> create_failed{false};
+    std::atomic<bool> finished{false};
+  };
+  auto shared = std::make_shared<state>();
+  std::thread runner([shared] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    options.webview.user_data_folder =
+        std::filesystem::temp_directory_path() / "qassimz-testhost-d22";
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      shared->create_failed.store(true, std::memory_order_release);
+      shared->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto host_instance = std::move(created).take_value();
+    shared->published.store(host_instance.get(), std::memory_order_release);
+    shared->exit_code.store(host_instance->run(), std::memory_order_release);
+    shared->retired = std::move(host_instance);
+    shared->finished.store(true, std::memory_order_release);
+  });
+
+  std::string failure;
+  const auto wait_until = [](const auto& predicate, int seconds) {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (!predicate() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return predicate();
+  };
+  qcore::host::host* host_instance = nullptr;
+  void* live_handle = nullptr;
+  if (!wait_until(
+          [&] {
+            host_instance = shared->published.load(std::memory_order_acquire);
+            return host_instance != nullptr ||
+                   shared->create_failed.load(std::memory_order_acquire);
+          },
+          20) ||
+      host_instance == nullptr) {
+    failure = "host was not published within 20s";
+  } else if (!wait_until(
+                 [&] {
+                   return host_instance->current_state() ==
+                          qcore::host::lifecycle_state::running;
+                 },
+                 30)) {
+    failure = "host never reached running within 30s";
+  } else {
+    live_handle = host_instance->cached_window_handle_for_test();
+    if (live_handle == nullptr) {
+      failure = "cached window_handle_ was null while host was running";
+    } else if (!host_instance->request_shutdown().has_value()) {
+      failure = "initial request_shutdown failed";
+    } else if (!wait_until(
+                   [&] {
+                     return shared->exit_code.load(
+                                std::memory_order_acquire) != -1;
+                   },
+                   30)) {
+      failure = "run() did not return within 30s of request_shutdown";
+    }
+  }
+  if (shared->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    if (failure.empty()) {
+      failure = "runner thread did not finish within the bounded waits";
+    }
+    runner.detach();
+  }
+  ASSERT_TRUE(failure.empty()) << failure;
+  ASSERT_NE(shared->retired, nullptr);
+  EXPECT_NE(live_handle, nullptr);
+  EXPECT_EQ(shared->exit_code.load(std::memory_order_acquire),
+            qcore::host::kExitClean);
+  EXPECT_EQ(shared->retired->current_state(),
+            qcore::host::lifecycle_state::stopped);
+  // After window release, both the cached cross-thread handle and
+  // window_handle() must be cleared to nullptr.
+  EXPECT_EQ(shared->retired->cached_window_handle_for_test(), nullptr);
+  EXPECT_EQ(shared->retired->window_handle(), nullptr);
+  // A cross-thread request_shutdown() after window destruction must
+  // succeed cleanly without posting to a stale or recycled HWND.
+  EXPECT_TRUE(shared->retired->request_shutdown().has_value());
+  EXPECT_EQ(shared->retired->cached_window_handle_for_test(), nullptr);
+}

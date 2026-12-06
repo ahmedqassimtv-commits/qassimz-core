@@ -535,9 +535,38 @@ qcore::result<std::uint64_t> persistent_rollback_guard::highest_seen(
         qcore::errors::kInvalidArgument, "invalid payload type id", kCategory));
   }
   const std::lock_guard<std::mutex> lock(mutex_);
-  const auto it = versions_.find(payload_type);
-  return qcore::result<std::uint64_t>::ok(
-      it == versions_.end() ? std::uint64_t{0} : it->second);
+  // D-35: a verify-only caller must not accept a version another
+  // live instance already committed. Take the store file lock and
+  // read the on-disk state fresh before answering, so the returned
+  // counter is the max of memory and disk (the same merge
+  // reload_and_merge_locked performs for record_seen). The merge is
+  // computed into locals because this accessor is const.
+  auto file_lock = detail::store_file_lock::acquire(path_);
+  if (!file_lock.has_value()) {
+    return qcore::result<std::uint64_t>::err(file_lock.error());
+  }
+  std::uint64_t highest = 0;
+  const auto memory_it = versions_.find(payload_type);
+  if (memory_it != versions_.end()) {
+    highest = memory_it->second;
+  }
+  auto raw = read_store_file_bounded_no_reparse(path_);
+  if (!raw.has_value()) {
+    return qcore::result<std::uint64_t>::err(raw.error());
+  }
+  const read_store_result& read_result = raw.value();
+  if (read_result.exists) {
+    auto decoded = decode_store_envelope(read_result.bytes);
+    if (!decoded.has_value()) {
+      return qcore::result<std::uint64_t>::err(decoded.error());
+    }
+    const parsed_store_state disk_state = std::move(decoded).take_value();
+    const auto disk_it = disk_state.versions.find(payload_type);
+    if (disk_it != disk_state.versions.end() && disk_it->second > highest) {
+      highest = disk_it->second;
+    }
+  }
+  return qcore::result<std::uint64_t>::ok(highest);
 }
 
 qcore::result<void> persistent_rollback_guard::record_seen(

@@ -8,6 +8,7 @@
 #include <fstream>
 #include <span>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "io_backend.hpp"
@@ -236,6 +237,96 @@ TEST_F(AtomicFileTest, CleanupRemovesOnlyOwnTemps) {
   EXPECT_TRUE(std::filesystem::exists(keep));
   EXPECT_FALSE(std::filesystem::exists(orphan));
   EXPECT_TRUE(std::filesystem::exists(lookalike));
+}
+
+TEST_F(AtomicFileTest, D36_LookalikeTempNameSurvivesSweep) {
+  // D-36: a user file whose name merely contains ".qtmp-" is not a
+  // temp this module created and must survive the startup sweep;
+  // a real temp (exact .qtmp-<pid>-<counter> shape) must not.
+  const auto lookalike = dir_ / "notes.qtmp-final.txt";
+  const auto real_temp = dir_ / "settings.json.qtmp-4242-0";
+  const auto trailing = dir_ / "data.bin.qtmp-4242-7.bak";
+  for (const auto& p : {lookalike, real_temp, trailing}) {
+    std::ofstream(p) << "x";
+  }
+  auto result = cleanup_orphan_temps_with_backend(fake_, dir_);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_TRUE(std::filesystem::exists(lookalike));
+  EXPECT_FALSE(std::filesystem::exists(real_temp));
+  EXPECT_TRUE(std::filesystem::exists(trailing));
+}
+
+TEST_F(AtomicFileTest, D37_TempCollisionRetriesWithFreshName) {
+  // D-37: the first generated temp name is occupied by a stale
+  // temp; the write must retry under a fresh name and succeed
+  // instead of failing.
+  fake_.create_new_collisions = 2;
+  const auto target = dir_ / "data.bin";
+  auto result = write_file_atomic_with_backend(
+      fake_, target, bytes_of("payload"), atomic_write_options{});
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(read_file(target), "payload");
+}
+
+TEST_F(AtomicFileTest, D38_ParentStatFailureClassifiedFromEc) {
+  // D-38: when stat'ing the parent fails (here ENOTDIR on POSIX /
+  // ERROR_PATH_NOT_FOUND under a regular file on Windows), the error
+  // must be classified as kStorageIoFailed, not misreported as
+  // "parent directory does not exist" with kInvalidArgument.
+  const auto blocker = dir_ / "blocker";
+  std::ofstream(blocker) << "x";
+  const auto target = blocker / "sub" / "data.bin";
+  auto result = write_file_atomic_with_backend(
+      fake_, target, bytes_of("payload"), atomic_write_options{});
+  ASSERT_FALSE(result.has_value());
+  EXPECT_NE(result.error().code, qcore::errors::kInvalidArgument);
+  EXPECT_EQ(result.error().code, qcore::storage::errors::kStorageIoFailed);
+}
+
+TEST_F(AtomicFileTest, D38_ParentRegularFileReturnsIoFailed) {
+  // D-38: when the direct parent itself is a regular file (<file>/x),
+  // is_directory(parent) returns false with no error on both platforms.
+  // That path must report kStorageIoFailed ("exists but is not a
+  // directory"), not kInvalidArgument ("does not exist").
+  const auto blocker = dir_ / "parent-is-file";
+  std::ofstream(blocker) << "x";
+  const auto target = blocker / "data.bin";
+  auto result = write_file_atomic_with_backend(
+      fake_, target, bytes_of("payload"), atomic_write_options{});
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code, qcore::storage::errors::kStorageIoFailed);
+  EXPECT_NE(result.error().message.find("not a directory"), std::string::npos)
+      << result.error().message;
+}
+
+TEST(AtomicFileClassify, D38_ClassifyParentStatErrorSyntheticCodes) {
+  // D-38: pin the full parent-stat classification table with synthetic
+  // error codes (no filesystem involved), deterministic on all platforms.
+  using qcore::storage::detail::classify_parent_stat_error;
+  namespace se = qcore::storage::errors;
+
+  EXPECT_EQ(classify_parent_stat_error(
+                std::make_error_code(std::errc::permission_denied), false,
+                false),
+            se::kStorageAccessDenied);
+  EXPECT_EQ(classify_parent_stat_error(
+                std::make_error_code(std::errc::not_a_directory), false, false),
+            se::kStorageIoFailed);
+  EXPECT_EQ(classify_parent_stat_error(
+                std::make_error_code(std::errc::no_such_file_or_directory),
+                false, false),
+            qcore::errors::kInvalidArgument);
+  EXPECT_EQ(classify_parent_stat_error(
+                std::make_error_code(std::errc::no_such_file_or_directory),
+                false, true),
+            se::kStorageIoFailed);
+  EXPECT_EQ(classify_parent_stat_error(
+                std::make_error_code(std::errc::io_error), false, false),
+            se::kStorageIoFailed);
+  EXPECT_EQ(classify_parent_stat_error(std::error_code{}, false, false),
+            se::kStorageIoFailed);
+  EXPECT_EQ(classify_parent_stat_error(std::error_code{}, true, false),
+            qcore::errors::kOk);
 }
 
 TEST_F(AtomicFileTest, CleanupContinuesPastOneFailure) {

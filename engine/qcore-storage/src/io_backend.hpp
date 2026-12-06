@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <span>
+#include <system_error>
 #include <vector>
 
 #include "qcore/error.hpp"
@@ -124,6 +125,14 @@ qcore::result<void> replace_with_retry(
     io_backend& backend, const std::filesystem::path& temp,
     const std::filesystem::path& target,
     const atomic_write_options& options);
+
+// D-38: classifies the parent-directory stat outcome into a qcore
+// error code (kOk when parent is a directory, kInvalidArgument when
+// genuinely absent, kStorageAccessDenied on permission_denied,
+// kStorageIoFailed when blocked by a regular file or other stat error).
+int classify_parent_stat_error(const std::error_code& ec,
+                               bool parent_is_directory,
+                               bool blocking_ancestor_is_file);
 
 // Atomic write over an explicit backend (the test seam entry point).
 qcore::result<void> write_file_atomic_with_backend(
