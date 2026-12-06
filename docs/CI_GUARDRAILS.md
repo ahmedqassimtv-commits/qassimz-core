@@ -481,3 +481,27 @@ windows platform so the manifest installs on Linux.
 الانتقال إلى إصدار رئيسي أحدث: حدّث رقم الإصدار في
 `tidy-next.yml` ليبقى دائمًا على «التالي»، وراجع أرقام
 الانجراف قبل تحريك التثبيت.
+
+تثبيت الـ wheel في `tidy-next.yml` مثبّت بالـ hash
+(`--require-hashes`): ‏`clang-tidy==23.1.6` بعجلة manylinux
+x86_64 وSHA-256
+`d1e5374190dec5976901dde4881eba7a11ce38f3c65b84c5364ac59f26ff042d`
+(تحقّق منه مقابل أرتيفاكت PyPI عند التثبيت، 2026-12-06).
+أرقام الانجراف أعلاه قِيست بهذا البناء بالضبط. أي تحديث
+للإصدار يحدّث الـ hash معه في نفس التغيير.
+
+## 13. قيد بارسر الـ bridge: لا arrays في أي payload
+
+قيد محرك موثّق (لا كود في هذا القيد): بارسر JSON عندنا يرفض
+الـ arrays رفضًا قاطعًا — `bad_json("arrays are not
+supported")` عند `engine/qcore-json/src/json.cpp:183`،
+والـ bridge يشترط أن يكون `payload` كائنًا
+(`engine/qcore-host/include/qcore/host/bridge.hpp:15`).
+الأنواع المدعومة: objects/strings/numbers/booleans/null
+فقط.
+
+النتيجة العملية: أي قائمة (ملفات، نتائج فحص، عناصر) تُرسل
+كـ **objects** لا arrays — مثلًا كائن بمفاتيح مرقّمة أو
+كائنات متداخلة بمعرّفات — في كل payload يمر بالـ bridge أو
+بأي مستهلك لـ qcore-json. من يحتاج قائمة حقيقية يحتاج تغيير
+بارسر مقصودًا بأمر مستقل، لا التفافًا صامتًا.

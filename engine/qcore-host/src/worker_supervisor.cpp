@@ -1136,6 +1136,10 @@ struct worker_supervisor::impl {
       thread_done = true;
     }
     wake.notify_all();
+    // F-15: the pump is no longer alive only now — after every
+    // callback drain and state publish above. A start() refused
+    // during a detached predecessor's exit may proceed from here.
+    pump_alive.store(false, std::memory_order_release);
   }
 
   worker_supervisor_options options;
@@ -1150,6 +1154,13 @@ struct worker_supervisor::impl {
   // first, against pump_thread_id).
   std::mutex lifecycle_mutex;
   std::atomic<std::thread::id> pump_thread_id{};
+  // F-15: true from just before the pump thread is spawned until
+  // pump_main actually exits. A stop() that hits its deadline
+  // detaches the thread (D-10) — the thread object stops being
+  // joinable while the pump is still running, so joinable() alone
+  // cannot gate start(). start() refuses while this is set, so a
+  // second pump can never run beside a detached predecessor.
+  std::atomic<bool> pump_alive{false};
   std::atomic<bool> stop_requested{false};
   // Log lines the sink threw on (see log()): counted so a broken
   // log path is observable state, not a silent swallow.
@@ -1304,6 +1315,14 @@ qcore::result<void> worker_supervisor::start() {
         "start() must not be called from a worker call callback"));
   }
   std::unique_lock<std::mutex> lifecycle_lock(im.lifecycle_mutex);
+  // F-15: a detached predecessor (stop() deadline expiry, D-10)
+  // may still be running even though its thread object is no
+  // longer joinable. Refuse to spawn a second pump beside it.
+  if (im.pump_alive.load(std::memory_order_acquire)) {
+    return qcore::result<void>::err(supervisor_error(
+        qcore::errors::kInvalidArgument,
+        "previous worker pump thread is still exiting"));
+  }
   if (im.thread.joinable()) {
     bool done = false;
     {
@@ -1353,8 +1372,10 @@ qcore::result<void> worker_supervisor::start() {
     // D-10: the thread holds a shared copy of the impl so a
     // stop() deadline expiry can detach it safely.
     const std::shared_ptr<impl> self = impl_;
+    im.pump_alive.store(true, std::memory_order_release);
     im.thread = std::thread([self] { self->pump_main(); });
   } catch (const std::system_error&) {
+    im.pump_alive.store(false, std::memory_order_release);
     // No pump thread exists: mark the cycle done so call()
     // completes on the calling thread instead of queueing into a
     // mailbox nobody drains, and a later start() can retry.

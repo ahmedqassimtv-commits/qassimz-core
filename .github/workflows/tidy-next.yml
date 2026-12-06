@@ -52,7 +52,16 @@ jobs:
       - name: Install clang-tidy 23.1.6 (next major, warn-only)
         continue-on-error: true
         run: |
-          pip install --user clang-tidy==23.1.6
+          # Hash-pinned (owner SHA-pinning rule): the manylinux
+          # x86_64 wheel for clang-tidy 23.1.6, sha256 verified
+          # against the PyPI artifact. --require-hashes makes pip
+          # refuse any other bytes. Drift measured with this exact
+          # build: 16x bugprone-signed-bitwise (framing.cpp), 7x
+          # (crash_format.hpp), 9x
+          # performance-prefer-single-char-overloads
+          # (diagnostics.cpp) — CI_GUARDRAILS §12.
+          printf 'clang-tidy==23.1.6 --hash=sha256:d1e5374190dec5976901dde4881eba7a11ce38f3c65b84c5364ac59f26ff042d\n' > /tmp/tidy-next-requirements.txt
+          pip install --user --require-hashes -r /tmp/tidy-next-requirements.txt
           ~/.local/bin/clang-tidy --version
       - name: Configure (linux-gcc-debug)
         continue-on-error: true

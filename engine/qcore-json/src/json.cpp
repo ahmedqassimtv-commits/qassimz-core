@@ -9,9 +9,13 @@
 #include "qcore/verify.hpp"
 
 #include <charconv>
+#include <clocale>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#if !defined(_WIN32)
+#include <locale.h>
+#endif
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,6 +28,20 @@ qcore::error json_error(const std::string& message) {
 }
 
 bool is_digit(char c) { return c >= '0' && c <= '9'; }
+
+// F-17: strtod pinned to the "C" locale (decimal separator '.'),
+// independent of the process C locale. The locale object is
+// created once and intentionally never freed (process-lifetime,
+// like the C locale itself).
+double strtod_c_locale(const char* text, char** end) {
+#if defined(_WIN32)
+  static const _locale_t c_locale = _create_locale(LC_ALL, "C");
+  return _strtod_l(text, end, c_locale);
+#else
+  static const locale_t c_locale = newlocale(LC_ALL_MASK, "C", nullptr);
+  return strtod_l(text, end, c_locale);
+#endif
+}
 
 int hex_value(char c) {
   if (c >= '0' && c <= '9') {
@@ -400,12 +418,20 @@ class parser {
         ++pos_;
       }
     }
-    // The grammar above was validated, so strtod must consume the token;
-    // only a non-finite result (e.g. 1e999) is still a failure. An
-    // underflowing value (e.g. 1e-999) stays finite and is accepted.
+    // The grammar above was validated, so the conversion must
+    // consume the token; only a non-finite result (e.g. 1e999) is
+    // still a failure. An underflowing value (e.g. 1e-999) stays
+    // finite and is accepted.
+    // F-17: std::strtod follows the C locale's decimal separator,
+    // so under a comma-decimal locale "1.5" would parse as 1 and
+    // fail the full-consumption check. Convert with an explicit
+    // "C" locale instead (strtod_l / _strtod_l): same overflow
+    // semantics as before (HUGE_VAL on overflow, finite 0/subnormal
+    // on underflow), decimal separator pinned to '.'. Grammar is
+    // unchanged (validated above).
     const std::string token(text_.substr(start, pos_ - start));
     char* end = nullptr;
-    const double value = std::strtod(token.c_str(), &end);
+    const double value = strtod_c_locale(token.c_str(), &end);
     if (end != token.c_str() + token.size()) {
       return bad_json("invalid number");
     }
