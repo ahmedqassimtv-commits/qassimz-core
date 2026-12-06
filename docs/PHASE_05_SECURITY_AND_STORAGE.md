@@ -278,8 +278,10 @@ Phase 06 Step 4.3b and **Subfolders inside the app dir** by
   DPAPI check (another user's envelope fails closed, DPAPI error
   2005) were run on the owner's PC and closed in Issue #26.
   Plainly: Credential Manager and the app-dir DLL probe under a
-  non-admin account were **not** covered by that check and remain
-  CI-only evidence.
+  non-admin account were **not** covered by that check; they are
+  covered on hosted CI instead, where the standard-user suites run
+  under a throwaway local standard account with a loaded profile
+  (Phase 06 Step 4 items 4.1/4.2).
 - **Self-hosted runner**: the plan exists
   (`qassimz-self-hosted-runner-plan.md`); until it runs, real
   `sleep_ms` timing remains a declared coverage gap, not a CI

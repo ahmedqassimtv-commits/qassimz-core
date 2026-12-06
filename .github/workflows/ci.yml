@@ -156,8 +156,8 @@ jobs:
           powershell.exe -NoProfile -ExecutionPolicy Bypass
           -File .github/scripts/run_as_standard_user.ps1
           -ExePath out/build/windows-msvc-release/engine/qcore-security/qcore-security-standard-user-tests.exe
-          -GTestFilter 'CredentialManagerStandardUserTest.*'
-          -ExpectedPassed 1
+          -GTestFilter 'CredentialManagerStandardUserTest.*:AppdirDllStandardUserTest.*'
+          -ExpectedPassed 3
 
   prod-worker:
     name: production worker (no test surface)
