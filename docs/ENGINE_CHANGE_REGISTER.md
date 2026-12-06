@@ -1,0 +1,726 @@
+# سجل تغييرات المحرك: QASSIMZ Core (qassimz-core)
+
+**حالة الملف:** سجل مرجعي حي. أي تغيير يمس `engine/` أو يغيّر قيمة قابلة للضبط يضيف قيدًا جديدًا هنا في نفس الـ PR.
+
+**مبني من:** شجرة `main` عند `78d7b8c` (Merge PR #57، 2026-12-06 22:40 +0200). 349 كوميتًا، 45 PR مدمجًا، 5 تاجات: `phase-02-complete`، `phase-03-complete`، `v0.2.1`، `phase-05-complete`، `phase-06-complete`.
+
+**طريقة القراءة:** الفهرس في §1 يكفي للمسح السريع. التفاصيل في §2 مرتبة زمنيًا بمعرّف ثابت `REG-xxx`. جدول القيم الحيّة في §3 هو ما يُفتح عند الحاجة لضبط رقم. قرارات المالك في §4. المعلّق وغير المتحقق في §5.
+
+---
+
+## 0. قواعد هذا السجل
+
+1. **المعرّف ثابت:** `REG-xxx` لا يتغير ولا يُعاد استخدامه. لو تغيّر سلوك قيد قديم، يُضاف قيد جديد ويُشار إلى القديم في سطر "يراجع".
+2. **كل قيد فيه ثمانية حقول:** التاريخ، الـ PR وكوميت الدمج، ما تغيّر، لماذا، الملفات، الثوابت والقيم، كيف تراجع، وكيف تضبط.
+3. **معرّفات الريبو الأصلية تُحفظ كما هي:** `D-xx` (عيوب Phase 06)، `F-xx` (عيوب Order 49)، `HOST-xx`، `APP-xx`، `SEC-xx`، `BULK-01`، `DIAG-01`، `IPC-xx`. لا نعيد تسميتها.
+4. **"غير متحقق" تعني:** لم أقرأها من الشجرة أو من سجل الريبو، أو أن الشجرة تخالفها. تُذكر صراحة ولا تُقدَّم كحقيقة.
+5. **الدمج في هذا الريبو rebase-merge في معظم الـ PRs**، فـ `merge_commit_sha` عند GitHub هو آخر كوميت في الفرع لا كوميت دمج حقيقي. لذلك "كوميت الدمج" في هذا السجل يعني الكوميت الذي عليه الـ PR على `main`، وهو ما يظهر في `git log --first-parent`.
+6. **التراجع:** لأن التاريخ خطي بعد الـ rebase، التراجع عن PR كامل يتم بـ `git revert` على مدى كوميتاته، لا على كوميت واحد. كل قيد يذكر المدى.
+
+---
+
+## 1. الفهرس
+
+| ID | التاريخ | PR / كوميت | المحور | ماذا تغيّر |
+|---|---|---|---|---|
+| REG-001 | 2026-11-29 | `c6ab93b`, `25bbe91`, `f0a6655` | بناء | CMake + vcpkg مثبّت + presets + CI ويندوز + qcore-base |
+| REG-002 | 2026-11-29 | `3427b7c`, `0b70271` | أساس | error/result/config/RAII + logging + diagnostics + crash-test |
+| REG-003 | 2026-11-29 | `45559ec` | عقد الواجهة | bridge v1 + آلة lifecycle + آلة recovery + سياسة الأمان |
+| REG-004 | 2026-11-30 | `52e7e13` | host | WebView2 + نافذة Win32 + توصيل الـ host + أكواد خروج |
+| REG-005 | 2026-11-30 | `e45eca4` | host | تطبيق الإثبات + حفظ حالة النافذة + حد أدنى للحجم |
+| REG-006 | 2026-11-30 | `456c9f1`, `0c0c6d5` | إصدار/CI | إغلاق Phase 03، 0.2.0، اشتقاق الإصدار في CI وإلغاء الرنات المتجاوزة |
+| REG-007 | 2026-11-30 | `0cde5ab` | IPC | الطبقة المنطقية: protocol/framing/channel/auth/router + حدود |
+| REG-008 | 2026-11-30 | PR #4 (`8b5ad81`) | IPC | النقل الفعلي: Named Pipes + Job Objects + worker تجريبي |
+| REG-009 | 2026-12-01 | PR #5 (`1aa7051`), PR #6 (`e5cc24a`) | CI | تقسيم tidy/analyze، tidy على المتغير فقط، ثلاث حالات |
+| REG-010 | 2026-12-01 | PR #7 (`74a366d`) | Phase 04 | إغلاق Phase 04 + نطاق v0.2.1 في `docs/V0_2_1.md` |
+| REG-011 | 2026-12-01 | PR #8 (`bc236c8`) | IPC | الموجة العاجلة: unique_resource NULL، decoder latch، عقد الخيوط |
+| REG-012 | 2026-12-02 | PR #9 (`1d7de10`) | host | ميزانية recovery مع بوابة استقرار `stability_seconds` |
+| REG-013 | 2026-12-02 | PR #10 (`ecf379a`) | تشخيص | crash handler بلا تخصيص، مسارات wide، `dump_written` |
+| REG-014 | 2026-12-03 | PR #12 (`7633a62`) | host | تثبيت إعدادات WebView2 + أرضية Runtime 94.0.992.31 |
+| REG-015 | 2026-12-03 | PR #13 (`b303d6e`) | أساس | دروز اختبار خلف `QASSIMZ_TESTING` + اختبار اسم pipe عربي |
+| REG-016 | 2026-12-03 | PR #14 (`bbd85f4`) | إصدار | رفع الإصدار إلى 0.2.1 ووسم `v0.2.1` |
+| REG-017 | 2026-12-03 | PR #15 (`227d80e`) | أمان | threat model + تصلّب DLL + احتواء المسارات + هوية عميل IPC |
+| REG-018 | 2026-12-03 | PR #16 (`5c25192`) | أمان | crypto + DPAPI + Credential Manager + Ed25519 + Authenticode |
+| REG-019 | 2026-12-03 | PR #17 (`d3df6eb`) | تخزين | qcore-storage + qcore-json مشترك |
+| REG-020 | 2026-12-03 | PR #18 (`94aef40`), PR #19 (`91f7f4c`) | أمان/CI | مسبار تحميل DLL من مجلد التطبيق تحت 0xA00 وضبطه السلبي |
+| REG-021 | 2026-12-03 | PR #20 (`5aaeea9`), PR #22 (`a104fe7`) | CI | مهلة اكتشاف gtest = 30 ثانية في كل المواضع |
+| REG-022 | 2026-12-03 | PR #21 (`2730542`) | تخزين | SQLite + migrations + مخزن rollback دائم |
+| REG-023 | 2026-12-04 | PR #23 (`cc7a7cf`) | شامل | كنس 83 عيبًا: base/logging/diagnostics/json/ipc/security/storage/host/apps |
+| REG-024 | 2026-12-04 | PR #27 (`198f0b0`), PR #29 (`438a5bc`), PR #36 (`375c0d6`) | host | latching للإيقاف + watchdog لمهلة الإنهاء + احتواء فشل إنشاء الخيط |
+| REG-025 | 2026-12-04 | PR #32 (`4264e12`), PR #37 (`f10e1d3`) | أمان | قائمة المفاتيح المقبولة والمفاتيح الملغاة وتثبيت مفاتيح الإنتاج |
+| REG-026 | 2026-12-04 | PR #39 (`72dae56`) | Phase 05 | إغلاق Phase 05 توثيقيًا ووسم `phase-05-complete` |
+| REG-027 | 2026-12-05 | PR #40 (`16800c6`) | Phase 06 | تخزين حي + مشرف worker + توصيل الأمان في مسارات الإنتاج |
+| REG-028 | 2026-12-05 | PR #38 (`9b573d3`), PR #41 (`57fc2f7`) | أدوات | أوضاع protect/unprotect في qassimz-smoke + تسجيل فحص Defender |
+| REG-029 | 2026-12-06 | PR #42 (`162bcc5`), PR #43 (`b4d05e8`) | عيوب | 20 عيبًا: 9 host (D-21..D-28, D-44) و11 محرك (D-32..D-42) |
+| REG-030 | 2026-12-06 | PR #44 (`3fe94f2`) | عيوب | Batch 4: D-45، D-46، D-47، D-32 إثبات، وF-01/F-02/F-04/F-06 |
+| REG-031 | 2026-12-06 | PR #45 (`759a583`) | CI | sharding: clang-tidy ×6 و/analyze ×2، تغطية 108/108 |
+| REG-032 | 2026-12-06 | PR #47 (`870830a`) | CI/أمان | إغلاق فجوات Phase 06: 4.1، 4.2، 4.4 على CI مستضاف |
+| REG-033 | 2026-12-06 | PR #48 (`70d5f5e`) | CI | إصلاحات بوابات C1–C5 (Order 48) |
+| REG-034 | 2026-12-06 | PR #49 (`e3e6402`) | host | F-16: مقارنة أصل الرسالة بدل مطابقة النص الكامل |
+| REG-035 | 2026-12-06 | PR #50 (`6fae87d`) | توثيق | مجموعة أبحاث ANE (لا تغيير في المحرك) |
+| REG-036 | 2026-12-06 | PR #51 (`1d4c7a1`) | CI | Order 49 Batch 1: جعل البوابات صادقة (F-04، F-05، F-03، I-02، F-07) |
+| REG-037 | 2026-12-06 | PR #52 (`a80ad2b`) | بناء | Order 49 Batch 2: قابلية النقل ثم `-Werror` (F-01، F-02، F-06) |
+| REG-038 | 2026-12-06 | PR #53 (`b499cef`) | تصميم | BULK-01: تصميم مسار نقل البيانات الكبيرة + قرارات المالك الثلاثة |
+| REG-039 | 2026-12-06 | PR #54 (`9897442`) | CI | Order 49 Batch 3: انجراف الأدوات (F-08، F-09) |
+| REG-040 | 2026-12-06 | PR #55 (`8869271`) | IPC | F-10: عدّ البايتات المسحوبة غير المسلَّمة |
+| REG-041 | 2026-12-06 | PR #56 (`1e4c078`) | تخزين/host | Order 49 Batch 5: F-11، F-14، F-12، F-15، F-17 + تثبيت tidy-next بالهاش |
+| REG-042 | 2026-12-06 | PR #57 (`78d7b8c`) | أمان | Order 52: الثقة في الـ worker ببصمة المحتوى بدل الشهادة |
+| REG-043 | 2026-12-06 | PR #58 (غير مدمج) | تصميم | ستة تعديلات BULK-01 + اعتماد أربع حصص v1 |
+| REG-044 | 2026-12-06 | (هذا الملف) | حكم | إنشاء سجل تغييرات المحرك نفسه |
+
+---
+
+## 2. القيود
+
+### REG-001 · بنية البناء (Phase 01)
+
+- **التاريخ:** 2026-11-29
+- **PR / كوميت:** لا PR (دفع مباشر) · `c6ab93b` (البنية)، `25bbe91` (vcpkg كـ submodule)، `f0a6655` (CI)، `e9a0899` (تثبيت LLVM)
+- **ما تغيّر:** أول بنية CMake للمشروع: `cmake_minimum_required 3.28`، C++20، vcpkg كـ submodule مثبّت، presets، مكتبة `qcore-base` كهيكل فارغ، وworkflow ويندوز فيه build+test وstatic analysis.
+- **لماذا:** Phase 01 من خطة المشروع: البنية والـ CI قبل أي كود محرك. `25bbe91` لأن الرن الأول فشل بلا vcpkg مثبّت، و`e9a0899` لأن `Zc:__cplusplus` ونسخة clang-tidy غير المثبتة أفشلتا الرن الثاني.
+- **الملفات:** `CMakeLists.txt`، `CMakePresets.json`، `vcpkg.json`، `third_party/vcpkg`، `.github/workflows/ci.yml`، `engine/qcore-base/**`.
+- **الثوابت والقيم:** `CMAKE_CXX_STANDARD 20`، `cmake_minimum_required 3.28`، clang-tidy مثبّت على **LLVM 22.1.8**، `Zc:__cplusplus`.
+- **التراجع:** لا تراجع عملي: كل ما بعده يبني عليه. لتغيير الإصدار أو الأدوات استخدم REG-039 وREG-031.
+- **الضبط:** نسخة CMake في `CMakeLists.txt:3`، نسخة clang-tidy في `.github/workflows/ci.yml` وفي `docs/CI_GUARDRAILS.md §12`.
+
+### REG-002 · نواة Phase 02: error/result/config/RAII + logging + diagnostics
+
+- **التاريخ:** 2026-11-29
+- **PR / كوميت:** لا PR · `3427b7c` (النواة)، `0b70271` (وظيفة crash-test)، `ce6da34` (polish: `SetThreadStackGuarantee`)
+- **ما تغيّر:** `qcore::error` وأكواد `kOk/kNotFound/kInvalidArgument/kIoError/kUnsupported/kInternal` (0..5)، `result<T>`، `config`، حُرّاس RAII، مكتبة `qcore-logging` بسجل دوّار، مكتبة `qcore-diagnostics` مع حصاد stack trace وdump، وأداة `qcore-crash-test` مع وظيفة CI مستقلة.
+- **لماذا:** Phase 02 من الخطة: الأساس الذي يُبنى عليه كل شيء، مع إثبات أن الـ crash handler يعمل فعلًا في CI لا على الورق.
+- **الملفات:** `engine/qcore-base/**`، `engine/qcore-logging/**`، `engine/qcore-diagnostics/**`، `.github/workflows/ci.yml`.
+- **الثوابت والقيم:** سجل: `max_file_bytes = 1 MiB`، `max_rotated_files = 3`، `ring_capacity = 256`، `kMaxQueueRecords = 1024`، `kFlushTimeoutSeconds = 5`. حصاد stack: افتراضي 64 إطارًا بسقف `kMaxCapture = 256`. `SetThreadStackGuarantee(32768)`.
+- **التراجع:** `git revert 3427b7c ce6da34` غير عملي (كل المحرك فوقه). التراجع الجزئي عن قيمة = تعديلها في مكانها في §3.
+- **الضبط:** `engine/qcore-logging/include/qcore/logging.hpp:71-73,150-151`، `engine/qcore-diagnostics/src/diagnostics.cpp` (`kMaxCapture`).
+
+### REG-003 · عقد bridge v1 + آلتا lifecycle وrecovery + سياسة الأمان
+
+- **التاريخ:** 2026-11-29
+- **PR / كوميت:** لا PR · `45559ec` (Phase 03 الخطوة 2)، `bd1f39d` (إصلاح tidy)
+- **ما تغيّر:** عقد الرسائل بين الواجهة والـ host: مغلف `{version,id,type,payload}`، بارسر JSON صارم، مدقّقات payload، آلة حالة `lifecycle` بجدول انتقالات مجمّد، آلة `recovery` بميزانية فشل، وسياسة أمان للتنقل وأصل الرسائل. 109 اختبارات GTest.
+- **لماذا:** فصل المنطق الخالص عن Win32 ليصبح قابلًا للاختبار بلا نافذة: كل قرار أمني أو قرار استرداد يُثبت على Linux وعلى Windows بنفس الكود.
+- **الملفات:** `engine/qcore-host/include/qcore/host/{bridge,lifecycle,recovery,security}.hpp`، `engine/qcore-json/**` (لاحقًا نُقل لـ qcore-json في REG-019)، اختبارات `engine/qcore-host/tests/**`.
+- **الثوابت والقيم:** `kProtocolVersion = 1`، `kMaxMessageBytes = 64 KiB`، `kMaxMessageIdLength = 64`، `kMaxJsonDepth = 32`، `kDefaultAllowedHost = "app.qassimz.local"`، recovery: `max_failures = 3` و`window_seconds = 60`.
+- **التراجع:** `git revert 45559ec` يهدم عقد الواجهة بالكامل. للتراجع عن رقم واحد: §3.
+- **الضبط:** `engine/qcore-host/include/qcore/host/bridge.hpp:113-120`، `recovery.hpp:101-108`، `security.hpp:36`.
+- **ملاحظة:** `stability_seconds` لم يكن موجودًا هنا. أُضيف في REG-012.
+
+### REG-004 · WebView2 + نافذة Win32 + توصيل الـ host
+
+- **التاريخ:** 2026-11-30
+- **PR / كوميت:** لا PR · `52e7e13` (الخطوة 3)، `57c1721`، `fa6a428` (إصلاحات رن)
+- **ما تغيّر:** محوّل WebView2 حقيقي، نافذة Win32، توصيل `host`، أكواد خروج مسمّاة، مصانع `unique_ptr`، تحقق `bad_payload`، هوية التطبيق، UTF-8، DPI، و`WM_ENDSESSION`.
+- **لماذا:** أول مرة يعمل فيها المحرك كنافذة حقيقية على ويندوز. الأكواد المسمّاة حتى يستطيع أي شخص قراءة سبب الخروج من رقمه.
+- **الملفات:** `engine/qcore-host/src/{webview.cpp,window.cpp,host.cpp}`، `engine/qcore-host/include/qcore/host/{webview,window,host}.hpp`، `apps/qassimz-host/**`.
+- **الثوابت والقيم:** أكواد الخروج `kExitClean=0`، `kExitStartupFailure=1`، `kExitTeardownFailure=2`، `kExitRuntimeMissing=3`، `kExitBrowserFailure=4`. أخطاء WebView2: `kErrorWebView2RuntimeMissing = 1001`.
+- **التراجع:** `git revert 52e7e13` لا معنى له الآن. تغيير كود خروج = تعديل في `host.hpp` وتحديث `exit_code_for_startup_error` واختباراته.
+- **الضبط:** `engine/qcore-host/include/qcore/host/host.hpp:49-53`، `webview.hpp:35,44`.
+
+### REG-005 · تطبيق الإثبات وحفظ حالة النافذة
+
+- **التاريخ:** 2026-11-30
+- **PR / كوميت:** لا PR · `e45eca4`، `98b1acf` (إصلاح C2662)
+- **ما تغيّر:** تطبيق `qassimz-host` الكامل (main + ui)، حفظ واستعادة حالة النافذة، وحد أدنى قابل للضبط لحجم النافذة.
+- **لماذا:** إثبات أن العقد يعمل من طرف إلى طرف، وأن حالة النافذة تُحفظ كما يتوقع المستخدم.
+- **الملفات:** `apps/qassimz-host/**`، `engine/qcore-host/src/detail/window_state.hpp`، `engine/qcore-host/src/detail/window_geometry.hpp`.
+- **الثوابت والقيم:** `kMinVisibleIntersection = 100` (بكسل) قبل اعتبار النافذة مرئية عند الاستعادة.
+- **التراجع:** `git revert e45eca4` يعيد التطبيق إلى الهيكل الفارغ.
+- **الضبط:** `engine/qcore-host/src/detail/window_geometry.hpp:52`.
+
+### REG-006 · إغلاق Phase 03 ورفع الإصدار إلى 0.2.0
+
+- **التاريخ:** 2026-11-30
+- **PR / كوميت:** لا PR · `456c9f1` (الإغلاق)، `0c0c6d5` (CI)
+- **ما تغيّر:** رفع الإصدار إلى 0.2.0، تقرير Phase 03، وتغييرات CI: اشتقاق الإصدار المتوقع من `CMakeLists.txt`، تخطي الرنات التي لا تغيّر إلا `.md`، وإلغاء الرنات المتجاوزة على نفس الفرع.
+- **لماذا:** إغلاق المرحلة رسميًا، ومنع CI من مقارنة إصدار مكتوب بخط اليد (سبب فشل سابق).
+- **الملفات:** `CMakeLists.txt`، `engine/qcore-base/src/version.cpp`، `.github/workflows/ci.yml`، `docs/PHASE_03_*.md`.
+- **الثوابت والقيم:** الإصدار 0.2.0، و`paths-ignore` للـ `.md` (لاحقًا صار قاعدة في `CI_GUARDRAILS §7`)، و`cancel-in-progress: true`.
+- **التراجع:** `git revert 0c0c6d5` يعيد الرنات على كل دفعة توثيق، وهو ما يجعل CI أبطأ بلا فائدة.
+- **الضبط:** `.github/workflows/ci.yml` (`concurrency`, `paths-ignore`).
+
+### REG-007 · الطبقة المنطقية لـ IPC (Phase 04 الخطوة 1)
+
+- **التاريخ:** 2026-11-30
+- **PR / كوميت:** لا PR · `0cde5ab`، `b943199`، `fc20872` (إصلاحات رن 37 و38)
+- **ما تغيّر:** `qcore-ipc`: بروتوكول، framing بترميز طول، channel بحدود طوابير، auth بـ token جلسة، router بجدول معالجات، و96 اختبارًا.
+- **لماذا:** Phase 04 الخطوة 1: عزل منطق الاتصال بين الـ host والـ worker عن Win32 قبل لمس الـ pipes.
+- **الملفات:** `engine/qcore-ipc/include/qcore/ipc/{protocol,framing,channel,auth,router}.hpp` و`src/`، `engine/qcore-ipc/tests/**`.
+- **الثوابت والقيم:** `kDefaultMaxFrameBytes = 1 MiB`، `kHardMaxFrameBytes = 16 MiB`، `kDefaultMaxPendingRequests = 64`، `kHardMaxPendingRequests = 1024`، `kDefaultMaxOutboundBytes = 4 MiB`، `kHardMaxOutboundBytes = 16 MiB`، `kMaxTypeLength = 128`. أكواد الأخطاء `1001..1018`. افتراضيات القناة: `handshake_timeout 5000ms`، `request_timeout 5000ms`، `heartbeat_interval 1000ms`، `heartbeat_miss_threshold 3`، `reconnect_max_attempts 5`، `reconnect_base_delay 100ms`، `reconnect_max_delay 5000ms`، `reconnect_stability_period 5000ms`، `max_inbound_frames_per_second 10000`.
+- **التراجع:** `git revert 0cde5ab` يزيل IPC بالكامل. تعديل حد = `protocol.hpp` أو `channel.hpp`، مع تحديث `validate_ipc_options` والاختبارات.
+- **الضبط:** `engine/qcore-ipc/include/qcore/ipc/protocol.hpp:38-52,115-132`، `channel.hpp:91-129`.
+
+### REG-008 · نقل Win32 الفعلي: Named Pipes + Job Objects (Phase 04 الخطوة 2)
+
+- **التاريخ:** 2026-11-30
+- **PR / كوميت:** PR #4 · كوميتات الفرع تنتهي عند `8b5ad81`، وفيها `45c6738` (إصلاحات مراجعة: إعادة ضبط decoder، `unique_handle` NULL، حماية من الرفرفة، PID إلزامي)
+- **ما تغيّر:** نقل `transport_win32` عبر Named Pipes، إدارة العملية الابنة بـ Job Objects (kill-on-close)، worker تجريبي، طوابير محدودة، `cancel_request`، fuzz بعشرة آلاف بذرة، و7 سيناريوهات فشل.
+- **لماذا:** المرحلة التي حوّلت IPC من منطق مختبَر إلى قناة حقيقية بين عمليتين، مع فرض أن الـ worker لا ينجو من موت الـ host.
+- **الملفات:** `engine/qcore-ipc/src/{transport_win32.cpp,process_win32.cpp}`، `include/qcore/ipc/{transport,process}.hpp`، `apps/qassimz-ipc-worker/**` (نشأ لاحقًا كـ `worker/` ثم `apps/qassimz-ipc-worker`).
+- **الثوابت والقيم:** `kSessionTokenBytes = 32` (في `protocol.hpp:55`)، PID إلزامي في الاتصال، Job Object بحد عملية واحدة.
+- **التراجع:** `git revert 8b5ad81` يزيل النقل ويترك IPC منطقًا فقط.
+- **الضبط:** `engine/qcore-ipc/include/qcore/ipc/protocol.hpp:55`، `process.hpp:129-175` (سطح `child_process`).
+
+### REG-009 · تسريع CI وتقسيم clang-tidy
+
+- **التاريخ:** 2026-12-01
+- **PR / كوميت:** PR #5 (`1aa7051`)، PR #6 (`e5cc24a`)
+- **ما تغيّر:** فصل tidy عن /analyze، تشغيل tidy بالتوازي، action محلي لإعداد MSVC، ثم ثلاث حالات لـ tidy: `changed` على PRs التي تلمس C++ فقط، `full` عند لمس headers/CMake/`.github` وعند كل دفع على `main`، و`skip` بلا تغيير C++.
+- **لماذا:** رن `main` كان يستهلك 19 إلى 24 دقيقة، وكل إصلاح صغير ينتظر تحليلًا كاملًا. الحالات الثلاث تُبقي البوابة صارمة على `main` وسريعة على الفروع.
+- **الملفات:** `.github/workflows/ci.yml`، `.github/actions/setup-msvc/**`، `docs/CI_GUARDRAILS.md §7`.
+- **الثوابت والقيم:** `main` دائمًا `full`، الـ PR `changed` إلا إذا لمس headers/CMake/`.github`، `skip` عند غياب C++.
+- **التراجع:** `git revert e5cc24a` يعيد tidy كاملًا على كل PR (أبطأ وأكثر أمانًا). تغيير المحفّزات في `CI_GUARDRAILS §7`.
+- **الضبط:** `.github/workflows/ci.yml` (وظيفة `static-analysis-tidy`)، `docs/CI_GUARDRAILS.md §7`.
+
+### REG-010 · إغلاق Phase 04 ونطاق v0.2.1
+
+- **التاريخ:** 2026-12-01
+- **PR / كوميت:** PR #7 (`74a366d`)
+- **ما تغيّر:** `docs/V0_2_1.md` كسجل نطاق ملزم، تصحيح `PHASE_04_IPC_PLAN.md`، سطر حالة Phase 04، وقسم CI في README.
+- **لماذا:** قرار المالك (2026-12-01، 01:34) أن إغلاق Phase 04 يحتاج سجلًا مكتوبًا في الريبو لا استثناءً شفهيًا، وأن أي بند خارج نطاق v0.2.1 يُسجَّل "مقترح غير معتمد".
+- **الملفات:** `docs/V0_2_1.md`، `docs/PHASE_04_IPC_PLAN.md`، `README.md`.
+- **الثوابت والقيم:** قاعدة التتبع: كل بند يعود إلى `QASSIMZ_MASTER_AUDIT.md` أو إلى قرار مالك بتاريخه، وإلا فهو غير معتمد.
+- **التراجع:** `git revert 74a366d` يترك المرحلة بلا سجل مكتوب.
+- **الضبط:** هذا الملف لا يحمل أرقام تشغيل، بل قاعدة: أي بند جديد في النطاق يحتاج قرارًا بتاريخه.
+
+### REG-011 · الموجة العاجلة: unique_resource، decoder latch، عقد الخيوط
+
+- **التاريخ:** 2026-12-01
+- **PR / كوميت:** PR #8 (`bc236c8`)، ثلاث كوميتات مرتبة
+- **ما تغيّر:** (1) إثبات وإصلاح دلالة `reset(nullptr)` في `unique_resource`/`unique_handle`، (2) إعادة ضبط decoder الإطارات بعد إطار تالف أو متجاوز بلا بقايا، (3) `docs/IPC_THREADING_CONTRACT.md`: الـ router والـ channel والـ transport محصورة في خيط الـ pump.
+- **لماذا:** نتائج مراجعة Phase 04 الخطوة 2: خطر إغلاق مقبض حقيقي عند `reset(nullptr)`، وتسرب حالة decoder بين استخدامين، وغياب عقد خيوط مكتوب. قرار المالك أن تخرج في PR واحد بثلاث كوميتات بلا توسّع في النطاق.
+- **الملفات:** `engine/qcore-base/include/qcore/resource.hpp`، `engine/qcore-ipc/src/framing.cpp`، `docs/IPC_THREADING_CONTRACT.md`، `engine/qcore-ipc/include/qcore/ipc/router.hpp`.
+- **الثوابت والقيم:** لا أرقام جديدة. العقد: كل استدعاء وكل تدمير للـ channel/transport/router/job object على خيط الـ pump؛ تسليم الأحداث بلقطة (snapshot).
+- **التراجع:** `git revert bc236c8` يعيد الحالتين السابقتين. العقد نفسه يُعدّل بتحديث الوثيقة و`router.hpp` معًا، لا بأحدهما.
+- **الضبط:** `docs/IPC_THREADING_CONTRACT.md` (§The contract، §Event delivery).
+
+### REG-012 · ميزانية recovery ببوابة استقرار
+
+- **التاريخ:** 2026-12-02
+- **PR / كوميت:** PR #9 (`1d7de10`)، `08624d7`
+- **ما تغيّر:** نافذة الفشل لم تعد تُمسح فور `on_recovered()`: تُمسح فقط بعد بقاء الواجهة سليمة لمدة `stability_seconds` (افتراضي 30)، والمسح كسول عند أول استدعاء بعد الموعد. فشل جديد داخل فترة الاستقرار يلغي المسح المعلّق.
+- **لماذا:** الميزانية القديمة كانت قابلة للرفرفة: فشل، استرداد، فشل، فتبدأ نافذة جديدة كل مرة فلا تُستنفد أبدًا. القيمة `0` تعني السلوك القديم، والقيم السالبة مرفوضة (قرار المالك، 2026-12-02 01:53).
+- **الملفات:** `engine/qcore-host/include/qcore/host/recovery.hpp`، `engine/qcore-host/src/recovery.cpp`، `engine/qcore-host/tests/test_host_recovery.cpp`، `docs/V0_2_1.md`.
+- **الثوابت والقيم:** `max_failures = 3`، `window_seconds = 60`، `stability_seconds = 30` (المدى المسموح: 0 أو أكثر، السالب مرفوض بـ `kInvalidArgument`).
+- **التراجع:** `git revert 1d7de10` يعيد المسح الفوري. لتخفيف السلوك بلا تراجع: `stability_seconds = 0`.
+- **الضبط:** `engine/qcore-host/include/qcore/host/recovery.hpp:101-108`، والتحقق في `validate_recovery_options`.
+- **ملاحظة:** REG-027 يمرر `max_renderer_failures` و`renderer_failure_window_seconds` من `host_options` إلى هذه الآلة.
+
+### REG-013 · تصليب crash handler (v0.2.1 PR B)
+
+- **التاريخ:** 2026-12-02
+- **PR / كوميت:** PR #10 (`ecf379a`)، منها `ed14276` (تحضير المسارات عند التثبيت) و`28aeb11` (أرضية Runtime، لاحقًا في PR #12)
+- **ما تغيّر:** فلتر الاستثناء لا يخصّص ذاكرة في كود المشروع: مسارات dump والتقرير تُحسب عند التثبيت في مخازن `wchar_t[1024]` ثابتة، تهيئة الرموز عند التثبيت، حارس إعادة دخول ذري، والتقرير يُنسَّق في مخزن ثابت 64 KiB (الحقول الأساسية أولًا، و`report_truncated` عند القص). `dump_written` يُسجَّل فقط بعد نتيجة `MiniDumpWriteDump` الحقيقية. breadcrumbs من لقطة `copy_recent_breadcrumbs` بلا تخصيص.
+- **لماذا:** تقرير Master Audit §8.1: لا تقارير انهيار ولا خط PDB ولا breadcrumbs منظمة. الانهيار نفسه هو أسوأ وقت للتخصيص.
+- **الملفات:** `engine/qcore-diagnostics/src/diagnostics.cpp`، `src/crash_format.hpp`، `include/qcore/diagnostics.hpp`، `tools/crash-test/**`، `verify_crash.ps1`.
+- **الثوابت والقيم:** `kMaxCrashPathChars = 1024` (wchar)، مخزن التقرير 64 KiB، breadcrumbs 32، `max_dump_files = 10` (أُضيف في REG-023)، `dump_prefix = "qcore-crash"`، سقف `kMaxCapture = 256`، `capture_stack_trace` افتراضيًا 64 إطارًا.
+- **التراجع:** `git revert ecf379a` يعيد الفلتر المخصِّص للذاكرة، وهو أسوأ في الانهيار. للتراجع عن حد واحد (عدد الـ dumps مثلًا) عدّل الخيار.
+- **الضبط:** `engine/qcore-diagnostics/include/qcore/diagnostics.hpp` (`crash_handler_options`)، `src/diagnostics.cpp:219,518`.
+- **قيد معروف (موثّق في `V0_2_1.md`):** `SetThreadStackGuarantee` يغطي خيط التثبيت فقط، و`MiniDumpWriteDump`/`SymFromAddr` تخصّص داخليًا خارج سيطرتنا.
+
+### REG-014 · تثبيت إعدادات WebView2 وأرضية Runtime
+
+- **التاريخ:** 2026-12-03
+- **PR / كوميت:** PR #12 (`7633a62`)، `28aeb11`
+- **ما تغيّر:** كل إعداد WebView2 كان افتراضه مفتوحًا صار مثبتًا كبيانات خالصة في `webview_settings_policy`، وتُطبَّق بحقل حقل مع QI قاتل لـ Settings3 إلى Settings6. أُضيفت أرضية Runtime صريحة تُفحص قبل الإنشاء.
+- **لماذا:** قرارات المالك (2026-12-02): خيار B للأرضية (صريحة ومفروضة)، `kErrorWebView2RuntimeTooOld` (1002) إلى خروج 3، ونسخة غير قابلة للتحليل = فشل بدء (خروج 1) مع تسجيل النص الخام.
+- **الملفات:** `engine/qcore-host/include/qcore/host/{security,webview}.hpp`، `engine/qcore-host/src/{webview.cpp,webview_options.cpp}`، `engine/qcore-host/tests/test_host_webview_fake.cpp`، `apps/qassimz-host/qassimz-host.manifest`.
+- **الثوابت والقيم:** `kMinimumRuntimeVersion = {94, 0, 992, 31}`. مثبتات: `IsBuiltInErrorPageEnabled = FALSE`، `IsWebMessageEnabled = TRUE`، `IsGeneralAutofillEnabled = FALSE`، `IsPasswordAutosaveEnabled = FALSE`، `IsPinchZoomEnabled = FALSE`، `IsSwipeNavigationEnabled = FALSE`. المتروك على افتراضه بأسباب موثقة: UserAgent، HiddenPdfToolbarItems، IsNonClientRegionSupportEnabled، IsReputationCheckingRequired. `devtools_enabled` صحيح في Debug فقط.
+- **التراجع:** `git revert 7633a62` يعيد إعدادات مفتوحة افتراضيًا، وهو تراجع أمني. تغيير الأرضية = تعديل `kMinimumRuntimeVersion` مع اختبارات المحلل.
+- **الضبط:** `engine/qcore-host/include/qcore/host/security.hpp:182`، `webview.hpp` (سياسة الإعدادات).
+
+### REG-015 · دروز الاختبار واسم pipe عربي
+
+- **التاريخ:** 2026-12-03
+- **PR / كوميت:** PR #13 (`b303d6e`)
+- **ما تغيّر:** `set_next_id_for_test()` أصبح خلف `QASSIMZ_TESTING` يُعرَّف لأهداف الاختبار فقط، اختبار `ArabicPipeNameEchoRoundTrip` يمشي على مسار UTF-16 كامل من `CreateNamedPipeW` إلى `CreateFileW`، وإزالة تحذيرات /analyze المتبقية (منها C28182 في `window.cpp` بإزالة التخصيص).
+- **لماذا:** سطح المكتبة المشحونة لم يكن يجب أن يحمل درزات اختبار، واسم pipe غير لاتيني كان بلا إثبات، و/analyze كان يجب أن يصل إلى صفر تحذيرات قبل الإغلاق.
+- **الملفات:** `engine/qcore-ipc/include/qcore/ipc/channel.hpp`، `engine/qcore-ipc/tests/**`، `engine/qcore-host/src/window.cpp`، `engine/qcore-host/src/detail/window_state.hpp`، `CMakeLists.txt` (دالة `qassimz_configure_test_target`).
+- **الثوابت والقيم:** `QASSIMZ_TESTING` هو الدرز الوحيد المسموح لتعريف الاختبار. قاعدة إضافية: أي درز جديد يُعلن ويُفحص (لاحقًا أداة `check_test_seams.py` في REG-033).
+- **التراجع:** `git revert b303d6e` يعيد الدرز إلى السطح العام.
+- **الضبط:** `engine/qcore-ipc/include/qcore/ipc/channel.hpp` (بحث `QASSIMZ_TESTING`)، `CMakeLists.txt`.
+
+### REG-016 · الإصدار 0.2.1 ووسم v0.2.1
+
+- **التاريخ:** 2026-12-03
+- **PR / كوميت:** PR #14 (`bbd85f4`)، الوسم `v0.2.1` على `bbd85f4`
+- **ما تغيّر:** `project VERSION 0.2.1` و`kPatch = 1` وأي مكان يعرض الإصدار.
+- **لماذا:** إغلاق موجات v0.2.1. الوسم وُضع بقرار المالك بعد رن `main` أخضر (7/7، 463/463).
+- **الملفات:** `CMakeLists.txt`، `engine/qcore-base/src/version.cpp`، `engine/qcore-base/include/qcore/version.hpp`، `README.md`، `CHANGELOG.md`.
+- **الثوابت والقيم:** الإصدار `0.2.1` (Major 0، Minor 2، Patch 1).
+- **التراجع:** لا يُنصح. رفع إصدار جديد يحتاج كوميت bump ووسمًا جديدًا.
+- **الضبط:** `CMakeLists.txt:6`، `engine/qcore-base/src/version.cpp:6-8`.
+
+### REG-017 · Phase 05 PR1: تصلّب العمليات وهوية عميل IPC
+
+- **التاريخ:** 2026-12-03
+- **PR / كوميت:** PR #15 (`227d80e`)، `7a40e9a` وغيره
+- **ما تغيّر:** `qcore-security` جديد: `harden_dll_loading`، احتواء المسارات بالمقبض (`GetFinalPathNameByHandleW`)، هوية عميل الـ pipe (PID + SID + قابلية قراءة الـ token)، `secret_buffer` على الكومة. مع threat model مكتوب.
+- **لماذا:** Phase 05. القرارات D1 إلى D8 وقرارات المراجعة الستة: `/DEPENDENTLOADFLAG` على كل exe، تحقق المسار من المقبض لا من النص، واختبار SID خاطئ عبر درز بمدخلات اصطناعية.
+- **الملفات:** `engine/qcore-security/**` (جديد)، `engine/qcore-ipc/src/{transport_win32.cpp,auth.cpp}`، `docs/THREAT_MODEL.md`، `docs/PHASE_05_SECURITY_AND_STORAGE.md`.
+- **الثوابت والقيم:** `/DEPENDENTLOADFLAG:0x800` (`LOAD_LIBRARY_SEARCH_SYSTEM32`) للـ worker وcrash-test، و`0xA00` (`SYSTEM32 | APPLICATION_DIR`) لـ `qassimz-host` لأنه يشحن `WebView2Loader.dll`. أكواد `kSecurityDllHardeningFailed=2001` إلى `kSecurityPeerSidMismatch=2008`.
+- **التراجع:** `git revert 227d80e` يزيل الطبقة الأمنية كلها. تغيير نطاق البحث = `dll_search_scope` في الخيارات و`/DEPENDENTLOADFLAG` في CMake، ويجب أن يتطابقا.
+- **الضبط:** `engine/qcore-security/include/qcore/security/{process_hardening,ipc_identity,errors}.hpp`، `engine/qcore-host/CMakeLists.txt` و`apps/qassimz-ipc-worker/CMakeLists.txt` لراية الرابط.
+
+### REG-018 · Phase 05 PR2: تشفير وDPAPI وCredential Manager وEd25519
+
+- **التاريخ:** 2026-12-03
+- **PR / كوميت:** PR #16 (`5c25192`)
+- **ما تغيّر:** `secret_buffer` كومة فقط، SHA-256 عبر CNG، مغلف DPAPI بنسخة صريحة، مخزن Credential Manager، Ed25519 عبر libsodium، تحقق Authenticode بـ `WinVerifyTrust` وتثبيت البصمة، وسياسة إلغاء offline، واختبار canary لتسرب الأسرار في الـ dump.
+- **لماذا:** القرارات D1 (libsodium لا CNG) وD2 (30 يومًا ثم fail-closed) وD4 (بلا `VirtualLock`) وD5 (أسرار بمغلفات DPAPI) وقاعدة `SecureZeroMemory` قبل أي تحرير.
+- **الملفات:** `engine/qcore-security/src/{crypto_*,dpapi_*,credential_store_*,signature.cpp,authenticode_*}.cpp`، `include/qcore/security/{crypto,dpapi,credential_store,signature,authenticode,secret_buffer}.hpp`، `tests/test_security_*.cpp`.
+- **الثوابت والقيم:** `kDpapiEnvelopeVersion = 1`، `kDpapiDefaultEntropyId = 1`، `kDpapiEnvelopeHeaderBytes = 8`، `kSha256DigestBytes = 32`، `kEd25519PublicKeyBytes = 32`، `kEd25519SignatureBytes = 64`، `kDefaultRevocationOfflineMaxAgeSeconds = 30*24*3600` (2592000)، `kMaxCredentialSecretBytes = 512` (لاحقًا في REG-023). أكواد `2010` إلى `2018`.
+- **التراجع:** `git revert 5c25192` يعيد المحرك بلا تحقق توقيع ولا تخزين أسرار آمن. لا يُنصح.
+- **الضبط:** `engine/qcore-security/include/qcore/security/{dpapi.hpp:24-26,signature.hpp:37-38,authenticode.hpp:22,credential_store.hpp:20}`.
+- **ملاحظة:** D9 (توقيع واحد فقط مقبول، والتوقيع المزدوج مرفوض بالتصميم) موثّق في `PHASE_05 §6` و`security.hpp`.
+
+### REG-019 · Phase 05 PR3: qcore-storage وqcore-json
+
+- **التاريخ:** 2026-12-03
+- **PR / كوميت:** PR #17 (`d3df6eb`)، `2b8f1ad` (qcore-json مشترك)، `6ca7d4c` (cache)، `ac28cba` (`kChunkSize`)
+- **ما تغيّر:** كتابة ذرية (temp + flush + replace) بإعادة محاولة محدودة لمشكلة قفل Defender، قفل نسخة واحدة، journal استرداد يتحمل الذيل الممزق، settings بإصدار schema و`.bak`، cache بتحقق SHA-256 وحصة LRU، و`qcore-json` كمكتبة داخلية مشتركة.
+- **لماذا:** Phase 05 PR3: كل كتابة على القرص يجب أن تنجو من انقطاع، وكل قراءة سر يجب ألا تعتمد على JSON مكرر المفاتيح أو NaN.
+- **الملفات:** `engine/qcore-storage/**` (جديد)، `engine/qcore-json/**`، `engine/qcore-host/src/bridge.cpp` (تحويل للبارسر المشترك).
+- **الثوابت والقيم:** `atomic_write_options`: `max_replace_attempts = 10`، `max_access_denied_attempts = 3`، `first_backoff_ms = 25`، `max_backoff_ms = 200`. `cache_options::quota_bytes = 256 MiB`، `kMaxKeyBytes = 512`. `kMaxSettingsBytes = 16 MiB` (REG-023)، `kMaxExactJsonInteger = 9007199254740991`. أكواد `3000..3013`.
+- **التراجع:** `git revert d3df6eb` يزيل طبقة التخزين. تعديل المحاولات أو المهلة = `atomic_write_options`، ويجب أن تبقى الاختبارات الزمنية (4.4) صحيحة.
+- **الضبط:** `engine/qcore-storage/include/qcore/storage/atomic_file.hpp:27-36`، `cache.hpp:27-29`، `settings_store.cpp:38`، `errors.hpp`.
+
+### REG-020 · مسبار 0xA00 وضبطه السلبي
+
+- **التاريخ:** 2026-12-03
+- **PR / كوميت:** PR #18 (`94aef40`)، PR #19 (`91f7f4c`)
+- **ما تغيّر:** اختبار CI يحمّل DLL بجانب الـ exe تحت `0xA00` (المسار الذي يستخدمه `qassimz-host` مع `WebView2Loader.dll`)، ثم ضبط الاختبار السلبي ليتحقق من `ERROR_MOD_NOT_FOUND` بدل اعتبار أي فشل نجاحًا.
+- **لماذا:** كان مسار البحث الجانبي نقطة عمياء: لا اختبار يثبت أن `0xA00` يسمح بجار الـ exe ويمنع CWD. وقاعدة "لا كود Win32 بلا اختبار ينفّذه" كانت قد كُسرت مرة (PR #17).
+- **الملفات:** `engine/qcore-security/tests/{appdir_dll_probe.cpp,dll_hardening_probe.cpp,probe_dll*.cpp,test_appdir_dll_standard_user.cpp}`.
+- **الثوابت والقيم:** `0xA00` مسموح لجار الـ exe، `LOAD_LIBRARY_SEARCH_SYSTEM32` وحده يفشل بـ 126.
+- **التراجع:** `git revert 91f7f4c` يرخي الضبط السلبي (لا يُنصح).
+- **الضبط:** `engine/qcore-security/tests/**`، ولاحقًا 4.2 في REG-032 لتشغيله بمستخدم قياسي.
+
+### REG-021 · مهلة اكتشاف gtest = 30 ثانية
+
+- **التاريخ:** 2026-12-03
+- **PR / كوميت:** PR #20 (`5aaeea9`)، PR #22 (`a104fe7`)
+- **ما تغيّر:** `DISCOVERY_TIMEOUT 30` في كل موضع `gtest_discover_tests`، لا في المتغير العام فقط.
+- **لماذا:** رن #98 ورن #111 فشلا لأن الاكتشاف استغرق أكثر من 5 ثوانٍ تحت حمل الـ runner، والمتغير العام لم يكن كافيًا. الدرس مسجل في `CI_GUARDRAILS §8`: القيمة الفعلية وقت البناء، لا وجود السطر.
+- **الملفات:** `CMakeLists.txt` و`*/CMakeLists.txt` في كل هدف اختبار.
+- **الثوابت والقيم:** 30 ثانية لكل موضع اكتشاف.
+- **التراجع:** `git revert a104fe7` يعيد 5 ثوانٍ (يرجّح عودة الفشل المتقطع).
+- **الضبط:** ابحث `DISCOVERY_TIMEOUT` في كل `CMakeLists.txt`.
+
+### REG-022 · Phase 05 PR4: SQLite والمخزن الدائم
+
+- **التاريخ:** 2026-12-03
+- **PR / كوميت:** PR #21 (`2730542`)
+- **ما تغيّر:** غلاف SQLite مع WAL، migrations بمعاملات، رفض صريح لـ schema أحدث من الكود (fail-closed)، مخزن rollback/revocation دائم في ملف مستقل.
+- **لماذا:** D6 (SQLite core فقط، FTS5 لاحقًا بلا كسر schema) وD7 (ملف DPAPI مستقل حتى لا تعتمد فحوص التوقيع على توفر قاعدة البيانات) والمراجعة الخامسة (كتابة `highest_seen` قبل استخدام الحمولة).
+- **الملفات:** `engine/qcore-storage/src/{database.cpp,database_internal.hpp,rollback_store.cpp,rollback_store_internal.hpp}`، `include/qcore/storage/{database,rollback_store}.hpp`.
+- **الثوابت والقيم:** `kChunkSize = 1 MiB` لقراءة القيم الكبيرة، `kMaxRollbackStoreBytes = 1 MiB`، `kMaxLockAttempts = 100` و`kLockRetrySleepMs = 5` لقفل المخزن (REG-041 رفع السقف إلى 100 محاولة في 4.5a).
+- **التراجع:** `git revert 2730542` يعيد rollback guard إلى الذاكرة فقط (يكسر D7).
+- **الضبط:** `engine/qcore-storage/src/database.cpp:627`، `include/qcore/storage/rollback_store.hpp:52`، `src/rollback_store.cpp:399-400`.
+
+### REG-023 · كنس العيوب: 83 بندًا في PR واحد
+
+- **التاريخ:** 2026-12-04
+- **PR / كوميت:** PR #23 (`cc7a7cf`)، مدى `00a5896..cc7a7cf` (45 كوميتًا، منها 14 كوميتًا مرتبة بالعيوب وكوميتات إصلاح CI)
+- **ما تغيّر:** إصلاح 64 عيبًا من جرد `qassimz-core-defects-91f7f4c.txt` + BASE-02: `result::value()` يُجهض عند الخطأ بدل سلوك غير معرّف، تهريب حقول السجل، تقييد الـ dumps (`max_dump_files = 10`)، رفض NaN/Inf في JSON، فرض authorizer الأحداث، انتظار `CancelIoEx` قبل التحرير، التحقق من كل تواقيع Authenticode، تقوية DACL وقواعد المسار، حدود قراءة المخزن، `/WX`، وتشغيل اختبارات `release-cxx23` مع CFG/CET.
+- **لماذا:** قرار المالك (2026-12-03 17:29–17:33): كل الإصلاحات في PR واحد، كوميت لكل عيب بمعرّفه، دفع واحد حتى يكون للـ PR رن واحد، فإن احمرّ الرن يعود الفشل إلى كوميت العيب مباشرة.
+- **الملفات:** `engine/qcore-base/**`، `qcore-logging`، `qcore-diagnostics`، `qcore-json`، `qcore-ipc`، `qcore-security`، `qcore-storage`، `qcore-host`، `apps/**`، `.github/workflows/ci.yml`، `docs/CI_GUARDRAILS.md §9-§10`.
+- **الثوابت والقيم:** `max_dump_files = 10`، `kMaxSettingsBytes = 16 MiB`، `kMaxKeyBytes = 512`، `kMaxCredentialSecretBytes = 512`، `kMaxExactJsonInteger = 2^53-1`، و`/WX` مفعّل.
+- **التراجع:** لا يُراجع كوحدة. لكل عيب كوميته، فالتراجع الجزئي `git revert <commit>` على كوميت العيب المحدد.
+- **الضبط:** راجع §3؛ كل قيمة ذكرت هنا لها صف هناك.
+
+### REG-024 · الإيقاف والإنهاء: latch + watchdog
+
+- **التاريخ:** 2026-12-04
+- **PR / كوميت:** PR #27 (`198f0b0`)، PR #29 (`438a5bc`)، PR #36 (`375c0d6`)
+- **ما تغيّر:** طلب إيقاف يُسجَّل (latch) فلا يضيع إيقاف يحدث أثناء البدء؛ الإنهاء في مسار التشغيل محصور بـ `teardown_watchdog` بدل انتظار غير محدود؛ فشل إنشاء خيط الـ watchdog يُحتوى ويعود `false` بدل `abort`.
+- **لماذا:** رن #142 أظهر 107 ثانية صمت بلا سجل أثناء `WebView2 Close()` وإطلاق COM، واختبار إيقاف أثناء البدء كان يتوقف عند 180 ثانية.
+- **الملفات:** `engine/qcore-host/src/{host.cpp,teardown_watchdog.hpp}`، `include/qcore/host/host.hpp`، `tests/test_host_lifecycle.cpp`، `tests/test_teardown_watchdog.cpp`.
+- **الثوابت والقيم:** `teardown_watchdog_deadline = 15000 ms` (في `host_options`، و`apps/qassimz-host/src/main.cpp` يثبتها صراحة على 15 ثانية).
+- **التراجع:** `git revert 438a5bc` يعيد الإنهاء غير المحدود.
+- **الضبط:** `engine/qcore-host/include/qcore/host/host.hpp:128`.
+
+### REG-025 · SEC-05: قائمة المفاتيح المقبولة وتثبيت مفاتيح الإنتاج
+
+- **التاريخ:** 2026-12-04
+- **PR / كوميت:** PR #32 (`4264e12`)، PR #37 (`f10e1d3`)
+- **ما تغيّر:** قائمة مفاتيح مقبولة `kProductionPinnedPublicKeys`، قائمة مفاتيح ملغاة، مفتاح إلغاء منفصل offline، و`kSecurityKeyRevoked` للرفض. ثم ثُبّت مفتاح التوقيع في الخانة 0 ومفتاح الإلغاء بعد احتفال المفاتيح الذي أجراه المالك offline (2026-12-04).
+- **لماذا:** حتى لا يعتمد التحقق على "غير مهيأ": المفاتيح العامة فقط وصلت من المالك، والخاصة لم تلمس الريبو. الخانة 1 تُركت أصفارًا لتداخل الدوران.
+- **الملفات:** `engine/qcore-security/src/{signature.cpp,signature_internal.hpp}`، `include/qcore/security/{signature,errors}.hpp`، `docs/PHASE_05_SECURITY_AND_STORAGE.md`.
+- **الثوابت والقيم:** `kSecurityNotConfigured = 2009` لم يبقَ له معنى إلا لو كانت كل الخانات أصفارًا، `kSecurityKeyRevoked = 2019`.
+- **التراجع:** `git revert f10e1d3` يعيد "غير مهيأ" (يمنع أي توقيع إنتاجي).
+- **الضبط:** `engine/qcore-security/src/signature.cpp` (بحث `kProductionPinnedPublicKeys`).
+- **معلّق:** توصيل الإلغاء وقت التشغيل مؤجل (Issues #33، #34، #35).
+
+### REG-026 · إغلاق Phase 05 توثيقيًا
+
+- **التاريخ:** 2026-12-04
+- **PR / كوميت:** PR #39 (`72dae56`)، الوسم `phase-05-complete` على نفس الكوميت
+- **ما تغيّر:** مزامنة `PHASE_05_SECURITY_AND_STORAGE.md` و`CHANGELOG.md` و`README.md` مع ما على `main`، وتعليق واحد في header.
+- **لماذا:** Phase 05 أُغلقت عند دمج PR #21 ورن `main` #119، والوثيقة كانت تصف حالة ما قبل الدمج.
+- **الملفات:** `docs/PHASE_05_SECURITY_AND_STORAGE.md`، `CHANGELOG.md`، `README.md`.
+- **الثوابت والقيم:** لا شيء قابل للضبط.
+- **التراجع:** `git revert 72dae56` يترك الوثائق متأخرة.
+- **الضبط:** لا ينطبق.
+
+### REG-027 · Phase 06: تخزين حي + مشرف worker + أمان في مسار الإنتاج
+
+- **التاريخ:** 2026-12-05
+- **PR / كوميت:** PR #40 (`16800c6`)، 76 ملفًا، رن #193 أخضر 10/10، الوسم `phase-06-complete`
+- **ما تغيّر:** الـ host يفتح ويملك حزمة التخزين عند البدء؛ مشرف worker يطلق `qassimz-ipc-worker` داخل Job Object (kill-on-close، عملية واحدة، لا أطفال)، token جلسة لكل إطلاق، تحقق PID+SID، handshake بإصدار و`worker.ping`، إعادة تشغيل محدودة؛ ثم توصيل الأمان: rollback guard دائم قبل قاعدة البيانات، سر هوية بـ DPAPI يقود اسم الـ pipe، وتحقق من الـ worker قبل كل إطلاق.
+- **لماذا:** Phase 06: نقل كل ما بُني في Phase 04 و05 من مكتبات إلى مسار حقيقي يعمل، مع قاعدة أن فشل الـ worker يُظهر حالة منخفضة مرئية لا يُسقط الـ host.
+- **الملفات:** `engine/qcore-host/include/qcore/host/{worker_supervisor,storage_runtime}.hpp`، `src/{worker_supervisor.cpp,storage_runtime.cpp,worker_manifest.hpp,supervision_policy.hpp}`، `apps/qassimz-ipc-worker/**`، `apps/qassimz-host/**`، `docs/PHASE_06_HOST_INTEGRATION.md`.
+- **الثوابت والقيم:** `handshake_timeout = 5000 ms`، `max_restarts = 5`، `restart_base_delay = 250 ms`، `restart_max_delay = 5000 ms`، `stability_period = 10000 ms`، `kStopDeadline = 10000 ms`، سر الهوية `32` بايت، `memory_warning_bytes = 512 MiB`، `enable_worker = false` افتراضيًا، `require_signed_worker = true`. ملفات البيانات: `instance.lock`، `recovery.journal`، `settings.json`، `rollback-state.qsec`، `qassimz.db`.
+- **التراجع:** `git revert 16800c6` يزيل Phase 06 كلها (76 ملفًا).
+- **الضبط:** `engine/qcore-host/include/qcore/host/worker_supervisor.hpp:96-180`، `host.hpp:117-150`، `src/storage_runtime.cpp:250-330,514`.
+
+### REG-028 · qassimz-smoke وسجل فحص Defender
+
+- **التاريخ:** 2026-12-05
+- **PR / كوميت:** PR #38 (`9b573d3`)، PR #41 (`57fc2f7`)
+- **ما تغيّر:** أداة `qassimz-smoke` (لا تُشحن) تتحقق من الكتابة الذرية تحت Defender حقيقي وسلوك DPAPI بمستخدم قياسي، وأُضيف لها وضعا `--protect-file` و`--unprotect-file` لإجراء فحص المستخدم الثاني. ثم سُجّل الفحص المكتمل (2026-12-05، BLOCKED 2005، والكونترول عدّى) وإغلاق Issue #26.
+- **لماذا:** GAP-02 لا يمكن أن يعمل على CI: قفل Defender الحقيقي يحتاج جهاز المالك. الأداة تحوّل الفحص اليدوي إلى خطوتين مسمّيتين.
+- **الملفات:** `apps/qassimz-smoke/src/main.cpp`، `apps/qassimz-smoke/CMakeLists.txt`، `docs/DEFENDER_SMOKE_PLAN.md`.
+- **الثوابت والقيم:** مستخدم ثانٍ: `kSecurityAccessDenied (2005)` للمغلف الخاص بمستخدم آخر، و`kSecurityDpapiFailed (2011)` للحالات الأخرى.
+- **التراجع:** `git revert 9b573d3` يعيد الأداة إلى وضعها الأول بلا فحص المستخدم الثاني.
+- **الضبط:** `apps/qassimz-smoke/src/main.cpp` (بحث `--protect-file`).
+
+### REG-029 · Batch 3: 20 عيبًا (host + engine)
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #42 (`162bcc5`) للـ host وPR #43 (`b4d05e8`) للمحرك، ثم `2d8575c` (D-38)
+- **ما تغيّر:** host: D-21 إلى D-28 وD-44 (منها ترتيب الإنهاء، ملكية النقل لحالة الاتصال، فصل worker الإنتاج، درز مهلة اتصال). محرك: D-32 إلى D-42 (منها سقف `max_restarts` في D-44، `kMaxAncestorWalkDepth = 64` في D-38، `kMaxTempCreateAttempts = 8` في D-37).
+- **لماذا:** بقية سجل عيوب Phase 06 (`D-01..D-42`) بعد Batch 1 و2، بترتيب "كوميت لكل عيب يحمل معرّفه في اسم الاختبار".
+- **الملفات:** `engine/qcore-host/**`، `engine/qcore-storage/**`، `engine/qcore-ipc/**`، `apps/qassimz-ipc-worker/**`.
+- **الثوابت والقيم:** `kMaxAncestorWalkDepth = 64`، `kMaxTempCreateAttempts = 8`، `stability_period` أُعيد ضبطه في D-01، و`kStopDeadline` ظهر في Batch 2.
+- **التراجع:** لكل عيب كوميته؛ التراجع بالمعرّف.
+- **الضبط:** `engine/qcore-storage/src/atomic_file.cpp:211,254`، §3.
+
+### REG-030 · Batch 4: ثمانية إصلاحات
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #44 (`3fe94f2`)، كوميتات `c41616a` (D-45)، `1720d53`/`d773615`/`8be310a`/`463e62d` (D-46، D-32)، `e8585c9` (D-47 → D9)، `02fd967` (F-01)، `085d92c` (F-02)، `f4ce6d3`/`76effd2` (F-04، F-06)
+- **ما تغيّر:** سياسة الإلغاء ترفض ساعة سالبة، محو الـ token عند كل نسخة مع عدّاد إثبات، توثيق قاعدة التوقيع الواحد كقرار D9، و`record_seen` يرفض الإصدار 0، وإزالة `optional` من حلقة إنشاء الملف المؤقت.
+- **لماذا:** عيوب مراجعة Order 43: كلها كانت قابلة للاستغلال أو للفشل الصامت، وD9 كان قرارًا غير مكتوب.
+- **الملفات:** `engine/qcore-security/src/authenticode*.cpp`، `engine/qcore-ipc/src/{auth.cpp,channel.cpp}`، `engine/qcore-storage/src/atomic_file.cpp`، `docs/PHASE_05_SECURITY_AND_STORAGE.md`.
+- **الثوابت والقيم:** الإصدار 0 مرفوض في `record_seen`، ساعة سالبة مرفوضة في سياسة الإلغاء.
+- **التراجع:** بالمعرّف، كوميت لكل عيب.
+- **الضبط:** `engine/qcore-security/src/authenticode.cpp` (بحث `evaluate_revocation_policy`).
+
+### REG-031 · sharding للتحليل الساكن
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #45 (`759a583`)
+- **ما تغيّر:** clang-tidy مقسم إلى 6 شظايا و/analyze إلى 2، مع وظيفة تغطية تثبت 108/108 ملفًا.
+- **لماذا:** القياس (2026-12-06، 10 رنات): وسيط tidy 17.9 دقيقة يحدد زمن الرن في 10 من 10، ورن `main` 23.9 إلى 24.4 دقيقة. الهدف زمن أقل من 7 دقائق بلا حذف بوابة.
+- **الملفات:** `.github/workflows/ci.yml`، `.github/scripts/**`، `docs/CI_GUARDRAILS.md`.
+- **الثوابت والقيم:** `shard: [0..5]` لـ tidy، `shard: [0,1]` لـ analyze، تغطية 108/108.
+- **التراجع:** `git revert 759a583` يعيد رنًا واحدًا طويلًا.
+- **الضبط:** `.github/workflows/ci.yml:295,435`.
+
+### REG-032 · إغلاق فجوات Phase 06: 4.1، 4.2، 4.4
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #47 (`870830a`)
+- **ما تغيّر:** CI مستضاف ينشئ حساب ويندوز قياسيًا مؤقتًا ويشغّل تحته اختبارات Credential Manager (4.1) ومسبار DLL من مجلد التطبيق (4.2)، وأُضيفت اختبارات زمن حقيقي لـ `sleep_ms` وإعادة المحاولة تحت قفل حقيقي (4.4).
+- **لماذا:** فجوات Phase 05 §9 كانت معلنة لا مخفية، وأي فجوة قابلة للإغلاق على CI يجب أن تُغلق لا أن تبقى استثناءً.
+- **الملفات:** `.github/workflows/ci.yml`، `.github/scripts/run_as_standard_user.ps1`، `engine/qcore-storage/tests/test_storage_sleep_timing.cpp`، `engine/qcore-security/tests/test_appdir_dll_standard_user.cpp`.
+- **الثوابت والقيم:** `QASSIMZ_STANDARD_USER_TESTS` مطفأ افتراضيًا (يُبنى ولا يُسجّل في رن عادي)، حدود زمنية دنيا فقط: كل عينة ≥ الطلب ناقص 2 ms.
+- **التراجع:** `git revert 870830a` يعيد الفجوات معلنة فقط.
+- **الضبط:** `.github/scripts/run_as_standard_user.ps1`، `engine/qcore-storage/tests/test_storage_sleep_timing.cpp`.
+
+### REG-033 · إصلاحات بوابات C1–C5
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #48 (`70d5f5e`)، ستة كوميتات
+- **ما تغيّر:** `check_test_seams.py` يكتشف كل درز `*_for_test` ويتطلب أن يُبنى حيث يُعلن، وضبط بوابات أخرى (C1 إلى C5) منها D-43.
+- **لماذا:** درزات الاختبار كانت تُعلن وتُنسى، فتظهر كسطح عام أو كدرز غير مُختبر.
+- **الملفات:** `.github/scripts/check_test_seams.py`، `.github/workflows/ci.yml`، `engine/**` (تعريفات الدروز)، `docs/CI_GUARDRAILS.md`.
+- **الثوابت والقيم:** عدد الدروز المُكتشفة (12 في ذلك الوقت، ويزيد مع كل درز جديد).
+- **التراجع:** `git revert 70d5f5e` يرخي فحص الدروز.
+- **الضبط:** `.github/scripts/check_test_seams.py`.
+
+### REG-034 · F-16: مقارنة أصل الرسالة
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #49 (`e3e6402`)
+- **ما تغيّر:** `is_message_origin_allowed` صار يقارن **أصل** (scheme + host + port) الرسالة بدل مطابقة النص الكامل لـ `Source`، فتقبل `https://app.qassimz.local/` و`.../fallback.html` معًا.
+- **لماذا:** WebView2 يعيد URI المستند المرسل لا أصلًا مجردًا، فكانت كل رسالة واجهة تُرفض، أي أن قناة الرسائل كانت معطلة عمليًا.
+- **الملفات:** `engine/qcore-host/include/qcore/host/security.hpp`، `engine/qcore-host/src/security.cpp`، `engine/qcore-host/tests/test_host_security.cpp`.
+- **الثوابت والقيم:** المقارنة على الأصل، والقاعدة §7 rule 12 تبقى: المضيف الوحيد المسموح هو `allowed_host`.
+- **التراجع:** `git revert e3e6402` يعيد تعطيل قناة الرسائل (لا يُنصح).
+- **الضبط:** `engine/qcore-host/src/security.cpp` (بحث `is_message_origin_allowed`).
+
+### REG-035 · أبحاث ANE (توثيق فقط)
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #50 (`6fae87d`)
+- **ما تغيَّر:** ستة مستندات أبحاث ومقترحات تحت `docs/` (ANE، معمارية الذاكرة، الأداء، جدولة وتكلفة، خطة قياس، مقترح رسم تنفيذ). لا كود ولا تغيير بناء.
+- **لماذا:** تحضير قرارات معمارية لاحقة بلا إدخال كود غير معتمد إلى المحرك.
+- **الملفات:** `docs/QCORE_ANE_RESEARCH_ADAPTATION.md`، `docs/QCORE_MEMORY_ARCHITECTURE.md`، `docs/QCORE_PERFORMANCE_ARCHITECTURE.md`، `docs/QCORE_PERFORMANCE_BENCHMARK_PLAN.md`، `docs/QCORE_SCHEDULING_AND_COST_MODEL.md`، `docs/QCORE_EXECUTION_GRAPH_PROPOSAL.md`.
+- **الثوابت والقيم:** لا شيء. أي رقم فيها مقترح لا معتمد.
+- **التراجع:** `git revert 6fae87d` (توثيق فقط).
+- **الضبط:** لا ينطبق حتى يُعتمد أي منها كقيد.
+
+### REG-036 · Order 49 Batch 1: جعل البوابات صادقة
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #51 (`1d4c7a1`)، خمسة كوميتات
+- **ما تغيّر:** F-04 (مانيفست الأعداد المتوقعة هو المرجع الوحيد)، F-05 (بوابة التخطي لا تقبل تخطيًا غير مدرج)، F-03 (تغطية tidy)، I-02، F-07. لا تغيير سلوك في كود الإنتاج.
+- **لماذا:** بوابات كانت تمر بلا فحص حقيقي: أعداد اختبارات غير مطابقة، وتخطيات غير مرئية. البوابة التي لا تفشل ليست بوابة.
+- **الملفات:** `.github/scripts/expected_counts.json`، `.github/workflows/ci.yml`، `.github/scripts/**`.
+- **الثوابت والقيم:** الأعداد المتوقعة في `expected_counts.json` (في ذلك الوقت Windows 789، ASan 787، analyze 789، Linux 421؛ والحالية في §3).
+- **التراجع:** `git revert 1d4c7a1` يعيد بوابات رخوة.
+- **الضبط:** `.github/scripts/expected_counts.json`.
+
+### REG-037 · Order 49 Batch 2: قابلية النقل ثم -Werror
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #52 (`a80ad2b`)، ثلاثة كوميتات بالترتيب
+- **ما تغيّر:** F-01 حماية `#pragma warning` بـ `_MSC_VER`، F-02 إزالة بناء `wchar_t` على POSIX في اختبار المسار العربي، F-06 تفعيل `-Wall -Wextra -Wpedantic -Werror` على مساري Linux.
+- **لماذا:** الكود كان يُبنى بتحذيرات مكتومة على GCC/Clang، وأي تحذير جديد يمر صامتًا. القاعدة: قابلية النقل أولًا، ثم `-Werror` حتى لا يُدفن الإصلاح.
+- **الملفات:** `apps/qassimz-ipc-worker/tests/test_worker_prod_handlers.cpp`، `engine/qcore-security/tests/**`، `CMakePresets.json`، `.github/workflows/ci.yml`.
+- **الثوابت والقيم:** `-Werror` على `linux-gcc-debug` و`linux-gcc-asan`، ومسارات اختبار المسار العربي بلا `wchar_t` على POSIX.
+- **التراجع:** `git revert a80ad2b` يعيد تحذيرات مكتومة.
+- **الضبط:** `CMakePresets.json`، `.github/workflows/ci.yml` (وظيفة `build-test-linux`).
+
+### REG-038 · BULK-01: تصميم مسار نقل البيانات الكبيرة
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #53 (`b499cef`) · كوميتات `236b086` (الوثيقة)، `edd27b5` (تصحيحات: الحدود الحقيقية، الـ pump يملك `DuplicateHandle`، تصحيح الإحالات)، `72b7252` و`fb7e83f` (قرارات المالك)، `17f4ed0` (صف الاختبار)
+- **ما تغيّر:** وثيقة تصميم واحدة `docs/QCORE_BULK_TRANSFER_DESIGN.md` بلا كود. تقارن ثلاثة مسارات: (أ) chunked فوق IPC الحالي، (ب) shared memory section، (ج) تكرار file handle. التوصية: (ج) أساسي للمدخلات الملفية، (ب) ثانوي للنتائج في الذاكرة، (أ) fallback. وتحدد نقطة قرار أمني، وخيط نقل منفصل عن الـ pump، وطريق عودة للواجهة عبر `WebResourceRequested` على بادئة `/results/`، وجدول حدود، وستة أكواد خطأ، وخطة اختبار.
+- **لماذا:** الـ bridge محدود بـ 64 KiB لكل رسالة، والإطار الافتراضي 1 MiB بحد صلب 16 MiB. أول تطبيق سينقل خطوطًا وصورًا أكبر بكثير، ولم يكن هناك أي مسار مصمم لذلك. التصميم يجب أن يسبق أول تطبيق.
+- **الملفات:** `docs/QCORE_BULK_TRANSFER_DESIGN.md` فقط. ملفات التنفيذ المطلوبة مذكورة في §5 من الوثيقة ولم تُنشأ بعد.
+- **الثوابت والقيم:** القيود الملزمة: wire format مجمّد (لا تغيير magic/version/ترتيب الحقول)، لا dependency جديدة، `kProtocolVersion = 1` لا يتغير، Windows x64 فقط، دعم المسارات العربية عبر wide APIs. الحدود المقترحة: قطعة ≤ 1 MiB، حتى 4 قطع في الطيران، رفع `max_frame_bytes` إلى 4 MiB و`max_outbound_bytes` إلى 16 MiB على قنوات bulk فقط. أكواد جديدة: `kBulkTooLarge = 1019`، `kBulkQuotaExceeded = 1020`، `kBulkPeerGone = 1021`، `kBulkCancelled = 1022`، `kBulkInvalidDescriptor = 1023`، `kBulkIoFailed = 1024`.
+- **قرارات المالك داخلها (2026-12-06):** (1) خيار 2: حدث واحد فقط من الـ worker إلى الـ host هو `bulk.progress`، وallowlist الطلبات تبقى فارغة. (2) الـ host هو السلطة الوحيدة لحدود النقل و`bytes_total`. (3) حد v1 = **2 GiB = 2,147,483,648 بايت** بنوع `uint64_t`، والأعلى يُرفض بلا clamp.
+- **التراجع:** `git revert b499cef` يحذف الوثيقة. لا كود ليتأثر.
+- **الضبط:** `docs/QCORE_BULK_TRANSFER_DESIGN.md` §4 (قرار الأمان)، §7 (الحدود)، §8 (خطة الاختبار).
+
+### REG-039 · Order 49 Batch 3: انجراف الأدوات
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #54 (`9897442`)، كوميتان
+- **ما تغيَّر:** F-08 يسجل تثبيت clang-tidy 22.1.8 كاعتماد بوابة في `CI_GUARDRAILS §12` مع قياس الانجراف إلى 23.1.6: 16 تحذير `bugprone-signed-bitwise` في `framing.cpp`، 7 في `crash_format.hpp`، و9 `performance-prefer-single-char-overloads` في `diagnostics`. F-09 يكتم إيجابية كاذبة `BlockInCriticalSection` عند قراءة rollback مع إثبات أن الملف عادي ومقروء بحدود.
+- **لماذا:** بوابة tidy كانت تعتمد على إصدار غير مثبت فعليًا، فترقية LLVM تغيّر النتيجة بلا تغيير كود. القياس المسجل يجعل الترقية قرارًا لا مفاجأة.
+- **الملفات:** `docs/CI_GUARDRAILS.md §12`، `engine/qcore-storage/src/rollback_store.cpp`، `.github/workflows/tidy-next.yml`.
+- **الثوابت والقيم:** clang-tidy البوابة 22.1.8، clang-tidy التالي 23.1.6 (وظيفة `tidy-next` مستقلة)، قراءة rollback محدودة بـ `kMaxRollbackStoreBytes = 1 MiB`.
+- **التراجع:** `git revert 9897442` يعيد التحذيرات المرئية (أفضل للبوابة، أسوأ للضجيج).
+- **الضبط:** `docs/CI_GUARDRAILS.md §12`، `.github/workflows/tidy-next.yml`.
+
+### REG-040 · F-10: عدّ البايتات المسحوبة غير المسلَّمة
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #55 (`8869271`)
+- **ما تغيَّر:** `transport_win32` كان يسحب الطابور إلى `write_buffer` ثم يفقد الباقي عند فشل الكتابة أو الإنهاء بلا عدّه في `dropped_outbound_bytes_`. الآن الباقي يُعدّ ويُسجَّل.
+- **لماذا:** عدّاد "البايتات المفقودة" كان يكذب: يقول صفرًا والبيانات ضاعت، وهذا يجعل أي تشخيص ضغط أو فقد بيانات خاطئًا.
+- **الملفات:** `engine/qcore-ipc/src/transport_win32.cpp`، `engine/qcore-ipc/include/qcore/ipc/channel.hpp`، `engine/qcore-ipc/tests/test_ipc_transport_win32.cpp`.
+- **الثوابت والقيم:** `dropped_outbound_bytes()` هو المرجع الوحيد لعدّ الفقد؛ لا رقم جديد.
+- **التراجع:** `git revert 8869271` يعيد العدّاد الكاذب.
+- **الضبط:** `engine/qcore-ipc/include/qcore/ipc/channel.hpp:333`.
+
+### REG-041 · Order 49 Batch 5: تصليب التخزين والـ host
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #56 (`1e4c078`)، ستة كوميتات
+- **ما تغيَّر:** F-11 قراءة journal عبر `io_backend::read_all` بدل `std::filesystem`/`ifstream` (فتظهر أخطاء القراءة كـ `kStorageIoFailed` وتُعدّ)، F-14 مضاعفة backoff في `int64` مع clamp (كانت تجاوزًا معرّفًا في `int`)، F-12 استثناءات المعالج/المدقق في bridge تُترجم إلى `handler_failed`/`bad_payload`، F-15 علم `pump_alive` يمنع pump ثانيًا بعد detach، F-17 تحويل الأرقام بـ `strtod_l` على لغة C (كان `1.5` يُقرأ 1 تحت لغة بفاصلة عشرية). زيادة بطلب المالك: تثبيت clang-tidy 23.1.6 في `tidy-next` بـ `--require-hashes` (sha256 `d1e5374...042d`)، وتسجيل قيد البارسر في `CI_GUARDRAILS §13`: **لا arrays في أي payload** لأن البارسر يرفضها.
+- **لماذا:** خمسة عيوب كانت كلها إما UB أو خطأ صامت في التشخيص، وقيد الـ arrays كان يُكتشف متأخرًا عند أول من يرسل قائمة.
+- **الملفات:** `engine/qcore-storage/src/{io_backend*.cpp,io_backend.hpp,recovery_journal.cpp,atomic_file.cpp}`، `engine/qcore-host/src/bridge.cpp`، `engine/qcore-host/src/worker_supervisor.cpp`، `engine/qcore-json/src/json.cpp`، `.github/workflows/tidy-next.yml`، `docs/CI_GUARDRAILS.md §12-§13`.
+- **الثوابت والقيم:** `first_backoff_ms` يمكن أن يكون حتى `INT_MAX` مع clamp عند `max_backoff_ms`؛ الأعداد: Linux 421→425، Windows 790→796، ASan 788→794، analyze 790→796.
+- **التراجع:** بالمعرّف، كوميت لكل عيب.
+- **الضبط:** `engine/qcore-storage/src/atomic_file.cpp` (حلقة backoff)، `engine/qcore-json/src/json.cpp` (تحويل الأرقام)، `.github/workflows/tidy-next.yml`.
+
+### REG-042 · Order 52: الثقة في الـ worker ببصمة المحتوى
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #57 (`78d7b8c`)
+- **ما تغيَّر:** البناء يولّد `qassimz_worker_digest.h` يحمل SHA-256 للـ worker المبني في نفس البناء (`cmake/WriteWorkerDigestHeader.cmake`). عند الإطلاق: تُقرأ بايتات الـ exe مرة واحدة، ويُقبل الـ worker إذا طابقت البصمة (مقارنة ثابتة الزمن) **أو** إذا وثّق Authenticode بالبصمة المثبتة. إذا فشل الاثنان: `kSecurityWorkerIntegrityMismatch = 2020` مع تسجيل البصمتين المتوقعة والفعلية. الملف المفقود يُرفض. فحص المانيفست الموقّع وrollback لم يتغيرا.
+- **لماذا:** المالك رفض أن يبقى الـ worker معطلًا لغياب شهادة توقيع. في 2026-12-06 (21:13 ثم 21:20 إلى 21:27) سأل عن البديل، ثم قال "هنستخدم التوقيع المجاني" و"مفيش حل نحلها اساسا من غير شهادة"، ووافق على الحل المعروض: الثقة ببصمة المحتوى. الشهادة تبقى بديلًا لا شرطًا.
+- **الملفات:** `cmake/WriteWorkerDigestHeader.cmake`، `CMakeLists.txt`، `engine/qcore-host/CMakeLists.txt`، `engine/qcore-host/src/worker_supervisor.cpp`، `include/qcore/host/worker_supervisor.hpp`، `engine/qcore-security/include/qcore/security/errors.hpp`، `apps/qassimz-ipc-worker/CMakeLists.txt`، `tests/test_worker_supervisor.cpp`.
+- **الثوابت والقيم:** `kSecurityWorkerIntegrityMismatch = 2020`، `worker_digest_pin` (اختياري، اختبارات)، البصمة المبنية `kPinnedWorkerDigest` (32 بايت)، قراءة محدودة: الـ exe بسقف 256 MiB، المانيفست 64 KiB، التوقيع 4 KiB، `QASSIMZ_ALLOW_UNSIGNED_WORKER` مطفأ افتراضيًا وCMake يرفضه في تهيئة Release، `kAllowUnsignedWorkerCompiled = false` في الإصدارات.
+- **التراجع:** `git revert 78d7b8c` يعيد `kSecurityNotConfigured` كمانع إطلاق (أي تعطيل الـ worker بلا شهادة). اختباران في `test_worker_supervisor.cpp` يتوقعان 2020 بعد هذا الـ PR، فالتراجع يحتاج إعادتهما.
+- **الضبط:** `engine/qcore-host/src/worker_supervisor.cpp:571-700` (ترتيب الثقة)، `engine/qcore-host/include/qcore/host/worker_supervisor.hpp:126-176`، `cmake/WriteWorkerDigestHeader.cmake`.
+
+### REG-043 · ستة تعديلات BULK-01 وأربع حصص v1 (غير مدمج)
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** PR #58 (draft، غير مدمج) · فرع `docs/bulk-amendments` · كوميتات `5dd730e` و`9ea06dd`
+- **ما تغيَّر:** تعديلات على وثيقة BULK-01 المدمجة: (1) مخطط `bulk.progress` بالأنواع والحدود وقواعد الرفض (ستة حقول بالضبط، لا حقل زائد)، (2) حقيقة التوصيل: أنابيب الأحداث موجودة (`send_event`، `process_event`، `deliver_event`، `subscribe`) والناقص هو عنصر allowlist واحد واشتراك واحد وتحقق/تجميع عند الـ host، ولا مسار مباشر من الـ worker إلى الواجهة، (3) مهلة الخمول على نشاط يراه الـ host لا على أحداث التقدم، (4) أربع حصص صارت قرارات مالك v1 بدل OWNER-PENDING، (5) قيود تنفيذ خطة الاختبار (hash متدفق، size seam أو ملف sparse، ساعة وهمية، اختبار إغراق واحد فقط)، (6) طريق العودة للواجهة يبقى UNCOVERED ويحجب أول تنفيذ لعارض صور، ولا بكسلات عبر الـ bridge.
+- **لماذا:** مراجعة المالك للتصميم (2026-12-06، 21:50) طلبت ستة تعديلات قبل الاعتماد، ثم قال "نعتمدهم" (21:52). الأربع حصص اعتُمدت كقيم v1 لأن تركها معلقة يُبقي الوثيقة بلا مرجع.
+- **الملفات:** `docs/QCORE_BULK_TRANSFER_DESIGN.md` فقط.
+- **الثوابت والقيم (قرارات مالك v1، 2026-12-06):** نقلتان متزامنتان كحد أقصى إجمالي (واحدة لكل اتجاه)، حصة ذاكرة sections = **256 MiB** إجمالي commit، أقصى section واحد = **64 MiB** (نوافذ منزلقة فوقه)، مهلة خمول = **30 ثانية** على نشاط النقل. حد **2 GiB** قرار مالك سابق ولا يتغير.
+- **التراجع:** لم يُدمج، فلا شيء على `main` لتراجعه.
+- **الضبط:** إن أُريد اعتماد هذه القيم على `main`، يجب دمج PR #58 أولًا ثم تعديلها في الوثيقة نفسها.
+- **حالة:** موافقة المالك موجودة، والدمج لم يحدث. على `main` الوثيقة ما زالت بلا هذه التعديلات، والحصص الثلاث (256 MiB، 64 MiB، 30 ثانية) ما زالت "مقترح مصمم" لا قرارًا مسجلًا.
+
+### REG-044 · إنشاء سجل تغييرات المحرك (هذا الملف)
+
+- **التاريخ:** 2026-12-06
+- **PR / كوميت:** لا PR بعد. الملف يُسلَّم إلى Muse ليدخله في PR توثيقي.
+- **ما تغيَّر:** إضافة `docs/ENGINE_CHANGE_REGISTER.md` (هذا الملف): فهرس، قيود، جدول قيم حيّة، قرارات مالك، ومعلّقات.
+- **لماذا:** طلب المالك (2026-12-06، 22:52): "اعمل ملف لكل الحاجات الل بتتعدل في المحرك بحيث نرجع نظبطها في اي وقت ده في كل المشروع". الغرض: مكان واحد يُفتح عند الحاجة لضبط رقم أو فهم سبب قرار أو التراجع عنه، بدل قراءة 349 كوميتًا.
+- **الملفات:** `docs/ENGINE_CHANGE_REGISTER.md`.
+- **الثوابت والقيم:** لا أرقام تشغيل. القاعدة الملزمة: أي تغيير جديد يلمس `engine/` أو يغيّر قيمة قابلة للضبط يضيف قيدًا `REG-xxx` في نفس الـ PR.
+- **التراجع:** حذف الملف يلغي السجل (لا كود يتأثر).
+- **الضبط:** يُحدَّث مع كل PR يمس المحرك.
+
+---
+
+## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
+
+القيم كلها من `main` عند `78d7b8c`. عمود "مصدره" يشير إلى القيد الذي أدخله أو غيّره.
+
+### 3.1 عقد الواجهة (bridge)
+
+| الثابت | القيمة | الموضع | مصدره |
+|---|---|---|---|
+| `kProtocolVersion` | 1 | `qcore-host/include/qcore/host/bridge.hpp:114` | REG-003 |
+| `kMaxMessageBytes` | 64 KiB (65536) | `bridge.hpp:118` | REG-003 |
+| `kMaxMessageIdLength` | 64 حرفًا | `bridge.hpp:119` | REG-003 |
+| `kMaxJsonDepth` | 32 | `qcore-json/include/qcore/json/json.hpp:23` | REG-003 |
+| `kDefaultAllowedHost` | `app.qassimz.local` | `qcore-host/include/qcore/host/security.hpp:36` | REG-003 |
+| `kMinimumRuntimeVersion` | 94.0.992.31 | `security.hpp:182` | REG-014 |
+| أكواد الخروج | 0 نظيف، 1 فشل بدء، 2 فشل إنهاء، 3 Runtime مفقود، 4 فشل المتصفح | `host.hpp:49-53` | REG-004 |
+| قيد payload | لا arrays في أي payload (البارسر يرفضها) | `qcore-json/src/json.cpp:201`، `CI_GUARDRAILS §13` | REG-041 |
+
+### 3.2 IPC
+
+| الثابت | القيمة | الموضع | مصدره |
+|---|---|---|---|
+| `kDefaultMaxFrameBytes` | 1 MiB | `qcore-ipc/include/qcore/ipc/protocol.hpp:38` | REG-007 |
+| `kHardMaxFrameBytes` | 16 MiB | `protocol.hpp:39` | REG-007 |
+| `kDefaultMaxPendingRequests` | 64 | `protocol.hpp:45` | REG-007 |
+| `kHardMaxPendingRequests` | 1024 | `protocol.hpp:46` | REG-007 |
+| `kDefaultMaxOutboundBytes` | 4 MiB | `protocol.hpp:47` | REG-007 |
+| `kHardMaxOutboundBytes` | 16 MiB | `protocol.hpp:48` | REG-007 |
+| `kMaxTypeLength` | 128 | `protocol.hpp:52` | REG-007 |
+| أكواد الأخطاء | 1001..1018 | `protocol.hpp:115-132` | REG-007 |
+| `handshake_timeout` | 5000 ms | `channel.hpp:91` | REG-007 |
+| `request_timeout` | 5000 ms | `channel.hpp:92` | REG-007 |
+| `heartbeat_interval` | 1000 ms | `channel.hpp:93` | REG-007 |
+| `heartbeat_miss_threshold` | 3 | `channel.hpp:94` | REG-007 |
+| `reconnect_max_attempts` | 5 | `channel.hpp:95` | REG-007 |
+| `reconnect_base_delay` | 100 ms | `channel.hpp:96` | REG-007 |
+| `reconnect_max_delay` | 5000 ms | `channel.hpp:97` | REG-007 |
+| `reconnect_stability_period` | 5000 ms | `channel.hpp:109` | REG-007 |
+| `max_inbound_frames_per_second` | 10000 | `channel.hpp:129` | REG-023 |
+| `kSessionTokenBytes` | 32 | `protocol.hpp:55` | REG-008 |
+
+### 3.3 الـ host والاسترداد والإيقاف
+
+| الثابت | القيمة | الموضع | مصدره |
+|---|---|---|---|
+| `max_failures` (recovery) | 3 | `host/recovery.hpp:102` | REG-003 |
+| `window_seconds` | 60 | `recovery.hpp:103` | REG-003 |
+| `stability_seconds` | 30 (0 = سلوك قديم، السالب مرفوض) | `recovery.hpp:108` | REG-012 |
+| `memory_warning_bytes` | 512 MiB | `host/host.hpp:117` | REG-027 |
+| `max_renderer_failures` | 3 | `host.hpp:118` | REG-027 |
+| `renderer_failure_window_seconds` | 60 | `host.hpp:119` | REG-027 |
+| `teardown_watchdog_deadline` | 15000 ms (والتطبيق يثبتها 15 ثانية) | `host.hpp:128`، `apps/qassimz-host/src/main.cpp:207` | REG-024 |
+| `enable_worker` | false افتراضيًا | `host.hpp:150` | REG-027 |
+| `require_signed_worker` | true | `host.hpp:196` | REG-027 |
+| `handshake_timeout` (supervisor) | 5000 ms | `worker_supervisor.hpp:102` | REG-027 |
+| `max_restarts` | 5 | `worker_supervisor.hpp:105` | REG-027 |
+| `restart_base_delay` | 250 ms | `worker_supervisor.hpp:106` | REG-027 |
+| `restart_max_delay` | 5000 ms | `worker_supervisor.hpp:107` | REG-027 |
+| `stability_period` | 10000 ms | `worker_supervisor.hpp:109` | REG-027 |
+| `kStopDeadline` | 10000 ms | `worker_supervisor.hpp:264` | REG-024 |
+| `kMinVisibleIntersection` | 100 بكسل | `qcore-host/src/detail/window_geometry.hpp:52` | REG-005 |
+| سر هوية الـ host | 32 بايت | `qcore-host/src/storage_runtime.cpp:514` | REG-027 |
+| ملفات البيانات | `instance.lock`، `recovery.journal`، `settings.json`، `rollback-state.qsec`، `qassimz.db` | `storage_runtime.cpp:250-328` | REG-027 |
+
+### 3.4 التشخيص والسجل
+
+| الثابت | القيمة | الموضع | مصدره |
+|---|---|---|---|
+| `max_file_bytes` (سجل) | 1 MiB | `qcore-logging/include/qcore/logging.hpp:71` | REG-002 |
+| `max_rotated_files` | 3 | `logging.hpp:72` | REG-002 |
+| `ring_capacity` | 256 | `logging.hpp:73` | REG-002 |
+| `kMaxQueueRecords` | 1024 | `logging.hpp:150` | REG-002 |
+| `kFlushTimeoutSeconds` | 5 | `logging.hpp:151` | REG-002 |
+| breadcrumbs في الانهيار | 32 | `qcore-diagnostics/src/diagnostics.cpp:213` | REG-013 |
+| `kMaxCrashPathChars` | 1024 wchar | `diagnostics.cpp:219` | REG-013 |
+| مخزن التقرير | 64 KiB | `diagnostics.cpp` (`crash_format.hpp`) | REG-013 |
+| `kMaxCapture` (إطارات) | 256، والافتراضي 64 | `diagnostics.cpp:518`، `diagnostics.hpp:152` | REG-002 |
+| `max_dump_files` | 10 (0 = بلا تقليم) | `diagnostics.hpp:92` | REG-023 |
+| `dump_prefix` | `qcore-crash` | `diagnostics.hpp` | REG-002 |
+
+### 3.5 الأمان
+
+| الثابت | القيمة | الموضع | مصدره |
+|---|---|---|---|
+| `kDpapiEnvelopeVersion` | 1 | `qcore-security/include/qcore/security/dpapi.hpp:24` | REG-018 |
+| `kDpapiDefaultEntropyId` | 1 | `dpapi.hpp:25` | REG-018 |
+| `kDpapiEnvelopeHeaderBytes` | 8 | `dpapi.hpp:26` | REG-018 |
+| `kSha256DigestBytes` | 32 | `crypto.hpp:16` | REG-018 |
+| `kEd25519PublicKeyBytes` / `kEd25519SignatureBytes` | 32 / 64 | `signature.hpp:37-38` | REG-018 |
+| `kDefaultRevocationOfflineMaxAgeSeconds` | 2592000 (30 يومًا) | `authenticode.hpp:22` | REG-018 |
+| `kMaxCredentialSecretBytes` | 512 | `credential_store.hpp:20` | REG-023 |
+| نطاق بحث DLL | `0x800` للـ worker وcrash-test، `0xA00` للـ host | CMake لكل هدف | REG-017 |
+| `kSecurityWorkerIntegrityMismatch` | 2020 | `security/errors.hpp:28` | REG-042 |
+| سقف قراءة الـ exe قبل الثقة | 256 MiB (والمانيفست 64 KiB، والتوقيع 4 KiB) | `worker_supervisor.cpp:600-680` | REG-042 |
+
+### 3.6 التخزين
+
+| الثابت | القيمة | الموضع | مصدره |
+|---|---|---|---|
+| `max_replace_attempts` | 10 | `storage/atomic_file.hpp:29` | REG-019 |
+| `max_access_denied_attempts` | 3 | `atomic_file.hpp:32` | REG-019 |
+| `first_backoff_ms` / `max_backoff_ms` | 25 / 200 | `atomic_file.hpp:35-36` | REG-019 |
+| `kMaxAncestorWalkDepth` | 64 | `storage/src/atomic_file.cpp:211` | REG-029 |
+| `kMaxTempCreateAttempts` | 8 | `atomic_file.cpp:254` | REG-029 |
+| `quota_bytes` (cache) | 256 MiB | `storage/cache.hpp:28` | REG-019 |
+| `kMaxKeyBytes` (cache) | 512 | `storage/src/cache.cpp:29` | REG-019 |
+| `kMaxSettingsBytes` | 16 MiB | `storage/src/settings_store.cpp:38` | REG-023 |
+| `kChunkSize` (SQLite) | 1 MiB | `storage/src/database.cpp:627` | REG-022 |
+| `kMaxRollbackStoreBytes` | 1 MiB | `storage/rollback_store.hpp:52` | REG-022 |
+| `kMaxLockAttempts` / `kLockRetrySleepMs` | 100 / 5 ms | `storage/src/rollback_store.cpp:399-400` | REG-022 |
+| أكواد التخزين | 3000..3013 | `storage/errors.hpp` | REG-019 |
+
+### 3.7 بوابات CI (أعداد تُحدَّث مع كل اختبار جديد)
+
+| البند | القيمة الحالية | الموضع | مصدره |
+|---|---|---|---|
+| اختبارات Windows debug/release/analyze | 801 لكل منها | `.github/scripts/expected_counts.json` | REG-036 |
+| اختبارات Windows ASan | 799 | نفس الملف | REG-036 |
+| اختبارات Linux debug وasan | 425 لكل منهما | نفس الملف | REG-041 |
+| تغطية clang-tidy | 108/108 | وظيفة `static-analysis-tidy-coverage` | REG-031 |
+| shards | tidy ×6، analyze ×2 | `.github/workflows/ci.yml:295,435` | REG-031 |
+| مهلة اكتشاف gtest | 30 ثانية | كل مواضع `gtest_discover_tests` | REG-021 |
+| clang-tidy البوابة / التالي | 22.1.8 / 23.1.6 (بالهاش) | `ci.yml`، `tidy-next.yml` | REG-039، REG-041 |
+
+---
+
+## 4. قرارات المالك (بكلماته وتاريخه)
+
+التواريخ بتوقيت القاهرة. "المصدر" هو ما يمكن التحقق منه: رسالة واتساب في سجل المحادثة، أو ملف في الريبو يذكر القرار.
+
+| التاريخ | القرار | كلماته | المصدر | القيد |
+|---|---|---|---|---|
+| 2026-11-30 17:24 | لا دفع مباشر على `main` بعد Phase 04 الخطوة 1، والدمج بعد CI أخضر ومراجعة وموافقته | "والدمج يفضل ممنوع لحد 6/6 أخضر وموافقتي" (21:00) | واتساب | سياسة الفرع لكل الـ PRs |
+| 2026-12-01 01:34 | إغلاق Phase 04: ربط الـ host يبدأ Phase 05، وسجل إغلاق في PR توثيقي، ولا وسم قبل أن يهبط | قرار على أربع نقاط في تقرير الإغلاق | واتساب + PR #7 | REG-010 |
+| 2026-12-01 | نطاق v0.2.1: موجة عاجلة ثم موجة تصليب، وكل بند بلا أثر في التقرير أو بقرار مالك يبقى "مقترح غير معتمد" | قرار النطاق المثبت في الوثيقة | `docs/V0_2_1.md` | REG-010، REG-011 |
+| 2026-12-02 01:53 | `stability_seconds = 0` يعني السلوك القديم، والقيم السالبة مرفوضة | قرار مثبت في header ووثيقة النطاق | واتساب + `recovery.hpp` | REG-012 |
+| 2026-12-02 | أرضية WebView2 صريحة ومفروضة، و`1002` إلى خروج 3، و`IsPasswordAutosaveEnabled = FALSE` | قرار خيار B | PR #12 | REG-014 |
+| 2026-12-03 | Phase 05: D1..D8 (libsodium، 30 يومًا للإلغاء، `LockFileEx`، بلا `VirtualLock`، JSON + DPAPI، SQLite core، ملف DPAPI مستقل، ترقيم المراحل) | موافقة على ملف التصميم مع 6 تعديلات إلزامية | `PHASE_05 §6,§8` | REG-017، REG-018، REG-019، REG-022 |
+| 2026-12-03 17:29 | كل إصلاحات العيوب في PR واحد ورن واحد، كوميت لكل عيب بمعرّفه | "كلها ع مرة واحدة افضل"، "لازم يبقوا رن واحد" | واتساب | REG-023، REG-029 |
+| 2026-12-03 08:07 | لا كود Win32 يُدمج بلا اختبار CI ينفّذه، وكل PR يعلن تغطيته | قاعدة مقترحة وقبلها المالك وطبّقها | واتساب + `PHASE_05` | REG-020، REG-032 |
+| 2026-12-06 20:57 | خيار 2: حدث واحد فقط من الـ worker إلى الـ host هو `bulk.progress`، والطلبات تبقى مقفولة | "Decision: choose Option 2." + "السبب: خيار 1 أأمن نظرياً، لكن تجربة المستخدم في ملف كبير هتبان معلّقة" | واتساب | REG-038، REG-043 |
+| 2026-12-06 21:00 | الـ host هو السلطة الوحيدة لحدود النقل و`bytes_total`، والـ worker يبلّغ فقط | "The host is the sole authority for transfer limits and expected size." | واتساب | REG-038 |
+| 2026-12-06 21:02 | حد النقلة v1 = 2 GiB بالضبط | "أوافق على 2 GiB للنسخة الأولى، أي 2,147,483,648 بايت بالضبط، وليس 2 GB العشرية" | واتساب | REG-038 |
+| 2026-12-06 21:13–21:27 | الـ worker يُوثق ببصمة المحتوى بدل شهادة، فلا يبقى معطلًا لغياب الشهادة | "هنستخدم التوقيع المجاني"، "مفيش حل نحلها اساسا من غير شهادة"، ثم موافقته على الحل | واتساب | REG-042 |
+| 2026-12-06 21:50–21:52 | اعتماد الستة تعديلات على BULK-01، وأربع حصص v1 (نقلتان، 256 MiB، 64 MiB، 30 ثانية) | "نعتمدهم" | واتساب | REG-043 |
+| 2026-12-06 22:52 | إنشاء هذا السجل | "اعمل ملف لكل الحاجات الل بتتعدل في المحرك بحيث نرجع نظبطها في اي وقت ده في كل المشروع" | واتساب | REG-044 |
+
+---
+
+## 5. المعلّق وغير المتحقق
+
+1. **PR #58 غير مدمج.** الستة تعديلات وأربع الحصص معتمدة من المالك (21:52) لكنها ليست على `main`. الوثيقة على `main` ما زالت تصف الحصص الثلاث (256 MiB، 64 MiB، 30 ثانية) كاقتراح مصمم، لا كقرار مالك.
+2. **PRs أخرى غير مدمجة:** #1 (مغلق)، #11، #30 (BASE-02: تخزين `result` في `std::variant`)، #31 (GAP-02 smoke)، #46 (نسخة سابقة من إغلاق فجوات Phase 06، أُغلقت لصالح #47).
+3. **تعليق قديم في `apps/qassimz-host/src/main.cpp:197-204`.** يقول إنه لا توجد بصمة موقّع فيفشل الـ worker بـ `kSecurityNotConfigured`. بعد REG-042 صار الـ worker يُوثق ببصمة المحتوى، فالتعليق لا يصف السلوك الحالي. **غير متحقق** إن كان هذا مقصودًا كتوثيق لتاريخ ما قبل #57. يحتاج تحديثًا في PR توثيقي.
+4. **D1..D8 مسجلة كموافقة المالك**، لكن الذاكرة تسجل أن المحادثة لا تحتوي رسالة موافقة بندًا بندًا. القرار مثبت في الريبو، وأصله في المحادثة غير مؤكد.
+5. **توصيل الإلغاء وقت التشغيل مؤجل** (Issues #33، #34، #35)، و**GAP-02** (قفل Defender الحقيقي) يبقى بند جهاز المالك تحت Issue #26.
+6. **أعداد الاختبارات في §3.7 تتغير مع كل PR يضيف اختبارًا.** هي صحيحة عند `78d7b8c` فقط.
+7. **القيم في §3 مقروءة من الشجرة، لا من الوثائق.** لو تعارضت وثيقة مع header، الـ header هو الصحيح، ويُصحَّح السجل.
+8. **ما لا يغطيه هذا السجل:** سلوك `.github/actions/**` بالتفصيل، ومحتوى مستندات الأبحاث الستة (REG-035)، وتاريخ ما قبل أول كوميت (`5b24385`).
+9. **إحالة سطر قديمة في وثيقة BULK-01:** الوثيقة تستشهد بـ `engine/qcore-json/src/json.cpp:183` كموضع رفض الـ arrays، والرفض الفعلي في `json.cpp:201`. المرجع في `CI_GUARDRAILS §13` صحيح في المعنى وخاطئ في رقم السطر. يُصحَّح عند أول PR يلمس الوثيقة.
