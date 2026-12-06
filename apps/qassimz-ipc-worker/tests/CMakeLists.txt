@@ -33,6 +33,7 @@ gtest_discover_tests(qassimz-ipc-worker-tests
 add_executable(qassimz-ipc-worker-prod-tests
   test_worker_prod_handlers.cpp
   test_worker_token_load.cpp
+  token_load_test_inputs.cpp
 )
 # On non-Windows the worker app directory is not added (the exes
 # are Win32-only), so the production object library does not

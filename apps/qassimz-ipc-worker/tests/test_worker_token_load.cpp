@@ -9,6 +9,7 @@
 
 #include "qcore/ipc/auth.hpp"
 #include "token_load.hpp"
+#include "token_load_test_inputs.hpp"
 
 namespace {
 
@@ -30,65 +31,45 @@ bool AllZero(const std::vector<std::uint8_t>& bytes) {
   return true;
 }
 
-// The analyzer proves literal inputs constant, which turns the
-// wipe assertions below into constant comparisons (C6326) — it
-// propagates through noinline helpers, so the inputs arrive
-// through mutable globals the test body sets, and every result
-// is read through a volatile local the analyzer cannot fold.
-// The assertions stay about the parse's behaviour.
-std::string g_token_text_input;
-std::vector<std::uint8_t> g_token_bytes_input;
-
-bool VolatileRead(bool value) {
-  volatile bool read = value;
-  return read;
-}
+// The inputs come from token_load_test_inputs.cpp (a separate
+// TU) so /analyze cannot prove them constant and fold the wipe
+// assertions into constant comparisons (C6326).
 
 }  // namespace
 
 TEST(WorkerTokenLoad, F19_WrongLengthTokenWipesBuffers) {
-  g_token_text_input = "abcd";  // valid hex, wrong length
-  g_token_bytes_input = {};
-  std::string token_text = g_token_text_input;
-  std::vector<std::uint8_t> token_bytes = g_token_bytes_input;
+  std::string token_text = OpaqueTokenText("abcd");  // valid hex, wrong length
+  std::vector<std::uint8_t> token_bytes = OpaqueTokenBytes({});
   qcore::ipc::session_token token{};
   const auto parsed =
       qcore::worker::parse_session_token(token_text, token_bytes, token);
-  volatile bool parsed_ok = parsed.has_value();
-  EXPECT_FALSE(parsed_ok);
-  EXPECT_TRUE(VolatileRead(AllZero(token_text)))
+  EXPECT_FALSE(parsed.has_value());
+  EXPECT_TRUE(AllZero(token_text))
       << "wrong-length path must wipe the token text";
-  EXPECT_TRUE(VolatileRead(AllZero(token_bytes)))
+  EXPECT_TRUE(AllZero(token_bytes))
       << "wrong-length path must wipe the decoded bytes";
 }
 
 TEST(WorkerTokenLoad, F19_InvalidHexWipesBuffers) {
-  g_token_text_input = "zz";
-  g_token_bytes_input = {0x11U, 0x22U};
-  std::string token_text = g_token_text_input;
-  std::vector<std::uint8_t> token_bytes = g_token_bytes_input;
+  std::string token_text = OpaqueTokenText("zz");
+  std::vector<std::uint8_t> token_bytes = OpaqueTokenBytes({0x11U, 0x22U});
   qcore::ipc::session_token token{};
   const auto parsed =
       qcore::worker::parse_session_token(token_text, token_bytes, token);
-  volatile bool parsed_ok = parsed.has_value();
-  EXPECT_FALSE(parsed_ok);
-  EXPECT_TRUE(VolatileRead(AllZero(token_text)));
-  EXPECT_TRUE(VolatileRead(AllZero(token_bytes)));
+  EXPECT_FALSE(parsed.has_value());
+  EXPECT_TRUE(AllZero(token_text));
+  EXPECT_TRUE(AllZero(token_bytes));
 }
 
 TEST(WorkerTokenLoad, F19_ValidTokenParsesAndWipesBuffers) {
-  g_token_text_input =
-      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-  g_token_bytes_input = {};
-  std::string token_text = g_token_text_input;
-  std::vector<std::uint8_t> token_bytes = g_token_bytes_input;
+  std::string token_text = OpaqueTokenText(
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  std::vector<std::uint8_t> token_bytes = OpaqueTokenBytes({});
   qcore::ipc::session_token token{};
   const auto parsed =
       qcore::worker::parse_session_token(token_text, token_bytes, token);
-  volatile bool parsed_ok = parsed.has_value();
-  ASSERT_TRUE(parsed_ok) << parsed.error().to_string();
-  volatile std::uint8_t first_byte = token[0];
-  EXPECT_EQ(first_byte, 0xAAU);
-  EXPECT_TRUE(VolatileRead(AllZero(token_text)));
-  EXPECT_TRUE(VolatileRead(AllZero(token_bytes)));
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().to_string();
+  EXPECT_EQ(token[0], 0xAAU);
+  EXPECT_TRUE(AllZero(token_text));
+  EXPECT_TRUE(AllZero(token_bytes));
 }
