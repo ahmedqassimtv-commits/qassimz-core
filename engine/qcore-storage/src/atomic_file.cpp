@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <random>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -48,7 +49,23 @@ bool is_temp_name(const std::filesystem::path& name) {
     });
   };
   return all_digits(tail.substr(0, dash)) &&
-         all_digits(tail.substr(dash + 1));
+         [&] {
+           const std::u8string_view rest = tail.substr(dash + 1);
+           const std::size_t second = rest.find(u8'-');
+           if (second == std::u8string_view::npos) {
+             return all_digits(rest);
+           }
+           // D-37 shape: <pid>-<counter>-<hex random>.
+           if (second == 0 || second + 1 >= rest.size() ||
+               !all_digits(rest.substr(0, second))) {
+             return false;
+           }
+           return std::all_of(rest.begin() + static_cast<std::ptrdiff_t>(second) + 1,
+                              rest.end(), [](char8_t c) {
+                                return (c >= u8'0' && c <= u8'9') ||
+                                       (c >= u8'a' && c <= u8'f');
+                              });
+         }();
 }
 
 bool valid_options(const atomic_write_options& options) {
@@ -58,13 +75,43 @@ bool valid_options(const atomic_write_options& options) {
          options.max_backoff_ms >= options.first_backoff_ms;
 }
 
+std::uint64_t random_temp_component() {
+  // D-37: a boot/process-unique random part so a stale temp left by
+  // a crashed process with a reused PID cannot collide with this
+  // process's first temp name. Seeded once per process.
+  static std::atomic<std::uint64_t> state = [] {
+    std::random_device device;
+    const std::uint64_t seed =
+        (static_cast<std::uint64_t>(device()) << 32U) |
+        static_cast<std::uint64_t>(device());
+    return seed == 0 ? std::uint64_t{0x9e3779b97f4a7c15ULL} : seed;
+  }();
+  // SplitMix64 step: cheap, thread-safe, no shared engine state.
+  std::uint64_t z = state.fetch_add(0x9e3779b97f4a7c15ULL,
+                                    std::memory_order_relaxed) +
+                    0x9e3779b97f4a7c15ULL;
+  z = (z ^ (z >> 30U)) * 0xbf58476d1ce4e5b9ULL;
+  z = (z ^ (z >> 27U)) * 0x94d049bb133111ebULL;
+  return z ^ (z >> 31U);
+}
+
+std::string hex_component(std::uint64_t value) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string out(16, '0');
+  for (int i = 15; i >= 0; --i) {
+    out[static_cast<std::size_t>(i)] = kHex[value & 0xfU];
+    value >>= 4U;
+  }
+  return out;
+}
+
 std::filesystem::path temp_path_for(detail::io_backend& backend,
                                     const std::filesystem::path& target) {
   static std::atomic<std::uint64_t> counter{0};
   const std::uint64_t n = counter.fetch_add(1, std::memory_order_relaxed);
   std::filesystem::path temp = target;
   temp += ".qtmp-" + std::to_string(backend.process_id()) + "-" +
-          std::to_string(n);
+          std::to_string(n) + "-" + hex_component(random_temp_component());
   return temp;
 }
 
@@ -131,13 +178,31 @@ qcore::result<void> write_file_atomic_with_backend(
             path_to_utf8(parent)));
   }
 
-  const std::filesystem::path temp = temp_path_for(backend, path);
-  auto cleanup_temp = [&backend, &temp]() { (void)backend.remove(temp); };
-
-  auto created = backend.create_new(temp);
+  // D-37: bounded retry on a temp-name collision. A stale temp
+  // from a crashed process can occupy the first generated name;
+  // regenerate and retry instead of failing the write. Only a
+  // collision (the temp path exists after the failed create) is
+  // retried — any other create failure returns immediately.
+  constexpr int kMaxTempCreateAttempts = 8;
+  std::filesystem::path temp;
+  qcore::result<qcore::security::unique_file_handle> created =
+      qcore::result<qcore::security::unique_file_handle>::err(storage_error(
+          qcore::errors::kStorageIoFailed, "temp create not attempted"));
+  for (int attempt = 0; attempt < kMaxTempCreateAttempts; ++attempt) {
+    temp = temp_path_for(backend, path);
+    created = backend.create_new(temp);
+    if (created.has_value()) {
+      break;
+    }
+    std::error_code exists_ec;
+    if (!std::filesystem::exists(temp, exists_ec)) {
+      return qcore::result<void>::err(created.error());
+    }
+  }
   if (!created.has_value()) {
     return qcore::result<void>::err(created.error());
   }
+  auto cleanup_temp = [&backend, &temp]() { (void)backend.remove(temp); };
   qcore::security::unique_file_handle handle = std::move(created).take_value();
 
   auto written = backend.write_all(handle, data);

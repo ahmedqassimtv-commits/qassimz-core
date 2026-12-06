@@ -255,6 +255,18 @@ TEST_F(AtomicFileTest, D36_LookalikeTempNameSurvivesSweep) {
   EXPECT_TRUE(std::filesystem::exists(trailing));
 }
 
+TEST_F(AtomicFileTest, D37_TempCollisionRetriesWithFreshName) {
+  // D-37: the first generated temp name is occupied by a stale
+  // temp; the write must retry under a fresh name and succeed
+  // instead of failing.
+  fake_.create_new_collisions = 2;
+  const auto target = dir_ / "data.bin";
+  auto result = write_file_atomic_with_backend(
+      fake_, target, bytes_of("payload"), atomic_write_options{});
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(read_file(target), "payload");
+}
+
 TEST_F(AtomicFileTest, CleanupContinuesPastOneFailure) {
   const auto orphan_a = dir_ / "a.bin.qtmp-1-1";
   const auto orphan_b = dir_ / "b.bin.qtmp-1-2";
