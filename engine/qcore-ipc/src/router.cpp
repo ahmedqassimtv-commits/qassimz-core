@@ -3,6 +3,7 @@
 
 #include <utility>
 
+#include "detail/ipc_log.hpp"
 #include "qcore/error.hpp"
 
 namespace qcore::ipc {
@@ -17,19 +18,10 @@ std::vector<std::uint8_t> code_payload(std::string_view code) {
   return std::vector<std::uint8_t>(code.begin(), code.end());
 }
 
-// D-34: a throwing logger must never propagate through dispatch
-// into the pump. Every router log call goes through this guard.
-template <typename LogCall>
-void log_best_effort(qcore::logging::logger* logger, LogCall&& call) noexcept {
-  if (logger == nullptr) {
-    return;
-  }
-  try {
-    call(logger);
-  } catch (...) {
-    (void)0;
-  }
-}
+// D-34/F-06: every router log call goes through
+// detail::log_best_effort_noexcept (the module's one guard) — a
+// throwing logger must never propagate through dispatch into the
+// pump.
 
 }  // namespace
 
@@ -77,8 +69,11 @@ qcore::result<envelope> router::dispatch(const envelope& request) {
   }
   const auto found = handlers_.find(request.type);
   if (found == handlers_.end()) {
-    log_best_effort(logger_, [&request](qcore::logging::logger* logger) {
-      logger->debug("ipc: unknown request type", "qcore.ipc",
+    detail::log_best_effort_noexcept([this, &request] {
+      if (logger_ == nullptr) {
+        return;
+      }
+      logger_->debug("ipc: unknown request type", "qcore.ipc",
                     {{"type", request.type},
                      {"id", std::to_string(request.correlation_id)},
                      {"size", std::to_string(request.payload.size())}});
@@ -96,15 +91,14 @@ qcore::result<envelope> router::dispatch(const envelope& request) {
       // payload as invalid (bad_payload), never let it escape.
       // IPC-13: log it — a throwing validator is a defect in the
       // registrant's code, not a silent bad_payload.
-      if (logger_ != nullptr) {
-        try {
-          logger_->warning("ipc: payload validator threw", "qcore.ipc",
-                           {{"type", request.type},
-                            {"id", std::to_string(request.correlation_id)}});
-        } catch (...) {
-          (void)0;
+      detail::log_best_effort_noexcept([this, &request] {
+        if (logger_ == nullptr) {
+          return;
         }
-      }
+        logger_->warning("ipc: payload validator threw", "qcore.ipc",
+                         {{"type", request.type},
+                          {"id", std::to_string(request.correlation_id)}});
+      });
       valid = false;
     }
     if (!valid) {
@@ -129,36 +123,37 @@ qcore::result<envelope> router::dispatch(const envelope& request) {
     // IPC-13: log the throw distinctly (type/id/size only — the
     // exception text is handler-authored and may embed payload
     // data, so it is never logged).
-    if (logger_ != nullptr) {
-      try {
-        logger_->warning("ipc: handler threw std::exception", "qcore.ipc",
-                         {{"type", request.type},
-                          {"id", std::to_string(request.correlation_id)},
-                          {"size", std::to_string(request.payload.size())}});
-      } catch (...) {
-        (void)0;
+    detail::log_best_effort_noexcept([this, &request] {
+      if (logger_ == nullptr) {
+        return;
       }
-    }
+      logger_->warning("ipc: handler threw std::exception", "qcore.ipc",
+                       {{"type", request.type},
+                        {"id", std::to_string(request.correlation_id)},
+                        {"size", std::to_string(request.payload.size())}});
+    });
     outcome = qcore::result<std::vector<std::uint8_t>>::err(
         ipc_error(errors::kIpcHandlerFailed, "handler threw"));
   } catch (...) {
-    if (logger_ != nullptr) {
-      try {
-        logger_->warning("ipc: handler threw unknown exception", "qcore.ipc",
-                         {{"type", request.type},
-                          {"id", std::to_string(request.correlation_id)},
-                          {"size", std::to_string(request.payload.size())}});
-      } catch (...) {
-        (void)0;
+    detail::log_best_effort_noexcept([this, &request] {
+      if (logger_ == nullptr) {
+        return;
       }
-    }
+      logger_->warning("ipc: handler threw unknown exception", "qcore.ipc",
+                       {{"type", request.type},
+                        {"id", std::to_string(request.correlation_id)},
+                        {"size", std::to_string(request.payload.size())}});
+    });
     outcome = qcore::result<std::vector<std::uint8_t>>::err(
         ipc_error(errors::kIpcHandlerFailed, "handler threw"));
   }
   dispatching_ = false;
   if (!outcome.has_value()) {
-    log_best_effort(logger_, [&request](qcore::logging::logger* logger) {
-      logger->debug("ipc: handler failed", "qcore.ipc",
+    detail::log_best_effort_noexcept([this, &request] {
+      if (logger_ == nullptr) {
+        return;
+      }
+      logger_->debug("ipc: handler failed", "qcore.ipc",
                     {{"type", request.type},
                      {"id", std::to_string(request.correlation_id)},
                      {"size", std::to_string(request.payload.size())}});
@@ -228,17 +223,13 @@ qcore::result<void> router::deliver_event(const envelope& event) {
     } catch (...) {
       // A throwing subscriber must not break the other subscribers or
       // escape into the channel: log best-effort and continue.
-      if (logger_ != nullptr) {
-        try {
-          logger_->warning("ipc: event subscriber threw", "qcore.ipc",
-                           {{"type", event.type}});
-        } catch (...) {
-          // The (void)0 keeps this block non-empty for
-          // bugprone-empty-catch: there is nothing left to do if
-          // best-effort logging itself throws.
-          (void)0;
+      detail::log_best_effort_noexcept([this, &event] {
+        if (logger_ == nullptr) {
+          return;
         }
-      }
+        logger_->warning("ipc: event subscriber threw", "qcore.ipc",
+                         {{"type", event.type}});
+      });
     }
   }
   return qcore::result<void>::ok();

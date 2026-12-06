@@ -321,6 +321,34 @@ TEST_F(RollbackStoreTest, PersistentRestartRejectsOlderVersionSec06) {
   EXPECT_EQ(guard->last_revocation_check(), 1700000000LL);
 }
 
+TEST_F(RollbackStoreTest, D40_RecordSeenVersionZeroIsInvalidArgument) {
+  // F-01: the persistent guard classifies version 0 as malformed
+  // (kInvalidArgument, matching verify/D-40) even on a fresh store
+  // where current == 0; a genuine regression keeps the rollback
+  // code. Pre-fix, version 0 on a fresh store took the
+  // version <= current path and reported kSecurityRollbackRejected.
+  rollback_store_hooks hooks;
+  hooks.protect_fn = &fake_protect;
+  hooks.unprotect_fn = &fake_unprotect;
+  const scoped_rollback_store_hooks scoped(hooks);
+
+  auto opened = persistent_rollback_guard::open(path_);
+  ASSERT_TRUE(opened.has_value());
+  auto guard = std::move(opened).take_value();
+  const auto zero = guard->record_seen("manifest", 0U);
+  ASSERT_FALSE(zero.has_value());
+  EXPECT_EQ(zero.error().code, qcore::errors::kInvalidArgument);
+
+  ASSERT_TRUE(guard->record_seen("manifest", 5U).has_value());
+  const auto zero_after = guard->record_seen("manifest", 0U);
+  ASSERT_FALSE(zero_after.has_value());
+  EXPECT_EQ(zero_after.error().code, qcore::errors::kInvalidArgument);
+  const auto regression = guard->record_seen("manifest", 3U);
+  ASSERT_FALSE(regression.has_value());
+  EXPECT_EQ(regression.error().code,
+            security_errors::kSecurityRollbackRejected);
+}
+
 TEST_F(RollbackStoreTest, D35_VerifySeesCommittedVersion) {
   // D-35: highest_seen must observe a version another live instance
   // committed, without reopening. Before the fix the verify-only

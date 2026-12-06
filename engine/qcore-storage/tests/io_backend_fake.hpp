@@ -45,6 +45,12 @@ class fake_io_backend final : public detail::io_backend {
   // created on disk (a stale temp occupying the name) and an error
   // is returned, exercising the bounded retry.
   int create_new_collisions = 0;
+  // F-04: like create_new_collisions, but the colliding temp is
+  // NEVER created on the real filesystem — occupancy exists only
+  // in this fake's exists() answer. A collision check that bypasses
+  // the backend (std::filesystem::exists) sees nothing and gives up.
+  int virtual_collisions = 0;
+  std::vector<std::filesystem::path> virtual_files;
 
   // --- observations -------------------------------------------------------
   int replace_attempts = 0;
@@ -54,6 +60,13 @@ class fake_io_backend final : public detail::io_backend {
 
   qcore::result<qcore::security::unique_file_handle> create_new(
       const std::filesystem::path& path) override {
+    if (virtual_collisions > 0) {
+      --virtual_collisions;
+      virtual_files.push_back(path);
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          qcore::error{errors::kStorageIoFailed,
+                       "open temp file: File exists", "storage.test_fake"});
+    }
     if (create_new_collisions > 0) {
       --create_new_collisions;
       auto occupied = real().create_new(path);
@@ -157,6 +170,15 @@ class fake_io_backend final : public detail::io_backend {
           "storage.test_fake"});
     }
     return real().replace(temp, target);
+  }
+
+  qcore::result<bool> exists(const std::filesystem::path& path) override {
+    for (const auto& virtual_file : virtual_files) {
+      if (virtual_file == path) {
+        return qcore::result<bool>::ok(true);
+      }
+    }
+    return real().exists(path);
   }
 
   qcore::result<void> remove(const std::filesystem::path& path) override {

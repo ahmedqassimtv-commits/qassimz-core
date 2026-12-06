@@ -130,6 +130,24 @@ TEST(SecurityAuthenticodePolicyTest, OfflineRejectsNonPositiveLastSuccess) {
             qcore::security::errors::kSecurityRevocationStale);
 }
 
+// D-45: a negative "now" is rejected as kInvalidArgument on the
+// portable path too (D-39 fixed only the Win32 entry). Pre-fix the
+// verified outcome accepted it and the offline outcome reported a
+// revocation verdict instead of the caller defect.
+TEST(SecurityAuthenticodePolicyTest, D45_NegativeNowRejectedOnPortablePath) {
+  const auto verified = evaluate_revocation_policy(revocation_policy_input{
+      revocation_check_outcome::verified_not_revoked, -1LL, std::nullopt,
+      kDefaultRevocationOfflineMaxAgeSeconds});
+  ASSERT_FALSE(verified.has_value());
+  EXPECT_EQ(verified.error().code, qcore::errors::kInvalidArgument);
+
+  const auto offline = evaluate_revocation_policy(revocation_policy_input{
+      revocation_check_outcome::offline_unavailable, -1700000000LL, 100LL,
+      kDefaultRevocationOfflineMaxAgeSeconds});
+  ASSERT_FALSE(offline.has_value());
+  EXPECT_EQ(offline.error().code, qcore::errors::kInvalidArgument);
+}
+
 namespace {
 
 class failing_revocation_store final

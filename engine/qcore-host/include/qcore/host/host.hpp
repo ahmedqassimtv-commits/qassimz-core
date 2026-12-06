@@ -485,7 +485,20 @@ class host {
   // post WM_CLOSE to a destroyed or recycled HWND (D-22). Lock order:
   // leaf mutex (no other host mutex exists; WM_DESTROY/WM_NCDESTROY
   // never re-enter host).
+  //
+  // F-02: release_window() holds this mutex across window_.reset()
+  // (DestroyWindow), which synchronously delivers WM_DESTROY and
+  // WM_NCDESTROY. That is safe ONLY because window.cpp's
+  // WM_DESTROY/WM_NCDESTROY handling never calls back into the
+  // host: no host callback may run under window_handle_mutex_.
+  // A debug-build assertion in request_shutdown() (which locks
+  // this mutex) trips if that constraint is ever broken.
   mutable std::mutex window_handle_mutex_;
+  // F-02 debug tripwire: true while release_window() holds
+  // window_handle_mutex_ across DestroyWindow. request_shutdown()
+  // asserts it is false in debug builds — a host callback reached
+  // from WM_DESTROY would otherwise deadlock on the mutex.
+  std::atomic<bool> window_destroy_under_mutex_{false};
   void* window_handle_ = nullptr;
   // Degradation episodes queued for message-loop delivery (UI
   // thread only). note_degradation() snapshots worker/storage

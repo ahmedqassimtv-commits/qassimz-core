@@ -308,6 +308,14 @@ class channel {
   // qassimz_configure_test_target) so the shipped surface does not
   // carry the seam.
   void set_next_id_for_test(std::uint64_t id) noexcept { next_id_ = id; }
+  // TEST ONLY — D-32 proof seam: reports whether the stored session
+  // token is engaged. The wipe itself (zeroing bytes) is not
+  // observable through the public API, so without this seam the
+  // D-32 test passes even with the wipe removed. The debug-build
+  // assertion inside the wipe covers the bytes-are-zero half.
+  bool test_session_token_engaged() const noexcept {
+    return session_token_.has_value();
+  }
 #endif
   std::size_t pending_count() const noexcept { return pending_.size(); }
   std::uint32_t heartbeat_misses() const noexcept {

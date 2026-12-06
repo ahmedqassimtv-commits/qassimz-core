@@ -268,6 +268,20 @@ TEST_F(AtomicFileTest, D37_TempCollisionRetriesWithFreshName) {
   EXPECT_EQ(read_file(target), "payload");
 }
 
+TEST_F(AtomicFileTest, D37_VirtualCollisionRetriesThroughBackend) {
+  // F-04: the colliding temp exists only in the backend's own
+  // storage (never on the real filesystem). The retry must consult
+  // backend.exists(); a std::filesystem::exists check sees nothing
+  // and fails the write on the first attempt.
+  fake_.virtual_collisions = 2;
+  const auto target = dir_ / "data.bin";
+  auto result = write_file_atomic_with_backend(
+      fake_, target, bytes_of("payload"), atomic_write_options{});
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(read_file(target), "payload");
+  EXPECT_EQ(fake_.virtual_files.size(), 2U);
+}
+
 TEST_F(AtomicFileTest, D38_ParentStatFailureClassifiedFromEc) {
   // D-38: when stat'ing the parent fails (here ENOTDIR on POSIX /
   // ERROR_PATH_NOT_FOUND under a regular file on Windows), the error

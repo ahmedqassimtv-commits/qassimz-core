@@ -50,6 +50,7 @@
 #include "qcore/host/worker_supervisor.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/security/process_hardening.hpp"
+#include "qcore/verify.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -1545,6 +1546,14 @@ void host::on_end_session() {
 }
 
 qcore::result<void> host::request_shutdown() {
+#ifndef NDEBUG
+  // F-02: this function locks window_handle_mutex_ below; being
+  // reached from a WM_DESTROY callback while release_window()
+  // holds that mutex across DestroyWindow would deadlock. Trip
+  // here in debug builds instead.
+  QCORE_VERIFY(!window_destroy_under_mutex_.load(
+      std::memory_order_acquire));
+#endif
   // Cross-thread marshal: PostQuitMessage below only reaches the
   // calling thread's queue, and the running-path teardown destroys the
   // HWND and closes COM objects — all of it must happen on the UI
@@ -1792,7 +1801,13 @@ qcore::result<void> host::perform_shutdown() {
 void host::release_window() {
   std::lock_guard<std::mutex> lock(window_handle_mutex_);
   window_handle_ = nullptr;
+  // F-02: window_.reset() runs DestroyWindow under this lock;
+  // WM_DESTROY/WM_NCDESTROY must not call back into the host (see
+  // window.cpp). The flag lets request_shutdown() trip in debug
+  // builds if that constraint is ever broken.
+  window_destroy_under_mutex_.store(true, std::memory_order_release);
   window_.reset();
+  window_destroy_under_mutex_.store(false, std::memory_order_release);
 }
 
 // App-layer extensibility (Wave 2, item 4 — see host.hpp): thin forwards

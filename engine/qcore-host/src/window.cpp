@@ -509,6 +509,15 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
       return TRUE;
     }
     case WM_DESTROY: {
+      // F-02 (load-bearing): WM_DESTROY and WM_NCDESTROY must never
+      // invoke a host callback. host::release_window() holds the
+      // non-recursive window_handle_mutex_ across window_.reset(),
+      // i.e. across DestroyWindow, which delivers these messages
+      // synchronously — a host callback here that touched the host
+      // (request_shutdown locks the same mutex) would deadlock.
+      // The safety of that lock hold rests entirely on this case
+      // staying callback-free; see host.hpp window_handle_mutex_.
+      //
       // Deliberately NO PostQuitMessage here. The host owns shutdown:
       // after the WebView2 controller is closed and the window destroyed,
       // the host posts quit itself with the process exit code

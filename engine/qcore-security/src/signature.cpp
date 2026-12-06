@@ -215,8 +215,11 @@ qcore::result<void> in_memory_rollback_guard::record_seen(
         qcore::errors::kInvalidArgument, "invalid payload_type identifier"));
   }
   if (version == 0ULL) {
+    // F-01: version 0 is malformed input, classified exactly like
+    // verify() classifies it (D-40) — kSecurityRollbackRejected is
+    // reserved for a genuine regression against highest_seen.
     return qcore::result<void>::err(sig_error(
-        errors::kSecurityRollbackRejected, "payload version must be > 0"));
+        qcore::errors::kInvalidArgument, "payload version must be > 0"));
   }
   const std::lock_guard<std::mutex> lock(mutex_);
   const auto it = versions_.find(payload_type);

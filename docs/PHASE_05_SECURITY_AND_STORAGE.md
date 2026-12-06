@@ -177,6 +177,20 @@ Dependency direction: `qcore-storage` → `qcore-security` → `qcore-logging` �
   availability).
 - **D8 — Phase numbering:** Phase 05 = Security & Storage; the parked host
   integration draft renumbers to **Phase 06**.
+- **D9 — Single-signer Authenticode pin (D-41/D-47):** verification requires
+  **every** signer in the binary — nested signatures included — to be
+  error-free and to match the one pinned publisher thumbprint. A
+  legitimately **dual-signed** binary (a second signer under a different
+  leaf certificate) is therefore **rejected by design**
+  (`kSecurityThumbprintMismatch`, and the error message names the
+  single-signer pin). Why: checking only the primary signer would let an
+  appended attacker signature ride along unexamined — appending a nested
+  signature does not invalidate the primary one (SEC-10). Integrators must
+  ship binaries signed with exactly the pinned publisher leaf; timestamp
+  countersigners are exempt from the pin (their chains must still be
+  error-free) because their leaf is the timestamp authority, never the
+  publisher. Supporting dual-signed binaries would need a multi-pin
+  redesign of this decision, not a configuration flag.
 
 ---
 

@@ -22,6 +22,15 @@ qcore::error ipc_error(int code, const std::string& message) {
 void wipe_session_token(std::optional<session_token>& token) noexcept {
   if (token.has_value()) {
     qcore::security::secure_zero(token->data(), token->size());
+#ifndef NDEBUG
+    // D-32 proof (debug builds): the wipe must leave zeroed bytes,
+    // not merely a disengaged optional. Paired with the
+    // test_session_token_engaged seam, removing this wipe fails
+    // the D-32 test instead of passing silently.
+    for (const std::uint8_t byte : *token) {
+      QCORE_VERIFY(byte == 0);
+    }
+#endif
     token.reset();
   }
 }
@@ -369,7 +378,14 @@ qcore::result<void> channel::begin_handshake() {
     if (!token.has_value()) {
       return qcore::result<void>::err(token.error());
     }
-    session_token_ = std::move(token).take_value();
+    session_token fetched = std::move(token).take_value();
+    session_token_ = fetched;
+    // D-46: wipe the by-value copy this call owns with secure_zero
+    // (via wipe_session_token — non-deletable stores), and
+    // overwrite the result's own storage as best-effort so that
+    // copy does not stay live in the dead result object either.
+    wipe_session_token(fetched);
+    token = qcore::result<session_token>::ok(session_token{});
   }
   envelope handshake;
   handshake.kind = message_kind::handshake;
@@ -380,6 +396,11 @@ qcore::result<void> channel::begin_handshake() {
   // Non-const: the error path returns it, and a const local would
   // prevent the automatic move (performance-no-automatic-move).
   auto queued = queue_frame(handshake);
+  // D-46: the payload copy is consumed by queue_frame (success) or
+  // dead (failure) — wipe it either way instead of letting the
+  // vector's buffer die unzeroed.
+  qcore::security::secure_zero(handshake.payload.data(),
+                               handshake.payload.size());
   if (!queued.has_value()) {
     return queued;
   }
@@ -732,11 +753,22 @@ qcore::result<void> channel::queue_frame(const envelope& message) {
   // the guardrails-approved pattern (never const before take_value).
   std::vector<std::uint8_t> bytes = std::move(encoded).take_value();
   if (outbound_.size() + bytes.size() > options_.limits.max_outbound_bytes) {
+    if (message.kind == message_kind::handshake) {
+      // D-46: the serialized handshake carries the token; wipe the
+      // local copy on the rejection path too.
+      qcore::security::secure_zero(bytes.data(), bytes.size());
+    }
     return qcore::result<void>::err(
         ipc_error(errors::kIpcOutboundFull, "outbound queue is full"));
   }
   log_frame("out", message, "queued");
   outbound_.insert(outbound_.end(), bytes.begin(), bytes.end());
+  if (message.kind == message_kind::handshake) {
+    // D-46: the token now lives only in outbound_ (until
+    // take_outbound hands it to the transport); wipe the local
+    // serialized copy instead of letting it die unzeroed.
+    qcore::security::secure_zero(bytes.data(), bytes.size());
+  }
   return qcore::result<void>::ok();
 }
 
@@ -933,13 +965,23 @@ qcore::result<void> channel::process_handshake(const envelope& message) {
     if (!token.has_value()) {
       return qcore::result<void>::err(token.error());
     }
-    session_token_ = std::move(token).take_value();
+    session_token fetched = std::move(token).take_value();
+    session_token_ = fetched;
+    // D-46: same wipe contract as begin_handshake — the by-value
+    // copy is wiped with secure_zero, the result storage is
+    // overwritten best-effort.
+    wipe_session_token(fetched);
+    token = qcore::result<session_token>::ok(session_token{});
   }
   session_token received{};
   for (std::size_t i = 0; i < received.size(); ++i) {
     received[i] = message.payload[i];
   }
-  if (!tokens_equal(received, session_token_.value())) {
+  const bool token_matches = tokens_equal(received, session_token_.value());
+  // D-46: the received copy is dead after the comparison — wipe it
+  // on both outcomes instead of letting it die unzeroed.
+  wipe_session_token(received);
+  if (!token_matches) {
     return qcore::result<void>::err(
         ipc_error(errors::kIpcInvalidToken, "handshake token mismatch"));
   }

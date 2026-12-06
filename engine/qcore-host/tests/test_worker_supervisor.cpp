@@ -1429,6 +1429,8 @@ TEST(WorkerSupervisor, D23_SelfDestroyFromCallbackDefersCleanly) {
   EXPECT_EQ(*holder, nullptr);
   EXPECT_TRUE(worker_supervisor::wait_deferred_deletions_for_test(10000ms))
       << "deferred cleanup thread did not finish joining the pump thread";
+  // F-06: the deferred-deletion notify path counted no failures.
+  EXPECT_EQ(worker_supervisor::deferred_notify_error_count_for_test(), 0U);
   EXPECT_EQ(::WaitForSingleObject(worker_process, 5000),
             static_cast<DWORD>(WAIT_OBJECT_0))
       << "worker process survived self-destruction";

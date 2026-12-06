@@ -258,6 +258,16 @@ class win32_backend final : public io_backend {
     return qcore::result<void>::ok();
   }
 
+  qcore::result<bool> exists(const std::filesystem::path& path) override {
+    std::error_code ec;
+    const bool present = std::filesystem::exists(path, ec);
+    if (ec) {
+      return qcore::result<bool>::err(
+          win32_error("exists stat", static_cast<DWORD>(ec.value())));
+    }
+    return qcore::result<bool>::ok(present);
+  }
+
   qcore::result<std::vector<std::filesystem::path>> list_files(
       const std::filesystem::path& directory) override {
     std::vector<std::filesystem::path> out;

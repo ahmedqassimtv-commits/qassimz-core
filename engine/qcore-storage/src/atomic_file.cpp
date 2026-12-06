@@ -27,10 +27,14 @@ std::string path_to_utf8(const std::filesystem::path& path) {
 }
 
 bool is_temp_name(const std::filesystem::path& name) {
-  // D-36: match only the exact temp shape this module creates,
-  // <target>.qtmp-<pid>-<counter>, anchored at the end of the
-  // filename. A substring match deleted lookalike user files such
-  // as notes.qtmp-final.txt during the startup sweep.
+  // D-36: match only the exact temp shapes this module creates,
+  // anchored at the end of the filename: the current
+  // <target>.qtmp-<pid>-<counter>-<hex> (D-37) and the legacy
+  // two-segment <target>.qtmp-<pid>-<counter> from before D-37,
+  // accepted deliberately so the startup sweep still collects
+  // temps orphaned by older builds. A substring match deleted
+  // lookalike user files such as notes.qtmp-final.txt during the
+  // startup sweep.
   const std::u8string text = name.filename().u8string();
   const std::size_t marker = text.rfind(u8".qtmp-");
   if (marker == std::u8string::npos || marker == 0) {
@@ -244,20 +248,19 @@ qcore::result<void> write_file_atomic_with_backend(
   // collision (the temp path exists after the failed create) is
   // retried — any other create failure returns immediately.
   constexpr int kMaxTempCreateAttempts = 8;
-  std::filesystem::path temp;
-  qcore::result<qcore::security::unique_file_handle> created =
-      qcore::result<qcore::security::unique_file_handle>::err(storage_error(
-          errors::kStorageIoFailed, "temp create not attempted"));
-  for (int attempt = 0; attempt < kMaxTempCreateAttempts; ++attempt) {
-    temp = temp_path_for(backend, path);
-    created = backend.create_new(temp);
-    if (created.has_value()) {
-      break;
-    }
-    std::error_code exists_ec;
-    if (!std::filesystem::exists(temp, exists_ec)) {
+  std::filesystem::path temp = temp_path_for(backend, path);
+  auto created = backend.create_new(temp);
+  for (int attempt = 1; !created.has_value() && attempt < kMaxTempCreateAttempts;
+       ++attempt) {
+    // F-04: collision detection goes through the backend — a
+    // backend that does not touch the real filesystem would
+    // otherwise always report non-collision here.
+    auto temp_exists = backend.exists(temp);
+    if (!temp_exists.has_value() || !temp_exists.value()) {
       return qcore::result<void>::err(created.error());
     }
+    temp = temp_path_for(backend, path);
+    created = backend.create_new(temp);
   }
   if (!created.has_value()) {
     return qcore::result<void>::err(created.error());

@@ -237,6 +237,8 @@ qcore::result<void> verify_signers_against_pin(const void* prov_data_ptr,
   // legitimately dual-signed binary (second signer under a
   // different leaf) is rejected by design, and the error names the
   // constraint so the rejection is not mistaken for tampering.
+  // Documented for integrators in docs/PHASE_05_SECURITY_AND_STORAGE.md
+  // decision D9 (D-47).
   for (DWORD signer_index = 0; signer_index < prov_data->csSigners;
        ++signer_index) {
     CRYPT_PROVIDER_SGNR* signer = ::WTHelperGetProvSignerFromChain(
