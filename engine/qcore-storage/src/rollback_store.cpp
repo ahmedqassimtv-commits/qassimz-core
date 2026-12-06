@@ -267,7 +267,7 @@ qcore::result<read_store_result> read_store_file_bounded_no_reparse(
   envelope.reserve(static_cast<std::size_t>(sb.st_size));
   std::vector<std::uint8_t> chunk(16384);  // heap: 16 KiB on the stack trips C6262 under /analyze
   while (true) {
-    const ssize_t n = ::read(fd, chunk.data(), chunk.size());
+    const ssize_t n = ::read(fd, chunk.data(), chunk.size());  // NOLINT(clang-analyzer-unix.BlockInCriticalSection) -- fd is a verified regular file (S_ISREG + size bound above): bounded local-disk IO, not a peer-blocking read; mutex_ must stay held across reload+merge to keep the update atomic (F-09)
     if (n < 0) {
       if (errno == EINTR) {
         continue;

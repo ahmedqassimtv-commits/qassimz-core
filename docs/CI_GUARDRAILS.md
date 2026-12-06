@@ -400,15 +400,18 @@ checks، لأن PR توثيقيًا عندها سيعلق بلا نتائج فح
 `grep -rn NOLINT engine/ apps/` returns exactly these lines —
 any new `NOLINT` must update this list in the same change:
 
-Production (6, each line-scoped and justified in
+Production (7, each line-scoped and justified in
 `docs/BASE_AUDIT.md`):
 
 - `engine/qcore-base/include/qcore/config.hpp:31` —
   `NOLINTNEXTLINE(bugprone-exception-escape)`
 - `engine/qcore-base/include/qcore/result.hpp:48` —
   `NOLINT(bugprone-exception-escape)`
-- `engine/qcore-storage/src/rollback_store.cpp:294` —
+- `engine/qcore-storage/src/rollback_store.cpp:295` —
   `NOLINT(bugprone-exception-escape)`
+- `engine/qcore-storage/src/rollback_store.cpp:270` —
+  `NOLINT(clang-analyzer-unix.BlockInCriticalSection)` (F-09:
+  verified-regular-file read under `mutex_`; see BASE_AUDIT #7)
 - MSVC /analyze: `apps/qassimz-ipc-worker/tests/test_worker_prod_handlers.cpp`
   disables C6326 around its single test — the production gating
   it pins is compile-time, so constant expectations are the
@@ -421,8 +424,6 @@ Production (6, each line-scoped and justified in
   suppression itself)
 - `engine/qcore-host/include/qcore/host/bridge.hpp:146` —
   `NOLINTNEXTLINE(bugprone-exception-escape)`
-- `engine/qcore-storage/src/rollback_store.cpp:292` —
-  `NOLINT(bugprone-exception-escape)`
 
 Tests (3, intentional moved-from-state probes):
 
