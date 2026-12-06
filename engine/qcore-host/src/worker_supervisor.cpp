@@ -58,6 +58,11 @@
 #include "qcore/security/signature.hpp"
 #include "supervision_policy.hpp"
 #include "worker_manifest.hpp"
+#if defined(QASSIMZ_HAVE_WORKER_DIGEST)
+// Order 52: build-generated SHA-256 pin of the worker executable
+// built in this same build (cmake/WriteWorkerDigestHeader.cmake).
+#include "qassimz_worker_digest.h"
+#endif
 
 namespace qcore::host {
 
@@ -562,13 +567,29 @@ struct worker_supervisor::impl {
   }
 
   // ---- pre-launch binary verification (Phase 06 Step 3) --------
-  // Authenticode first (is this binary signed by the pinned
-  // signer at all), then the signed manifest (is this exact exe
-  // the one the pinned Ed25519 key vouched for, at a version the
-  // rollback guard accepts). Any failure is terminal for the
-  // launch: the worker never spawns. Runs on the pump thread;
-  // the exe read is bounded (256 MiB sanity cap).
+  // Order 52 trust decision first: the worker is trusted when
+  // its SHA-256 matches the content pin (build-generated, or
+  // injected via options) OR when Authenticode vouches for it
+  // with the pinned signer thumbprint — a certificate is an
+  // alternative, never a requirement. Then the signed manifest
+  // (is this exact exe the one the pinned Ed25519 key vouched
+  // for, at a version the rollback guard accepts). Any failure
+  // is terminal for the launch: the worker never spawns. Runs on
+  // the pump thread; the exe read is bounded (256 MiB sanity cap).
   qcore::result<void> verify_worker_before_launch() {
+#if defined(QASSIMZ_ALLOW_UNSIGNED_WORKER)
+    // Order 52 development override (never in a release build —
+    // CMake refuses the option in release configurations): skip
+    // every trust check, loudly, once.
+    if (!unsigned_warning_logged) {
+      unsigned_warning_logged = true;
+      log(qcore::logging::level::warning,
+          "UNSIGNED worker accepted: QASSIMZ_ALLOW_UNSIGNED_WORKER "
+          "development override is compiled in; worker trust "
+          "checks are SKIPPED");
+    }
+    return qcore::result<void>::ok();
+#endif
     // D-10: a stop requested during verification must not wait
     // for the whole chain — check between steps and bail out.
     const auto stop_bail = [this]() -> qcore::result<void> {
@@ -582,28 +603,76 @@ struct worker_supervisor::impl {
     if (const auto bail = stop_bail(); !bail.has_value()) {
       return bail;
     }
-    if (options.authenticode_verifier) {
-      const qcore::result<void> authenticode =
-          options.authenticode_verifier(worker_exe);
-      if (!authenticode.has_value()) {
-        return authenticode;
+    // The exe bytes feed both the digest pin and the manifest
+    // check; read them once, first. A missing/unreadable worker
+    // file is rejected here.
+    const auto exe_bytes = read_file_bounded(
+        worker_exe, std::uint64_t{256} * 1024U * 1024U,
+        "worker executable");
+    if (!exe_bytes.has_value()) {
+      return qcore::result<void>::err(exe_bytes.error());
+    }
+    std::optional<std::array<std::uint8_t, 32>> pin =
+        options.worker_digest_pin;
+#if defined(QASSIMZ_HAVE_WORKER_DIGEST)
+    if (!pin.has_value()) {
+      pin = qcore::host::detail::kPinnedWorkerDigest;
+    }
+#endif
+    bool digest_match = false;
+    std::optional<qcore::security::sha256_digest> actual_digest;
+    if (pin.has_value()) {
+      const auto digest = qcore::security::sha256(exe_bytes.value());
+      if (!digest.has_value()) {
+        return qcore::result<void>::err(digest.error());
       }
+      actual_digest = digest.value();
+      digest_match = qcore::security::constant_time_equal(
+          digest.value(), pin.value());
+    }
+    if (digest_match) {
+      log(qcore::logging::level::info,
+          "worker trusted by content hash pin (SHA-256 match)");
     } else {
-      if (!options.worker_signer_thumbprint.has_value()) {
-        return qcore::result<void>::err(supervisor_error(
-            qcore::security::errors::kSecurityNotConfigured,
-            "worker signer thumbprint is not configured"));
+      qcore::result<void> authenticode =
+          qcore::result<void>::err(supervisor_error(
+              qcore::security::errors::kSecurityNotConfigured,
+              "worker signer thumbprint is not configured"));
+      if (options.authenticode_verifier) {
+        authenticode = options.authenticode_verifier(worker_exe);
+      } else if (options.worker_signer_thumbprint.has_value()) {
+        qcore::security::authenticode_verify_options verify_options;
+        verify_options.pinned_sha256_thumbprint =
+            options.worker_signer_thumbprint.value();
+        verify_options.revocation_store = options.revocation_store;
+        authenticode = qcore::security::verify_authenticode_file(
+            worker_exe, verify_options);
       }
-      qcore::security::authenticode_verify_options verify_options;
-      verify_options.pinned_sha256_thumbprint =
-          options.worker_signer_thumbprint.value();
-      verify_options.revocation_store = options.revocation_store;
-      const qcore::result<void> authenticode =
-          qcore::security::verify_authenticode_file(worker_exe,
-                                                    verify_options);
       if (!authenticode.has_value()) {
+        if (pin.has_value() && actual_digest.has_value()) {
+          // Neither trust root vouched for this file: report the
+          // integrity failure distinctly, with both digests.
+          log(qcore::logging::level::error,
+              "worker integrity mismatch: SHA-256 does not match "
+              "the pinned digest and no approved signature "
+              "vouched for the file",
+              {{"expected_sha256",
+                hex_encode(pin.value().data(), pin.value().size())},
+               {"actual_sha256",
+                hex_encode(actual_digest.value().data(),
+                           actual_digest.value().size())}});
+          return qcore::result<void>::err(supervisor_error(
+              qcore::security::errors::kSecurityWorkerIntegrityMismatch,
+              "worker integrity mismatch: expected sha256 " +
+                  hex_encode(pin.value().data(), pin.value().size()) +
+                  ", actual " +
+                  hex_encode(actual_digest.value().data(),
+                             actual_digest.value().size())));
+        }
         return authenticode;
       }
+      log(qcore::logging::level::info,
+          "worker trusted by Authenticode signature");
     }
 
     const std::filesystem::path dir = worker_exe.parent_path();
@@ -624,12 +693,6 @@ struct worker_supervisor::impl {
     }
     if (const auto bail = stop_bail(); !bail.has_value()) {
       return bail;
-    }
-    const auto exe_bytes = read_file_bounded(
-        worker_exe, std::uint64_t{256} * 1024U * 1024U,
-        "worker executable");
-    if (!exe_bytes.has_value()) {
-      return qcore::result<void>::err(exe_bytes.error());
     }
 
     detail::manifest_verifier_fn verifier = options.manifest_verifier;
@@ -1193,6 +1256,9 @@ struct worker_supervisor::impl {
   // The require_signed_worker=false opt-out is logged once per
   // cycle (reset in start()).
   bool signature_skip_logged = false;
+  // Order 52: the UNSIGNED development-override warning is
+  // logged once per supervisor lifetime, not per launch.
+  bool unsigned_warning_logged = false;
   std::map<std::uint64_t, pending_call> pending;
   bool ping_done = false;
   std::optional<qcore::error> ping_error;

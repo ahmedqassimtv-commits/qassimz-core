@@ -131,6 +131,16 @@ struct worker_supervisor_options {
   // launch closed with kSecurityNotConfigured (the honest
   // posture until a code-signing certificate exists).
   std::optional<std::array<std::uint8_t, 32>> worker_signer_thumbprint;
+  // Order 52: SHA-256 content pin for the worker executable. When
+  // set (or when the build generated a pin — the production
+  // default from qassimz_worker_digest.h), a worker whose bytes
+  // hash to this digest is trusted without an Authenticode
+  // certificate; the Authenticode path remains as the alternative
+  // for a future certificate. A digest mismatch with no approved
+  // signature fails the launch with
+  // kSecurityWorkerIntegrityMismatch. Tests inject the pin here;
+  // production leaves it empty and uses the build pin.
+  std::optional<std::array<std::uint8_t, 32>> worker_digest_pin;
   // Non-owning rollback guard for manifest verification (the
   // host passes the storage runtime's persistent guard, so
   // rollback state survives restarts). Required when
@@ -252,6 +262,17 @@ class worker_supervisor {
   // its next stop check), and the worker remains bounded by the
   // job object's kill-on-close.
   static constexpr std::chrono::milliseconds kStopDeadline{10000};
+  // Order 52: true only in a build configured with
+  // QASSIMZ_ALLOW_UNSIGNED_WORKER=ON (development override that
+  // skips worker trust checks with a loud UNSIGNED warning). The
+  // release presets force the option OFF and the build fails if
+  // it is ON in a release configuration, so this is false in
+  // every release artifact.
+#if defined(QASSIMZ_ALLOW_UNSIGNED_WORKER)
+  static constexpr bool kAllowUnsignedWorkerCompiled = true;
+#else
+  static constexpr bool kAllowUnsignedWorkerCompiled = false;
+#endif
   qcore::result<void> stop();
 
   // Current state snapshot. Safe from any thread.

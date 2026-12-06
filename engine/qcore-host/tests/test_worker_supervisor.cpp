@@ -667,9 +667,14 @@ TEST(WorkerSupervisor, UnsignedWorkerRejected) {
   EXPECT_EQ(outcome.value().worker_pid, 0U);
   EXPECT_EQ(outcome.value().restart_count, 0U);
   const int code = last_error_code(*supervisor);
-  EXPECT_EQ(code, qcore::security::errors::kSecurityAuthenticodeInvalid)
-      << "an unsigned worker must fail Authenticode verification "
-         "specifically";
+  // Order 52: the build pin is configured and the unsigned test
+  // worker's digest does not match it, and Authenticode does not
+  // vouch either — the reported root is the integrity mismatch
+  // (the Authenticode failure is what closed the signature path).
+  EXPECT_EQ(code,
+            qcore::security::errors::kSecurityWorkerIntegrityMismatch)
+      << "an unsigned, unpinned worker must fail the integrity "
+         "gate specifically";
 
   std::this_thread::sleep_for(500ms);
   EXPECT_EQ(supervisor->status().state, worker_state::failed);
@@ -680,7 +685,11 @@ TEST(WorkerSupervisor, UnsignedWorkerRejected) {
 
 // Catches a supervisor that treats a missing signer pin as
 // "no check needed": without a thumbprint the launch fails
-// closed with kSecurityNotConfigured and spawns nothing.
+// closed and spawns nothing. Order 52: the build digest pin is
+// the configured trust root, the test worker does not match it,
+// and no signature vouches — so the fail-closed error is the
+// integrity mismatch (kSecurityNotConfigured remains for builds
+// with no pin configured at all).
 TEST(WorkerSupervisor, SignerThumbprintNotConfiguredFailsClosed) {
   qcore::security::in_memory_rollback_guard guard;
   worker_supervisor_options options;
@@ -696,7 +705,7 @@ TEST(WorkerSupervisor, SignerThumbprintNotConfiguredFailsClosed) {
   EXPECT_EQ(outcome.value().state, worker_state::failed);
   EXPECT_EQ(outcome.value().worker_pid, 0U);
   EXPECT_EQ(last_error_code(*supervisor),
-            security_errors::kSecurityNotConfigured);
+            security_errors::kSecurityWorkerIntegrityMismatch);
   EXPECT_TRUE(supervisor->stop().has_value());
 }
 
@@ -808,6 +817,180 @@ TEST(WorkerSupervisor, SignedWorkerLaunches) {
       << "the same signed worker version must relaunch";
   EXPECT_TRUE(second->stop().has_value());
   std::filesystem::remove_all(dir, ignored);
+}
+
+// Order 52: stages a worker exe copy with a test-signed manifest
+// in a fresh temp dir; returns the exe path and its bytes.
+struct StagedWorker {
+  std::filesystem::path dir;
+  std::filesystem::path exe;
+  std::vector<std::uint8_t> exe_bytes;
+  qcore::security::testing::test_keypair keys;
+};
+
+void StageWorkerWithManifest(const char* tag, StagedWorker& staged) {
+  staged.dir = std::filesystem::temp_directory_path() /
+               (std::string("qassimz-ws-") + tag + "-" +
+                std::to_string(
+                    static_cast<unsigned long>(::GetCurrentProcessId())));
+  std::error_code ignored;
+  std::filesystem::remove_all(staged.dir, ignored);
+  std::filesystem::create_directories(staged.dir);
+  staged.exe = staged.dir / "qassimz-ipc-worker.exe";
+  std::filesystem::copy_file(worker_exe_path(), staged.exe, ignored);
+  std::ifstream in(staged.exe, std::ios::binary);
+  staged.exe_bytes.assign(std::istreambuf_iterator<char>(in),
+                          std::istreambuf_iterator<char>());
+  qcore::security::testing::generate_test_keypair(staged.keys);
+  const auto manifest = manifest_bytes_for(1, staged.exe_bytes);
+  const auto sig = sign_manifest(staged.keys, 1, manifest);
+  std::ofstream out(staged.dir / "worker-manifest.json",
+                    std::ios::binary | std::ios::trunc);
+  out.write(reinterpret_cast<const char*>(manifest.data()),
+            static_cast<std::streamsize>(manifest.size()));
+  std::ofstream sig_out(staged.dir / "worker-manifest.sig",
+                        std::ios::binary | std::ios::trunc);
+  sig_out.write(reinterpret_cast<const char*>(sig.data()),
+                static_cast<std::streamsize>(sig.size()));
+}
+
+// Order 52: a worker whose SHA-256 matches the pin launches with
+// no Authenticode thumbprint and no verifier injected — the
+// content hash is the trust root.
+TEST(WorkerSupervisor, Order52_DigestMatchStartsWorker) {
+  StagedWorker staged;
+  StageWorkerWithManifest("pin-match", staged);
+  ASSERT_FALSE(staged.exe_bytes.empty());
+  const auto digest = qcore::security::sha256(staged.exe_bytes);
+  ASSERT_TRUE(digest.has_value());
+
+  qcore::security::in_memory_rollback_guard guard;
+  worker_supervisor_options options;
+  options.worker_exe = staged.exe;
+  options.worker_digest_pin = digest.value();
+  options.manifest_verifier = test_verifier(staged.keys, guard);
+  auto made = worker_supervisor::create(std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().to_string();
+  auto supervisor = std::move(made).take_value();
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(15000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  EXPECT_EQ(outcome.value().state, worker_state::running)
+      << outcome.value().last_error.value_or(qcore::error{}).message;
+  EXPECT_TRUE(supervisor->stop().has_value());
+  std::error_code ignored;
+  std::filesystem::remove_all(staged.dir, ignored);
+}
+
+// Order 52: one flipped byte breaks the pin and no signature
+// vouches (no thumbprint, no verifier) — rejected with
+// kSecurityWorkerIntegrityMismatch, worker never spawns.
+TEST(WorkerSupervisor, Order52_FlippedByteRejected) {
+  StagedWorker staged;
+  StageWorkerWithManifest("pin-flip", staged);
+  ASSERT_FALSE(staged.exe_bytes.empty());
+  const auto digest = qcore::security::sha256(staged.exe_bytes);
+  ASSERT_TRUE(digest.has_value());
+  {
+    std::fstream file(staged.exe,
+                      std::ios::binary | std::ios::in | std::ios::out);
+    ASSERT_TRUE(file.good());
+    file.seekp(64);
+    char byte = 0;
+    file.read(&byte, 1);
+    file.seekp(64);
+    const char flipped = static_cast<char>(byte ^ 0xFF);
+    file.write(&flipped, 1);
+  }
+
+  qcore::security::in_memory_rollback_guard guard;
+  worker_supervisor_options options;
+  options.worker_exe = staged.exe;
+  options.worker_digest_pin = digest.value();
+  options.manifest_verifier = test_verifier(staged.keys, guard);
+  auto made = worker_supervisor::create(std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().to_string();
+  auto supervisor = std::move(made).take_value();
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  EXPECT_EQ(outcome.value().state, worker_state::failed);
+  EXPECT_EQ(outcome.value().worker_pid, 0U);
+  EXPECT_EQ(last_error_code(*supervisor),
+            security_errors::kSecurityWorkerIntegrityMismatch);
+  EXPECT_TRUE(supervisor->stop().has_value());
+  std::error_code ignored;
+  std::filesystem::remove_all(staged.dir, ignored);
+}
+
+// Order 52: a missing worker file is rejected before either
+// trust root is consulted.
+TEST(WorkerSupervisor, Order52_MissingWorkerFileRejected) {
+  qcore::security::in_memory_rollback_guard guard;
+  worker_supervisor_options options;
+  options.worker_exe = std::filesystem::temp_directory_path() /
+                       "qassimz-order52-no-such-worker.exe";
+  options.worker_digest_pin =
+      std::array<std::uint8_t, 32>{0x01U};
+  options.rollback_guard = &guard;
+  auto made = worker_supervisor::create(std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().to_string();
+  auto supervisor = std::move(made).take_value();
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  EXPECT_EQ(outcome.value().state, worker_state::failed);
+  EXPECT_EQ(outcome.value().worker_pid, 0U);
+  EXPECT_TRUE(outcome.value().last_error.has_value());
+  EXPECT_TRUE(supervisor->stop().has_value());
+}
+
+// Order 52: the signature path still accepts a worker when the
+// pin does not match (a future certificate needs no code change).
+TEST(WorkerSupervisor, Order52_SignaturePathAcceptsWhenPinMismatches) {
+  StagedWorker staged;
+  StageWorkerWithManifest("pin-sigpath", staged);
+  ASSERT_FALSE(staged.exe_bytes.empty());
+
+  qcore::security::in_memory_rollback_guard guard;
+  worker_supervisor_options options;
+  options.worker_exe = staged.exe;
+  options.worker_digest_pin =
+      std::array<std::uint8_t, 32>{0x02U};
+  options.worker_signer_thumbprint = dummy_thumbprint();
+  options.authenticode_verifier =
+      [](const std::filesystem::path&) {
+        return qcore::result<void>::ok();
+      };
+  options.manifest_verifier = test_verifier(staged.keys, guard);
+  auto made = worker_supervisor::create(std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().to_string();
+  auto supervisor = std::move(made).take_value();
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(15000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  EXPECT_EQ(outcome.value().state, worker_state::running)
+      << outcome.value().last_error.value_or(qcore::error{}).message;
+  EXPECT_TRUE(supervisor->stop().has_value());
+  std::error_code ignored;
+  std::filesystem::remove_all(staged.dir, ignored);
+}
+
+// Order 52: the unsigned development override is compiled out of
+// release builds (CMake also refuses the option in release
+// configurations, so this is false in every release artifact).
+TEST(WorkerSupervisor, Order52_UnsignedOverrideCompiledOutInRelease) {
+#if defined(NDEBUG)
+  EXPECT_FALSE(worker_supervisor::kAllowUnsignedWorkerCompiled);
+#else
+  std::cout << "Order52 allow_unsigned_compiled="
+            << worker_supervisor::kAllowUnsignedWorkerCompiled
+            << " (debug build; release assertion inactive)\n";
+#endif
 }
 
 // Catches a second host instance launching (or touching) a

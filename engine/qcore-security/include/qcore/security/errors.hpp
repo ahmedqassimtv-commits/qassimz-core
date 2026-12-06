@@ -23,5 +23,8 @@ inline constexpr int kSecurityAuthenticodeInvalid = 2016;
 inline constexpr int kSecurityThumbprintMismatch = 2017;
 inline constexpr int kSecurityRevocationStale = 2018;
 inline constexpr int kSecurityKeyRevoked = 2019;
+// Order 52: the worker file's SHA-256 does not match the pinned
+// digest and no approved Authenticode signature vouched for it.
+inline constexpr int kSecurityWorkerIntegrityMismatch = 2020;
 
 }  // namespace qcore::security::errors
