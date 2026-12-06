@@ -15,17 +15,16 @@ through.
 
 Usage: check_gtest_skips.py <junit.xml> [more.xml ...]
 
-D-18: when EXPECTED_COUNTS_MANIFEST names a manifest file
-(tests/expected_counts.json), every junit report is also compared
-against the expected test count for its file name: a missing
-entry, a missing file, a zero count, or any mismatch fails the
-gate — a suite can no longer disappear through a CMake edit or a
-filter while CI stays green. Adding a test means updating the
-manifest in the same commit. When the manifest file does not
-exist the gate bootstraps it from that run's junit reports and
-passes; the generated file is then committed on its own and the
-gate is strict from the next run. Actual versus expected is
-printed per suite in both modes.
+D-18: EXPECTED_COUNTS_MANIFEST is the manifest path, resolved
+from the repository root (the workflow sets
+.github/scripts/expected_counts.json). When it is set, every
+junit report is compared against the expected test count for
+its file name: a missing manifest file, a missing entry, a
+zero count, or any mismatch fails the gate — a suite can no
+longer disappear through a CMake edit or a filter while CI
+stays green. Adding a test means updating the manifest in
+the same commit. Actual versus expected is printed per
+suite.
 """
 
 import json
@@ -58,23 +57,23 @@ def test_count(path):
 def check_expected_counts(paths):
     """D-18: compare every report against the counts manifest.
 
-    Bootstrap mode: when the manifest file does not exist, the
-    gate prints this run's counts and the manifest JSON, writes
-    nothing, and passes. The printed manifest is committed
-    afterwards as its own commit; from the next run the gate is
-    strict. A Windows test count cannot be measured from a
-    machine without Windows, so the first run is the
-    measurement. In every mode the gate prints actual versus
-    expected per suite.
+    EXPECTED_COUNTS_MANIFEST is the manifest path, resolved
+    from the repository root (this script lives in
+    .github/scripts/, so the root is two parents up). A set
+    variable naming a file that does not exist fails the
+    gate: the workflow value is the source of truth, and a
+    gate that cannot find its manifest must not wave the
+    counts through. Actual versus expected is printed per
+    suite.
     """
-    if not os.environ.get("EXPECTED_COUNTS_MANIFEST", ""):
+    manifest_env = os.environ.get("EXPECTED_COUNTS_MANIFEST", "")
+    if not manifest_env:
         return []
-    # The manifest lives next to this script, never relative to
-    # the working directory: a cwd-relative path is what made
-    # the bootstrap write fail on run #188 (no tests/ directory
-    # at the repository root).
-    manifest_path = str(Path(__file__).resolve().parent
-                        / "expected_counts.json")
+    repo_root = Path(__file__).resolve().parents[2]
+    manifest_path = str(repo_root / manifest_env)
+    if not os.path.exists(manifest_path):
+        return [f"expected-counts manifest not found: {manifest_path} "
+                f"(EXPECTED_COUNTS_MANIFEST={manifest_env})"]
     actuals = {}
     problems = []
     for path in paths:
@@ -85,17 +84,6 @@ def check_expected_counts(paths):
             problems.append(f"cannot count tests in {path}: {exc}")
     if problems:
         return problems
-    if not os.path.exists(manifest_path):
-        for name in sorted(actuals):
-            print(f"count gate: {name}: recorded {actuals[name]} tests")
-        # Print the manifest, write nothing: the gate must not
-        # fail on its own bookkeeping (a read-only checkout or a
-        # missing directory would turn the measurement run red).
-        # The printed line is committed as the manifest file in
-        # its own commit; the next run is strict.
-        print("bootstrapped manifest: "
-              + json.dumps(actuals, sort_keys=True))
-        return []
     try:
         with open(manifest_path, encoding="utf-8") as handle:
             manifest = json.load(handle)

@@ -125,7 +125,7 @@ jobs:
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         if: matrix.run-tests
         env:
-          EXPECTED_COUNTS_MANIFEST: tests/expected_counts.json
+          EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
         run: python .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
       # D-29: CFG/CET alone is not the hardening set — the check
       # also pins /DEPENDENTLOADFLAG per binary and covers
@@ -266,7 +266,7 @@ jobs:
         run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         env:
-          EXPECTED_COUNTS_MANIFEST: tests/expected_counts.json
+          EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
         run: python3 .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
 
   # Static analysis (Order 39): full clang-tidy is sharded into 6
@@ -557,7 +557,7 @@ jobs:
         run: ctest --preset windows-msvc-analyze --output-on-failure --output-junit junit-windows-msvc-analyze.xml
       - name: GTEST_SKIP gate (analyzed build)
         env:
-          EXPECTED_COUNTS_MANIFEST: tests/expected_counts.json
+          EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
         run: python .github/scripts/check_gtest_skips.py out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
 
   crash-test:
