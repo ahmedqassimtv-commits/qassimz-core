@@ -33,6 +33,15 @@ in_memory_revocation_store::record_successful_revocation_check_utc(
 
 qcore::result<void> evaluate_revocation_policy(
     const revocation_policy_input& input) {
+  if (input.now_utc_seconds < 0) {
+    // D-45: the portable path rejects a negative clock exactly like
+    // the Win32 path (D-39) — a negative "now" is a caller defect,
+    // not a revocation verdict, so it is kInvalidArgument rather
+    // than kSecurityRevocationStale.
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument,
+        "now_utc_seconds must be >= 0", "qcore.security"));
+  }
   if (input.max_offline_age_seconds < 0) {
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kInvalidArgument,
