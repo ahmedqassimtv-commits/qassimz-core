@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <array>
 #include <bit>
 #include <cerrno>
 #include <chrono>
@@ -212,6 +213,36 @@ class posix_backend final : public io_backend {
       return qcore::result<bool>::err(posix_error("stat file", ec.value()));
     }
     return qcore::result<bool>::ok(present);
+  }
+
+  qcore::result<std::vector<std::uint8_t>> read_all(
+      const std::filesystem::path& path) override {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          posix_error("open file for read", errno));
+    }
+    std::vector<std::uint8_t> out;
+    std::array<std::uint8_t, std::size_t{64} * 1024> chunk{};
+    for (;;) {
+      const ssize_t got = ::read(fd, chunk.data(), chunk.size());
+      if (got < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        const int read_errno = errno;
+        ::close(fd);
+        return qcore::result<std::vector<std::uint8_t>>::err(
+            posix_error("read file", read_errno));
+      }
+      if (got == 0) {
+        break;
+      }
+      out.insert(out.end(), chunk.begin(),
+                 chunk.begin() + static_cast<std::size_t>(got));
+    }
+    ::close(fd);
+    return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
   }
 
   qcore::result<std::vector<std::filesystem::path>> list_files(

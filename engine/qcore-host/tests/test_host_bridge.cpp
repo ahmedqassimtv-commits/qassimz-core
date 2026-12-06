@@ -4,6 +4,7 @@
 #include "gtest/gtest.h"
 
 #include <cstddef>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -179,6 +180,49 @@ TEST(BridgeResponse, ErrorResponseIdEchoesValidRequestId) {
 // HOST-01: web responses carry only the fixed generic message per
 // code — parser text, handler messages, echoed type/field names
 // and version numbers stay in the local log.
+// F-12 (Order 49 Batch 5): a throwing handler is contained as
+// handler_failed with the id echoed, and a throwing validator as
+// bad_payload — nothing escapes handle_incoming into the WebView
+// callback. On the old code both throws propagate out of
+// handle_incoming (the test process dies on the uncaught
+// exception), which is the failure this test proves fixed.
+TEST(BridgeError, F12_ThrowingHandlerAndValidatorAreContained) {
+  bridge b = BuiltinBridge();
+  ASSERT_TRUE(b.register_handler(
+                  "test.throws",
+                  [](const json_value&) -> qcore::result<json_value> {
+                    throw std::runtime_error("handler boom");
+                  })
+                  .has_value());
+  const auto failed =
+      b.handle_incoming(Request("req-throw", "test.throws", "{}"));
+  ASSERT_TRUE(failed.has_value());
+  EXPECT_EQ(ErrorCodeOf(failed.value()), "handler_failed");
+  EXPECT_NE(failed.value().find("\"req-throw\""), std::string::npos);
+  EXPECT_EQ(failed.value().find("handler boom"), std::string::npos);
+
+  ASSERT_TRUE(b.register_handler(
+                  "test.validates",
+                  [](const json_value&) {
+                    return qcore::result<json_value>::ok(
+                        json_value::object({}));
+                  },
+                  [](const json_value&) -> bool {
+                    throw std::runtime_error("validator boom");
+                  })
+                  .has_value());
+  const auto bad_payload =
+      b.handle_incoming(Request("req-val", "test.validates", "{}"));
+  ASSERT_TRUE(bad_payload.has_value());
+  EXPECT_EQ(ErrorCodeOf(bad_payload.value()), "bad_payload");
+  EXPECT_NE(bad_payload.value().find("\"req-val\""), std::string::npos);
+
+  // The bridge is still alive and serving after both throws.
+  const auto alive = b.handle_incoming(Request("req-ok", "host.ping", "{}"));
+  ASSERT_TRUE(alive.has_value());
+  EXPECT_NE(alive.value().find("pong"), std::string::npos);
+}
+
 TEST(BridgeError, BridgeErrorScrubsInternalDetails) {
   bridge b = BuiltinBridge();
   // Handler failure with a sensitive internal message.

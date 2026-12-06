@@ -2019,3 +2019,58 @@ TEST(WorkerSupervisor, StopDuringSlowVerifierHitsDeadline) {
   release_verifier->set_value();
   supervisor.reset();
 }
+
+// F-15 (Order 49 Batch 5): after stop() hits its deadline and
+// detaches the pump thread (D-10), start() must refuse while the
+// detached pump is still alive — the thread object is no longer
+// joinable, so the old joinable() gate let a second pump spawn
+// beside its predecessor. Once the predecessor truly exits,
+// start() succeeds again. On the old code the first start() below
+// succeeds (second pump), failing this test.
+TEST(WorkerSupervisor, F15_StartRefusedWhileDetachedPumpAlive) {
+  qcore::security::in_memory_rollback_guard guard;
+  auto release_verifier = std::make_shared<std::promise<void>>();
+  auto verifier_entered = std::make_shared<std::promise<void>>();
+  worker_supervisor_options options;
+  options.worker_exe = worker_exe_path();
+  options.worker_signer_thumbprint = dummy_thumbprint();
+  options.rollback_guard = &guard;
+  options.authenticode_verifier =
+      [release_verifier, verifier_entered](const std::filesystem::path&) {
+        verifier_entered->set_value();
+        release_verifier->get_future().wait();
+        return qcore::result<void>::ok();
+      };
+  auto made = worker_supervisor::create(std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().to_string();
+  auto supervisor = std::move(made).take_value();
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  verifier_entered->get_future().wait();
+
+  const auto stopped = supervisor->stop();
+  ASSERT_FALSE(stopped.has_value());
+  ASSERT_EQ(stopped.error().code, qcore::ipc::errors::kIpcTimeout);
+
+  // The detached pump is still blocked in the verifier: start()
+  // must refuse, spawning no second pump.
+  const auto refused = supervisor->start();
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, qcore::errors::kInvalidArgument);
+
+  release_verifier->set_value();
+  // The predecessor exits at its stop check; start() then succeeds
+  // (bounded poll — the exit is prompt once released).
+  bool restarted = false;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (supervisor->start().has_value()) {
+      restarted = true;
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  ASSERT_TRUE(restarted) << "start() never succeeded after pump exit";
+  EXPECT_TRUE(supervisor->stop().has_value());
+}

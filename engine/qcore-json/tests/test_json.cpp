@@ -118,6 +118,41 @@ TEST(JsonDeathTest, AsNumberOnStringAborts) {
 
 // Parser input errors stay errors (no abort): a literal that
 // overflows double is rejected, never stored as Inf.
+// F-17 (Order 49 Batch 5): number parsing must not depend on the
+// C locale's decimal separator. Under a comma-decimal locale the
+// old std::strtod conversion parsed "1.5" as 1 and failed the
+// full-consumption check; std::from_chars always uses '.'.
+// The test installs a comma-decimal locale when the platform
+// offers one (Windows CI: de-DE; glibc images vary) and asserts
+// the parse there; where no comma locale exists it still pins the
+// behaviour under the active locale. It never skips.
+TEST(Json, F17_NumberParsingIgnoresDecimalSeparatorLocale) {
+  const char* previous = std::setlocale(LC_NUMERIC, nullptr);
+  const std::string previous_name = previous != nullptr ? previous : "C";
+  bool comma_locale_active = false;
+  for (const char* candidate :
+       {"de-DE", "de_DE.UTF-8", "de_DE", "fr-FR", "fr_FR.UTF-8", "ar-EG",
+        "ar_EG.UTF-8"}) {
+    if (std::setlocale(LC_NUMERIC, candidate) != nullptr) {
+      const std::lconv* conv = std::localeconv();
+      if (conv != nullptr && conv->decimal_point != nullptr &&
+          conv->decimal_point[0] == ',') {
+        comma_locale_active = true;
+        break;
+      }
+    }
+  }
+  const auto parsed = parse("{\"v\":1.5,\"e\":-2.25e2,\"u\":1e-999}");
+  std::setlocale(LC_NUMERIC, previous_name.c_str());
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().to_string();
+  EXPECT_EQ(parsed.value().find("v")->as_number(), 1.5);
+  EXPECT_EQ(parsed.value().find("e")->as_number(), -225.0);
+  EXPECT_EQ(parsed.value().find("u")->as_number(), 0.0);
+  // Recorded for the run report: whether the comma-locale path
+  // actually executed on this platform.
+  std::cout << "F17 comma_locale_active=" << comma_locale_active << "\n";
+}
+
 TEST(Json, ParseRejectsOverflowingNumber) {
   EXPECT_FALSE(parse("1e999").has_value());
   EXPECT_FALSE(parse("-1e999").has_value());

@@ -152,6 +152,54 @@ TEST_F(LockJournalTest, TornTailTruncatedAndAppendStaysClean) {
   EXPECT_EQ(again.value().pending()[1].detail, "x");
 }
 
+// F-11 (Order 49 Batch 5): the journal open read path goes through
+// io_backend. A backend read fault must surface as kStorageIoFailed
+// at open — before the fix, open_journal_with_backend read the file
+// with std::ifstream directly, so the injected fault was invisible
+// and the open succeeded.
+TEST_F(LockJournalTest, F11_JournalOpenReadFailureSurfaces) {
+  qcore::storage::tests::fake_io_backend fake;
+  const auto path = dir_ / "journal.log";
+  {
+    auto opened =
+        qcore::storage::detail::open_journal_with_backend(fake, path);
+    ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+    auto journal = std::move(opened).take_value();
+    ASSERT_TRUE(journal.begin("op-1", "seed").has_value());
+  }
+  fake.read_failure_code = qcore::storage::errors::kStorageIoFailed;
+  auto reopened =
+      qcore::storage::detail::open_journal_with_backend(fake, path);
+  ASSERT_FALSE(reopened.has_value());
+  EXPECT_EQ(reopened.error().code,
+            qcore::storage::errors::kStorageIoFailed);
+  EXPECT_GE(fake.read_calls, 1);
+}
+
+// F-11: journal content is read through the backend (counted), and
+// the parsed pending ops match what was written.
+TEST_F(LockJournalTest, F11_JournalOpenReadsThroughBackend) {
+  qcore::storage::tests::fake_io_backend fake;
+  const auto path = dir_ / "journal.log";
+  {
+    auto opened =
+        qcore::storage::detail::open_journal_with_backend(fake, path);
+    ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+    auto journal = std::move(opened).take_value();
+    ASSERT_TRUE(journal.begin("op-1", "one").has_value());
+    ASSERT_TRUE(journal.begin("op-2", "two").has_value());
+  }
+  const int reads_before = fake.read_calls;
+  auto reopened =
+      qcore::storage::detail::open_journal_with_backend(fake, path);
+  ASSERT_TRUE(reopened.has_value()) << reopened.error().to_string();
+  EXPECT_GT(fake.read_calls, reads_before);
+  auto journal = std::move(reopened).take_value();
+  ASSERT_EQ(journal.pending().size(), 2U);
+  EXPECT_EQ(journal.pending()[0].op, "op-1");
+  EXPECT_EQ(journal.pending()[1].op, "op-2");
+}
+
 TEST_F(LockJournalTest, JournalFailedAppendDoesNotCorruptNext) {
   // STO-01: a partial/failed append via io_backend_fake marks the journal
   // needing repair and safely reinitializes before the next append so the

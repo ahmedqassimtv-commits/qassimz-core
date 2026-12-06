@@ -61,6 +61,29 @@ class AtomicFileTest : public ::testing::Test {
   fake_io_backend fake_;
 };
 
+// F-14 (Order 49 Batch 5): the backoff doubling must not overflow
+// signed int. first_backoff_ms = INT_MAX/2 + 1 with two sharing
+// violations: the second sleep must clamp to max_backoff_ms
+// (INT_MAX), never wrap negative. On the old code backoff * 2 is
+// signed overflow — UBSan (linux-gcc-asan preset,
+// -fno-sanitize-recover=all) aborts; without sanitizers the
+// recorded sleep goes negative.
+TEST_F(AtomicFileTest, F14_BackoffDoublingClampsWithoutOverflow) {
+  const auto target = dir_ / "data.bin";
+  fake_.replace_failure_code =
+      qcore::storage::errors::kStorageSharingViolation;
+  fake_.replace_failures_before_success = 2;
+  qcore::storage::atomic_write_options options;
+  options.max_replace_attempts = 3;
+  options.first_backoff_ms = INT_MAX / 2 + 1;
+  options.max_backoff_ms = INT_MAX;
+  auto result =
+      write_file_atomic_with_backend(fake_, target, bytes_of("x"), options);
+  ASSERT_TRUE(result.has_value()) << result.error().to_string();
+  EXPECT_EQ(fake_.sleeps_ms,
+            (std::vector<int>{INT_MAX / 2 + 1, INT_MAX}));
+}
+
 TEST_F(AtomicFileTest, WritesNewFile) {
   const auto target = dir_ / "settings.json";
   auto result = write_file_atomic_with_backend(fake_, target,

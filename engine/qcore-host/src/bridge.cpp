@@ -318,16 +318,38 @@ qcore::result<std::string> bridge::handle_incoming(const std::string& raw) {
   // payload validation lives here, not in handler bodies). A type with
   // no validator has no step-6 check.
   const auto validator_it = validators_.find(type_text);
-  if (validator_it != validators_.end() &&
-      !validator_it->second(*payload)) {
-    return fail("bad_payload",
-                "bad_payload: payload is invalid for type '" + type_text +
-                    "'");
+  if (validator_it != validators_.end()) {
+    bool valid = false;
+    try {
+      valid = validator_it->second(*payload);
+    } catch (...) {
+      // F-12: a throwing validator cannot validate the payload —
+      // bad_payload, never let it escape into the WebView callback
+      // (mirrors router::dispatch, IPC-13).
+      return fail("bad_payload",
+                  "bad_payload: validator for type '" + type_text +
+                      "' threw an exception");
+    }
+    if (!valid) {
+      return fail("bad_payload",
+                  "bad_payload: payload is invalid for type '" + type_text +
+                      "'");
+    }
   }
 
   // Step 7 — dispatch. A handler error becomes "handler_failed" with the
   // handler's own message; a handler result becomes the response `result`.
-  qcore::result<json_value> dispatched = handler_it->second(*payload);
+  qcore::result<json_value> dispatched =
+      qcore::result<json_value>::err(bridge_error("handler not run"));
+  try {
+    dispatched = handler_it->second(*payload);
+  } catch (...) {
+    // F-12: handler exceptions are contained as handler_failed with
+    // the id echoed; nothing escapes handle_incoming.
+    return fail("handler_failed",
+                "handler_failed: handler for type '" + type_text +
+                    "' threw an exception");
+  }
   if (!dispatched.has_value()) {
     return fail("handler_failed", dispatched.error().message);
   }
