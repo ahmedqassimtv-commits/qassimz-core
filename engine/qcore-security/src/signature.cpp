@@ -39,6 +39,11 @@ constexpr std::array<ed25519_public_key, 2> kProductionPinnedPublicKeys{
 // Revoked production keys: a signature under a revoked key is
 // rejected even while the key also sits in the accepted list.
 // All-zero entries are ignored.
+// D-42: revoking a key today means editing this table and
+// shipping a rebuild — there is no runtime revocation path yet
+// (deferred: Issue #34, runtime rejection without rebuild; see
+// also Issue #33 for the runtime revocation call). Moving a key
+// here is a code change, not a data operation, until #34 lands.
 constexpr std::array<ed25519_public_key, 2> kRevokedPublicKeys{};
 
 // Offline revocation public key (SEC-05, pinned 2026-12-04): a
