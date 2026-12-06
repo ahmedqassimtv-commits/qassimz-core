@@ -254,8 +254,11 @@ qcore::result<void> write_file_atomic_with_backend(
     if (created.has_value()) {
       break;
     }
-    std::error_code exists_ec;
-    if (!std::filesystem::exists(temp, exists_ec)) {
+    // F-04: collision detection goes through the backend — a
+    // backend that does not touch the real filesystem would
+    // otherwise always report non-collision here.
+    auto temp_exists = backend.exists(temp);
+    if (!temp_exists.has_value() || !temp_exists.value()) {
       return qcore::result<void>::err(created.error());
     }
   }

@@ -78,6 +78,12 @@ class io_backend {
                                       const std::filesystem::path& target) = 0;
   // Removes a file; missing file is success.
   virtual qcore::result<void> remove(const std::filesystem::path& path) = 0;
+  // F-04: whether `path` exists in THIS backend's storage. The
+  // D-37 temp-collision check goes through the backend, never
+  // std::filesystem directly, so a backend that does not touch the
+  // real filesystem still reports its own collisions.
+  virtual qcore::result<bool> exists(
+      const std::filesystem::path& path) = 0;
   // Lists regular-file names directly inside `directory` (empty when the
   // directory does not exist; propagates I/O and non-directory errors).
   virtual qcore::result<std::vector<std::filesystem::path>> list_files(
