@@ -27,7 +27,7 @@ void wipe_session_token(std::optional<session_token>& token) noexcept {
     // not merely a disengaged optional. Paired with the
     // test_session_token_engaged seam, removing this wipe fails
     // the D-32 test instead of passing silently.
-    for (const std::uint8_t byte : token.value()) {
+    for (const std::uint8_t byte : *token) {
       QCORE_VERIFY(byte == 0);
     }
 #endif
