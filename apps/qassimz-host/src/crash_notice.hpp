@@ -48,7 +48,10 @@ inline constexpr std::string_view kMarkerFileName = "crash-notice.ack";
 // with no error; a missing marker means every report is
 // unacknowledged. The two path parameters are adjacent by
 // design (the order fixes this signature); the names are the
-// contract at every call site.
+// contract at every call site. A report whose last-write time
+// falls in the same filesystem timestamp tick as the marker
+// counts as acknowledged in v1 — the comparison is strictly
+// newer-than, not newer-or-equal.
 qcore::result<crash_notice_state> read_crash_notice(
     const std::filesystem::path& dump_directory,
     const std::filesystem::path& app_data_root,
