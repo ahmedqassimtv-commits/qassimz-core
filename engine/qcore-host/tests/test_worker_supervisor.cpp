@@ -341,18 +341,6 @@ std::unique_ptr<worker_supervisor> make_supervisor(
   return std::move(made).take_value();
 }
 
-bool wait_for_state(worker_supervisor& supervisor, worker_state wanted,
-                    std::chrono::milliseconds timeout) {
-  const auto deadline = std::chrono::steady_clock::now() + timeout;
-  while (std::chrono::steady_clock::now() < deadline) {
-    if (supervisor.status().state == wanted) {
-      return true;
-    }
-    std::this_thread::sleep_for(10ms);
-  }
-  return supervisor.status().state == wanted;
-}
-
 // Records one call() outcome; the callback runs on the pump
 // thread, the test thread waits here.
 struct call_probe {
