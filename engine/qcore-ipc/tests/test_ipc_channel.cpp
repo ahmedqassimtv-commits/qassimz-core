@@ -663,6 +663,19 @@ TEST(ChannelRateLimit, ExcessInboundFramesDropped) {
 // Phase 2: only the host rotates -> the handshake must FAIL (the
 // host now presents the new token, the worker still expects the
 // previous one). Pre-fix the cached token made phase 2 succeed.
+// D-46: the by-value token copy a caller owns is wiped through
+// wipe_session_token — every byte zeroed, the array stays usable.
+TEST(ChannelAuth, D46_WipeSessionTokenZeroesBytes) {
+  session_token token{};
+  for (std::size_t i = 0; i < token.size(); ++i) {
+    token[i] = static_cast<std::uint8_t>(0xA0 + i);
+  }
+  wipe_session_token(token);
+  for (const std::uint8_t byte : token) {
+    EXPECT_EQ(byte, 0);
+  }
+}
+
 TEST(ChannelReconnect, D32_TokenWipedAndRefetchedOnReconnect) {
   // D-32: disconnect wipes the stored session token; the next
   // connection must fetch a fresh one from the source instead of

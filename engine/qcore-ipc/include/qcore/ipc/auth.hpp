@@ -26,6 +26,12 @@ using session_token = std::array<std::uint8_t, kSessionTokenBytes>;
 // Produces the session token for this side. The same token must be
 // returned for the whole session (the peer presents the token it was
 // given out-of-band; the channel compares against this value).
+//
+// D-46: next_token returns the token BY VALUE — the caller owns that
+// copy and must wipe it with wipe_session_token once it has been
+// stored or consumed. A session_token is a plain array: moving it
+// copies the bytes and leaves the source intact, so every by-value
+// hand-off leaves a live copy behind until it is wiped.
 class token_source {
  public:
   token_source() = default;
@@ -76,6 +82,16 @@ class deterministic_token_source : public token_source {
 // Constant-time equality (no early exit): token bytes must never leak
 // through timing.
 bool tokens_equal(const session_token& a, const session_token& b) noexcept;
+
+// D-46: zero a session_token copy the caller owns (see token_source).
+// Volatile writes so the stores are not optimized away; the token
+// stays engaged-but-zeroed, so callers reset their optional after.
+inline void wipe_session_token(session_token& token) noexcept {
+  volatile std::uint8_t* bytes = token.data();
+  for (std::size_t i = 0; i < token.size(); ++i) {
+    bytes[i] = 0;
+  }
+}
 
 // The role of the PEER process, used to authorize its incoming requests.
 enum class role : std::uint8_t { host, worker };

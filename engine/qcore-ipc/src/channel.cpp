@@ -370,6 +370,10 @@ qcore::result<void> channel::begin_handshake() {
       return qcore::result<void>::err(token.error());
     }
     session_token_ = std::move(token).take_value();
+    // D-46: take_value copied the bytes out (array move copies);
+    // overwrite the result's own storage with a zeroed token so
+    // that copy does not stay live in the dead result object.
+    token = qcore::result<session_token>::ok(session_token{});
   }
   envelope handshake;
   handshake.kind = message_kind::handshake;
@@ -380,6 +384,11 @@ qcore::result<void> channel::begin_handshake() {
   // Non-const: the error path returns it, and a const local would
   // prevent the automatic move (performance-no-automatic-move).
   auto queued = queue_frame(handshake);
+  // D-46: the payload copy is consumed by queue_frame (success) or
+  // dead (failure) — wipe it either way instead of letting the
+  // vector's buffer die unzeroed.
+  qcore::security::secure_zero(handshake.payload.data(),
+                               handshake.payload.size());
   if (!queued.has_value()) {
     return queued;
   }
@@ -732,11 +741,22 @@ qcore::result<void> channel::queue_frame(const envelope& message) {
   // the guardrails-approved pattern (never const before take_value).
   std::vector<std::uint8_t> bytes = std::move(encoded).take_value();
   if (outbound_.size() + bytes.size() > options_.limits.max_outbound_bytes) {
+    if (message.kind == message_kind::handshake) {
+      // D-46: the serialized handshake carries the token; wipe the
+      // local copy on the rejection path too.
+      qcore::security::secure_zero(bytes.data(), bytes.size());
+    }
     return qcore::result<void>::err(
         ipc_error(errors::kIpcOutboundFull, "outbound queue is full"));
   }
   log_frame("out", message, "queued");
   outbound_.insert(outbound_.end(), bytes.begin(), bytes.end());
+  if (message.kind == message_kind::handshake) {
+    // D-46: the token now lives only in outbound_ (until
+    // take_outbound hands it to the transport); wipe the local
+    // serialized copy instead of letting it die unzeroed.
+    qcore::security::secure_zero(bytes.data(), bytes.size());
+  }
   return qcore::result<void>::ok();
 }
 
