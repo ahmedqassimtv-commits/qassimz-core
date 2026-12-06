@@ -17,6 +17,7 @@
 #endif
 #include <windows.h>
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <string>
@@ -266,6 +267,38 @@ class win32_backend final : public io_backend {
           win32_error("exists stat", static_cast<DWORD>(ec.value())));
     }
     return qcore::result<bool>::ok(present);
+  }
+
+  qcore::result<std::vector<std::uint8_t>> read_all(
+      const std::filesystem::path& path) override {
+    const HANDLE file = ::CreateFileW(
+        path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          win32_error("CreateFileW read", ::GetLastError()));
+    }
+    std::vector<std::uint8_t> out;
+    std::array<std::uint8_t, std::size_t{64} * 1024> chunk{};
+    for (;;) {
+      DWORD got = 0;
+      if (::ReadFile(file, chunk.data(),
+                     static_cast<DWORD>(chunk.size()), &got,
+                     nullptr) == FALSE) {
+        const DWORD read_error = ::GetLastError();
+        ::CloseHandle(file);
+        return qcore::result<std::vector<std::uint8_t>>::err(
+            win32_error("ReadFile", read_error));
+      }
+      if (got == 0) {
+        break;
+      }
+      out.insert(out.end(), chunk.begin(),
+                 chunk.begin() + static_cast<std::size_t>(got));
+    }
+    ::CloseHandle(file);
+    return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
   }
 
   qcore::result<std::vector<std::filesystem::path>> list_files(

@@ -84,6 +84,15 @@ class io_backend {
   // real filesystem still reports its own collisions.
   virtual qcore::result<bool> exists(
       const std::filesystem::path& path) = 0;
+  // F-11: reads the whole file at `path` through THIS backend.
+  // The journal open path goes through here, never std::ifstream,
+  // so a backend that does not touch the real filesystem (or a
+  // test fake injecting a read fault) is honoured on the read
+  // side exactly like the write side. Missing file is an error
+  // (kStorageIoFailed); callers that treat absence specially ask
+  // exists() first.
+  virtual qcore::result<std::vector<std::uint8_t>> read_all(
+      const std::filesystem::path& path) = 0;
   // Lists regular-file names directly inside `directory` (empty when the
   // directory does not exist; propagates I/O and non-directory errors).
   virtual qcore::result<std::vector<std::filesystem::path>> list_files(

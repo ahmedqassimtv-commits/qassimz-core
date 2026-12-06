@@ -41,6 +41,8 @@ class fake_io_backend final : public detail::io_backend {
   int lock_failures_before_success = 0;
   // remove() fails for this exact path when set.
   std::filesystem::path fail_remove_for;
+  // F-11: read_all() fails with this code when >= 0.
+  int read_failure_code = -1;
   // D-37: create_new "collides" this many times first: the file is
   // created on disk (a stale temp occupying the name) and an error
   // is returned, exercising the bounded retry.
@@ -55,6 +57,7 @@ class fake_io_backend final : public detail::io_backend {
   // --- observations -------------------------------------------------------
   int replace_attempts = 0;
   int lock_attempts = 0;
+  int read_calls = 0;
   std::vector<int> sleeps_ms;
   std::vector<std::filesystem::path> removed;
 
@@ -179,6 +182,16 @@ class fake_io_backend final : public detail::io_backend {
       }
     }
     return real().exists(path);
+  }
+
+  qcore::result<std::vector<std::uint8_t>> read_all(
+      const std::filesystem::path& path) override {
+    ++read_calls;
+    if (read_failure_code >= 0) {
+      return qcore::result<std::vector<std::uint8_t>>::err(qcore::error{
+          read_failure_code, "injected read failure", "storage.test_fake"});
+    }
+    return real().read_all(path);
   }
 
   qcore::result<void> remove(const std::filesystem::path& path) override {

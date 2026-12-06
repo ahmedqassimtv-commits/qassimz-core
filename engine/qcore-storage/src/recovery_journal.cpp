@@ -3,8 +3,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <fstream>
-#include <sstream>
 #include <system_error>
 
 #include "io_backend.hpp"
@@ -252,20 +250,24 @@ detail::io_backend& recovery_journal::backend() const noexcept {
 qcore::result<recovery_journal> open_journal_with_backend(
     detail::io_backend& backend, const std::filesystem::path& path) {
   std::string text;
-  std::error_code ec;
-  if (std::filesystem::exists(path, ec)) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+  // F-11: existence and content come through the backend, never
+  // std::filesystem/std::ifstream directly — a backend that does
+  // not touch the real filesystem (or a fake injecting a read
+  // fault) must be honoured on the read path too.
+  auto present = backend.exists(path);
+  if (!present.has_value()) {
+    return qcore::result<recovery_journal>::err(journal_error(
+        errors::kStorageIoFailed,
+        "cannot stat journal file: " + present.error().message));
+  }
+  if (present.value()) {
+    auto content = backend.read_all(path);
+    if (!content.has_value()) {
       return qcore::result<recovery_journal>::err(journal_error(
           errors::kStorageIoFailed, "cannot read journal file"));
     }
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    text = buffer.str();
-  } else if (ec) {
-    return qcore::result<recovery_journal>::err(journal_error(
-        errors::kStorageIoFailed,
-        "cannot stat journal file: " + ec.message()));
+    const auto bytes = std::move(content).take_value();
+    text.assign(bytes.begin(), bytes.end());
   } else {
     auto created = backend.open_append(path);
     if (!created.has_value()) {
