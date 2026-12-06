@@ -220,6 +220,17 @@ TEST(SecuritySignatureTest, D40_VersionZeroIsInvalidArgumentNotRollback) {
   ASSERT_FALSE(regression.has_value());
   EXPECT_EQ(regression.error().code,
             qcore::security::errors::kSecurityRollbackRejected);
+
+  // F-01: record_seen classifies version 0 the same way verify
+  // does — malformed, not an attack — while a genuine regression
+  // through record_seen keeps the rollback code.
+  const auto record_zero = guard.record_seen("manifest", 0ULL);
+  ASSERT_FALSE(record_zero.has_value());
+  EXPECT_EQ(record_zero.error().code, qcore::errors::kInvalidArgument);
+  const auto record_regression = guard.record_seen("manifest", 3ULL);
+  ASSERT_FALSE(record_regression.has_value());
+  EXPECT_EQ(record_regression.error().code,
+            qcore::security::errors::kSecurityRollbackRejected);
 }
 
 TEST(SecuritySignatureTest, ConcurrentVerifyAndCommitAcceptsVersionExactlyOnce) {

@@ -580,6 +580,15 @@ qcore::result<void> persistent_rollback_guard::record_seen(
         qcore::errors::kInvalidArgument,
         "version exceeds storable counter range", kCategory));
   }
+  if (version == 0U) {
+    // F-01: version 0 is malformed input (kInvalidArgument, as in
+    // verify()/D-40), not a rollback attack — with current == 0 the
+    // version <= current path below would otherwise report it as
+    // kSecurityRollbackRejected.
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument, "payload version must be > 0",
+        kCategory));
+  }
 
   const std::lock_guard<std::mutex> lock(mutex_);
   auto file_lock = detail::store_file_lock::acquire(path_);
