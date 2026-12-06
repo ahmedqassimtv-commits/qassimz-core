@@ -241,65 +241,58 @@ jobs:
           EXPECTED_COUNTS_MANIFEST: tests/expected_counts.json
         run: python3 .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
 
-  # Static analysis is two parallel jobs (CI-speedup PR): clang-tidy is
-  # the long pole (~17 min) and /analyze is ~4 min, so running them
-  # serially in one job made every run wait ~23 min on analysis. The
-  # jobs share nothing — the analyze job needs no LLVM at all.
-  # Branch protection must require BOTH new check names below; the old
-  # single "static-analysis (MSVC /analyze + clang-tidy)" check is gone:
-  #   "static-analysis (clang-tidy)"
+  # Static analysis (Order 39): full clang-tidy is sharded into 6
+  # parallel jobs over compile_commands.json (index % 6 == shard,
+  # stable sorted order), with a coverage job proving the six counts
+  # sum to the database size — no silent gaps. Changed mode runs on
+  # shard 0 only; skip mode ends every shard in under a minute.
+  # /analyze is its own job and needs no LLVM.
+  # Branch protection must require the new check names:
+  #   "static-analysis (clang-tidy shard 0)" ... "shard 5"
+  #   "static-analysis (clang-tidy coverage)"
   #   "static-analysis (MSVC /analyze)"
   static-analysis-tidy:
-    name: static-analysis (clang-tidy)
+    name: static-analysis (clang-tidy shard ${{ matrix.shard }})
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full history: detect.ps1 needs merge-base against the PR base
-          # commit, which a depth-1 checkout cannot compute. The vcpkg
-          # submodule is NOT checked out here (submodules: false) — with
-          # fetch-depth: 0 it would be fully cloned (tens of thousands of
-          # commits); the explicit shallow init step below fetches it at
-          # depth 1, and only when the tidy mode is not skip.
           fetch-depth: 0
           submodules: false
-      # Detect tidy mode — FIRST, before every heavy step (submodule
-      # init, setup-msvc, LLVM, vcpkg). detect.ps1 needs git only, so
-      # skip mode ends the job in under a minute instead of extracting
-      # 822 MB for nothing.
       - name: Detect tidy mode
         id: detect
         uses: ./.github/actions/clang-tidy-changed
         with:
           step: detect
           base-sha: ${{ github.event.pull_request.base.sha }}
-      # Shallow vcpkg init (depth 1). Must run before "Restore vcpkg
-      # executable": the cache restore writes into third_party/vcpkg,
-      # and submodule init in a directory that already has files fails.
       - name: Init vcpkg submodule
-        if: steps.detect.outputs.mode != 'skip'
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
         run: |
           git submodule sync --recursive
           git -c protocol.version=2 submodule update --init --force --depth 1 --recursive
       - name: Set up MSVC environment
-        if: steps.detect.outputs.mode != 'skip'
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
         uses: ./.github/actions/setup-msvc
       - name: Restore vcpkg executable
-        if: steps.detect.outputs.mode != 'skip'
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party/vcpkg/vcpkg.exe
           key: vcpkg-exe-${{ runner.os }}-ba33ef1a
       - name: Bootstrap vcpkg
-        if: steps.detect.outputs.mode != 'skip'
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
         run: |
           if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
             & third_party/vcpkg/bootstrap-vcpkg.bat
           }
       - name: Restore LLVM archive cache
-        if: steps.detect.outputs.mode != 'skip'
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
         # The pinned LLVM 22.1.8 archive (822 MB) is cached by its file;
         # the key is bound to the pinned version, so a version bump (new
         # URL + new SHA-256 + new key) is a deliberate, reviewable change.
@@ -309,7 +302,7 @@ jobs:
           path: ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz
           key: llvm-22.1.8-${{ runner.os }}
       - name: Download LLVM 22.1.8 (pinned)
-        if: steps.detect.outputs.mode != 'skip' && steps.cache-llvm.outputs.cache-hit != 'true'
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0) && (steps.detect.outputs.mode == 'full' || matrix.shard == 0) && steps.cache-llvm.outputs.cache-hit != 'true'
         # Pinned release: llvmorg-22.1.8 (2026-06-16), Windows x64 archive
         # from the official llvm/llvm-project GitHub release. The MSVC STL
         # (toolset 14.52) requires Clang 22+ for clang-tidy (STL1000, a
@@ -324,77 +317,79 @@ jobs:
           $actual = (Get-FileHash ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $expected) { throw "LLVM archive SHA-256 mismatch: expected $expected, got $actual" }
       - name: Extract LLVM 22.1.8
-        if: steps.detect.outputs.mode != 'skip'
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
         run: |
           New-Item -ItemType Directory -Force -Path ${{ github.workspace }}/.llvm-22.1.8 | Out-Null
           tar -xf ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz -C ${{ github.workspace }}/.llvm-22.1.8 --strip-components=1
       - name: Tool versions
-        if: steps.detect.outputs.mode != 'skip'
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
         run: |
           cmake --version
           ninja --version
           & "${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe" --version
           & "third_party/vcpkg/vcpkg.exe" --version
       - name: Restore vcpkg binary cache
-        if: steps.detect.outputs.mode != 'skip'
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.vcpkg-binary-cache
           key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
           restore-keys: |
             vcpkg-${{ runner.os }}-ba33ef1a-
-      - name: Configure with clang-tidy
-        if: steps.detect.outputs.mode != 'skip' && steps.detect.outputs.mode != 'changed'
-        run: |
-          cmake --version
-          cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe"
-      - name: Build with clang-tidy
-        if: steps.detect.outputs.mode != 'skip' && steps.detect.outputs.mode != 'changed'
-        # -k 0: keep checking every translation unit and report ALL
-        # clang-tidy errors in one run instead of stopping at the first
-        # failing object (ninja stops by default).
-        # --parallel: clang-tidy runs once per translation unit through
-        # CMAKE_CXX_CLANG_TIDY (cmake/QassimzCompiler.cmake); Ninja
-        # already defaults to CPUs+2 parallel jobs, and this pins the
-        # build to all runner cores explicitly so the parallelism does
-        # not depend on the generator default. Same warning rules and
-        # WarningsAsErrors as before (.clang-tidy, HeaderFilterRegex
-        # 'qcore' — third-party headers are excluded by the filter and
-        # by vcpkg's SYSTEM includes, never by skipping project code);
-        # exit codes are never ignored.
-        # NOTE (CI-speedup PR): the clang-tidy build directory is
-        # deliberately NOT cached. A fresh checkout resets every source
-        # file's mtime, so ninja would rebuild every translation unit
-        # from a restored build dir anyway (no saving) — and any mtime
-        # shortcut that skipped rebuilds would risk a stale analysis.
-        # Changed-files-only tidy (the two steps below) does not build
-        # at all: it configures with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-        # and runs clang-tidy directly per changed file against
-        # compile_commands.json.
-        run: cmake --build --preset windows-msvc-clang-tidy --parallel $env:NUMBER_OF_PROCESSORS -- -k 0
-      # Changed mode: same configure as full, plus
-      # -DCMAKE_EXPORT_COMPILE_COMMANDS=ON, then clang-tidy invoked
-      # directly per changed file (no build, so CMAKE_CXX_CLANG_TIDY is
-      # set by the configure but never used here). The run step fails
-      # explicitly if zero changed files match compile_commands.json.
-      # CMAKE_CXX_SCAN_FOR_MODULES=OFF: the project uses no C++20 modules,
-      # and changed mode never builds, so the .obj.modmap response files
-      # that module scanning references in compile_commands.json would not
-      # exist and clang-tidy would fail on every file. Full mode (which
-      # builds first) is unaffected.
-      - name: Configure for changed-files tidy
-        if: steps.detect.outputs.mode == 'changed'
+      - name: Configure for sharded tidy
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
+        # Order 39: full mode no longer builds with CMAKE_CXX_CLANG_TIDY.
+        # Every shard configures with the compilation database exported
+        # and module scanning off (no build runs, so .obj.modmap files
+        # would not exist), then runs clang-tidy directly over its
+        # deterministic slice (index % 6 == shard over the sorted
+        # database). Same .clang-tidy, same WarningsAsErrors.
         run: |
           cmake --version
           cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
-      - name: Run clang-tidy on changed files
-        if: steps.detect.outputs.mode == 'changed'
+      - name: Select shard slice
+        id: shard
+        shell: pwsh
+        env:
+          TIDY_MODE: ${{ steps.detect.outputs.mode }}
+          TIDY_SHARD: ${{ matrix.shard }}
+          DETECT_COUNT: ${{ steps.detect.outputs.count }}
+          DETECT_FILES: ${{ steps.detect.outputs.files-path }}
+        run: |
+          & .github/scripts/tidy_shard.ps1 -Mode $env:TIDY_MODE -Shard ([int]$env:TIDY_SHARD) -ShardCount 6 -BuildDir out/build/windows-msvc-clang-tidy -DetectCount ([int]$env:DETECT_COUNT) -DetectFilesPath $env:DETECT_FILES
+      - name: Run clang-tidy on shard slice
+        if: steps.shard.outputs.analyzed != '0'
         uses: ./.github/actions/clang-tidy-changed
         with:
           step: run
           clang-tidy-exe: ${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe
           build-dir: out/build/windows-msvc-clang-tidy
-          files-path: ${{ steps.detect.outputs.files-path }}
+          files-path: ${{ steps.shard.outputs.files-path }}
+      - name: Upload shard counts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tidy-shard-${{ matrix.shard }}
+          path: ${{ steps.shard.outputs.counts-path }}
+          if-no-files-found: error
+
+  static-analysis-tidy-coverage:
+    name: static-analysis (clang-tidy coverage)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    needs: static-analysis-tidy
+    if: always()
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download shard counts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} -p 'tidy-shard-*' -D tidy-counts
+      - name: Prove coverage
+        shell: pwsh
+        run: |
+          & .github/scripts/tidy_coverage.ps1 -CountsDir tidy-counts -ShardCount 6
 
   static-analysis-analyze:
     name: static-analysis (MSVC /analyze)
