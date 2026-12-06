@@ -152,6 +152,10 @@ struct named_pipe_transport::impl {
   std::vector<std::uint8_t> read_buffer;
   std::vector<std::uint8_t> write_buffer;
   std::size_t write_offset = 0;
+  // F-10 test seam state (see fail_writes_for_test in transport.hpp):
+  // when set, start_write fails as a broken pipe without touching
+  // WriteFile, after issue_write already drained the channel queue.
+  bool fail_writes_for_test = false;
   bool connected = false;
   std::uint32_t peer_pid = 0;
 
@@ -162,6 +166,11 @@ struct named_pipe_transport::impl {
   qcore::result<void> start_write();
   qcore::result<void> complete_read(DWORD bytes);
   qcore::result<void> complete_write(DWORD bytes);
+  // F-10: reports the undelivered remainder of write_buffer to the
+  // channel's dropped-outbound accounting, then clears it. Called
+  // on every path that abandons drained bytes (pipe teardown,
+  // superseding drain); a no-op when nothing remains.
+  void drop_write_buffer(const char* why) noexcept;
   void disconnect_pipe() noexcept;
   void on_pipe_broken() noexcept;
   void release_handles() noexcept;
@@ -642,6 +651,13 @@ qcore::result<void> named_pipe_transport::impl::issue_read() {
 }
 
 qcore::result<void> named_pipe_transport::impl::start_write() {
+  if (fail_writes_for_test) {
+    // F-10 seam: the drained bytes in write_buffer are lost exactly
+    // as on a real broken-pipe write failure.
+    on_pipe_broken();
+    return qcore::result<void>::err(ipc_error(
+        errors::kIpcNotConnected, "pipe write failed: peer is gone"));
+  }
   ::ResetEvent(write_event);
   DWORD written = 0;
   const BOOL ok = ::WriteFile(
@@ -700,6 +716,10 @@ qcore::result<void> named_pipe_transport::impl::complete_write(DWORD bytes) {
 }
 
 qcore::result<void> named_pipe_transport::impl::issue_write() {
+  // F-10: never overwrite an undelivered remainder silently. The
+  // buffer is normally empty here (cleared on completion and on
+  // teardown); if a remainder somehow survives, account it first.
+  drop_write_buffer("superseded by new drain");
   // take_outbound() drains the channel's queue into a fresh buffer;
   // the queue is bounded (limits.max_outbound_bytes), so this copy is
   // bounded too.
@@ -740,8 +760,13 @@ void named_pipe_transport::impl::disconnect_pipe() noexcept {
           ::WaitForSingleObject(write_event, kReapTimeoutMs) == WAIT_OBJECT_0;
       if (write_reaped) {
         DWORD bytes = 0;
-        static_cast<void>(
-            ::GetOverlappedResult(pipe, &write_ov, &bytes, FALSE));
+        if (::GetOverlappedResult(pipe, &write_ov, &bytes, FALSE) == TRUE) {
+          // F-10: bytes the reap confirms written are delivered;
+          // only the remainder counts as dropped below.
+          const std::size_t remaining = write_buffer.size() - write_offset;
+          write_offset +=
+              std::min<std::size_t>(static_cast<std::size_t>(bytes), remaining);
+        }
       }
     }
     if (options.is_server) {
@@ -761,14 +786,27 @@ void named_pipe_transport::impl::disconnect_pipe() noexcept {
     }
     if (!write_reaped) {
       DWORD bytes = 0;
-      static_cast<void>(
-          ::GetOverlappedResult(pipe, &write_ov, &bytes, FALSE));
+      if (::GetOverlappedResult(pipe, &write_ov, &bytes, FALSE) == TRUE) {
+        const std::size_t remaining = write_buffer.size() - write_offset;
+        write_offset +=
+            std::min<std::size_t>(static_cast<std::size_t>(bytes), remaining);
+      }
     }
   }
   connected = false;
   peer_pid = 0;
   read_pending = false;
   write_pending = false;
+  // F-10: any drained-but-undelivered remainder is reported to the
+  // channel before the buffer goes away.
+  drop_write_buffer("pipe disconnected");
+}
+
+void named_pipe_transport::impl::drop_write_buffer(const char* why) noexcept {
+  const std::size_t remaining = write_buffer.size() - write_offset;
+  if (remaining > 0) {
+    channel->account_dropped_outbound(remaining, why);
+  }
   write_buffer.clear();
   write_offset = 0;
 }
@@ -814,6 +852,10 @@ void named_pipe_transport::impl::release_handles() noexcept {
 
 void named_pipe_transport::disconnect() noexcept {
   impl_->on_pipe_broken();
+}
+
+void named_pipe_transport::fail_writes_for_test() noexcept {
+  impl_->fail_writes_for_test = true;
 }
 
 void named_pipe_transport::close() noexcept {
