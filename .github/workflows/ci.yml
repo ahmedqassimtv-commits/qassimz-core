@@ -146,6 +146,19 @@ jobs:
   # D-04: build the configuration that ships, and prove it
   # carries none of the test surface. Runs on the same runner
   # and caches as build-test.
+      # Phase 06 Step 4 (4.1/4.2): hosted runners are administrators with UAC
+      # disabled, so the standard-user suites run under a throwaway local
+      # standard account instead of being declared gaps. The suites assert
+      # they are not elevated; that guard is what proves the run.
+      - name: Standard-user suites (4.1 credential, 4.2 app-dir DLL)
+        if: matrix.preset == 'windows-msvc-release'
+        run: >-
+          powershell.exe -NoProfile -ExecutionPolicy Bypass
+          -File .github/scripts/run_as_standard_user.ps1
+          -ExePath out/build/windows-msvc-release/engine/qcore-security/qcore-security-standard-user-tests.exe
+          -GTestFilter 'CredentialManagerStandardUserTest.*'
+          -ExpectedPassed 1
+
   prod-worker:
     name: production worker (no test surface)
     runs-on: windows-latest
