@@ -147,8 +147,18 @@ try {
   Get-Content $outFile -ErrorAction SilentlyContinue | Write-Output
   Get-Content $errFile -ErrorAction SilentlyContinue | Write-Output
 
-  if ($process.ExitCode -ne 0) {
-    throw "standard-user suites exited with $($process.ExitCode)"
+  $childCode = $process.ExitCode
+
+  Write-Output ("child exit code: " + $(if ($null -eq $childCode) { 'unavailable' } else { $childCode }))
+
+  # Start-Process -PassThru with -Credential can leave ExitCode unset
+  # (null) even after WaitForExit, and `$null -ne 0` is true, so an
+  # unavailable code must not fail the step by itself. A real nonzero
+  # code still throws; the gtest summary below is the real gate.
+  if ($null -ne $childCode -and $childCode -ne 0) {
+
+    throw "standard-user suites exited with $childCode"
+
   }
 
   # 5. This run is outside ctest: no JUnit XML, so expected_counts.json cannot
@@ -156,8 +166,16 @@ try {
   $summary = Get-Content $outFile -Raw
   if ($summary -match '\[  FAILED  \]') { throw 'a standard-user test failed' }
   if ($summary -match '\[  SKIPPED \]') { throw 'a standard-user test was skipped (zero skips allowed)' }
-  if ($summary -notmatch [regex]::Escape("[  PASSED  ] $ExpectedPassed test")) {
+  if ($summary -notmatch [regex]::Escape("[  PASSED  ] $ExpectedPassed tests.")) {
+
     throw "expected exactly $ExpectedPassed passing tests; gtest summary did not match"
+
+  }
+
+  if ($summary -notmatch [regex]::Escape("[==========] $ExpectedPassed tests from")) {
+
+    throw "expected the gtest summary to report $ExpectedPassed tests run; summary did not match"
+
   }
   Write-Output "standard-user suites passed: $ExpectedPassed test(s) as $account (non-elevated)"
 }
