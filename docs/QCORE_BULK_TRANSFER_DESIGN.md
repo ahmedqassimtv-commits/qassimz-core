@@ -213,9 +213,25 @@ request type على الـ host ولا إرسال أي event.
 السلطة الوحيدة لحدود النقل والحجم المتوقع:**
 
 1. ثابت واحد عند الـ host للحد الأقصى لحجم النقل هو مصدر
-   الحقيقة الوحيد: `kBulkMaxTransferBytes` — **قيمته
-   OWNER-PENDING**: لا تُختار قيمته الرقمية دون موافقة
-   المالك، ولا تُكتب في هذه الوثيقة أي قيمة رقمية له.
+   الحقيقة الوحيد. **قرار المالك (أحمد، 2026-12-06) يقفل
+   الـ OWNER-PENDING**: الحد الأقصى المنطقي لنقل واحد في v1
+   هو **2 GiB = 2,147,483,648 بايت بالضبط**، يُعرَّف مرة
+   واحدة عند الـ host (`kBulkMaxTransferBytes`) بنوع
+   `uint64_t`. قواعد الحد:
+   - أنواع الحجم والـ offset ‏64-bit من أول المسار لآخره؛
+     ممنوع أي قيمة وسيطة signed 32-bit.
+   - 2 GiB بالضبط مسموح؛ أي قيمة أعلى تُرفض صراحةً
+     (`kBulkTooLarge`) — ممنوع clamp.
+   - يُفحص الحد **قبل** تكرار الـ file handle أو إنشاء أو
+     اعتماد أي shared-memory mapping.
+   - هذا حد حجم منطقي، لا إذن بحجز 2 GiB رام: تخصيص
+     الـ shared memory يبقى خاضعًا لـ quota الذاكرة المنفصل
+     المملوك للـ host (القسم 7).
+   - حد منتج في v1، لا حد دائم في الـ protocol؛ قابل
+     للمراجعة بعد قياسات استخدام حقيقية.
+   - لا يدّعي تغطية كل ملفات الصور الممكنة: ملفات PSB أو
+     TIFF أو غيرها الأكبر من الحد ترجع خطأ unsupported-size
+     صريحًا (`kBulkTooLarge`) ولا تُعالج جزئيًا بصمت.
 2. عند إنشاء النقل يسجّل الـ host قيمة `bytes_total`
    المصرّح بها: لمدخل ملفي من الـ file handle المفتوح عند
    الـ host (`GetFileSizeEx`)، ولناتج shared memory من حجم
@@ -340,7 +356,7 @@ descriptor كـ request؛ والبيانات العائدة تصل كـ response
 
 | الحد | القيمة المقترحة | سلوك التجاوز |
 |---|---|---|
-| أقصى حجم نقل واحد | `kBulkMaxTransferBytes` عند الـ host — **OWNER-PENDING** (لا قيمة رقمية دون موافقة المالك؛ القسم 4) | رفض قبل البدء |
+| أقصى حجم نقل واحد (v1) | `kBulkMaxTransferBytes = 2 GiB` (2,147,483,648 بايت، `uint64_t` عند الـ host؛ قرار المالك 2026-12-06) | رفض صريح قبل تكرار الـ handle أو إنشاء الـ mapping؛ 2 GiB بالضبط مسموح، الأعلى مرفوض بلا clamp |
 | نقلات متزامنة | 2 عند الـ host كحد أقصى إجمالي، وبحد أقصى واحدة في كل اتجاه | رفض أي طلب ثالث (أو ثانٍ في اتجاه مشغول) بـ `kBulkQuotaExceeded` فورًا، لا انتظار ولا طابور صامت |
 | quota ذاكرة الـ sections | 256 MiB إجمالي commit | رفض إنشاء section جديد |
 | حجم section واحد | 64 MiB (نوافذ منزلقة لما فوقه) | تقسيم نوافذ، لا section أكبر |
@@ -357,7 +373,7 @@ descriptor كـ request؛ والبيانات العائدة تصل كـ response
 
 | الرمز الرقمي | الرمز النصي | المعنى |
 |---|---|---|
-| `kBulkTooLarge = 1019` | `kCodeBulkTooLarge = "bulk_too_large"` | حجم النقل فوق `kBulkMaxTransferBytes` (OWNER-PENDING) |
+| `kBulkTooLarge = 1019` | `kCodeBulkTooLarge = "bulk_too_large"` | حجم النقل فوق 2 GiB (حد v1؛ unsupported-size صريح، بلا clamp) |
 | `kBulkQuotaExceeded = 1020` | `kCodeBulkQuotaExceeded = "bulk_quota_exceeded"` | quota الذاكرة أو التزامن ممتلئة |
 | `kBulkPeerGone = 1021` | `kCodeBulkPeerGone = "bulk_peer_gone"` | مات الـ worker أو انقطع أثناء النقل |
 | `kBulkCancelled = 1022` | `kCodeBulkCancelled = "bulk_cancelled"` | أُلغي النقل (مستخدم أو مهلة خمول) |
@@ -383,7 +399,8 @@ timeout في هذه الاختبارات فشل صريح — لا skip، لا re
 |---|---|---|
 | نقل ناجح 500 MB | منفَّذ على Windows CI | ملف مولّد في temp، نقل كامل، مقارنة hash عند الطرفين |
 | موت الـ worker في المنتصف | منفَّذ على Windows CI | قتل العملية أثناء النقل؛ توقع `kBulkPeerGone` وتحرير الموارد وعدم تقديم نتيجة جزئية |
-| تجاوز الحد (`kBulkMaxTransferBytes` / quota) | منفَّذ (unit + CI) | رفض صريح قبل أي بايت؛ حد منخفض عبر seam للاختبار (قيمة الحد نفسها OWNER-PENDING) |
+| تجاوز الحد (2 GiB / quota) | منفَّذ (unit + CI) | رفض صريح قبل أي بايت وقبل تكرار الـ handle أو إنشاء الـ mapping؛ حد منخفض عبر seam للاختبار |
+| حدود 2 GiB | منفَّذ (unit) | 2 GiB−1 مقبول؛ 2 GiB بالضبط مقبول؛ 2 GiB+1 مرفوض بـ `kBulkTooLarge`؛ overflow أو تحويل سالب إلى unsigned مرفوض (لا clamp في أي حالة) |
 | نقلان متزامنان | منفَّذ على Windows CI | نقلان باتجاهين متعاكسين؛ كلاهما يكتمل بلا خلط بيانات؛ طلب ثالث أثناءهما يُرفض بـ `kBulkQuotaExceeded` |
 | إلغاء في المنتصف | منفَّذ على Windows CI | إلغاء host لنقل جارٍ؛ توقع `kBulkCancelled`، تحرير الـ section والـ handles، وعدم تقديم نتيجة جزئية |
 | مهلة خمول 30 ثانية | منفَّذ على Windows CI | worker متوقف عن التقدم (seam إيقاف)؛ النقل يُلغى بعد المهلة ويُحرَّر، والـ pump يبقى حيًا (`worker.ping` يرد) |
