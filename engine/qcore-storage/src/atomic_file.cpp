@@ -161,6 +161,23 @@ qcore::result<void> replace_with_retry(
   return last;
 }
 
+int classify_parent_stat_error(const std::error_code& ec,
+                               bool parent_is_directory,
+                               bool blocking_ancestor_is_file) {
+  if (!ec) {
+    return parent_is_directory ? qcore::errors::kOk
+                               : errors::kStorageIoFailed;
+  }
+  if (ec == std::errc::no_such_file_or_directory) {
+    return blocking_ancestor_is_file ? errors::kStorageIoFailed
+                                     : qcore::errors::kInvalidArgument;
+  }
+  if (ec == std::errc::permission_denied) {
+    return errors::kStorageAccessDenied;
+  }
+  return errors::kStorageIoFailed;
+}
+
 qcore::result<void> write_file_atomic_with_backend(
     io_backend& backend, const std::filesystem::path& path,
     std::span<const std::uint8_t> data,
@@ -173,51 +190,51 @@ qcore::result<void> write_file_atomic_with_backend(
   if (!parent.empty()) {
     std::error_code ec;
     const bool parent_is_directory = std::filesystem::is_directory(parent, ec);
-    if (ec) {
-      // D-38: a stat failure is not "does not exist" — except a
-      // genuinely missing parent (ENOENT), which keeps the
-      // does-not-exist classification. Classify from ec so an
-      // ACL-denied parent is reported as access-denied, not as a
-      // missing directory.
-      if (ec == std::errc::no_such_file_or_directory) {
-        // Windows reports ERROR_PATH_NOT_FOUND both for a missing
-        // parent and for a parent under a regular file (Linux:
-        // ENOTDIR). Walk up to the nearest existing ancestor: if
-        // it is not a directory, this is a stat failure, not a
-        // missing directory.
-        std::filesystem::path ancestor = parent.parent_path();
-        while (!ancestor.empty()) {
-          std::error_code ancestor_ec;
-          const bool ancestor_is_directory =
-              std::filesystem::is_directory(ancestor, ancestor_ec);
-          if (!ancestor_ec) {
-            if (!ancestor_is_directory) {
-              return qcore::result<void>::err(storage_error(
-                  errors::kStorageIoFailed,
-                  "atomic write parent directory check failed: " +
-                      path_to_utf8(parent) + ": " + ec.message()));
-            }
-            break;
+    bool blocking_ancestor_is_file = false;
+    if (ec == std::errc::no_such_file_or_directory) {
+      // D-38: Windows reports ERROR_PATH_NOT_FOUND both for a
+      // missing parent and for a parent under a regular file
+      // (Linux: ENOTDIR). Walk up to the nearest existing ancestor:
+      // if it is not a directory, this is a file-blocked parent
+      // (kStorageIoFailed), not a missing directory. Bound both by
+      // root stability (parent_path() == self at "/", "C:\", or
+      // UNC roots) and a 64-step cap so an erroring root can never
+      // loop indefinitely.
+      constexpr int kMaxAncestorWalkDepth = 64;
+      std::filesystem::path ancestor = parent.parent_path();
+      for (int depth = 0; depth < kMaxAncestorWalkDepth && !ancestor.empty();
+           ++depth) {
+        std::error_code ancestor_ec;
+        const bool ancestor_is_directory =
+            std::filesystem::is_directory(ancestor, ancestor_ec);
+        if (!ancestor_ec) {
+          if (!ancestor_is_directory) {
+            blocking_ancestor_is_file = true;
           }
-          ancestor = ancestor.parent_path();
+          break;
         }
-        return qcore::result<void>::err(storage_error(
-            qcore::errors::kInvalidArgument,
-            "atomic write parent directory does not exist: " +
-                path_to_utf8(parent)));
+        const std::filesystem::path next = ancestor.parent_path();
+        if (next == ancestor) {
+          break;
+        }
+        ancestor = next;
       }
-      const int code = ec == std::errc::permission_denied
-                           ? errors::kStorageAccessDenied
-                           : errors::kStorageIoFailed;
-      return qcore::result<void>::err(storage_error(
-          code, "atomic write parent directory check failed: " +
-                    path_to_utf8(parent) + ": " + ec.message()));
     }
-    if (!parent_is_directory) {
-      return qcore::result<void>::err(storage_error(
-          qcore::errors::kInvalidArgument,
-          "atomic write parent directory does not exist: " +
-              path_to_utf8(parent)));
+    const int code = classify_parent_stat_error(ec, parent_is_directory,
+                                                blocking_ancestor_is_file);
+    if (code != qcore::errors::kOk) {
+      std::string message;
+      if (!ec) {
+        message = "atomic write parent exists but is not a directory: " +
+                  path_to_utf8(parent);
+      } else if (code == qcore::errors::kInvalidArgument) {
+        message = "atomic write parent directory does not exist: " +
+                  path_to_utf8(parent);
+      } else {
+        message = "atomic write parent directory check failed: " +
+                  path_to_utf8(parent) + ": " + ec.message();
+      }
+      return qcore::result<void>::err(storage_error(code, message));
     }
   }
 
