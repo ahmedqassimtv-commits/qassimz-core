@@ -34,6 +34,15 @@ qcore::error posix_error(const char* what, int err) {
                       kCategory};
 }
 
+qcore::error open_error(const char* what, int err) {
+  if (err == ELOOP) {
+    return qcore::error{
+        qcore::security::errors::kSecurityReparsePointRejected,
+        std::string(what) + ": symlink or reparse point rejected", kCategory};
+  }
+  return posix_error(what, err);
+}
+
 // File descriptors are stored offset by +1 so fd 0 never reads as the
 // handle's empty (nullptr) state.
 int fd_of(const qcore::security::unique_file_handle& handle) {
@@ -85,14 +94,8 @@ class posix_backend final : public io_backend {
       const std::filesystem::path& path) override {
     const int fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
     if (fd < 0) {
-      const int err = errno;
-      if (err == ELOOP) {
-        return qcore::result<qcore::security::unique_file_handle>::err(
-            qcore::error{qcore::security::errors::kSecurityReparsePointRejected,
-                         "lock file is a symlink", kCategory});
-      }
       return qcore::result<qcore::security::unique_file_handle>::err(
-          posix_error("open lock file", err));
+          open_error("open lock file", errno));
     }
     struct stat st {};
     if (::fstat(fd, &st) != 0) {
