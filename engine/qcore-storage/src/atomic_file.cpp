@@ -160,7 +160,11 @@ qcore::result<void> replace_with_retry(
       break;
     }
     backend.sleep_ms(backoff);
-    backoff = std::min(backoff * 2, options.max_backoff_ms);
+    // F-14: double in int64 and clamp — backoff * 2 in int is
+    // signed overflow (UB) when first_backoff_ms > INT_MAX / 2,
+    // which valid_options permits.
+    backoff = static_cast<int>(std::min<std::int64_t>(
+        static_cast<std::int64_t>(backoff) * 2, options.max_backoff_ms));
   }
   return last;
 }
