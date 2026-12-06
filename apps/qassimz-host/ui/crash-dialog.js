@@ -10,7 +10,7 @@
   var COPY = {
     en: {
       heading: "Something went wrong",
-      body1: "The Shell closed unexpectedly last time.",
+      body1: "The app closed unexpectedly last time.",
       body2: "A report was saved so the problem can be fixed.",
       primary: "Open report folder",
       secondary: "Close"
@@ -43,7 +43,7 @@
           pending.delete(id);
           reject(new Error("timeout waiting for " + type));
         }
-      }, 10000);
+      }, 5000);
     });
   }
 

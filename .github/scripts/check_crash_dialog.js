@@ -209,7 +209,7 @@ async function tick() {
     "english body lines",
     enBody.children.length === 2 &&
       enBody.children[0].textContent ===
-        "The Shell closed unexpectedly last time." &&
+        "The app closed unexpectedly last time." &&
       enBody.children[1].textContent ===
         "A report was saved so the problem can be fixed."
   );
