@@ -72,7 +72,9 @@ class persistent_rollback_guard final : public qcore::security::rollback_guard {
   qcore::result<std::uint64_t> highest_seen(
       std::string_view payload_type) const override;
   // Atomically reloads, verifies `version > highest_seen`, and persists.
-  // Rejects non-increasing versions with kSecurityRollbackRejected.
+  // Version 0 is malformed and rejected with kInvalidArgument (F-01);
+  // a genuine non-increasing version above 0 is rejected with
+  // kSecurityRollbackRejected.
   qcore::result<void> record_seen(std::string_view payload_type,
                                   std::uint64_t version) override;
 

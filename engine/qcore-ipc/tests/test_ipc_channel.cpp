@@ -665,6 +665,10 @@ TEST(ChannelRateLimit, ExcessInboundFramesDropped) {
 // previous one). Pre-fix the cached token made phase 2 succeed.
 // D-46: the by-value token copy a caller owns is wiped through
 // wipe_session_token — every byte zeroed, the array stays usable.
+// The production half drives the real handshake path: the wipe
+// counter must advance at begin_handshake (fetched copy) and at
+// process_handshake (fetched + received copies), so removing any
+// production wipe fails this test.
 TEST(ChannelAuth, D46_WipeSessionTokenZeroesBytes) {
   session_token token{};
   for (std::size_t i = 0; i < token.size(); ++i) {
@@ -674,6 +678,23 @@ TEST(ChannelAuth, D46_WipeSessionTokenZeroesBytes) {
   for (const std::uint8_t byte : token) {
     EXPECT_EQ(byte, 0);
   }
+
+  auto host = make_endpoint(role::worker);
+  auto worker = make_endpoint(role::host);
+  const std::uint64_t wipes_before = wipe_session_token_count_for_test();
+  ASSERT_TRUE(host->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(worker->chan->on_transport_connected().has_value());
+  ASSERT_TRUE(host->chan->begin_handshake().has_value());
+  ASSERT_TRUE(worker->chan->begin_handshake().has_value());
+  const std::uint64_t wipes_after_begin = wipe_session_token_count_for_test();
+  EXPECT_GE(wipes_after_begin, wipes_before + 2);
+  pump(*host, *worker);
+  ASSERT_EQ(host->chan->state(), channel_state::connected);
+  const std::uint64_t wipes_after_process =
+      wipe_session_token_count_for_test();
+  // process_handshake wipes the received copy on each side (the
+  // fetched copy is already stored from begin_handshake).
+  EXPECT_GE(wipes_after_process, wipes_after_begin + 2);
 }
 
 TEST(ChannelReconnect, D32_TokenWipedAndRefetchedOnReconnect) {

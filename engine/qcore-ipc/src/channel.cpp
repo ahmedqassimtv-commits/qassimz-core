@@ -378,10 +378,13 @@ qcore::result<void> channel::begin_handshake() {
     if (!token.has_value()) {
       return qcore::result<void>::err(token.error());
     }
-    session_token_ = std::move(token).take_value();
-    // D-46: take_value copied the bytes out (array move copies);
-    // overwrite the result's own storage with a zeroed token so
-    // that copy does not stay live in the dead result object.
+    session_token fetched = std::move(token).take_value();
+    session_token_ = fetched;
+    // D-46: wipe the by-value copy this call owns with secure_zero
+    // (via wipe_session_token — non-deletable stores), and
+    // overwrite the result's own storage as best-effort so that
+    // copy does not stay live in the dead result object either.
+    wipe_session_token(fetched);
     token = qcore::result<session_token>::ok(session_token{});
   }
   envelope handshake;
@@ -962,13 +965,23 @@ qcore::result<void> channel::process_handshake(const envelope& message) {
     if (!token.has_value()) {
       return qcore::result<void>::err(token.error());
     }
-    session_token_ = std::move(token).take_value();
+    session_token fetched = std::move(token).take_value();
+    session_token_ = fetched;
+    // D-46: same wipe contract as begin_handshake — the by-value
+    // copy is wiped with secure_zero, the result storage is
+    // overwritten best-effort.
+    wipe_session_token(fetched);
+    token = qcore::result<session_token>::ok(session_token{});
   }
   session_token received{};
   for (std::size_t i = 0; i < received.size(); ++i) {
     received[i] = message.payload[i];
   }
-  if (!tokens_equal(received, session_token_.value())) {
+  const bool token_matches = tokens_equal(received, session_token_.value());
+  // D-46: the received copy is dead after the comparison — wipe it
+  // on both outcomes instead of letting it die unzeroed.
+  wipe_session_token(received);
+  if (!token_matches) {
     return qcore::result<void>::err(
         ipc_error(errors::kIpcInvalidToken, "handshake token mismatch"));
   }

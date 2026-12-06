@@ -6,10 +6,27 @@
 #include "qcore/ipc/auth.hpp"
 
 #include <algorithm>
+#include <atomic>
 
 #include "qcore/security/crypto.hpp"
+#include "qcore/security/secret_buffer.hpp"
 
 namespace qcore::ipc {
+
+namespace {
+// D-46 proof counter: incremented by every wipe_session_token call
+// so the QASSIMZ_TESTING seam can prove production wipes ran.
+std::atomic<std::uint64_t> g_wipe_session_token_count{0};
+}  // namespace
+
+void wipe_session_token(session_token& token) noexcept {
+  qcore::security::secure_zero(token.data(), token.size());
+  g_wipe_session_token_count.fetch_add(1, std::memory_order_relaxed);
+}
+
+std::uint64_t wipe_session_token_count_for_test() noexcept {
+  return g_wipe_session_token_count.load(std::memory_order_relaxed);
+}
 
 bool tokens_equal(const session_token& a, const session_token& b) noexcept {
   return qcore::security::constant_time_equal(a, b);

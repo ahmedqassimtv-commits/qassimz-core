@@ -61,8 +61,10 @@ class rollback_guard {
       std::string_view payload_type) const = 0;
 
   // Atomically verifies `version > highest_seen` and persists `version` as the
-  // new highest seen version for `payload_type`. Must reject non-increasing
-  // versions with kSecurityRollbackRejected.
+  // new highest seen version for `payload_type`. Version 0 is malformed
+  // and must be rejected with kInvalidArgument (F-01); a genuine
+  // non-increasing version above 0 must be rejected with
+  // kSecurityRollbackRejected.
   virtual qcore::result<void> record_seen(std::string_view payload_type,
                                           std::uint64_t version) = 0;
 };

@@ -84,14 +84,18 @@ class deterministic_token_source : public token_source {
 bool tokens_equal(const session_token& a, const session_token& b) noexcept;
 
 // D-46: zero a session_token copy the caller owns (see token_source).
-// Volatile writes so the stores are not optimized away; the token
-// stays engaged-but-zeroed, so callers reset their optional after.
-inline void wipe_session_token(session_token& token) noexcept {
-  volatile std::uint8_t* bytes = token.data();
-  for (std::size_t i = 0; i < token.size(); ++i) {
-    bytes[i] = 0;
-  }
-}
+// Implemented with secure_zero (channel.cpp) so the stores cannot
+// be optimized away; the token stays engaged-but-zeroed, so
+// callers reset their optional after. Every production hand-off of
+// a by-value token copy goes through this wipe.
+void wipe_session_token(session_token& token) noexcept;
+
+#ifdef QASSIMZ_TESTING
+// TEST ONLY — D-46 proof seam: how many times wipe_session_token
+// has run. Lets the D-46 test fail if a production wipe call is
+// removed (the wiped bytes themselves are not observable).
+std::uint64_t wipe_session_token_count_for_test() noexcept;
+#endif
 
 // The role of the PEER process, used to authorize its incoming requests.
 enum class role : std::uint8_t { host, worker };

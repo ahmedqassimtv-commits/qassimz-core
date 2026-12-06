@@ -50,6 +50,7 @@
 #include "qcore/host/worker_supervisor.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/security/process_hardening.hpp"
+#include "qcore/verify.hpp"
 
 #include <chrono>
 #include <cstdint>
