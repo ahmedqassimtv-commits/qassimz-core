@@ -18,8 +18,10 @@
 // a constant, which is exactly the property being pinned.
 // C6326 (constant compared with constant) is therefore expected
 // here and suppressed for this test only.
+#ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable : 6326)
+#endif
 TEST(WorkerDemoHandlers, ProductionBuildRejectsDemoHandlers) {
   qcore::ipc::router router;
   bool shutdown_requested = false;
@@ -61,4 +63,6 @@ TEST(WorkerDemoHandlers, ProductionRegistrationHasNoDemoSurface) {
   EXPECT_FALSE(router.has_handler("demo.shutdown"));
   EXPECT_FALSE(shutdown_requested);
 }
+#ifdef _MSC_VER
 #pragma warning(pop)
+#endif
