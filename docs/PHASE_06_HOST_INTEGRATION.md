@@ -1,7 +1,7 @@
 # Phase 06 — HOST INTEGRATION
 
-Status: **Steps 1-4 landed; 4.1, 4.2 and 4.4 remain declared
-gaps (see the Step 4 table).**
+Status: **Steps 1-4 landed; 4.1 closed on hosted CI (standard-user
+run); 4.2 and 4.4 remain declared gaps (see the Step 4 table).**
 Steps 2–3 went green on run #176 (9/9); the medium-fix batch
 that followed closed on run #180 (9/9, head `e414d31`).
 
@@ -462,7 +462,7 @@ assertion. Items use the 4.1–4.6 numbering everywhere.
 
 | Item | Status | Evidence / un-defer condition |
 |---|---|---|
-| 4.1 Credential Manager, non-admin | *declared* | Hosted runners are administrators. Target `qcore-security-standard-user-tests` (`test_credential_manager_standard_user.cpp`) is built always so CI compiles it; only its CTest registration sits behind `QASSIMZ_STANDARD_USER_TESTS` (OFF by default), and the test itself asserts the process is not elevated. Un-deferred by a standard-user self-hosted runner. |
+| 4.1 Credential Manager, non-admin | done | Hosted runners are administrators with UAC disabled, so CI creates a throwaway local standard account and runs `qcore-security-standard-user-tests` under its token with a loaded profile (`.github/scripts/run_as_standard_user.ps1`, `Start-Process -Credential -LoadUserProfile` = CreateProcessWithLogonW + LOGON_WITH_PROFILE). The suite asserts `!process_is_elevated()` and pins write/read/delete plus the `kNotFound` failure path; the step pins the exact pass count because this run is outside ctest and produces no JUnit. What it proves is a fresh standard profile — profile load, vault creation, first-logon DPAPI master key (`CRED_PERSIST_LOCAL_MACHINE` is per-user, not per-privilege). |
 | 4.2 App-dir DLL probe, non-admin | *declared* | Same runner limitation; same always-built target (`test_appdir_dll_standard_user.cpp`), registered only when the option is ON, each test asserting the process is not elevated: bare-name app-dir load succeeds and the hardened order refuses a non-app-dir load, under a standard user. Un-deferred by a standard-user self-hosted runner. |
 | 4.3 Delay-load DLL + subfolder case | done | Subfolder case was already pinned by `security-appdir-dll-load-subdir-negative` (GAP-01). Delay-load: `security-appdir-dll-load-delayload` loads `qcore_probe_delayload.dll` by bare name — delay-loaded USER32 import bound on first use, forwarded export resolved to `KERNEL32.GetTickCount64`; `security-appdir-dll-load-delayload-negative` proves a CWD-only copy still fails with `ERROR_MOD_NOT_FOUND`. |
 | 4.4 Real `sleep_ms` timing | *declared* | Wall-clock timing needs the self-hosted runner (out of scope for Phase 06). No wall-clock test was added and no timing assertion loosened. The one sleep path no fake clock could reach — the rollback lock-retry sleep — is asserted through the injectable backend instead (4.5a), so 4.4 is covered-by-seam plus one declared gap. |
