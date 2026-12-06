@@ -60,6 +60,24 @@ HANDLE handle_of(const qcore::security::unique_file_handle& handle) {
 
 class win32_backend final : public io_backend {
  public:
+  // F-21: after opening with FILE_FLAG_OPEN_REPARSE_POINT,
+  // reject reparse points by handle attribute — the same check
+  // the lock file has always had, now on every data open.
+  static qcore::result<void> reject_if_reparse(HANDLE file,
+                                               const char* what) {
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (::GetFileInformationByHandle(file, &info) == FALSE) {
+      return qcore::result<void>::err(
+          win32_error("GetFileInformationByHandle", ::GetLastError()));
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
+      return qcore::result<void>::err(qcore::error{
+          qcore::security::errors::kSecurityReparsePointRejected,
+          std::string(what) + ": path is a reparse point", kCategory});
+    }
+    return qcore::result<void>::ok();
+  }
+
   qcore::result<qcore::security::unique_file_handle> create_new(
       const std::filesystem::path& path) override {
     const HANDLE file = ::CreateFileW(
@@ -77,13 +95,20 @@ class win32_backend final : public io_backend {
       const std::filesystem::path& path) override {
     const HANDLE file = ::CreateFileW(
         path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        nullptr, OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
       return qcore::result<qcore::security::unique_file_handle>::err(
           win32_error("CreateFileW append", ::GetLastError()));
     }
+    qcore::security::unique_file_handle handle(file);
+    if (const auto rejected = reject_if_reparse(file, "append file");
+        !rejected.has_value()) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          rejected.error());
+    }
     return qcore::result<qcore::security::unique_file_handle>::ok(
-        qcore::security::unique_file_handle(file));
+        std::move(handle));
   }
 
   qcore::result<qcore::security::unique_file_handle> open_read_write(
@@ -91,13 +116,19 @@ class win32_backend final : public io_backend {
     const HANDLE file = ::CreateFileW(
         path.c_str(), GENERIC_READ | GENERIC_WRITE,
         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-        FILE_ATTRIBUTE_NORMAL, nullptr);
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
       return qcore::result<qcore::security::unique_file_handle>::err(
           win32_error("CreateFileW read/write", ::GetLastError()));
     }
+    qcore::security::unique_file_handle handle(file);
+    if (const auto rejected = reject_if_reparse(file, "read/write file");
+        !rejected.has_value()) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          rejected.error());
+    }
     return qcore::result<qcore::security::unique_file_handle>::ok(
-        qcore::security::unique_file_handle(file));
+        std::move(handle));
   }
 
   qcore::result<qcore::security::unique_file_handle> open_lock_file(
@@ -275,10 +306,17 @@ class win32_backend final : public io_backend {
     const HANDLE file = ::CreateFileW(
         path.c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
       return qcore::result<std::vector<std::uint8_t>>::err(
           win32_error("CreateFileW read", ::GetLastError()));
+    }
+    if (const auto rejected = reject_if_reparse(file, "read file");
+        !rejected.has_value()) {
+      ::CloseHandle(file);
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          rejected.error());
     }
     std::vector<std::uint8_t> out;
     // Heap buffer: a 64 KiB stack array trips MSVC /analyze

@@ -34,11 +34,15 @@ qcore::error posix_error(const char* what, int err) {
                       kCategory};
 }
 
+// F-21: every backend open refuses symlinks (O_NOFOLLOW) and
+// keeps its fd out of child processes (O_CLOEXEC), matching the
+// lock file's long-standing posture. ELOOP maps to the
+// reparse-point rejection, never a generic I/O error.
 qcore::error open_error(const char* what, int err) {
   if (err == ELOOP) {
     return qcore::error{
         qcore::security::errors::kSecurityReparsePointRejected,
-        std::string(what) + ": symlink or reparse point rejected", kCategory};
+        std::string(what) + ": symlink or reparse point rejected (path is a symlink)", kCategory};
   }
   return posix_error(what, err);
 }
@@ -59,10 +63,12 @@ class posix_backend final : public io_backend {
  public:
   qcore::result<qcore::security::unique_file_handle> create_new(
       const std::filesystem::path& path) override {
-    const int fd = ::open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+    const int fd = ::open(path.c_str(),
+                          O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC,
+                          0600);
     if (fd < 0) {
       return qcore::result<qcore::security::unique_file_handle>::err(
-          posix_error("open temp file", errno));
+          open_error("open temp file", errno));
     }
     return qcore::result<qcore::security::unique_file_handle>::ok(
         qcore::security::unique_file_handle(encode_fd(fd)));
@@ -70,10 +76,12 @@ class posix_backend final : public io_backend {
 
   qcore::result<qcore::security::unique_file_handle> open_append(
       const std::filesystem::path& path) override {
-    const int fd = ::open(path.c_str(), O_CREAT | O_APPEND | O_WRONLY, 0600);
+    const int fd = ::open(path.c_str(),
+                          O_CREAT | O_APPEND | O_WRONLY | O_NOFOLLOW | O_CLOEXEC,
+                          0600);
     if (fd < 0) {
       return qcore::result<qcore::security::unique_file_handle>::err(
-          posix_error("open append file", errno));
+          open_error("open append file", errno));
     }
     return qcore::result<qcore::security::unique_file_handle>::ok(
         qcore::security::unique_file_handle(encode_fd(fd)));
@@ -81,10 +89,11 @@ class posix_backend final : public io_backend {
 
   qcore::result<qcore::security::unique_file_handle> open_read_write(
       const std::filesystem::path& path) override {
-    const int fd = ::open(path.c_str(), O_CREAT | O_RDWR, 0600);
+    const int fd = ::open(path.c_str(),
+                          O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {
       return qcore::result<qcore::security::unique_file_handle>::err(
-          posix_error("open read/write file", errno));
+          open_error("open read/write file", errno));
     }
     return qcore::result<qcore::security::unique_file_handle>::ok(
         qcore::security::unique_file_handle(encode_fd(fd)));
@@ -92,7 +101,7 @@ class posix_backend final : public io_backend {
 
   qcore::result<qcore::security::unique_file_handle> open_lock_file(
       const std::filesystem::path& path) override {
-    const int fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
+    const int fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {
       return qcore::result<qcore::security::unique_file_handle>::err(
           open_error("open lock file", errno));
@@ -220,10 +229,10 @@ class posix_backend final : public io_backend {
 
   qcore::result<std::vector<std::uint8_t>> read_all(
       const std::filesystem::path& path) override {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) {
       return qcore::result<std::vector<std::uint8_t>>::err(
-          posix_error("open file for read", errno));
+          open_error("open file for read", errno));
     }
     std::vector<std::uint8_t> out;
     std::array<std::uint8_t, std::size_t{64} * 1024> chunk{};
@@ -241,8 +250,9 @@ class posix_backend final : public io_backend {
       if (got == 0) {
         break;
       }
-      out.insert(out.end(), chunk.begin(),
-                 chunk.begin() + static_cast<std::size_t>(got));
+      const std::span<const std::uint8_t> piece(
+          chunk.data(), static_cast<std::size_t>(got));
+      out.insert(out.end(), piece.begin(), piece.end());
     }
     ::close(fd);
     return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));

@@ -4,6 +4,9 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#if !defined(_WIN32)
+#include <fcntl.h>
+#endif
 
 #include "io_backend.hpp"
 #include "io_backend_fake.hpp"
@@ -80,6 +83,61 @@ TEST_F(LockJournalTest, InstanceLockRejectsReparsePoint) {
   const std::string content{std::istreambuf_iterator<char>(in),
                             std::istreambuf_iterator<char>()};
   EXPECT_EQ(content, "untouched");
+}
+#endif
+
+// F-21: every backend open mode refuses a symlink with
+// kSecurityReparsePointRejected (previously only the lock file
+// did). The link target must stay untouched.
+TEST_F(LockJournalTest, F21_SymlinkRefusedByEveryOpenMode) {
+  const auto target = dir_ / "real.bin";
+  std::ofstream(target, std::ios::binary) << "untouched";
+  const auto link = dir_ / "link.bin";
+  std::error_code ec;
+  std::filesystem::create_symlink(target, link, ec);
+  ASSERT_FALSE(ec) << "could not create symlink: " << ec.message();
+
+  auto& backend = qcore::storage::detail::default_io_backend();
+  const auto expect_rejected = [](const auto& result) {
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code,
+              qcore::security::errors::kSecurityReparsePointRejected);
+  };
+  expect_rejected(backend.open_append(link));
+  expect_rejected(backend.open_read_write(link));
+  expect_rejected(backend.read_all(link));
+
+  std::ifstream in(target, std::ios::binary);
+  const std::string content{std::istreambuf_iterator<char>(in),
+                            std::istreambuf_iterator<char>()};
+  EXPECT_EQ(content, "untouched");
+}
+
+#if !defined(_WIN32)
+// F-21: backend fds carry O_CLOEXEC, so a child process cannot
+// inherit the journal fd across exec.
+TEST_F(LockJournalTest, F21_BackendFdIsCloseOnExec) {
+  const auto path = dir_ / "journal-cloexec.log";
+  auto& backend = qcore::storage::detail::default_io_backend();
+  auto opened = backend.open_append(path);
+  ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+  auto handle = std::move(opened).take_value();
+
+  bool found = false;
+  for (const auto& entry :
+       std::filesystem::directory_iterator("/proc/self/fd")) {
+    std::error_code ec;
+    const auto target = std::filesystem::read_symlink(entry.path(), ec);
+    if (!ec && target == path) {
+      const int fd = std::stoi(entry.path().filename().string());
+      const int flags = ::fcntl(fd, F_GETFD);
+      ASSERT_NE(flags, -1);
+      EXPECT_NE(flags & FD_CLOEXEC, 0)
+          << "journal fd must be close-on-exec";
+      found = true;
+    }
+  }
+  EXPECT_TRUE(found) << "backend fd not found in /proc/self/fd";
 }
 #endif
 
