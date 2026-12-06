@@ -38,6 +38,7 @@ if(QASSIMZ_BUILD_TESTS)
 
   add_executable(qcore-storage-tests
     tests/test_storage_atomic_file.cpp
+    tests/test_storage_sleep_timing.cpp
     tests/test_storage_lock_journal.cpp
     tests/test_storage_settings.cpp
     tests/test_storage_cache.cpp

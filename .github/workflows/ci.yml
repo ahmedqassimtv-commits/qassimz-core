@@ -143,9 +143,23 @@ jobs:
             Write-Output "CFG+CET verified: $exe"
           }
 
+      # Phase 06 Step 4 (4.1/4.2): hosted runners are administrators with UAC
+      # disabled, so the standard-user suites run under a throwaway local
+      # standard account instead of being declared gaps. The suites assert
+      # they are not elevated; that guard is what proves the run.
+      - name: Standard-user suites (4.1 credential, 4.2 app-dir DLL)
+        if: matrix.preset == 'windows-msvc-release'
+        run: >-
+          powershell.exe -NoProfile -ExecutionPolicy Bypass
+          -File .github/scripts/run_as_standard_user.ps1
+          -ExePath out/build/windows-msvc-release/engine/qcore-security/qcore-security-standard-user-tests.exe
+          -GTestFilter 'CredentialManagerStandardUserTest.*:AppdirDllStandardUserTest.*'
+          -ExpectedPassed 3
+
   # D-04: build the configuration that ships, and prove it
   # carries none of the test surface. Runs on the same runner
   # and caches as build-test.
+
   prod-worker:
     name: production worker (no test surface)
     runs-on: windows-latest
@@ -234,7 +248,7 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
       # Order 39 coverage completion: the Windows database can never
       # hold the NOT-WIN32 genex sources (POSIX/stub implementations),
-      # so the six Windows shards prove 101 of 108 tracked C++
+      # so the six Windows shards prove 102 of 109 tracked C++
       # sources. This gate tidy-analyzes the remaining 7 here, on
       # the Linux database, with the same pinned clang-tidy and the
       # same .clang-tidy. tidy_shard.ps1's tracked-union guard proves
