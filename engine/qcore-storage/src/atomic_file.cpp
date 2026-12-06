@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -27,10 +28,14 @@ std::string path_to_utf8(const std::filesystem::path& path) {
 }
 
 bool is_temp_name(const std::filesystem::path& name) {
-  // D-36: match only the exact temp shape this module creates,
-  // <target>.qtmp-<pid>-<counter>, anchored at the end of the
-  // filename. A substring match deleted lookalike user files such
-  // as notes.qtmp-final.txt during the startup sweep.
+  // D-36: match only the exact temp shapes this module creates,
+  // anchored at the end of the filename: the current
+  // <target>.qtmp-<pid>-<counter>-<hex> (D-37) and the legacy
+  // two-segment <target>.qtmp-<pid>-<counter> from before D-37,
+  // accepted deliberately so the startup sweep still collects
+  // temps orphaned by older builds. A substring match deleted
+  // lookalike user files such as notes.qtmp-final.txt during the
+  // startup sweep.
   const std::u8string text = name.filename().u8string();
   const std::size_t marker = text.rfind(u8".qtmp-");
   if (marker == std::u8string::npos || marker == 0) {
@@ -245,13 +250,14 @@ qcore::result<void> write_file_atomic_with_backend(
   // retried — any other create failure returns immediately.
   constexpr int kMaxTempCreateAttempts = 8;
   std::filesystem::path temp;
-  qcore::result<qcore::security::unique_file_handle> created =
-      qcore::result<qcore::security::unique_file_handle>::err(storage_error(
-          errors::kStorageIoFailed, "temp create not attempted"));
+  // F-06: no synthetic pre-loop error — the loop always assigns
+  // `created` before any read (attempt 0 runs unconditionally), so
+  // an optional states the real invariant.
+  std::optional<qcore::result<qcore::security::unique_file_handle>> created;
   for (int attempt = 0; attempt < kMaxTempCreateAttempts; ++attempt) {
     temp = temp_path_for(backend, path);
     created = backend.create_new(temp);
-    if (created.has_value()) {
+    if (created->has_value()) {
       break;
     }
     // F-04: collision detection goes through the backend — a
@@ -259,14 +265,15 @@ qcore::result<void> write_file_atomic_with_backend(
     // otherwise always report non-collision here.
     auto temp_exists = backend.exists(temp);
     if (!temp_exists.has_value() || !temp_exists.value()) {
-      return qcore::result<void>::err(created.error());
+      return qcore::result<void>::err(created->error());
     }
   }
-  if (!created.has_value()) {
-    return qcore::result<void>::err(created.error());
+  if (!created->has_value()) {
+    return qcore::result<void>::err(created->error());
   }
   auto cleanup_temp = [&backend, &temp]() { (void)backend.remove(temp); };
-  qcore::security::unique_file_handle handle = std::move(created).take_value();
+  qcore::security::unique_file_handle handle =
+      std::move(created).value().take_value();
 
   auto written = backend.write_all(handle, data);
   if (!written.has_value()) {

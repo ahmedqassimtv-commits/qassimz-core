@@ -268,6 +268,11 @@ class worker_supervisor {
   // their pump threads and destroyed their impls.
   static bool wait_deferred_deletions_for_test(
       std::chrono::milliseconds timeout);
+  // Test seam (F-06): failures counted inside deferred_deletions_end
+  // (the notify path must never terminate cleanup). Lets a test
+  // prove the deferred-deletion cycle ran clean instead of the
+  // counter being written and never read.
+  static std::uint64_t deferred_notify_error_count_for_test();
   // Test seam (D-24): native handle of the supervisor's job object
   // (opaque void*, non-owning; null when stopped). Kept out of the
   // public worker_status snapshot and out of production builds.

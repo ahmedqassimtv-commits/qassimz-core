@@ -1511,6 +1511,10 @@ bool worker_supervisor::wait_deferred_deletions_for_test(
                              [&tracker] { return tracker.active == 0; });
 }
 
+std::uint64_t worker_supervisor::deferred_notify_error_count_for_test() {
+  return g_deferred_notify_errors.load(std::memory_order_relaxed);
+}
+
 void* worker_supervisor::job_handle_for_test() const {
   std::lock_guard<std::mutex> lock(impl_->mutex);
   return impl_->job_handle;
