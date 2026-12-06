@@ -61,7 +61,7 @@ TEST_F(CacheTest, PutGetRoundTrip) {
   ASSERT_TRUE(got.has_value());
   EXPECT_EQ(as_string(got.value()), "payload-one");
   EXPECT_EQ(c.entry_count(), 1U);
-  EXPECT_EQ(c.total_bytes(), 11U);
+  EXPECT_EQ(c.total_bytes(), 63U);  // F-22: 47 header + 5 key + 11 payload
 }
 
 TEST_F(CacheTest, MissReportsNotFound) {
@@ -76,7 +76,7 @@ TEST_F(CacheTest, OverwriteReplacesAndReaccounts) {
   ASSERT_TRUE(c.put("k", bytes_of("12345")).has_value());
   ASSERT_TRUE(c.put("k", bytes_of("xy")).has_value());
   EXPECT_EQ(c.entry_count(), 1U);
-  EXPECT_EQ(c.total_bytes(), 2U);
+  EXPECT_EQ(c.total_bytes(), 50U);  // F-22: 47 + 1 + 2
   auto got = c.get("k");
   ASSERT_TRUE(got.has_value());
   EXPECT_EQ(as_string(got.value()), "xy");
@@ -90,11 +90,11 @@ TEST_F(CacheTest, EntryLargerThanQuotaRejected) {
 }
 
 TEST_F(CacheTest, LruEvictionByDay) {
-  auto c = open_cache(cache_options{10, 100});
+  auto c = open_cache(cache_options{120, 100});
   ASSERT_TRUE(c.put("old", bytes_of("aaaa")).has_value());    // day 100
-  auto c2 = open_cache(cache_options{10, 101});
+  auto c2 = open_cache(cache_options{120, 101});
   ASSERT_TRUE(c2.put("mid", bytes_of("bbbb")).has_value());   // day 101
-  auto c3 = open_cache(cache_options{10, 102});
+  auto c3 = open_cache(cache_options{120, 102});
   ASSERT_TRUE(c3.put("new", bytes_of("cccc")).has_value());   // day 102, evicts "old"
   EXPECT_EQ(c3.entry_count(), 2U);
   EXPECT_FALSE(c3.get("old").has_value());
@@ -103,10 +103,10 @@ TEST_F(CacheTest, LruEvictionByDay) {
 }
 
 TEST_F(CacheTest, GetRefreshesAccessDay) {
-  auto c = open_cache(cache_options{10, 100});
+  auto c = open_cache(cache_options{120, 100});
   ASSERT_TRUE(c.put("a", bytes_of("aaaa")).has_value());
   ASSERT_TRUE(c.put("b", bytes_of("bbbb")).has_value());
-  auto c2 = open_cache(cache_options{10, 105});
+  auto c2 = open_cache(cache_options{120, 105});
   ASSERT_TRUE(c2.get("a").has_value());  // a refreshed to day 105
   ASSERT_TRUE(c2.put("c", bytes_of("cccc")).has_value());  // evicts b (day 100)
   EXPECT_TRUE(c2.get("a").has_value());
@@ -137,7 +137,7 @@ TEST_F(CacheTest, CacheSizeOverflowAndEvictionAccounting) {
     out.write(reinterpret_cast<const char*>(bad.data()),
               static_cast<std::streamsize>(bad.size()));
   }
-  auto reopened = open_cache(cache_options{10, 100});
+  auto reopened = open_cache(cache_options{110, 100});
   EXPECT_EQ(reopened.entry_count(), 0U);
   EXPECT_EQ(reopened.total_bytes(), 0U);
   EXPECT_FALSE(std::filesystem::exists(dir_ / "crafted.bin"));
@@ -151,15 +151,15 @@ TEST_F(CacheTest, CacheSizeOverflowAndEvictionAccounting) {
       break;
     }
   }
-  auto checked = open_cache(cache_options{10, 101});
+  auto checked = open_cache(cache_options{110, 101});
   EXPECT_EQ(checked.entry_count(), 1U);
-  EXPECT_EQ(checked.total_bytes(), 5U);
+  EXPECT_EQ(checked.total_bytes(), 56U);  // F-22: 47 + 4 + 5
   EXPECT_FALSE(std::filesystem::exists(dir_ / "spoofed-duplicate.bin"));
 
   // (3) Eviction accounting stays exact after overwrite + eviction.
   ASSERT_TRUE(checked.put("second", bytes_of("abcdef")).has_value());  // evicts "real"
   EXPECT_EQ(checked.entry_count(), 1U);
-  EXPECT_EQ(checked.total_bytes(), 6U);
+  EXPECT_EQ(checked.total_bytes(), 59U);  // F-22: 47 + 6 + 6
 }
 
 TEST_F(CacheTest, CorruptEntryErasedAndReported) {
@@ -258,6 +258,39 @@ TEST_F(CacheTest, RoutedReadsPreserveIndexDaysAndReportMissingBackingFile) {
   auto missing = reopened.get("newer");
   ASSERT_FALSE(missing.has_value());
   EXPECT_EQ(missing.error().code, qcore::storage::errors::kStorageIoFailed);
+}
+// F-22: quota charges header + key + payload. A long key with a
+// tiny payload must count at its real on-disk size: it evicts
+// at the accounted size, and an entry whose accounted size
+// exceeds the quota is rejected even though its payload alone
+// would fit.
+TEST_F(CacheTest, F22_QuotaChargesHeaderAndKey) {
+  auto c = open_cache(cache_options{200, 100});
+  const std::string long_key(100, 'k');
+  const std::string long_key2(100, 'm');
+  // Accounted: 47 + 100 + 10 = 157 each; two cannot coexist.
+  ASSERT_TRUE(c.put(long_key, bytes_of("0123456789")).has_value());
+  EXPECT_EQ(c.total_bytes(), 157U);
+  ASSERT_TRUE(c.put(long_key2, bytes_of("0123456789")).has_value());
+  EXPECT_EQ(c.entry_count(), 1U);
+  EXPECT_EQ(c.total_bytes(), 157U);
+  EXPECT_FALSE(c.get(long_key).has_value());
+  // Real file bytes on disk never exceed the quota either.
+  std::uint64_t disk_bytes = 0;
+  for (const auto& file : std::filesystem::directory_iterator(dir_)) {
+    if (file.path().extension() == ".bin") {
+      disk_bytes += std::filesystem::file_size(file.path());
+    }
+  }
+  EXPECT_LE(disk_bytes, 200U);
+
+  // Accounted 47 + 200 + 10 = 257 > 200: rejected, though the
+  // 10-byte payload alone is far under the quota.
+  const std::string huge_key(200, 'h');
+  const auto rejected = c.put(huge_key, bytes_of("0123456789"));
+  ASSERT_FALSE(rejected.has_value());
+  EXPECT_EQ(rejected.error().code,
+            qcore::storage::errors::kStorageDiskFull);
 }
 
 }  // namespace
