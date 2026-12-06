@@ -22,10 +22,12 @@ Concretely:
   `on_reconnect_failed` / `cancel_request` / `close` and
   destruction run on the pump thread. The injected clock and token
   source are only ever touched from the pump thread.
-- **Transport**: `connect` / `pump` / `send` / `close` and
-  destruction run on the pump thread. The transport drives a
-  non-owning `channel*`, so destruction order is fixed: destroy
-  the transport BEFORE the channel.
+- **Transport**: `connect` / `pump` / `close` and
+  destruction run on the pump thread. (There is no transport
+  `send()` API: outbound bytes flow from the channel's
+  `take_outbound()` through the transport's pump.) The transport
+  drives a non-owning `channel*`, so destruction order is fixed:
+  destroy the transport BEFORE the channel.
 - **Router**: `register_handler` / `subscribe` / `dispatch` /
   `make_event` / `deliver_event` / `has_handler` run on the pump
   thread.
