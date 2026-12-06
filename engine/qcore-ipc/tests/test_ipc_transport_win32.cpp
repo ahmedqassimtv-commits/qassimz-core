@@ -38,6 +38,7 @@
 
 #include "qcore/ipc/auth.hpp"
 #include "qcore/ipc/channel.hpp"
+#include "qcore/ipc/framing.hpp"
 #include "qcore/ipc/process.hpp"
 #include "qcore/ipc/protocol.hpp"
 #include "qcore/ipc/router.hpp"
@@ -450,6 +451,77 @@ TEST_F(IpcTransportTest, EchoRoundTrip) {
   ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
   EXPECT_EQ(outcome.value().payload,
             (std::vector<std::uint8_t>{'h', 'e', 'l', 'l', 'o'}));
+}
+
+// F-10 (Order 49 Batch 4): bytes the transport drained from the
+// channel queue (take_outbound) and then failed to write must reach
+// dropped_outbound_bytes(). Before the fix they vanished: the queue
+// was already empty, so drop_outbound accounted nothing, and the
+// write_buffer remainder was cleared uncounted on teardown.
+//
+// Win32-only: this proves the real named-pipe transport path. The
+// write failure is injected with fail_writes_for_test AFTER the
+// drain (issue_write moved the frame into write_buffer), which is
+// exactly the loss point. The counter must grow by the exact
+// drained frame size — no byte was confirmed written.
+TEST_F(IpcTransportTest, F10_WriteFailureAfterDrainCountsDroppedBytes) {
+  const std::string pipe = unique_pipe_name();
+  auto tokens = std::make_shared<deterministic_token_source>(
+      deterministic_token_source::default_token());
+  auto host_channel = make_channel(role::worker, tokens,
+                                   capture_responses(), nullptr);
+  ASSERT_NE(host_channel, nullptr);
+  auto worker_channel = make_channel(role::host, tokens,
+                                     ignore_responses(), &worker_router_);
+  ASSERT_NE(worker_channel, nullptr);
+  auto host_transport =
+      make_transport(pipe, true, host_channel.get(), self_pid());
+  ASSERT_NE(host_transport, nullptr);
+  auto worker_transport =
+      make_transport(pipe, false, worker_channel.get(), std::nullopt,
+                     self_pid());
+  ASSERT_NE(worker_transport, nullptr);
+
+  connect_pair(host_transport.get(), host_channel.get(),
+               worker_transport.get(), worker_channel.get());
+  ASSERT_TRUE(pump_until(
+      [&] {
+        return host_channel->state() == channel_state::connected &&
+               worker_channel->state() == channel_state::connected;
+      },
+      std::chrono::milliseconds(5000), host_transport.get(),
+      worker_transport.get()))
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "} worker{"
+      << describe(worker_channel.get(), worker_transport.get()) << "}";
+
+  const std::vector<std::uint8_t> payload(1000, 0xAB);
+  envelope expected;
+  expected.kind = qcore::ipc::message_kind::event;
+  expected.type = "demo.echo";
+  expected.payload = payload;
+  const auto encoded = qcore::ipc::encode_frame(expected);
+  ASSERT_TRUE(encoded.has_value()) << encoded.error().to_string();
+  const std::uint64_t drained = encoded.value().size();
+
+  const std::uint64_t dropped_before =
+      host_channel->dropped_outbound_bytes();
+  host_transport->fail_writes_for_test();
+  const auto sent = host_channel->send_event("demo.echo", payload);
+  ASSERT_TRUE(sent.has_value()) << sent.error().to_string();
+  ASSERT_TRUE(host_channel->has_outbound());
+
+  ASSERT_TRUE(pump_until(
+      [&] {
+        return host_channel->dropped_outbound_bytes() > dropped_before;
+      },
+      std::chrono::milliseconds(5000), host_transport.get(),
+      worker_transport.get()))
+      << "host{" << describe(host_channel.get(), host_transport.get())
+      << "}";
+  EXPECT_EQ(host_channel->dropped_outbound_bytes() - dropped_before,
+            drained);
+  EXPECT_FALSE(host_transport->is_connected());
 }
 
 // IPC-02 (defect sweep Commit 2): destroying a transport while a

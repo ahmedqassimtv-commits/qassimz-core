@@ -333,6 +333,12 @@ class channel {
   std::uint64_t dropped_outbound_bytes() const noexcept {
     return dropped_outbound_bytes_;
   }
+  // F-10: accounts bytes the transport drained via take_outbound()
+  // but then failed to write (write failure, pipe teardown). The
+  // transport reports the exact undelivered remainder here so the
+  // loss is counted and logged exactly like a queue drop; without
+  // this, bytes that left the queue vanished from the metric.
+  void account_dropped_outbound(std::size_t bytes, const char* why) noexcept;
   // IPC-12: inbound frames dropped by the rate limiter.
   std::uint64_t rate_limited_frames() const noexcept {
     return rate_limited_frames_;

@@ -840,19 +840,25 @@ void channel::fail_pending(const qcore::error& error) noexcept {
   }
 }
 
-void channel::drop_outbound(const char* why) noexcept {
-  if (!outbound_.empty()) {
-    dropped_outbound_bytes_ += outbound_.size();
-    detail::log_best_effort_noexcept([this, why] {
-      if (logger_ != nullptr) {
-        logger_->warning("ipc: dropped unsent outbound bytes", kLogSource,
-                         {{"bytes", std::to_string(outbound_.size())},
-                          {"dropped_total",
-                           std::to_string(dropped_outbound_bytes_)},
-                          {"reason", why}});
-      }
-    });
+void channel::account_dropped_outbound(std::size_t bytes,
+                                       const char* why) noexcept {
+  if (bytes == 0) {
+    return;
   }
+  dropped_outbound_bytes_ += bytes;
+  detail::log_best_effort_noexcept([this, bytes, why] {
+    if (logger_ != nullptr) {
+      logger_->warning("ipc: dropped unsent outbound bytes", kLogSource,
+                       {{"bytes", std::to_string(bytes)},
+                        {"dropped_total",
+                         std::to_string(dropped_outbound_bytes_)},
+                        {"reason", why}});
+    }
+  });
+}
+
+void channel::drop_outbound(const char* why) noexcept {
+  account_dropped_outbound(outbound_.size(), why);
   outbound_.clear();
 }
 
