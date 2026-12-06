@@ -718,9 +718,17 @@ TEST(ChannelReconnect, D32_TokenWipedAndRefetchedOnReconnect) {
   ASSERT_EQ(host->chan->state(), channel_state::connected);
   const int fetches_first = host_source->fetches;
   EXPECT_GE(fetches_first, 1);
+  // D-32 proof seam: the token is engaged while connected...
+  EXPECT_TRUE(host->chan->test_session_token_engaged());
+  EXPECT_TRUE(worker->chan->test_session_token_engaged());
 
   host->chan->on_transport_disconnected();
   worker->chan->on_transport_disconnected();
+  // ...and disengaged after disconnect. With the wipe removed the
+  // member stays engaged and this fails — the pre-seam test could
+  // not observe that.
+  EXPECT_FALSE(host->chan->test_session_token_engaged());
+  EXPECT_FALSE(worker->chan->test_session_token_engaged());
   host->clock->advance(std::chrono::milliseconds{1000});
   worker->clock->advance(std::chrono::milliseconds{1000});
   host->chan->tick();

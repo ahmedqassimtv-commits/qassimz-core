@@ -22,6 +22,15 @@ qcore::error ipc_error(int code, const std::string& message) {
 void wipe_session_token(std::optional<session_token>& token) noexcept {
   if (token.has_value()) {
     qcore::security::secure_zero(token->data(), token->size());
+#ifndef NDEBUG
+    // D-32 proof (debug builds): the wipe must leave zeroed bytes,
+    // not merely a disengaged optional. Paired with the
+    // test_session_token_engaged seam, removing this wipe fails
+    // the D-32 test instead of passing silently.
+    for (const std::uint8_t byte : token.value()) {
+      QCORE_VERIFY(byte == 0);
+    }
+#endif
     token.reset();
   }
 }
