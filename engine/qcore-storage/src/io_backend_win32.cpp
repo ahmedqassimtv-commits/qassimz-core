@@ -18,6 +18,7 @@
 #include <windows.h>
 
 #include <array>
+#include <span>
 #include <chrono>
 #include <filesystem>
 #include <string>
@@ -280,7 +281,10 @@ class win32_backend final : public io_backend {
           win32_error("CreateFileW read", ::GetLastError()));
     }
     std::vector<std::uint8_t> out;
-    std::array<std::uint8_t, std::size_t{64} * 1024> chunk{};
+    // Heap buffer: a 64 KiB stack array trips MSVC /analyze
+    // C6262. The span piece avoids iterator-difference arithmetic
+    // (size_t -> ptrdiff_t narrowing) entirely.
+    std::vector<std::uint8_t> chunk(std::size_t{64} * 1024);
     for (;;) {
       DWORD got = 0;
       if (::ReadFile(file, chunk.data(),
@@ -294,8 +298,9 @@ class win32_backend final : public io_backend {
       if (got == 0) {
         break;
       }
-      out.insert(out.end(), chunk.begin(),
-                 chunk.begin() + static_cast<std::size_t>(got));
+      const std::span<const std::uint8_t> piece(
+          chunk.data(), static_cast<std::size_t>(got));
+      out.insert(out.end(), piece.begin(), piece.end());
     }
     ::CloseHandle(file);
     return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
