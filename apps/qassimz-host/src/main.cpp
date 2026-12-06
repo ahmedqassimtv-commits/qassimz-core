@@ -199,13 +199,19 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   };
   options.on_degraded = show_degradation_box;
   // Worker binary verification (Phase 06 Step 3) stays at its
-  // secure default (require_signed_worker = true). No signer
-  // thumbprint is configured yet — there is no code-signing
-  // certificate — so the worker fails closed with
-  // kSecurityNotConfigured and the degraded warning below says
-  // so, instead of launching an unverified binary. Pinning the
-  // thumbprint (and shipping worker-manifest.json/.sig) is the
-  // packaging step that turns the worker on.
+  // secure default (require_signed_worker = true). Since Order 52
+  // (PR #57) the trust root is the build-generated SHA-256 pin: the
+  // worker is trusted when its bytes match kPinnedWorkerDigest
+  // (constant-time compare) or when Authenticode vouches for it with
+  // the pinned signer thumbprint. A worker that matches neither fails
+  // closed with kSecurityWorkerIntegrityMismatch (2020). No
+  // code-signing certificate is required.
+  // The signed manifest (worker-manifest.json + .sig) and the
+  // rollback guard are verified whenever the manifest is present, and
+  // always on the Authenticode path; a build that ships no manifest
+  // launches on the pinned digest alone. Packaging that ships a
+  // manifest keeps the rollback guard. See
+  // docs/ENGINE_CHANGE_REGISTER.md REG-042.
   // Bounded teardown (Issue #28): explicit so the app's shutdown
   // bound is a visible choice, not an inherited default.
   options.teardown_watchdog_deadline = std::chrono::seconds(15);

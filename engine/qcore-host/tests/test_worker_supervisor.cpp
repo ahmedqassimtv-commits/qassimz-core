@@ -980,6 +980,114 @@ TEST(WorkerSupervisor, Order52_SignaturePathAcceptsWhenPinMismatches) {
   std::filesystem::remove_all(staged.dir, ignored);
 }
 
+// Manifest-conditional: stages only the worker exe copy, no
+// manifest pair beside it — the shape a digest-pinned release
+// build ships today.
+void StageWorkerExeOnly(const char* tag, StagedWorker& staged) {
+  staged.dir = std::filesystem::temp_directory_path() /
+               (std::string("qassimz-ws-") + tag + "-" +
+                std::to_string(
+                    static_cast<unsigned long>(::GetCurrentProcessId())));
+  std::error_code ignored;
+  std::filesystem::remove_all(staged.dir, ignored);
+  std::filesystem::create_directories(staged.dir);
+  staged.exe = staged.dir / "qassimz-ipc-worker.exe";
+  std::filesystem::copy_file(worker_exe_path(), staged.exe, ignored);
+  std::ifstream in(staged.exe, std::ios::binary);
+  staged.exe_bytes.assign(std::istreambuf_iterator<char>(in),
+                          std::istreambuf_iterator<char>());
+}
+
+// Manifest-conditional: a digest match with no manifest shipped
+// launches on the pin alone (the production shape: rollback
+// guard set, no verifier injected).
+TEST(WorkerSupervisor, ManifestConditional_DigestMatchNoManifestLaunches) {
+  StagedWorker staged;
+  StageWorkerExeOnly("pin-nomanifest", staged);
+  ASSERT_FALSE(staged.exe_bytes.empty());
+  const auto digest = qcore::security::sha256(staged.exe_bytes);
+  ASSERT_TRUE(digest.has_value());
+
+  qcore::security::in_memory_rollback_guard guard;
+  worker_supervisor_options options;
+  options.worker_exe = staged.exe;
+  options.worker_digest_pin = digest.value();
+  options.rollback_guard = &guard;
+  auto made = worker_supervisor::create(std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().to_string();
+  auto supervisor = std::move(made).take_value();
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(15000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  EXPECT_EQ(outcome.value().state, worker_state::running)
+      << outcome.value().last_error.value_or(qcore::error{}).message;
+  EXPECT_TRUE(supervisor->stop().has_value());
+  std::error_code ignored;
+  std::filesystem::remove_all(staged.dir, ignored);
+}
+
+// Manifest-conditional: a digest mismatch with no manifest is
+// still the integrity failure — the conditional gate never
+// rescues a worker no trust root vouched for.
+TEST(WorkerSupervisor, ManifestConditional_DigestMismatchNoManifestRejected) {
+  StagedWorker staged;
+  StageWorkerExeOnly("pin-nomanifest-bad", staged);
+  ASSERT_FALSE(staged.exe_bytes.empty());
+
+  qcore::security::in_memory_rollback_guard guard;
+  worker_supervisor_options options;
+  options.worker_exe = staged.exe;
+  options.worker_digest_pin = std::array<std::uint8_t, 32>{0x03U};
+  options.rollback_guard = &guard;
+  auto made = worker_supervisor::create(std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().to_string();
+  auto supervisor = std::move(made).take_value();
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(10000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  EXPECT_EQ(outcome.value().state, worker_state::failed);
+  EXPECT_EQ(outcome.value().worker_pid, 0U);
+  EXPECT_EQ(last_error_code(*supervisor),
+            security_errors::kSecurityWorkerIntegrityMismatch);
+  EXPECT_TRUE(supervisor->stop().has_value());
+  std::error_code ignored;
+  std::filesystem::remove_all(staged.dir, ignored);
+}
+
+// Manifest-conditional: a manifest that is present is verified
+// exactly as before, and the rollback guard commits the version
+// — the conditional gate skips only an absent manifest.
+TEST(WorkerSupervisor, ManifestConditional_PresentManifestVerifiedAndGuardCommits) {
+  StagedWorker staged;
+  StageWorkerWithManifest("pin-manifest-present", staged);
+  ASSERT_FALSE(staged.exe_bytes.empty());
+  const auto digest = qcore::security::sha256(staged.exe_bytes);
+  ASSERT_TRUE(digest.has_value());
+
+  qcore::security::in_memory_rollback_guard guard;
+  worker_supervisor_options options;
+  options.worker_exe = staged.exe;
+  options.worker_digest_pin = digest.value();
+  options.manifest_verifier = test_verifier(staged.keys, guard);
+  auto made = worker_supervisor::create(std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().to_string();
+  auto supervisor = std::move(made).take_value();
+
+  ASSERT_TRUE(supervisor->start().has_value());
+  const auto outcome = supervisor->wait_first_outcome(15000ms);
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+  EXPECT_EQ(outcome.value().state, worker_state::running)
+      << outcome.value().last_error.value_or(qcore::error{}).message;
+  EXPECT_EQ(guard.highest_seen(detail::kWorkerManifestPayloadType)
+                .value(),
+            1U);
+  EXPECT_TRUE(supervisor->stop().has_value());
+  std::error_code ignored;
+  std::filesystem::remove_all(staged.dir, ignored);
+}
+
 // Order 52: the unsigned development override is compiled out of
 // release builds (CMake also refuses the option in release
 // configurations, so this is false in every release artifact).
