@@ -1,0 +1,81 @@
+#Requires -Version 7.0
+<#
+.SYNOPSIS
+    Sums the per-shard tidy counts and proves full coverage (Order 39).
+
+.DESCRIPTION
+    Reads every tidy-shard-*-counts.txt in the given directory.
+    Fails unless:
+      - exactly ShardCount counts files are present, one per shard;
+      - every shard reports the same mode and (in full mode) the
+        same total entry count;
+      - full mode: the analyzed counts sum to the total number of
+        compile_commands.json entries (no silent gaps);
+      - changed mode: the analyzed counts sum to the detect count;
+      - skip mode: every analyzed count is 0.
+#>
+param(
+    [Parameter(Mandatory = $true)][string]$CountsDir,
+    [Parameter(Mandatory = $true)][int]$ShardCount
+)
+
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+    throw "tidy_coverage requires PowerShell 7+ (found $($PSVersionTable.PSVersion))."
+}
+
+$files = @(Get-ChildItem -LiteralPath $CountsDir -Filter 'tidy-shard-*-counts.txt' -Recurse -File)
+if ($files.Count -ne $ShardCount) {
+    throw "tidy coverage: expected $ShardCount shard counts files, found $($files.Count)."
+}
+
+$shards = @{}
+$mode = $null
+$total = $null
+$sum = 0
+foreach ($f in $files) {
+    $kv = @{}
+    foreach ($line in Get-Content -LiteralPath $f.FullName) {
+        $parts = $line -split '=', 2
+        if ($parts.Count -eq 2) { $kv[$parts[0]] = $parts[1] }
+    }
+    foreach ($key in 'mode', 'shard', 'analyzed', 'total', 'expected') {
+        if (-not $kv.ContainsKey($key)) { throw "tidy coverage: $($f.Name) is missing '$key'." }
+    }
+    $shard = [int]$kv['shard']
+    if ($shards.ContainsKey($shard)) { throw "tidy coverage: duplicate counts for shard $shard." }
+    $shards[$shard] = $kv
+    if ($null -eq $mode) { $mode = $kv['mode'] }
+    elseif ($mode -ne $kv['mode']) { throw "tidy coverage: shards disagree on mode ($mode vs $($kv['mode']))." }
+    if ($mode -eq 'full') {
+        if ($null -eq $total) { $total = [int]$kv['total'] }
+        elseif ($total -ne [int]$kv['total']) { throw "tidy coverage: shards disagree on total entries." }
+    }
+    $sum += [int]$kv['analyzed']
+    Write-Output "shard $shard analyzed $($kv['analyzed']) (total $($kv['total']))"
+}
+
+for ($i = 0; $i -lt $ShardCount; $i++) {
+    if (-not $shards.ContainsKey($i)) { throw "tidy coverage: shard $i never reported." }
+}
+
+switch ($mode) {
+    'full' {
+        if ($sum -ne $total) {
+            throw "tidy coverage: shards analyzed $sum TUs but compile_commands.json has $total entries."
+        }
+        Write-Output "tidy coverage OK: $sum/$total TUs analyzed across $ShardCount shards."
+    }
+    'changed' {
+        $expected = [int]$shards[0]['expected']
+        if ($sum -ne $expected) {
+            throw "tidy coverage: changed mode analyzed $sum but detect reported $expected."
+        }
+        Write-Output "tidy coverage OK: changed mode analyzed $sum file(s)."
+    }
+    'skip' {
+        if ($sum -ne 0) { throw "tidy coverage: skip mode but shards analyzed $sum." }
+        Write-Output "tidy coverage OK: skip mode, nothing to analyze."
+    }
+    default { throw "tidy coverage: unknown mode '$mode'." }
+}
