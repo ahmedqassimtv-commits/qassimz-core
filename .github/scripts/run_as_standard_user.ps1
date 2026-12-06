@@ -36,8 +36,26 @@ $account = 'qcorestd'
 # never printed to the log and never written to disk by this script, but it
 # IS passed to net.exe on its command line (briefly visible in the process
 # list); the account is deleted in the finally block either way.
-$alphabet = (48..57) + (65..90) + (97..122) + (35, 42, 43, 45, 61, 63, 64)
-$password = -join ($alphabet | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+#
+# Exactly 14 characters: above 14, net.exe asks an interactive
+# "password longer than 14 characters, continue?" question, and with no
+# stdin to answer it the add aborts ("No valid response was provided.").
+# One character from each class first, so a password-complexity policy
+# cannot reject the throwaway account for a missing class; the rest are
+# random from the same alphabet, then the whole set is shuffled.
+$digits  = 48..57
+$upper   = 65..90
+$lower   = 97..122
+$symbols = 35, 42, 43, 45, 61, 63, 64
+$alphabet = $digits + $upper + $lower + $symbols
+$picked = @(
+  ($digits  | Get-Random)
+  ($upper   | Get-Random)
+  ($lower   | Get-Random)
+  ($symbols | Get-Random)
+)
+$picked += $alphabet | Get-Random -Count (14 - $picked.Count)
+$password = -join ($picked | Get-Random -Count $picked.Count | ForEach-Object { [char]$_ })
 
 function Remove-StandardUser {
   # net.exe writes "The user name could not be found" to stderr when the
