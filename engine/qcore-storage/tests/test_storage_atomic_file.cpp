@@ -267,6 +267,21 @@ TEST_F(AtomicFileTest, D37_TempCollisionRetriesWithFreshName) {
   EXPECT_EQ(read_file(target), "payload");
 }
 
+TEST_F(AtomicFileTest, D38_ParentStatFailureClassifiedFromEc) {
+  // D-38: when stat'ing the parent fails (here ENOTDIR: the
+  // "parent" is a regular file), the error must be classified
+  // from ec, not misreported as "parent directory does not
+  // exist" with kInvalidArgument.
+  const auto blocker = dir_ / "blocker";
+  std::ofstream(blocker) << "x";
+  const auto target = blocker / "sub" / "data.bin";
+  auto result = write_file_atomic_with_backend(
+      fake_, target, bytes_of("payload"), atomic_write_options{});
+  ASSERT_FALSE(result.has_value());
+  EXPECT_NE(result.error().code, qcore::errors::kInvalidArgument);
+  EXPECT_EQ(result.error().code, qcore::storage::errors::kStorageIoFailed);
+}
+
 TEST_F(AtomicFileTest, CleanupContinuesPastOneFailure) {
   const auto orphan_a = dir_ / "a.bin.qtmp-1-1";
   const auto orphan_b = dir_ / "b.bin.qtmp-1-2";

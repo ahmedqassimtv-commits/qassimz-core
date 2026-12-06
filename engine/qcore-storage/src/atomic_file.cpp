@@ -170,12 +170,34 @@ qcore::result<void> write_file_atomic_with_backend(
         qcore::errors::kInvalidArgument, "invalid atomic_write_options"));
   }
   const std::filesystem::path parent = path.parent_path();
-  std::error_code ec;
-  if (!parent.empty() && !std::filesystem::is_directory(parent, ec)) {
-    return qcore::result<void>::err(storage_error(
-        qcore::errors::kInvalidArgument,
-        "atomic write parent directory does not exist: " +
-            path_to_utf8(parent)));
+  if (!parent.empty()) {
+    std::error_code ec;
+    const bool parent_is_directory = std::filesystem::is_directory(parent, ec);
+    if (ec) {
+      // D-38: a stat failure is not "does not exist" — except a
+      // genuinely missing parent (ENOENT), which keeps the
+      // does-not-exist classification. Classify from ec so an
+      // ACL-denied parent is reported as access-denied, not as a
+      // missing directory.
+      if (ec == std::errc::no_such_file_or_directory) {
+        return qcore::result<void>::err(storage_error(
+            qcore::errors::kInvalidArgument,
+            "atomic write parent directory does not exist: " +
+                path_to_utf8(parent)));
+      }
+      const int code = ec == std::errc::permission_denied
+                           ? errors::kStorageAccessDenied
+                           : errors::kStorageIoFailed;
+      return qcore::result<void>::err(storage_error(
+          code, "atomic write parent directory check failed: " +
+                    path_to_utf8(parent) + ": " + ec.message()));
+    }
+    if (!parent_is_directory) {
+      return qcore::result<void>::err(storage_error(
+          qcore::errors::kInvalidArgument,
+          "atomic write parent directory does not exist: " +
+              path_to_utf8(parent)));
+    }
   }
 
   // D-37: bounded retry on a temp-name collision. A stale temp
@@ -187,7 +209,7 @@ qcore::result<void> write_file_atomic_with_backend(
   std::filesystem::path temp;
   qcore::result<qcore::security::unique_file_handle> created =
       qcore::result<qcore::security::unique_file_handle>::err(storage_error(
-          qcore::errors::kStorageIoFailed, "temp create not attempted"));
+          errors::kStorageIoFailed, "temp create not attempted"));
   for (int attempt = 0; attempt < kMaxTempCreateAttempts; ++attempt) {
     temp = temp_path_for(backend, path);
     created = backend.create_new(temp);
