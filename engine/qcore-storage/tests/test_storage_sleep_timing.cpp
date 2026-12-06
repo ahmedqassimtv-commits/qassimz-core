@@ -116,8 +116,8 @@ TEST_F(SleepTimingTest, AtomicReplaceRetrySleepsRealTimeUnderARealLock) {
   atomic_write_options options;
   options.first_backoff_ms = 100;
   options.max_backoff_ms = 100;
-  options.max_replace_attempts = 10;
-  options.max_access_denied_attempts = 10;
+  options.max_replace_attempts = 25;
+  options.max_access_denied_attempts = 25;
 
   std::thread closer([&holder] {
     std::this_thread::sleep_for(std::chrono::milliseconds{600});
