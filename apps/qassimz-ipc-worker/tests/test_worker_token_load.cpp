@@ -30,11 +30,32 @@ bool AllZero(const std::vector<std::uint8_t>& bytes) {
   return true;
 }
 
+// The analyzer proves literal inputs constant, which turns the
+// wipe assertions below into constant comparisons (C6326).
+// Building the inputs at runtime, behind a noinline boundary,
+// keeps the assertions about the parse's behaviour instead.
+#if defined(_MSC_VER)
+#define QASSIMZ_TEST_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define QASSIMZ_TEST_NOINLINE __attribute__((noinline))
+#else
+#define QASSIMZ_TEST_NOINLINE
+#endif
+
+QASSIMZ_TEST_NOINLINE std::string RuntimeText(const char* text) {
+  return std::string(text);
+}
+
+QASSIMZ_TEST_NOINLINE std::vector<std::uint8_t> RuntimeBytes(
+    std::initializer_list<std::uint8_t> bytes) {
+  return std::vector<std::uint8_t>(bytes);
+}
+
 }  // namespace
 
 TEST(WorkerTokenLoad, F19_WrongLengthTokenWipesBuffers) {
-  std::string token_text = "abcd";  // valid hex, wrong length
-  std::vector<std::uint8_t> token_bytes;
+  std::string token_text = RuntimeText("abcd");  // valid hex, wrong length
+  std::vector<std::uint8_t> token_bytes = RuntimeBytes({});
   qcore::ipc::session_token token{};
   const auto parsed =
       qcore::worker::parse_session_token(token_text, token_bytes, token);
@@ -46,8 +67,8 @@ TEST(WorkerTokenLoad, F19_WrongLengthTokenWipesBuffers) {
 }
 
 TEST(WorkerTokenLoad, F19_InvalidHexWipesBuffers) {
-  std::string token_text = "zz";
-  std::vector<std::uint8_t> token_bytes{0x11U, 0x22U};
+  std::string token_text = RuntimeText("zz");
+  std::vector<std::uint8_t> token_bytes = RuntimeBytes({0x11U, 0x22U});
   qcore::ipc::session_token token{};
   const auto parsed =
       qcore::worker::parse_session_token(token_text, token_bytes, token);
@@ -57,8 +78,9 @@ TEST(WorkerTokenLoad, F19_InvalidHexWipesBuffers) {
 }
 
 TEST(WorkerTokenLoad, F19_ValidTokenParsesAndWipesBuffers) {
-  std::string token_text(64, 'a');
-  std::vector<std::uint8_t> token_bytes;
+  std::string token_text = RuntimeText(
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  std::vector<std::uint8_t> token_bytes = RuntimeBytes({});
   qcore::ipc::session_token token{};
   const auto parsed =
       qcore::worker::parse_session_token(token_text, token_bytes, token);
