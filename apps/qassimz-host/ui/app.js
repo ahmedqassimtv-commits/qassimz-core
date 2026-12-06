@@ -127,6 +127,7 @@
       versionEl.textContent =
         "Version " + version.version + " (" + version.commit + ")";
       setStatus("الجسر يعمل — المضيف رد على host.ping.", true);
+      window.CrashDialog.maybeShow();
     })
     .catch(function (err) {
       setStatus("خطأ في الجسر: " + err.message, false);

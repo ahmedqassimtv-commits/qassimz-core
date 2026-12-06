@@ -1,0 +1,188 @@
+:root,
+[data-theme="dark"] {
+  --qz-crash-card: #1C1C1C;
+  --qz-crash-border: rgba(255, 255, 255, 0.11);
+  --qz-crash-shadow: 0 20px 48px rgba(9, 16, 24, 0.58), 0 2px 8px rgba(9, 16, 24, 0.34);
+  --qz-crash-title: #FFFFFF;
+  --qz-crash-text: #CFCFCF;
+  --qz-crash-rule: #303030;
+  --qz-crash-accent: #F0A93C;
+  --qz-crash-accent-border: #D9972F;
+  --qz-crash-accent-text: #191307;
+  --qz-crash-secondary-bg: #2B2B2B;
+  --qz-crash-secondary-border: #3D3D3D;
+  --qz-crash-secondary-text: #EDEDED;
+  --qz-crash-focus: #FFFFFF;
+}
+
+[data-theme="light"] {
+  --qz-crash-card: #FAFAFA;
+  --qz-crash-border: rgba(0, 0, 0, 0.12);
+  --qz-crash-shadow: 0 20px 48px rgba(9, 16, 24, 0.18), 0 2px 8px rgba(9, 16, 24, 0.08);
+  --qz-crash-title: #131313;
+  --qz-crash-text: #4A4A4A;
+  --qz-crash-rule: #E5E5E5;
+  --qz-crash-accent: #E8A33C;
+  --qz-crash-accent-border: #D9972F;
+  --qz-crash-accent-text: #191307;
+  --qz-crash-secondary-bg: #FFFFFF;
+  --qz-crash-secondary-border: #D2D2D2;
+  --qz-crash-secondary-text: #1F1F1F;
+  --qz-crash-focus: #1A1A1A;
+}
+
+.qz-crash-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  overflow: auto;
+  background: rgba(0, 0, 0, 0.55);
+  animation: qz-crash-in 120ms ease-out;
+}
+
+.qz-crash {
+  width: 720px;
+  max-width: calc(100vw - 64px);
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  padding: 36px 40px 34px;
+  border: 1px solid var(--qz-crash-border);
+  border-radius: 9px;
+  background: var(--qz-crash-card);
+  box-shadow: var(--qz-crash-shadow);
+  text-align: center;
+  font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.qz-crash[dir="rtl"] {
+  font-family: "IBM Plex Sans Arabic", "Segoe UI", sans-serif;
+}
+
+.qz-crash-mark {
+  width: 60px;
+  height: 60px;
+  margin: 0 auto;
+  border-radius: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(158deg, #2A2A2A 0%, #141414 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 5px 12px rgba(0, 0, 0, 0.40);
+}
+
+.qz-crash-mark-img {
+  width: 60px;
+  height: 60px;
+  border-radius: 15px;
+  display: block;
+}
+
+/* Fallback only: used when the official mark asset is not in the tree. */
+.qz-crash-mark span {
+  font-family: "Inter", "Segoe UI", sans-serif;
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.2px;
+  color: #F2A93C;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.qz-crash-title {
+  margin: 20px 0 0;
+  font-size: 21px;
+  line-height: 29px;
+  font-weight: 600;
+  letter-spacing: -0.15px;
+  color: var(--qz-crash-title);
+}
+
+.qz-crash[dir="rtl"] .qz-crash-title {
+  line-height: 33px;
+  letter-spacing: 0;
+}
+
+.qz-crash-body {
+  margin: 12px auto 0;
+  font-size: 15.5px;
+  line-height: 24px;
+  color: var(--qz-crash-text);
+}
+
+.qz-crash[dir="rtl"] .qz-crash-body {
+  font-size: 16px;
+  line-height: 27px;
+}
+
+.qz-crash-body span {
+  display: block;
+}
+
+.qz-crash-rule {
+  height: 1px;
+  margin-top: 28px;
+  background: var(--qz-crash-rule);
+}
+
+.qz-crash-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 30px;
+}
+
+.qz-crash-actions button {
+  height: 38px;
+  min-width: 96px;
+  padding: 0 18px;
+  border-radius: 5px;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.qz-crash[dir="rtl"] .qz-crash-actions button {
+  font-size: 15px;
+}
+
+.qz-crash-secondary {
+  background: var(--qz-crash-secondary-bg);
+  color: var(--qz-crash-secondary-text);
+  border: 1px solid var(--qz-crash-secondary-border);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.05);
+}
+
+.qz-crash-primary {
+  min-width: 168px;
+  padding: 0 20px;
+  background: var(--qz-crash-accent);
+  color: var(--qz-crash-accent-text);
+  border: 1px solid var(--qz-crash-accent-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.10);
+}
+
+.qz-crash-actions button:hover {
+  filter: brightness(1.06);
+}
+
+.qz-crash-actions button:focus-visible {
+  outline: 2px solid var(--qz-crash-focus);
+  outline-offset: 2px;
+}
+
+@keyframes qz-crash-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qz-crash-scrim { animation: none; }
+}
