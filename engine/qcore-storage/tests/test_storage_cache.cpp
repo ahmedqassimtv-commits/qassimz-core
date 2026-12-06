@@ -232,4 +232,32 @@ TEST_F(CacheTest, InvalidKeyRejected) {
   EXPECT_FALSE(c.put("", bytes_of("x")).has_value());
 }
 
+TEST_F(CacheTest, RoutedReadsPreserveIndexDaysAndReportMissingBackingFile) {
+  {
+    auto c1 = open_cache(cache_options{10, 100});
+    ASSERT_TRUE(c1.put("older", bytes_of("aaaa")).has_value());
+    auto c2 = open_cache(cache_options{10, 110});
+    ASSERT_TRUE(c2.put("newer", bytes_of("bbbb")).has_value());
+  }
+  // Reopen reads index.json and .bin entries through detail::io_backend:
+  // persisted access days from index.json must still drive LRU eviction.
+  auto reopened = open_cache(cache_options{10, 120});
+  ASSERT_TRUE(reopened.put("third", bytes_of("cccc")).has_value());
+  EXPECT_FALSE(reopened.get("older").has_value());
+  auto newer = reopened.get("newer");
+  ASSERT_TRUE(newer.has_value());
+  EXPECT_EQ(as_string(newer.value()), "bbbb");
+
+  // Removing a tracked .bin entry behind the cache's back must surface the
+  // backend read failure cleanly rather than returning corrupt or empty data.
+  for (const auto& file : std::filesystem::directory_iterator(dir_)) {
+    if (file.path().extension() == ".bin") {
+      std::filesystem::remove(file.path());
+    }
+  }
+  auto missing = reopened.get("newer");
+  ASSERT_FALSE(missing.has_value());
+  EXPECT_EQ(missing.error().code, qcore::storage::errors::kStorageIoFailed);
+}
+
 }  // namespace
