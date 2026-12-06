@@ -17,6 +17,20 @@ std::vector<std::uint8_t> code_payload(std::string_view code) {
   return std::vector<std::uint8_t>(code.begin(), code.end());
 }
 
+// D-34: a throwing logger must never propagate through dispatch
+// into the pump. Every router log call goes through this guard.
+template <typename LogCall>
+void log_best_effort(qcore::logging::logger* logger, LogCall&& call) noexcept {
+  if (logger == nullptr) {
+    return;
+  }
+  try {
+    call(logger);
+  } catch (...) {
+    (void)0;
+  }
+}
+
 }  // namespace
 
 router::router(qcore::logging::logger* logger) : logger_(logger) {}
@@ -63,12 +77,12 @@ qcore::result<envelope> router::dispatch(const envelope& request) {
   }
   const auto found = handlers_.find(request.type);
   if (found == handlers_.end()) {
-    if (logger_ != nullptr) {
-      logger_->debug("ipc: unknown request type", "qcore.ipc",
-                     {{"type", request.type},
-                      {"id", std::to_string(request.correlation_id)},
-                      {"size", std::to_string(request.payload.size())}});
-    }
+    log_best_effort(logger_, [&request](qcore::logging::logger* logger) {
+      logger->debug("ipc: unknown request type", "qcore.ipc",
+                    {{"type", request.type},
+                     {"id", std::to_string(request.correlation_id)},
+                     {"size", std::to_string(request.payload.size())}});
+    });
     return qcore::result<envelope>::ok(
         error_response(request, kCodeUnknownType));
   }
@@ -143,12 +157,12 @@ qcore::result<envelope> router::dispatch(const envelope& request) {
   }
   dispatching_ = false;
   if (!outcome.has_value()) {
-    if (logger_ != nullptr) {
-      logger_->debug("ipc: handler failed", "qcore.ipc",
-                     {{"type", request.type},
-                      {"id", std::to_string(request.correlation_id)},
-                      {"size", std::to_string(request.payload.size())}});
-    }
+    log_best_effort(logger_, [&request](qcore::logging::logger* logger) {
+      logger->debug("ipc: handler failed", "qcore.ipc",
+                    {{"type", request.type},
+                     {"id", std::to_string(request.correlation_id)},
+                     {"size", std::to_string(request.payload.size())}});
+    });
     return qcore::result<envelope>::ok(
         error_response(request, kCodeHandlerFailed));
   }
