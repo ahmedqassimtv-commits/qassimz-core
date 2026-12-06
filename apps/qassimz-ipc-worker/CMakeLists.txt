@@ -52,6 +52,18 @@ target_compile_definitions(qassimz-ipc-worker-test PRIVATE QASSIMZ_TESTING)
 # output of the worker target itself.
 set(QASSIMZ_WORKER_DIGEST_HEADER
     ${CMAKE_BINARY_DIR}/generated/qassimz_worker_digest.h)
+# Configure-time placeholder so clang-tidy / IDE parses (which run
+# on the compile database without build outputs) can resolve the
+# include. The custom command below overwrites it with the real
+# digest as part of the worker build, and qcore-host depends on
+# that target, so no compiled artifact can carry the placeholder:
+# the placeholder is written only when the header does not exist
+# yet, i.e. before the first worker build in this build tree.
+if(NOT EXISTS ${QASSIMZ_WORKER_DIGEST_HEADER})
+  file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+  file(WRITE ${QASSIMZ_WORKER_DIGEST_HEADER}
+"// Configure-time placeholder — overwritten by the worker build\n// (cmake/WriteWorkerDigestHeader.cmake) before qcore-host\n// compiles. Never present in a built artifact.\n#pragma once\n\n#include <array>\n#include <cstdint>\n\nnamespace qcore::host::detail {\n\ninline constexpr std::array<std::uint8_t, 32> kPinnedWorkerDigest{};\ninline constexpr const char* kPinnedWorkerDigestHex =\n    \"0000000000000000000000000000000000000000000000000000000000000000\";\n\n}  // namespace qcore::host::detail\n")
+endif()
 add_custom_command(
   OUTPUT ${QASSIMZ_WORKER_DIGEST_HEADER}
   COMMAND ${CMAKE_COMMAND}
