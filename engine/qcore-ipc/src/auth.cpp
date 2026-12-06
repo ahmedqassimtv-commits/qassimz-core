@@ -16,6 +16,10 @@ namespace qcore::ipc {
 namespace {
 // D-46 proof counter: incremented by every wipe_session_token call
 // so the QASSIMZ_TESTING seam can prove production wipes ran.
+// Always compiled (see the guard story on the seam declaration
+// in auth.hpp): this TU must never carry QASSIMZ_TESTING, so the
+// counter and wipe_session_token_count_for_test below cannot be
+// guarded without breaking the test link.
 std::atomic<std::uint64_t> g_wipe_session_token_count{0};
 }  // namespace
 
