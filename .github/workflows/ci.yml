@@ -155,7 +155,7 @@ jobs:
   # and caches as build-test.
 
   prod-worker:
-    name: production worker (no test surface)
+    name: production worker (no known demo strings)
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -182,7 +182,7 @@ jobs:
       - name: Verify hardening in the shipped worker
         run: |
           & .github/scripts/check_hardening.ps1 -ExePath out/build/windows-msvc-release-prod/bin/qassimz-ipc-worker.exe -ExpectedDependentLoadFlags 2048
-      - name: Reject test surface in the shipped worker
+      - name: Reject known demo strings in the shipped worker (ASCII or UTF-16LE)
         run: python .github/scripts/check_prod_worker.py out/build/windows-msvc-release-prod/bin/qassimz-ipc-worker.exe
   # CI-02 (defect sweep Commit 11): portable units on Linux. The
   # Windows matrix proves the Win32 surface; this job proves the
