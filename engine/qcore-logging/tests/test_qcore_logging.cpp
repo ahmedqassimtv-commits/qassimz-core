@@ -426,6 +426,31 @@ TEST(Logging, CopyRecentBreadcrumbsEmptyRingReturnsZero) {
   EXPECT_EQ(log.copy_recent_breadcrumbs(std::span<breadcrumb_snapshot>{}), 0u);
 }
 
+// F-18: the crash-path breadcrumb read must never construct a
+// logger. The construction counter must not move across the
+// call, and with a constructed logger the snapshots come back.
+TEST(Logging, F18_IfConstructedNeverConstructs) {
+  std::array<breadcrumb_snapshot, 4> snapshots{};
+  const std::size_t before = logger::constructed_count_for_test();
+  const std::size_t copied =
+      logger::copy_recent_breadcrumbs_if_constructed(snapshots);
+  EXPECT_EQ(logger::constructed_count_for_test(), before)
+      << "the crash-path read constructed a logger";
+  EXPECT_LE(copied, snapshots.size());
+
+  logger log(base_options());
+  log.info("f18 breadcrumb", "test");
+  const std::size_t after_construct =
+      logger::constructed_count_for_test();
+  EXPECT_EQ(after_construct, before + 1);
+  const std::size_t copied2 =
+      logger::copy_recent_breadcrumbs_if_constructed(snapshots);
+  EXPECT_EQ(logger::constructed_count_for_test(), after_construct);
+  ASSERT_GE(copied2, 1u);
+  EXPECT_EQ(std::string_view(snapshots[copied2 - 1].message),
+            "f18 breadcrumb");
+}
+
 TEST(Logging, CopyRecentBreadcrumbsTruncatesLongMessage) {
   logger log(base_options());
   const std::string long_message(400, 'x');

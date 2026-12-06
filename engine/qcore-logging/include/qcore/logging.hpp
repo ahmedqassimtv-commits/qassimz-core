@@ -125,6 +125,20 @@ class logger {
   std::size_t copy_recent_breadcrumbs(
       std::span<breadcrumb_snapshot> out) const noexcept;
 
+  // F-18: crash-path variant that never constructs the logger.
+  // Returns 0 when no logger has been constructed yet in this
+  // process (the crash filter must not run a constructor — with
+  // its thread spawn and allocations — inside a dying process).
+  // The pointer is published by the constructor; this function
+  // only reads it.
+  static std::size_t copy_recent_breadcrumbs_if_constructed(
+      std::span<breadcrumb_snapshot> out) noexcept;
+
+  // F-18 test seam: number of logger constructions so far in
+  // this process. Lets a test prove the crash path constructed
+  // nothing.
+  static std::size_t constructed_count_for_test() noexcept;
+
   // Records dropped because the async file queue was full.
   std::size_t dropped_count() const;
 

@@ -61,6 +61,21 @@ logger_options& global_options_storage() {
   return options;
 }
 
+// F-18: the most recently constructed logger, published by the
+// constructor for the crash path. The crash filter reads this
+// pointer only — it must never call instance(), whose static
+// construction would spawn a writer thread and allocate inside
+// a crashing process.
+std::atomic<logger*>& constructed_logger_storage() {
+  static std::atomic<logger*> published{nullptr};
+  return published;
+}
+
+std::atomic<std::size_t>& constructed_count_storage() {
+  static std::atomic<std::size_t> count{0};
+  return count;
+}
+
 }  // namespace
 
 std::string_view level_name(level value) {
@@ -84,12 +99,19 @@ std::string_view level_name(level value) {
 
 logger::logger(logger_options options)
     : options_(std::move(options)), min_level_(options_.min_level) {
+  constructed_count_storage().fetch_add(1, std::memory_order_relaxed);
+  constructed_logger_storage().store(this, std::memory_order_release);
   if (!options_.file_path.empty()) {
     writer_thread_ = std::thread([this] { writer_loop(); });
   }
 }
 
 logger::~logger() {
+  // F-18: unpublish before teardown so the crash path can never
+  // dereference a destroyed logger.
+  logger* expected = this;
+  constructed_logger_storage().compare_exchange_strong(
+      expected, nullptr, std::memory_order_acq_rel);
   // A destructor must never let an exception escape
   // (bugprone-exception-escape): flush() and join() can throw, so the whole
   // shutdown is best-effort under try/catch. The catch keeps the shutdown
@@ -198,6 +220,20 @@ logger& logger::instance() {
 
 void logger::set_instance_options(logger_options options) {
   global_options_storage() = std::move(options);
+}
+
+std::size_t logger::copy_recent_breadcrumbs_if_constructed(
+    std::span<breadcrumb_snapshot> out) noexcept {
+  logger* published =
+      constructed_logger_storage().load(std::memory_order_acquire);
+  if (published == nullptr) {
+    return 0;
+  }
+  return published->copy_recent_breadcrumbs(out);
+}
+
+std::size_t logger::constructed_count_for_test() noexcept {
+  return constructed_count_storage().load(std::memory_order_relaxed);
 }
 
 namespace {

@@ -488,8 +488,11 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
     data.frames = std::span<const detail::fixed_frame>(g_frames.data(),
                                                        captured);
 
+    // F-18: never instance() here — constructing the logger
+    // inside the crash filter would spawn its writer thread in
+    // a dying process. No constructed logger = no breadcrumbs.
     const std::size_t crumb_count =
-        qcore::logging::logger::instance().copy_recent_breadcrumbs(
+        qcore::logging::logger::copy_recent_breadcrumbs_if_constructed(
             std::span<qcore::logging::breadcrumb_snapshot>(g_breadcrumbs));
     data.breadcrumbs_available = crumb_count > 0;
     data.breadcrumbs =
