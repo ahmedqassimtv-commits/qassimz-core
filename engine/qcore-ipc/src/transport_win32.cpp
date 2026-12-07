@@ -35,6 +35,7 @@
 #include "detail/win32_util.hpp"
 #include "qcore/error.hpp"
 #include "qcore/security/ipc_identity.hpp"
+#include "qcore/security/secret_buffer.hpp"
 
 namespace qcore::ipc {
 namespace {
@@ -722,6 +723,9 @@ qcore::result<void> named_pipe_transport::impl::complete_write(DWORD bytes) {
     // Partial write: send the rest (picked up by the next pump).
     return start_write();
   }
+  if (!write_buffer.empty()) {
+    qcore::security::secure_zero(write_buffer.data(), write_buffer.size());
+  }
   write_buffer.clear();
   write_offset = 0;
   return qcore::result<void>::ok();
@@ -817,6 +821,9 @@ void named_pipe_transport::impl::drop_write_buffer(const char* why) noexcept {
   const std::size_t remaining = write_buffer.size() - write_offset;
   if (remaining > 0) {
     channel->account_dropped_outbound(remaining, why);
+  }
+  if (!write_buffer.empty()) {
+    qcore::security::secure_zero(write_buffer.data(), write_buffer.size());
   }
   write_buffer.clear();
   write_offset = 0;
