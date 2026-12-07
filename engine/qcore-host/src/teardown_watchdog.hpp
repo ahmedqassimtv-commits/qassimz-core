@@ -111,9 +111,10 @@ class teardown_watchdog {
   // promptly: the thread wakes on the notification, never on the
   // deadline. Idempotent.
   void finish() {
+    state_->done.store(true, std::memory_order_release);
     {
-      // Store under the mutex so the watchdog thread's re-check
-      // (also under the mutex) observes a consistent done value:
+      // Also synchronize under the mutex so the watchdog thread's
+      // re-check (under the mutex) observes a consistent done value:
       // either finish() wins and the thread never fires, or the
       // thread already committed to firing and join() below waits
       // for it.
@@ -128,6 +129,14 @@ class teardown_watchdog {
 
   [[nodiscard]] bool fired() const {
     return state_->fired.load(std::memory_order_acquire);
+  }
+
+  // Returns a thread-safe cancellation token that becomes true as soon as
+  // finish() is called, allowing timeout actions to abort before hard
+  // termination if clean shutdown completed in the meantime.
+  [[nodiscard]] std::shared_ptr<const std::atomic<bool>> done_token()
+      const noexcept {
+    return std::shared_ptr<const std::atomic<bool>>(state_, &state_->done);
   }
 
  private:

@@ -1740,12 +1740,16 @@ qcore::result<void> host::perform_shutdown() {
   // literals, the deadline) — never an object this teardown destroys.
   // Each step is timed and logged so a hang is diagnosable from the
   // log alone.
+  auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
   detail::teardown_watchdog watchdog(
-      options_.teardown_watchdog_deadline, [](const char* step) {
+      options_.teardown_watchdog_deadline,
+      [clean_shutdown_done](const char* step) {
+        if (clean_shutdown_done->load(std::memory_order_acquire)) {
+          return;
+        }
         // The log + flush are bounded: the stuck UI thread may hold
         // the logger mutex, and a hung flush must never delay
-        // termination. run_bounded gives them 2s on a helper thread;
-        // TerminateProcess follows unconditionally.
+        // termination. run_bounded gives them 2s on a helper thread.
         detail::run_bounded(
             [step] {
               log_host(qcore::logging::level::fatal,
@@ -1757,6 +1761,11 @@ qcore::result<void> host::perform_shutdown() {
               (void)flushed;  // best effort: termination follows
             },
             std::chrono::milliseconds(2000));
+        // If clean shutdown finished while the bounded log/flush ran,
+        // abort hard termination so a clean exit is never killed.
+        if (clean_shutdown_done->load(std::memory_order_acquire)) {
+          return;
+        }
         TerminateProcess(GetCurrentProcess(),
                          static_cast<UINT>(kExitTeardownFailure));
       });
@@ -1846,6 +1855,7 @@ qcore::result<void> host::perform_shutdown() {
              {{"error", stopped.error().message}});
     exit_code_ = kExitTeardownFailure;
   }
+  clean_shutdown_done->store(true, std::memory_order_release);
   watchdog.finish();
 
   // PostQuitMessage exactly once: the running-state guard above plus the
