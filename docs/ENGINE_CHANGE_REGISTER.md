@@ -74,6 +74,7 @@
 | REG-049 | 2026-12-07 | PR #69 (`8e14cec`) | شامل | إغلاق Neon (A-02، A-24 `win32_handle.hpp`، A-33، A-35، A-42، A-44، A-59 + عيوب D1..D7) |
 | REG-050 | 2026-12-07 | PR #70 (`1254b7e`) | شامل/CI | إصلاحات LOW (L-01..L-17) وبوابات كشف الفشل (GATE-1..GATE-6) + CODEOWNERS |
 | REG-051 | 2026-12-07 | PR توثيقي (`docs/engine-closing`) | إصدار | رفع الإصدار 0.2.1 ← 0.3.0 في الملفات الستة، وإغلاق المحرك |
+| REG-052 | 2026-12-07 | this PR (number recorded in the follow-up counts commit) | `feat/activation-record` | ORDER 54 Stage 1 PR 1: activation record in qcore-host (validation, atomic write, consume, sweep, dedupe, bounded delivery), host error codes 1003-1010, portable + Win32 tests; no app handoff, no protocol or registry work |
 
 ---
 
@@ -649,6 +650,18 @@
 
 ---
 
+### REG-052 · Activation record (ORDER 54, Stage 1, PR 1)
+
+- **Date**: 2026-12-07.
+- **PR/commit**: this PR, branch `feat/activation-record`, based on `cc2692e` (the PR number is recorded in the follow-up counts commit, as with REG-051).
+- **What changed**: qcore-host gains the activation record: a second process asks the running host to open a document by dropping one small JSON record (`qact-<nonce>.qrec`) into a caller-supplied activation root. The record carries exactly the v1 fields (schema_version, action, path, doc_type, origin, requesting_pid, requested_utc, nonce). Writing is atomic (temp file through `qcore::storage::write_file_atomic`, then rename), capped at 4 KiB. `take_record` reads, deletes, then validates, so a record is never replayed; a rejected record is deleted too and logged by file name only. `sweep_activation_dir` deletes records older than 60 seconds at startup. Dedupe suppresses a second open of the same path inside 2 seconds. `deliver_activation` writes the record and returns success only when the record file disappears within its bound. No app main handoff, no command-line parsing, no bridge types, no registry or protocol registration: those are PR 2+ of ORDER 54.
+- **Why**: ORDER 54 Stage 1 PR 1. The shell/protocol open path needs a single-writer, replay-proof handoff record before any app-side wiring is built on it.
+- **Files**: `engine/qcore-host/include/qcore/host/activation.hpp` (new), `engine/qcore-host/src/activation.cpp` (new), `engine/qcore-host/CMakeLists.txt` (source + test + holder), `engine/qcore-host/tests/test_host_activation.cpp` (new), `engine/qcore-host/tests/activation_holder.cpp` (new, Win32 two-process holder), `engine/qcore-host/tests/CMakeLists.txt` (new, portable Linux suite), `CMakeLists.txt` (adds the portable suite on non-Windows).
+- **Constants**: host error codes 1003-1010 (`kActivationBadRecord` `activation.hpp:30` through `kActivationDeliveryTimeout` `activation.hpp:37`); `kActivationSchemaVersion` = 1 (`activation.hpp:39`); `kActivationMaxRecordBytes` = 4096 (`activation.hpp:40`); `kActivationMaxAge` = 60 s (`activation.hpp:41`); `kActivationDedupeWindow` = 2000 ms (`activation.hpp:42`); `kActivationDefaultWait` = 2000 ms (`activation.hpp:43`).
+- **Verification**: Linux build + 64 portable tests green locally (linux-gcc-debug); clang-tidy 22.1.8 clean on the changed C++ files; MinGW syntax check clean for the Win32 translation units (activation.cpp Win32 branch, holder, Win32 test section). Win32 execution (atomic publish, consume-on-read, secured root, two-process handoff) is proven by the Windows CI jobs of this PR, not by the local checks. Expected test counts are updated from the measured CI run in the follow-up commit.
+- **Revert**: revert this PR's commits; nothing outside qcore-host consumes the activation API yet, so no call site breaks.
+- **Notes**: no new third-party dependency and no `vcpkg.json` change. The owner amendment approving zlib for PNG only is Stage 3 scope and is not used here.
+
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
 
 القيم كلها من `main` عند `78d7b8c`. عمود "مصدره" يشير إلى القيد الذي أدخله أو غيّره.
@@ -699,6 +712,12 @@
 | `memory_warning_bytes` | 512 MiB | `host/host.hpp:117` | REG-027 |
 | `max_renderer_failures` | 3 | `host.hpp:118` | REG-027 |
 | `renderer_failure_window_seconds` | 60 | `host.hpp:119` | REG-027 |
+| `kActivationSchemaVersion` | 1 | `host/activation.hpp:39` | REG-052 |
+| `kActivationMaxRecordBytes` | 4096 | `host/activation.hpp:40` | REG-052 |
+| `kActivationMaxAge` | 60 s | `host/activation.hpp:41` | REG-052 |
+| `kActivationDedupeWindow` | 2000 ms | `host/activation.hpp:42` | REG-052 |
+| `kActivationDefaultWait` | 2000 ms | `host/activation.hpp:43` | REG-052 |
+| activation error codes | 1003-1010 | `host/activation.hpp:30` | REG-052 |
 | `teardown_watchdog_deadline` | 15000 ms (والتطبيق يثبتها 15 ثانية) | `host.hpp:128`، `apps/qassimz-host/src/main.cpp:207` | REG-024 |
 | `enable_worker` | false افتراضيًا | `host.hpp:150` | REG-027 |
 | `require_signed_worker` | true | `host.hpp:196` | REG-027 |
