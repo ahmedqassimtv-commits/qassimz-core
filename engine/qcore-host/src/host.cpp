@@ -86,14 +86,19 @@ struct host_test_state {
   bool activation_timer_killed = false;
 };
 
+// Intentionally leaked: host::~host() erases its own entry from this map,
+// so the map and its mutex must outlive every static destructor. As
+// function-local objects they were destroyed at exit while a host
+// destructor could still re-enter them (ASan: heap-use-after-free in the
+// map node, ORDER 54 Stage 1 PR 3).
 std::mutex& host_test_state_mutex() {
-  static std::mutex mutex;
-  return mutex;
+  static std::mutex* mutex = new std::mutex();
+  return *mutex;
 }
 
 std::map<const host*, host_test_state>& host_test_states() {
-  static std::map<const host*, host_test_state> states;
-  return states;
+  static auto* states = new std::map<const host*, host_test_state>();
+  return *states;
 }
 #endif
 
@@ -850,7 +855,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
             const std::lock_guard<std::mutex> lock(host_test_state_mutex());
             const auto it = host_test_states().find(self);
             if (it != host_test_states().end()) {
-              action = it->second.pending_test_action;
+              action = std::move(it->second.pending_test_action);
             }
           }
           if (action) {
