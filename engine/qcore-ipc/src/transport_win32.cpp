@@ -583,8 +583,15 @@ qcore::result<void> named_pipe_transport::pump() {
         static_cast<DWORD>(count), events, FALSE,
         detail::to_wait_ms(im.options.pump_timeout));
     if (waited == WAIT_FAILED) {
-      return qcore::result<void>::err(transport_error(
-          "WaitForMultipleObjects failed", ::GetLastError()));
+      const DWORD error = ::GetLastError();
+      // Tear the pipe down instead of returning with the connection
+      // still marked live: otherwise every subsequent pump() retries
+      // the same failing wait immediately and the caller spins at
+      // full CPU. on_pipe_broken() disconnects and transitions the
+      // channel out of the connected state.
+      im.on_pipe_broken();
+      return qcore::result<void>::err(
+          transport_error("WaitForMultipleObjects failed", error));
     }
   }
   if (im.read_pending) {
