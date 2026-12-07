@@ -491,7 +491,7 @@ x86_64 وSHA-256
 
 قيد محرك موثّق (لا كود في هذا القيد): بارسر JSON عندنا يرفض
 الـ arrays رفضًا قاطعًا — `bad_json("arrays are not
-supported")` عند `engine/qcore-json/src/json.cpp:183`،
+supported")` عند `engine/qcore-json/src/json.cpp:201`،
 والـ bridge يشترط أن يكون `payload` كائنًا
 (`engine/qcore-host/include/qcore/host/bridge.hpp:15`).
 الأنواع المدعومة: objects/strings/numbers/booleans/null
@@ -502,3 +502,13 @@ supported")` عند `engine/qcore-json/src/json.cpp:183`،
 كائنات متداخلة بمعرّفات — في كل payload يمر بالـ bridge أو
 بأي مستهلك لـ qcore-json. من يحتاج قائمة حقيقية يحتاج تغيير
 بارسر مقصودًا بأمر مستقل، لا التفافًا صامتًا.
+
+## 14. سجل تغييرات المحرك (ENGINE_CHANGE_REGISTER)
+
+- **القاعدة:** أي PR يلمس مسارًا تحت `engine/` لازم يضيف قيد `REG-xxx` جديدًا في `docs/ENGINE_CHANGE_REGISTER.md` في نفس الـ PR.
+- **محتوى القيد:** الحقول الثمانية اللي السجل بيعرّفها في قسمه §0: التاريخ، الـ PR وكوميت الدمج، ما تغيّر، لماذا، الملفات، الثوابت والقيم، كيف تراجع، وكيف تضبط.
+- **تخصيص المعرّف:** خد الرقم الحر التالي بعد أعلى `REG-xxx` موجود، ممنوع إعادة استخدام معرّف أو إعادة ترقيمه أبدًا، وضيف القيد في فهرس §1 من السجل وفي §2.
+- **القيم الحيّة:** لو التغيير بيحط أو بيعدّل قيمة مدرجة في §3 من السجل، حدّث الصف ده في نفس الـ PR.
+- **الإعفاء الوحيد:** PR كل مساراته تحت `engine/` واقعة تحت `engine/<module>/tests/` أو هي `engine/<module>/tests/CMakeLists.txt`. مفيش إعفاء تاني.
+- **مكان الإنفاذ:** الـ workflow `.github/workflows/engine-register.yml`، الجوب `engine-register`، السكربت `.github/scripts/check_engine_register.py`. البوابة الحمرا بتمنع الدمج، والبوابة ميكانيكية مش عادة مراجعة.
+- **ليه workflow مستقل مش جوب جوّه ci.yml:** لأن `pull_request.paths-ignore` في ci.yml بيغطي `docs/**` و`**/*.md`، فـ PR توثيقي بس مش بيبدأ أي رن أصلًا؛ بوابة جوّه ci.yml ممكن تغيب بالظبط لما PR توثيقي يلمس السجل. الـ workflow المستقل ملوش فلاتر مسارات وبيشتغل على كل PR لـ main.

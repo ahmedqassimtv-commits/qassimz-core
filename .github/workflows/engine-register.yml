@@ -1,0 +1,19 @@
+name: engine-register
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: engine-register-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    name: engine-register
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: python3 .github/scripts/check_engine_register.py --wiring-check
+      - run: python3 .github/scripts/check_engine_register.py --base "origin/${{ github.base_ref }}" --head HEAD
