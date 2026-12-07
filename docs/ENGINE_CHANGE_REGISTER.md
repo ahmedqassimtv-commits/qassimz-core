@@ -75,6 +75,7 @@
 | REG-050 | 2026-12-07 | PR #70 (`1254b7e`) | شامل/CI | إصلاحات LOW (L-01..L-17) وبوابات كشف الفشل (GATE-1..GATE-6) + CODEOWNERS |
 | REG-051 | 2026-12-07 | PR توثيقي (`docs/engine-closing`) | إصدار | رفع الإصدار 0.2.1 ← 0.3.0 في الملفات الستة، وإغلاق المحرك |
 | REG-052 | 2026-12-07 | PR #77 | `feat/activation-record` | ORDER 54 Stage 1 PR 1: activation record in qcore-host (validation, atomic write, consume, sweep, dedupe, bounded delivery), host error codes 1003-1010, portable + Win32 tests; no app handoff, no protocol or registry work |
+| REG-053 | 2026-12-07 | PR (Stage 1 PR 2) | `feat/single-instance-handoff` | ORDER 54 Stage 1 PR 2: app-side command-line parser (Stage 1C) and single-instance handoff (Stage 1B) in `apps/qassimz-host`, startup sweep + read-only no-reparse open, portable + Win32 two-process handoff tests; instance lock unchanged |
 
 ---
 
@@ -661,6 +662,18 @@
 - **Verification**: Linux build + 64 portable tests green locally (linux-gcc-debug); clang-tidy 22.1.8 clean on the changed C++ files; MinGW syntax check clean for the Win32 translation units (activation.cpp Win32 branch, holder, Win32 test section). Win32 execution (atomic publish, consume-on-read, secured root, two-process handoff) is proven by the Windows CI jobs of this PR, not by the local checks. Expected test counts are updated from the measured CI run in the follow-up commit.
 - **Revert**: revert this PR's commits; nothing outside qcore-host consumes the activation API yet, so no call site breaks.
 - **Notes**: no new third-party dependency and no `vcpkg.json` change. The owner amendment approving zlib for PNG only is Stage 3 scope and is not used here.
+
+### REG-053 · Single-instance handoff and command line (ORDER 54, Stage 1, PR 2)
+
+- **Date**: 2026-12-07.
+- **PR/commit**: branch `feat/single-instance-handoff`, based on `8035f88` (PR #77 merge commit).
+- **What changed**: `apps/qassimz-host` now parses `wWinMain`'s command line via `CommandLineToArgvW` (accepting `--open <abs-path>` or a single bare `<abs-path>`, ignoring unknown flags/extra arguments, and rejecting empty, relative, >4096-char, device, UNC, or control-character paths with `kActivationBadPath` while still starting normally). The instance lock in `storage_runtime.cpp` is untouched; when `host::create()` returns `kStorageAlreadyRunning`, `handle_already_running()` delivers an activation record (`origin = "shell"`) through `qcore::host::deliver_activation()` and exits `0` silently on success, or shows the existing already-running message plus the reason and exits `kExitStartupFailure` on failure (or when no document was supplied). On first-instance startup, stale activation records are swept via `sweep_activation_dir()` and any startup document path is opened read-only through `qcore::security::open_file_no_reparse()`. No bridge types, pending-activation timer, UI listener (PR 3), or file association/protocol/uninstall manifest (PR 4).
+- **Why**: ORDER 54 Stage 1B and 1C — wire the app's command line and second-launch handoff onto Stage 1 PR 1's activation record without weakening the single-instance lock.
+- **Files**: `apps/qassimz-host/src/command_line.{hpp,cpp}` (new), `apps/qassimz-host/src/single_instance_handoff.{hpp,cpp}` (new), `apps/qassimz-host/src/main.cpp`, `apps/qassimz-host/CMakeLists.txt`, `apps/qassimz-host/tests/{CMakeLists.txt,handoff_probe.cpp,test_command_line.cpp,test_single_instance_handoff.cpp}`, `.github/scripts/expected_counts.json`, `docs/ENGINE_CHANGE_REGISTER.md`.
+- **Constants**: `kMaxCommandLinePathChars` = 4096 (`apps/qassimz-host/src/command_line.hpp:26`); reuses `kActivationBadPath` (1007) and `kActivationDefaultWait` (2000 ms) from `activation.hpp`.
+- **Verification**: Linux build + 533 tests green locally (`linux-gcc-debug`), `clang-tidy` clean on all touched C++ files, and all gate scripts (`check_suppressions.py`, `check_junit_counts.py`, `check_engine_register.py`, `check_test_seams.py`, `check_timeouts.py`) green; Win32 paths (`CommandLineToArgvW`, `open_document_readonly_no_reparse`, and the two-process `qassimz-host-handoff-probe` end-to-end test) verified on Windows CI.
+- **Revert**: revert this PR's commit(s); `engine/` is untouched.
+- **Notes**: no new third-party dependency, no new suppressions, no changes to `engine/`.
 
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
 
