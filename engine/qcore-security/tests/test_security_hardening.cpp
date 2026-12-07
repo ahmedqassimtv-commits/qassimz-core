@@ -449,6 +449,19 @@ TEST(SecurityHardeningTest, SecureDataDirectoryReappliesDaclToChildren) {
   assert_dacl_is_protected_current_user_only(child_file);
 }
 
+TEST(SecurityHardeningTest, SecureDataDirectoryUncAncestorPath) {
+  // UNC paths start with a root name (\\server\share) that has no
+  // root directory of its own: ancestor verification must skip that
+  // bare prefix instead of trying to open the server as a directory,
+  // then fail cleanly when the share itself cannot be opened.
+  const std::filesystem::path unc_path =
+      L"\\127.0.0.1\qcore-nonexistent-share\data";
+  const auto secured = secure_data_directory(unc_path);
+  ASSERT_FALSE(secured.has_value());
+  EXPECT_TRUE(secured.error().code == qcore::errors::kIoError ||
+              secured.error().code == qcore::errors::kNotFound);
+}
+
 TEST(SecurityHardeningTest, SecureDataDirectoryRefusesReparseChild) {
   temp_test_dir scratch(L"qcore-data-dir-reparse-child-");
   const auto dir = scratch.path / "data";
