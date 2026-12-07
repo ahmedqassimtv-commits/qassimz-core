@@ -90,8 +90,7 @@ function(qassimz_configure_target target)
   endif()
 endfunction()
 
-# Same settings as qassimz_configure_target, plus the QASSIMZ_TESTING
-# definition for test targets.
+# Disables MSVC /analyze C6326 for one target; see docs/CI_GUARDRAILS.md section 15.
 # GoogleTest's GTEST_AMBIGUOUS_ELSE_BLOCKER_ expands to
 # "switch (0) case 0: default:" in every EXPECT_*/ASSERT_* assertion
 # (gtest/internal/gtest-port.h:711). MSVC /analyze reports that expansion as
@@ -108,6 +107,8 @@ function(qassimz_suppress_gtest_c6326 target)
   endif()
 endfunction()
 
+# Same settings as qassimz_configure_target, plus the QASSIMZ_TESTING
+# definition for test targets.
 function(qassimz_configure_test_target target)
   qassimz_configure_target(${target})
   # Test-only seams in public headers (e.g. channel::set_next_id_for_test)

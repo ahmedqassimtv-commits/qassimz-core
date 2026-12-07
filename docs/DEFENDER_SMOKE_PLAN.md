@@ -55,7 +55,7 @@ pass/fail per step in the Issue.
 
 ## Self-hosted nightly (long-term)
 
-Per `docs/` self-hosted runner plan (separate smoke workflow,
+As designed here (no separate runner plan file exists; separate smoke workflow,
 never on the merge path):
 
 - Nightly job on the self-hosted runner executes steps 1–3

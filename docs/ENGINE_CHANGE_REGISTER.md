@@ -73,6 +73,7 @@
 | REG-048 | 2026-12-07 | PR #67 (`3eec6af`) | CI | توحيد MSVC `/analyze` في وظيفة واحدة مكتفية ذاتيًا وإزالة `analyze_shard.ps1` |
 | REG-049 | 2026-12-07 | PR #69 (`8e14cec`) | شامل | إغلاق Neon (A-02، A-24 `win32_handle.hpp`، A-33، A-35، A-42، A-44، A-59 + عيوب D1..D7) |
 | REG-050 | 2026-12-07 | PR #70 (`1254b7e`) | شامل/CI | إصلاحات LOW (L-01..L-17) وبوابات كشف الفشل (GATE-1..GATE-6) + CODEOWNERS |
+| REG-051 | 2026-12-07 | PR توثيقي (`docs/engine-closing`) | إصدار | رفع الإصدار 0.2.1 ← 0.3.0 في الملفات الستة، وإغلاق المحرك |
 
 ---
 
@@ -634,6 +635,17 @@
 - **الثوابت والقيم:** `expected_counts.json` = **455** Linux / **837** Windows / **835** Windows ASan؛ أرضية الكائنات المحلَّلة = **110**؛ أرضية دروز الاختبار = **13** (15 فعليًا)؛ `suppressions_baseline.json` = 11 `nolint`، 1 `nolint_bare`، 3 `pragma_warning_disable` (تنخفض إلى 2 في الكوميت 2 من هذا الـ PR).
 - **التراجع:** `git revert -m 1 1254b7e`.
 - **الضبط:** `.github/scripts/expected_counts.json`، `.github/scripts/suppressions_baseline.json`، `.github/scripts/tidy_platform_exclusions.json`.
+
+### REG-051 · رفع الإصدار إلى 0.3.0 وإغلاق المحرك
+
+- **التاريخ:** 2026-12-07
+- **PR / كوميت:** PR توثيقي على فرع `docs/engine-closing` (حزمة إغلاق المحرك). لا تغيير سلوكي في الكود.
+- **ما تغيَّر:** رفع الإصدار `0.2.1` ← `0.3.0` في الملفات الستة التي تسمّيها §8 في `docs/PHASE_03_FOUNDATION_AND_HOST.md`: `CMakeLists.txt` (`VERSION 0.3.0`)، `vcpkg.json` (`"version": "0.3.0"`)، `engine/qcore-base/src/version.cpp` (`kMinor = 3`، `kPatch = 0`، و`kMajor` يبقى 0)، تعليقان في `engine/qcore-base/include/qcore/version.hpp`، توقّع `version_string()` في `engine/qcore-base/tests/test_qcore_base.cpp`، و`apps/qassimz-host/qassimz-host.rc` (`FILEVERSION`/`PRODUCTVERSION` = 0,3,0,0 و`FileVersion`/`ProductVersion` = "0.3.0.0").
+- **لماذا:** Phase 05 وPhase 06 مغلقتان، والمحرك يُغلق كوحدة واحدة. الإصدار كان ما زال يشير إلى نطاق v0.2.1 بعد أن هبطت كل تغييرات 0.3.0 على `main`.
+- **الملفات:** `CMakeLists.txt`، `vcpkg.json`، `engine/qcore-base/src/version.cpp`، `engine/qcore-base/include/qcore/version.hpp`، `engine/qcore-base/tests/test_qcore_base.cpp`، `apps/qassimz-host/qassimz-host.rc`.
+- **الثوابت والقيم:** `kMajor = 0`، `kMinor = 3`، `kPatch = 0`، فـ`version_string()` = "0.3.0". موارد الـ rc: `FILEVERSION 0,3,0,0` و`PRODUCTVERSION 0,3,0,0`. لا تغيير في `expected_counts.json`: عدد الاختبارات كما هو، واسم الاختبار `StringIsZeroTwoOne` بقي كما هو عن قصد (تغيير الاسم تغيير كود لا يلزم للإصدار).
+- **التراجع:** `git revert` على كوميتات الرفع الستة، أو إرجاع القيم الستة إلى `0.2.1` / `0,2,1,0` / `"0.2.1.0"` يدويًا. لا شيء يعتمد على الرقم غير عرضه في الواجهة وتوقّع الاختبار.
+- **الضبط:** الملفات الستة نفسها، وقاعدة §8 في `docs/PHASE_03_FOUNDATION_AND_HOST.md` هي المرجع عند أي رفع قادم.
 
 ---
 

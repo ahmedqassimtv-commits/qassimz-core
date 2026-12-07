@@ -1,7 +1,9 @@
 # Phase 06 — HOST INTEGRATION
 
 Status: **Steps 1-4 landed; all Step 4 items closed on hosted CI
-except GAP-02 (real Defender lock, owner's PC / Issue #26).**
+except GAP-02 (real Defender lock, owner's PC). Exit gate below:
+all hosted-CI criteria met; two owner-PC checks remain open and are
+accepted (see "Exit gate" and `docs/ACCEPTED_OPEN_ITEMS.md`).**
 Steps 2–3 went green on run #176 (9/9); the medium-fix batch
 that followed closed on run #180 (9/9, head `e414d31`).
 
@@ -27,6 +29,53 @@ public-API line, approved by the owner in this batch: the two
 change in `signature.hpp`. Issues #33, #34, #35 (runtime
 revocation pieces) stay open and unimplemented: all three depend on
 an update flow that does not exist yet.
+
+---
+
+## Exit gate
+
+Phase 06 is closed when every box below is checked or is listed as an
+accepted open item. State as of `main` after PR #70 and PR #71.
+
+- [x] **Storage live in the host.** `host::create` opens the storage
+  stack first when `storage_root` is set; unrecoverable failures return
+  the original storage error, recoverable ones run degraded with notes
+  (Step 1; `engine/qcore-host/src/host.cpp`, `storage_runtime.cpp`).
+- [x] **Worker supervised.** Job-object launch, per-launch session token,
+  PID and SID identity checks, versioned handshake proven by
+  `worker.ping`, bounded restart, ordered shutdown (Step 2).
+- [x] **Worker binary verified before every launch.** Content-hash pin
+  or Authenticode with a pinned thumbprint; signed manifest and
+  persistent rollback guard when a manifest is present. Failure is
+  terminal and visible (Step 3).
+- [x] **Visible failure.** Startup storage failures show an error box;
+  worker failure and post-startup storage errors reach the user through
+  `on_degraded` and the `host.degradation` bridge event (Steps 1-3).
+- [x] **Step 4 items 4.1 to 4.6 closed on hosted CI.** The standard-user
+  suites (4.1, 4.2) run in the `windows-msvc-release` job through
+  `.github/scripts/run_as_standard_user.ps1` with
+  `-ExpectedPassed 3` in `.github/workflows/ci.yml`; the real
+  `sleep_ms` tests (4.4) are in
+  `engine/qcore-storage/tests/test_storage_sleep_timing.cpp`.
+- [x] **No silent skips.** The GTEST_SKIP allow-list gate runs on every
+  test job and is empty.
+- [x] **Public API documented.** `docs/ENGINE_API.md`.
+- [ ] **CI green on the closing commit.** Record the run number and head
+  SHA here when closing: `run #____ at ________`. (Not verified when
+  this section was written.)
+- [ ] **Manual host run on the owner's PC** (`PHASE_03_FOUNDATION_AND_HOST.md`
+  §9). Not done. Accepted open item.
+- [ ] **GAP-02: real Defender lock.** Not covered. Accepted open item.
+
+A tag is not part of the gate. `phase-06-complete` points at the Phase
+06 merge (`16800c6`, 2026-12-05); hardening batches landed after it.
+Any `v0.3.0` tag is the owner's decision.
+
+### Accepted open items
+
+Full list with reasons: [`ACCEPTED_OPEN_ITEMS.md`](ACCEPTED_OPEN_ITEMS.md).
+In short: GAP-02, the Phase 03 §9 manual host run, and Issues #33, #34,
+#35 (deferred to an updater phase). None can close on a hosted runner.
 
 ---
 

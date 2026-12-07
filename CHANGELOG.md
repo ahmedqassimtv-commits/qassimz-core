@@ -1,6 +1,53 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-07
+
+Everything since `v0.2.1` (`bbd85f4`, 2026-12-03). Phase 05 and Phase 06 are
+closed; the engine is declared closed with two accepted owner-PC checks
+and the updater-phase deferrals in `docs/ACCEPTED_OPEN_ITEMS.md`.
+
+### Summary
+
+- **Phase 05, Security & Storage** (tag `phase-05-complete`): the
+  `qcore-security` and `qcore-storage` libraries, below.
+- **Phase 06, Host integration** (tag `phase-06-complete`, PR #40, plus
+  PR #47): storage, worker supervision and worker-binary verification
+  live in the host; Step 4 gaps 4.1, 4.2 and 4.4 closed on hosted CI.
+- **Findings batches:** the engine audit findings and review findings
+  were fixed in batches (PRs #41 to #44, #49, #51 to #56, #65, #66, #68
+  to #70), including host and storage hardening (F-10, F-11, F-12,
+  F-14, F-15, F-17), toolchain drift (F-08, F-09), portability and
+  `-Werror` (F-01, F-02, F-06), and the low-severity findings batch
+  (L-01, L-02, L-17).
+- **Worker trust root:** the worker is trusted by a build-generated
+  SHA-256 content pin, with Authenticode as an alternative (PR #57,
+  Order 52). No code-signing certificate is required to ship.
+- **Shell crash dialog:** the host registers `host.get_crash_notice`,
+  `host.open_crash_folder` and `host.ack_crash_notice` (PR #60).
+- **CI gates:** sharded clang-tidy and `/analyze` (PRs #45, #67), gate
+  fixes and honesty batches (PRs #48, #51), the standard-user CI step
+  for Credential Manager and the app-dir DLL probe, and the engine
+  change register gate (`docs/ENGINE_CHANGE_REGISTER.md`,
+  `.github/scripts/check_engine_register.py`, PR #63 carried by PR #71).
+- **Docs:** `docs/ENGINE_API.md` (new public API index),
+  `docs/ACCEPTED_OPEN_ITEMS.md`, the Phase 06 exit gate, bulk-transfer
+  design (`docs/QCORE_BULK_TRANSFER_DESIGN.md`) and the ANE research
+  set, README and Phase 05 corrections.
+- **Version:** 0.2.1 to 0.3.0 in the six files named by
+  `docs/PHASE_03_FOUNDATION_AND_HOST.md` §8.
+
+### Corrections to earlier entries
+
+- The `qassimz-smoke` entry below says it verifies atomic-write
+  behavior under real Defender. The Defender-lock steps (1 and 2 of
+  `docs/DEFENDER_SMOKE_PLAN.md`) have not been run; only the DPAPI
+  second-user check was (Issue #26, 2026-12-05). GAP-02 stays open.
+- The Phase 06 Step 3 entry below says the shipped app fails the
+  worker closed with `kSecurityNotConfigured` until a signer
+  thumbprint exists. Since PR #57 the worker is trusted by its content
+  hash pin; `kSecurityWorkerIntegrityMismatch` (2020) is the failure
+  for a worker that matches neither the pin nor a pinned signature.
+
 
 ### Added
 

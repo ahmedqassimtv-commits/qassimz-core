@@ -4,9 +4,16 @@ Native C++20 desktop platform for the QASSIMZ software system: a shared
 engine (Guardian, isolated workers, secure updates) plus a Win32 + WebView2
 host that reuses the existing React/TypeScript interfaces.
 
-> Phases 01–05 are closed (Phase 05: Security & Storage, closed
-> 2026-12-03; production signing keys pinned 2026-12-04). The
-> full audit this work is based on is `docs/QASSIMZ_MASTER_AUDIT.md`.
+> Phases 01–06 are closed in the repository: tags `phase-02-complete`,
+> `phase-03-complete`, `phase-05-complete` and `phase-06-complete` exist
+> (`phase-06-complete` sits on the Phase 06 merge of 2026-12-05; later
+> hardening batches are on `main` after it). Project version is 0.3.0.
+> Two things are not proven and are listed in
+> [`docs/ACCEPTED_OPEN_ITEMS.md`](docs/ACCEPTED_OPEN_ITEMS.md): the real
+> Defender lock smoke (GAP-02) and the manual host run on the owner's PC.
+> The public engine surface is documented in
+> [`docs/ENGINE_API.md`](docs/ENGINE_API.md). The full audit this work is
+> based on is `docs/QASSIMZ_MASTER_AUDIT.md`.
 
 ## Current state
 
@@ -23,28 +30,33 @@ host that reuses the existing React/TypeScript interfaces.
   SQLite database, settings, rollback store, instance lock).
   Apps: `qassimz-host`, `qassimz-ipc-worker`, plus
   `qassimz-smoke` (manual verification binary, not shipped).
-- Phase status: Phases 01–05 are closed. Phase 04 delivered IPC &
+- Phase status: Phases 01–06 are closed. Phase 04 delivered IPC &
   process isolation; Phase 05 delivered Security & Storage —
   process/DLL hardening, DPAPI envelopes, Ed25519 verification
   with rollback protection, atomic storage, and SQLite with
-  transactional migrations. The production Ed25519 signing and
+  transactional migrations; the production Ed25519 signing and
   revocation public keys are pinned (offline key ceremony
-  completed 2026-12-04), and real-machine verification under
-  standard Windows users (Defender-lock atomic writes, DPAPI
-  cross-user fail-closed) is done. Main CI is green (9/9 jobs).
-  The v0.2.1 amendment waves (`docs/V0_2_1.md`) are complete and
-  merged; project version is 0.2.1. Phase 06 Steps 1–4 are
-  complete, with 4.1, 4.2 and 4.4 declared as gaps:
-  the host opens its storage at startup (unrecoverable storage
-  failures stop startup with a visible error, recoverable ones
-  run in a visible degraded mode), launches and supervises
-  the IPC worker process (job-object containment incl. a one-process limit, verified
+  2026-12-04). Phase 06 wired those libraries into the host: it
+  opens its storage at startup (unrecoverable storage failures
+  stop startup with a visible error, recoverable ones run in a
+  visible degraded mode), launches and supervises the IPC worker
+  (job-object containment with a one-process limit, verified
   handshake, bounded restart; a worker failure degrades visibly
   instead of taking the host down), and verifies the worker
-  binary before every launch (Authenticode with a pinned signer
-  thumbprint, signed manifest through the pinned Ed25519 keys
-  and the persistent rollback guard; until a signing
-  certificate exists the worker fails closed, visibly).
+  binary before every launch (trusted by the build-generated
+  SHA-256 content pin, or by Authenticode with a pinned signer
+  thumbprint; plus the signed manifest and rollback guard when a
+  manifest is present; no code-signing certificate is required).
+  Phase 06 Step 4 items 4.1, 4.2 and 4.4 are closed on hosted CI
+  (standard-user suites, real `sleep_ms` timing).
+  Current state, plainly: everything that hosted CI can prove is
+  proven. Two checks need the owner's PC and are not done: the
+  real Windows Defender lock smoke (GAP-02, steps 1–2 of
+  `docs/DEFENDER_SMOKE_PLAN.md`) and the manual host run from
+  `docs/PHASE_03_FOUNDATION_AND_HOST.md` §9. Issues #33, #34 and
+  #35 (runtime revocation) are deferred to an updater phase. The
+  second-standard-user DPAPI check was run on the owner's PC on
+  2026-12-05 (Issue #26) and passed.
 
 ## Prerequisites (Windows)
 
