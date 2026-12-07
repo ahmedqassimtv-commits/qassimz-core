@@ -11,7 +11,7 @@
 namespace {
 
 TEST(Version, StringIsZeroTwoOne) {
-  EXPECT_EQ(qcore::version_string(), "0.2.1");
+  EXPECT_EQ(qcore::version_string(), "0.3.0");
 }
 
 TEST(Version, ComponentsMatchString) {
