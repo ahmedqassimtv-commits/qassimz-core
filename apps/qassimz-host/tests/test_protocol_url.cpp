@@ -112,6 +112,27 @@ TEST(ProtocolUrl, RejectsDeviceUncAndControlCharPaths) {
       parse_protocol_url("qassimz://open?path=C%3A%5C%FF%FE.qdt").has_value());
 }
 
+TEST(ProtocolUrl, RejectsUtf8SurrogateAfterDecoding) {
+  const auto res =
+      parse_protocol_url("qassimz://open?path=C%3A%5C%ED%A0%80.qdt");
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.error().code, qcore::host::kActivationBadPath);
+}
+
+TEST(ProtocolUrl, RejectsTwoByteOverlongUtf8AfterDecoding) {
+  const auto res =
+      parse_protocol_url("qassimz://open?path=C%3A%5C%C0%AF.qdt");
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.error().code, qcore::host::kActivationBadPath);
+}
+
+TEST(ProtocolUrl, RejectsFourByteOverlongUtf8AfterDecoding) {
+  const auto res =
+      parse_protocol_url("qassimz://open?path=C%3A%5C%F0%82%82%AC.qdt");
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.error().code, qcore::host::kActivationBadPath);
+}
+
 TEST(ProtocolUrl, DocTypeGrammarBounds) {
   EXPECT_FALSE(is_valid_protocol_doc_type(""));
   EXPECT_FALSE(is_valid_protocol_doc_type("a.b"));                // 2 segments

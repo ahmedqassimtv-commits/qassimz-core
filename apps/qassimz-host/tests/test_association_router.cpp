@@ -354,6 +354,30 @@ TEST(AssociationWin32, ProtocolUrlEndToEndProducesProtocolOriginRecord) {
   EXPECT_EQ(req.path, "C:\\Docs\\note.qdt");
 }
 
+TEST(AssociationWin32, RejectsClassesRootPrefixBypass) {
+  temp_dir dir;
+  qassimz::host_app::association_options opts;
+  opts.classes_root_subkey = "Software\\ClassesEvil";
+  opts.executable_path = dir.path() / "qassimz-host.exe";
+  opts.manifest_path = dir.path() / "uninstall_bypass.txt";
+
+  const auto res = qassimz::host_app::register_per_user_associations(opts);
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.error().code, qcore::errors::kInvalidArgument);
+}
+
+TEST(AssociationWin32, RejectsClassesRootWithParentTraversal) {
+  temp_dir dir;
+  qassimz::host_app::association_options opts;
+  opts.classes_root_subkey = "Software\\Classes\\..\\Evil";
+  opts.executable_path = dir.path() / "qassimz-host.exe";
+  opts.manifest_path = dir.path() / "uninstall_traversal.txt";
+
+  const auto res = qassimz::host_app::register_per_user_associations(opts);
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.error().code, qcore::errors::kInvalidArgument);
+}
+
 #endif  // defined(_WIN32)
 
 }  // namespace
