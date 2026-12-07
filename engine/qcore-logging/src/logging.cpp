@@ -505,13 +505,45 @@ void logger::writer_loop() {
         (void)0;
       }
     }
+    bool queue_empty = false;
     {
       const std::lock_guard<std::mutex> lock(queue_mutex_);
       if (pending_writes_ > 0) {
         --pending_writes_;
       }
+      queue_empty = queue_.empty();
     }
     drained_cv_.notify_all();
+    if (queue_empty) {
+      // The burst has drained: emit one coalesced summary for all
+      // records dropped during it instead of one line per write.
+      write_dropped_summary_if_needed();
+    }
+  }
+  write_dropped_summary_if_needed();
+}
+
+void logger::write_dropped_summary_if_needed() {
+  const std::size_t dropped =
+      dropped_count_.load(std::memory_order_relaxed);
+  if (dropped <= dropped_reported_) {
+    return;
+  }
+  const std::size_t unreported = dropped - dropped_reported_;
+  dropped_reported_ = dropped;
+  record summary;
+  summary.timestamp_text = now_timestamp();
+  summary.severity = level::warning;
+  summary.source = "logging";
+  summary.message = "dropped " + std::to_string(unreported) +
+                    " record(s) due to full queue";
+  try {
+    write_line_to_file(format_line(summary));
+  } catch (const std::exception& ex) {
+    record_file_error(std::string("dropped-record summary failed: ") +
+                      ex.what());
+  } catch (...) {
+    record_file_error("dropped-record summary failed");
   }
 }
 

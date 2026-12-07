@@ -172,6 +172,9 @@ class logger {
   // Writes one already-formatted line to the file, rotating first when the
   // file would exceed max_file_bytes. Runs on the writer thread only.
   void write_line_to_file(const std::string& line);
+  // Emits one summary line for records dropped since the last summary.
+  // Runs on the writer thread only.
+  void write_dropped_summary_if_needed();
   void rotate_file();
   void open_file();
   void record_file_error(const std::string& message);
@@ -198,6 +201,7 @@ class logger {
   std::size_t pending_writes_ = 0;  // queued but not yet written to disk
   bool stopping_ = false;
   std::atomic<std::size_t> dropped_count_{0};
+  std::size_t dropped_reported_ = 0;  // writer thread only
   std::thread writer_thread_;
 
   // File sink state — touched only by the writer thread, except

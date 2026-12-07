@@ -169,6 +169,44 @@ TEST(Logging, FileWritingAndFlushMakesContentPresent) {
 // LOG-01 (defect sweep Commit 3): CR/LF in a message, source, or
 // field must be escaped before writing, so one record is always one
 // physical line — a forged "\r\nFAKE" line can never appear.
+TEST(Logging, DroppedRecordsProduceSummaryLine) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "dropped.log";
+  // Frequent rotation keeps the single writer thread busy so the bounded
+  // queue fills under a multi-producer burst and records drop.
+  options.max_file_bytes = 8192;
+  options.max_rotated_files = 200;
+  logger log(options);
+  constexpr int kThreads = 8;
+  constexpr int kPerThread = 2000;
+  std::vector<std::thread> threads;
+  threads.reserve(kThreads);
+  for (int t = 0; t < kThreads; ++t) {
+    threads.emplace_back([&log] {
+      for (int i = 0; i < kPerThread; ++i) {
+        log.info("burst record filling the bounded file queue", "test");
+      }
+    });
+  }
+  for (auto& thread : threads) {
+    thread.join();
+  }
+  ASSERT_GT(log.dropped_count(), 0U);
+  ASSERT_TRUE(log.flush().has_value());
+  log.info("after-burst", "test");
+  ASSERT_TRUE(log.flush().has_value());
+  std::string all;
+  for (const auto& entry :
+       std::filesystem::directory_iterator(dir.path())) {
+    all += read_file(entry.path());
+  }
+  EXPECT_NE(all.find("[WARNING]"), std::string::npos);
+  EXPECT_NE(all.find("[logging]"), std::string::npos);
+  EXPECT_NE(all.find("dropped "), std::string::npos);
+  EXPECT_NE(all.find("record(s) due to full queue"), std::string::npos);
+}
+
 TEST(Logging, FatalRecordIsOnDiskWhenLogReturns) {
   TempDir dir;
   logger_options options = base_options();
