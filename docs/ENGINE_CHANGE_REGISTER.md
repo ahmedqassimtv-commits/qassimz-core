@@ -75,7 +75,8 @@
 | REG-050 | 2026-12-07 | PR #70 (`1254b7e`) | شامل/CI | إصلاحات LOW (L-01..L-17) وبوابات كشف الفشل (GATE-1..GATE-6) + CODEOWNERS |
 | REG-051 | 2026-12-07 | PR توثيقي (`docs/engine-closing`) | إصدار | رفع الإصدار 0.2.1 ← 0.3.0 في الملفات الستة، وإغلاق المحرك |
 | REG-052 | 2026-12-07 | PR #77 | `feat/activation-record` | ORDER 54 Stage 1 PR 1: activation record in qcore-host (validation, atomic write, consume, sweep, dedupe, bounded delivery), host error codes 1003-1010, portable + Win32 tests; no app handoff, no protocol or registry work |
-| REG-053 | 2026-12-07 | PR (Stage 1 PR 2) | `feat/single-instance-handoff` | ORDER 54 Stage 1 PR 2: app-side command-line parser (Stage 1C) and single-instance handoff (Stage 1B) in `apps/qassimz-host`, startup sweep + read-only no-reparse open, portable + Win32 two-process handoff tests; instance lock unchanged |
+| REG-053 | 2026-12-07 | PR #80 (`14dda26`) | `feat/single-instance-handoff` | ORDER 54 Stage 1 PR 2: app-side command-line parser (Stage 1C) and single-instance handoff (Stage 1B) in `apps/qassimz-host`, startup sweep + read-only no-reparse open, portable + Win32 two-process handoff tests; instance lock unchanged |
+| REG-054 | 2026-12-07 | PR #81 | `feat/activation-ui-bridge` | ORDER 54 Stage 1 PR 3: pending-activation state in `qcore-host`, dedicated activation poll timer (`kActivationTimerId = 2`, 200 ms) + teardown, `host.document_open` event + `host.get_pending_document`/`host.ack_document_open` handlers, UI listener + `check_document_open.js` |
 
 ---
 
@@ -674,6 +675,18 @@
 - **Verification**: Linux build + 533 tests green locally (`linux-gcc-debug`), `clang-tidy` clean on all touched C++ files, and all gate scripts (`check_suppressions.py`, `check_junit_counts.py`, `check_engine_register.py`, `check_test_seams.py`, `check_timeouts.py`) green; Win32 paths (`CommandLineToArgvW`, `open_document_readonly_no_reparse`, and the two-process `qassimz-host-handoff-probe` end-to-end test) verified on Windows CI.
 - **Revert**: revert this PR's commit(s); `engine/` is untouched.
 - **Notes**: no new third-party dependency, no new suppressions, no changes to `engine/`.
+
+### REG-054 · Pending activation state, activation timer, and UI bridge (ORDER 54, Stage 1, PR 3)
+
+- **Date**: 2026-12-07.
+- **PR/commit**: PR #81, branch `feat/activation-ui-bridge`, based on `14dda26` (PR #80 merge commit).
+- **What changed**: Added `host_options.activation_root` and `host_options.on_activation` in `qcore-host` (empty `activation_root` disables activation completely; non-empty is validated and secured via `prepare_activation_root` before any record is read, failing startup with a named error on failure). Added `pending_document`, `document_open_payload`, `pending_activation_state`, `prepare_activation_root`, and `poll_activation_once` in `activation.{hpp,cpp}`. Added timer-ID dispatch (`window::set_timer_id_callback`) and a dedicated activation polling timer (`kActivationTimerId = 2`, `kActivationPollIntervalMs = 200`) created beside `kMemoryTimerId` in `host::create` and killed beside it in `perform_shutdown` and `on_startup_failed`. Each poll tick scans once, consumes at most one record, applies `activation_dedupe`, updates `pending_activation_`, emits `host.document_open` through `bridge::make_event` with exactly five flat fields (`present`, `path`, `doc_type`, `origin`, `reason`), and invokes `on_activation` on the UI thread. Wired `options.activation_root`, `options.on_activation`, `host.get_pending_document`, and `host.ack_document_open` in `apps/qassimz-host/src/main.cpp`. Updated `apps/qassimz-host/ui/{app.js,index.html}` to request `host.get_pending_document` once on load, listen for `host.document_open`, and post `host.ack_document_open` only after the render/load path runs. Added `.github/scripts/check_document_open.js` and wired it into the existing CI UI step.
+- **Why**: ORDER 54 Stage 1 PR 3 (rules 24–34, ORDER 54 rules 47–58 & 188) — deliver consumed activation records to the UI without losing documents across page reloads.
+- **Files**: `engine/qcore-host/include/qcore/host/{activation.hpp,host.hpp,window.hpp}`, `engine/qcore-host/src/{activation.cpp,host.cpp,window.cpp}`, `engine/qcore-host/tests/{activation_holder.cpp,test_host_activation.cpp}`, `apps/qassimz-host/src/main.cpp`, `apps/qassimz-host/ui/{app.js,index.html}`, `.github/scripts/{check_document_open.js,expected_counts.json}`, `.github/workflows/ci.yml`, `docs/ENGINE_CHANGE_REGISTER.md`.
+- **Constants**: `kActivationTimerId` = 2 (`engine/qcore-host/src/host.cpp:115`), `kActivationPollIntervalMs` = 200 (`engine/qcore-host/src/host.cpp:116`), `kMemoryTimerId` = 1 (`engine/qcore-host/src/host.cpp:112`); portable helpers at `engine/qcore-host/include/qcore/host/activation.hpp:233,240,259,268`.
+- **Verification**: Linux build + 539 tests green locally (`linux-gcc-debug`, +6 portable tests in `test_host_activation.cpp`), `clang-tidy` clean, all three Node UI checks (`check_ui_events.js`, `check_crash_dialog.js`, `check_document_open.js`) green, and all Python gate scripts (`check_suppressions.py`, `check_junit_counts.py`, `check_engine_register.py`, `check_gtest_skips.py`, `check_test_seams.py`, `check_timeouts.py`) green; Win32 timer, bridge emit, two-process handoff, and reload-persistence tests (+4 Win32 tests) verified on Windows CI.
+- **Revert**: revert this PR's commit(s); no on-disk schema or bridge protocol version changed.
+- **Notes**: no new third-party dependency, no new suppressions, no new CI job; manual reload check on owner's machine recorded as owed.
 
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
 

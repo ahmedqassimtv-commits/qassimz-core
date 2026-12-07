@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 
+#include "qcore/json/json.hpp"
 #include "qcore/result.hpp"
 
 namespace qcore::host {
@@ -210,5 +211,66 @@ class activation_dedupe {
   std::string last_path_;
   std::optional<std::chrono::system_clock::time_point> last_open_;
 };
+
+// --- Pending activation state & bridge payload (ORDER 54, Stage 1, PR 3) ---
+
+// Flat payload carried by the host.document_open bridge event and the
+// host.get_pending_document response (ORDER 54 rule 48). Exactly these five
+// flat fields — no arrays, because the bridge rejects them.
+struct pending_document {
+  bool present = false;
+  std::string path;
+  std::string doc_type;
+  std::string origin;
+  std::string reason;
+
+  friend bool operator==(const pending_document&,
+                         const pending_document&) = default;
+};
+
+// Serializes `doc` as the flat five-field JSON object expected by
+// host.document_open and host.get_pending_document.
+[[nodiscard]] qcore::json::value document_open_payload(
+    const pending_document& doc);
+
+// Holds at most one pending activation in memory until the UI acknowledges
+// it (ORDER 54 rules 49-51). Reading via get() does not clear it so a
+// page reload receives the same document again; ack() clears it and a
+// second ack() is harmless.
+class pending_activation_state {
+ public:
+  void set(const activation_request& request);
+  void set(pending_document doc);
+  [[nodiscard]] bool has_pending() const noexcept;
+  [[nodiscard]] pending_document get() const;
+  bool ack() noexcept;
+
+ private:
+  std::optional<pending_document> pending_;
+};
+
+// Validates and secures `activation_root` at host startup (ORDER 54
+// rules 55-56):
+//   - Empty path: returns ok(false) — activation is disabled and nothing
+//     is created or read.
+//   - Non-empty path: ensures the directory exists and is secured before
+//     any record is read, returning ok(true) on success or a named error
+//     on failure (never a silent disable).
+[[nodiscard]] result<bool> prepare_activation_root(
+    const std::filesystem::path& activation_root);
+
+// One activation poll tick (ORDER 54 rules 30, 53, 57):
+//   - Empty `root`: returns std::nullopt without touching the filesystem.
+//   - Scans `root` once and consumes at most one record via take_record().
+//   - Records failing validation are already deleted and logged (file name
+//     only, never claimed path) by take_record(); no event is emitted.
+//   - Duplicate paths within the dedupe window are suppressed.
+[[nodiscard]] std::optional<activation_request> poll_activation_once(
+    const std::filesystem::path& root, activation_dedupe& dedupe,
+    std::chrono::system_clock::time_point now);
+
+// Real-clock convenience overload of poll_activation_once().
+[[nodiscard]] std::optional<activation_request> poll_activation_once(
+    const std::filesystem::path& root, activation_dedupe& dedupe);
 
 }  // namespace qcore::host

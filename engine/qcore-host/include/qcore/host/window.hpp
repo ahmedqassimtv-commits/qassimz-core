@@ -144,6 +144,10 @@ class window {
       std::function<void(bool visible)> callback);
   void set_webview_focus_callback(std::function<void()> callback);
   void set_timer_callback(std::function<void()> callback);
+  // Timer callback receiving the Win32 timer id (WM_TIMER wParam) so the
+  // host can dispatch multiple timers (memory sampling vs activation poll).
+  void set_timer_id_callback(
+      std::function<void(std::uintptr_t timer_id)> callback);
   // App-defined messages (Phase 06): the host posts one to move
   // work out of the timer callback into the message loop proper
   // (degradation delivery). post_app_message queues WM_APP + id;
@@ -196,6 +200,7 @@ class window {
   std::function<void(bool visible)> webview_visibility_callback_;
   std::function<void()> webview_focus_callback_;
   std::function<void()> timer_callback_;
+  std::function<void(std::uintptr_t timer_id)> timer_id_callback_;
   std::function<void(std::uint32_t id)> app_message_callback_;
   std::function<void()> end_session_callback_;
   // Saved placement for borderless fullscreen, as a pure mirror of

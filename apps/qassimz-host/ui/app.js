@@ -10,6 +10,7 @@
   var storageEl = document.getElementById("storage-status");
   var workerEl = document.getElementById("worker-status");
   var degradationEl = document.getElementById("degradation");
+  var documentEl = document.getElementById("document-open");
   var pending = new Map();
   var nextId = 1;
 
@@ -21,26 +22,25 @@
   function call(type, payload) {
     return new Promise(function (resolve, reject) {
       var id = "proof-" + nextId++;
-      pending.set(id, { resolve: resolve, reject: reject });
+      var timer = setTimeout(function () {
+        if (pending.has(id)) {
+          pending.delete(id);
+          reject(new Error("timeout waiting for " + type));
+        }
+      }, 5000);
+      pending.set(id, { resolve: resolve, reject: reject, timer: timer });
       window.chrome.webview.postMessage({
         v: 1,
         id: id,
         type: type,
         payload: payload || {}
       });
-      setTimeout(function () {
-        if (pending.has(id)) {
-          pending.delete(id);
-          reject(new Error("timeout waiting for " + type));
-        }
-      }, 5000);
     });
   }
 
-  // D-06: host events carry no pending id — handle the three
-  // event types by name before the id lookup, and render them.
-  // Rendering is defensive: a missing or partial payload renders
-  // defaults instead of throwing.
+  // D-06: host events carry no pending id — handle the event types by
+  // name before the id lookup, and render them. Rendering is defensive:
+  // a missing or partial payload renders defaults instead of throwing.
   function renderStorageStatus(payload) {
     var notes = payload && typeof payload.notes === "string" ? payload.notes : "";
     var degraded = !!(payload && payload.degraded);
@@ -72,6 +72,40 @@
     degradationEl.className = "bad";
   }
 
+  // ORDER 54 Stage 1 PR 3: render an opened document first, and only
+  // acknowledge after the load/render path succeeds. A payload with
+  // present !== true is ignored without acknowledging.
+  function renderDocumentOpen(payload) {
+    if (!payload || payload.present !== true) {
+      return false;
+    }
+    var docPath = typeof payload.path === "string" ? payload.path : "";
+    var docType = typeof payload.doc_type === "string" ? payload.doc_type : "";
+    var reason = typeof payload.reason === "string" ? payload.reason : "";
+    if (documentEl) {
+      if (reason) {
+        documentEl.textContent = "المستند: " + docPath + " — " + reason;
+        documentEl.className = "bad";
+      } else {
+        documentEl.textContent = docType
+          ? "المستند: " + docPath + " (" + docType + ")"
+          : "المستند: " + docPath;
+        documentEl.className = "ok";
+      }
+    }
+    return true;
+  }
+
+  function handleDocumentOpen(payload) {
+    if (!renderDocumentOpen(payload)) {
+      return;
+    }
+    call("host.ack_document_open", {}).catch(function () {
+      // Acknowledgement failure is non-fatal; the host keeps the pending
+      // document so a subsequent reload can retry.
+    });
+  }
+
   function handleEvent(msg) {
     if (!msg || typeof msg.type !== "string") {
       return false;
@@ -87,6 +121,10 @@
       }
       if (msg.type === "host.degradation") {
         renderDegradation(msg.payload);
+        return true;
+      }
+      if (msg.type === "host.document_open") {
+        handleDocumentOpen(msg.payload);
         return true;
       }
     } catch (err) {
@@ -107,6 +145,9 @@
     }
     var entry = pending.get(msg.id);
     pending.delete(msg.id);
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+    }
     if (msg.ok) {
       entry.resolve(msg.result);
     } else {
@@ -131,5 +172,14 @@
     })
     .catch(function (err) {
       setStatus("خطأ في الجسر: " + err.message, false);
+    });
+
+  // ORDER 54 Stage 1 PR 3: request any pending document once on load.
+  call("host.get_pending_document", {})
+    .then(function (doc) {
+      handleDocumentOpen(doc);
+    })
+    .catch(function () {
+      // Non-fatal: the host keeps the pending document until acknowledged.
     });
 })();

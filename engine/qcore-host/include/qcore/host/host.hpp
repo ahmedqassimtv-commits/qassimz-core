@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "qcore/error.hpp"
+#include "qcore/host/activation.hpp"
 #include "qcore/host/bridge.hpp"
 #include "qcore/host/lifecycle.hpp"
 #include "qcore/host/recovery.hpp"
@@ -195,6 +196,17 @@ struct host_options {
   // embedders with their own verification set this false; the
   // shipped app never does. The supervisor logs the opt-out.
   bool require_signed_worker = true;
+  // Activation records (ORDER 54, Stage 1, PR 3): directory polled on a
+  // dedicated timer for handoff records dropped by a second process. Empty
+  // by default, which disables activation completely (embedders and tests).
+  // When set, host::create() validates and secures it before any record is
+  // read; failure is a named startup failure, never a silent disable.
+  std::filesystem::path activation_root;
+  // Optional callback invoked on the UI thread after an activation record
+  // is consumed, stored as the pending document, and emitted as
+  // host.document_open. Exceptions from the callback are contained and
+  // logged by the host.
+  std::function<void(const activation_request&)> on_activation;
 };
 
 // User-visible storage state (Phase 06 Step 1): what the bridge
@@ -346,6 +358,14 @@ class host {
   qcore::result<void> emit_event(const std::string& type,
                                  const json_value& payload);
 
+  // Pending activation state (ORDER 54, Stage 1, PR 3, UI thread only):
+  // holds at most one pending document in memory until acknowledged by the
+  // UI via host.ack_document_open. Reading does not clear it so page
+  // reloads receive the document again.
+  pending_document pending_document_state() const;
+  bool ack_pending_document() noexcept;
+  void set_pending_document(const activation_request& request);
+
  private:
   host() = default;
 
@@ -380,6 +400,10 @@ class host {
   // Memory-timer poll (UI thread): queues a degradation when the
   // storage runtime records a new error after startup.
   void poll_storage_status();
+  // Activation-timer poll (UI thread, ORDER 54 Stage 1 PR 3): scans
+  // activation_root once, consumes at most one record, updates pending
+  // state, emits host.document_open, and invokes on_activation.
+  void poll_activation();
   // One queued degradation episode (D-28): snapshots worker and
   // storage state at queue time so deliver_degradations() reports
   // the state that caused the episode rather than re-reading live
@@ -446,6 +470,13 @@ class host {
   // creation/start failure (0 when none), so tests assert the
   // error code instead of prose fragments in failure_reason.
   int worker_setup_error_code_for_test() const;
+  // Test seams (ORDER 54 Stage 1 PR 3): observe activation timer ticks,
+  // timer teardown, and the last emitted host.document_open JSON event,
+  // and drive one activation poll directly on the UI thread.
+  std::string last_document_open_event_for_test() const;
+  std::uint64_t activation_timer_ticks_for_test() const;
+  bool activation_timer_killed_for_test() const;
+  void poll_activation_for_test();
 
  private:
 #endif
@@ -529,6 +560,8 @@ class host {
   bridge bridge_;
   recovery recovery_;
   host_options options_;
+  pending_activation_state pending_activation_;
+  activation_dedupe activation_dedupe_;
   // Pending process exit code (the named kExit* constants above).
   // request_shutdown() posts it as the WM_QUIT wParam; run() returns it
   // (or the loop's wParam, which is the same value).
@@ -556,6 +589,9 @@ class host {
   // it exactly once and clears the flag. The destructor deliberately does
   // not CoUninitialize (see host.cpp).
   bool com_initialized_ = false;
+  // True when options_.activation_root was non-empty and secured at
+  // create() time (ORDER 54 Stage 1 PR 3).
+  bool activation_enabled_ = false;
   // Shutdown latch: set by request_shutdown() BEFORE it marshals the
   // request to the UI thread (and by the UI-thread path itself), so a
   // shutdown requested during startup can never be lost between the

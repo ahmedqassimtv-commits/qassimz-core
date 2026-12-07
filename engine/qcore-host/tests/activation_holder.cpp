@@ -12,13 +12,27 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "qcore/host/activation.hpp"
+#include "qcore/path_text.hpp"
 #include "qcore/storage/atomic_file.hpp"
 
 int wmain(int argc, wchar_t* argv[]) {
+  if (argc == 4 && std::wstring(argv[1]) == L"--deliver") {
+    const std::filesystem::path root{argv[2]};
+    const std::filesystem::path doc_path{argv[3]};
+    qcore::host::activation_request req;
+    req.action = "open";
+    req.path = qcore::path_to_utf8(doc_path);
+    req.doc_type = "com.qassimz.document";
+    req.origin = "shell";
+    const auto delivered = qcore::host::deliver_activation(
+        root, req, std::chrono::milliseconds{10000});
+    return delivered.has_value() ? 0 : 5;
+  }
   if (argc != 3) {
     return 64;
   }
