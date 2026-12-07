@@ -4,6 +4,13 @@
 
 #include <sqlite3.h>
 
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+#include <cerrno>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -18,6 +25,8 @@
 #include "database_internal.hpp"
 #include "io_backend.hpp"
 #include "qcore/logging.hpp"
+#include "qcore/security/errors.hpp"
+#include "qcore/security/process_hardening.hpp"
 #include "qcore/storage/atomic_file.hpp"
 #include "qcore/storage/errors.hpp"
 
@@ -341,13 +350,155 @@ qcore::result<void> transaction::rollback() {
   return result;
 }
 
+namespace {
+
+qcore::result<void> verify_single_file_no_reparse(
+    const std::filesystem::path& path, const char* label) {
+  std::error_code ec;
+  const auto status = std::filesystem::symlink_status(path, ec);
+  if (ec) {
+    if (ec == std::errc::no_such_file_or_directory) {
+      return qcore::result<void>::ok();
+    }
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageIoFailed,
+        std::string("cannot stat ") + label + ": " + ec.message(), kCategory));
+  }
+  if (!std::filesystem::exists(status)) {
+    return qcore::result<void>::ok();
+  }
+  if (std::filesystem::is_symlink(status)) {
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::security::errors::kSecurityReparsePointRejected,
+        std::string(label) + " is a symlink or reparse point", kCategory));
+  }
+  if (!std::filesystem::is_regular_file(status)) {
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageIoFailed, std::string(label) + " is not a regular file",
+        kCategory));
+  }
+
+#if defined(_WIN32)
+  qcore::security::open_file_options open_opts;
+  open_opts.access = qcore::security::file_access::read;
+  open_opts.share = qcore::security::file_share::read;
+  auto opened = qcore::security::open_file_no_reparse(path, open_opts);
+  if (!opened.has_value()) {
+    if (opened.error().code ==
+            qcore::security::errors::kSecurityReparsePointRejected ||
+        opened.error().code ==
+            qcore::security::errors::kSecurityPathOutsideRoot) {
+      return qcore::result<void>::err(opened.error());
+    }
+    if (opened.error().code == qcore::errors::kNotFound) {
+      return qcore::result<void>::ok();
+    }
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageIoFailed,
+        std::string("cannot verify ") + label + ": " + opened.error().message,
+        kCategory));
+  }
+  const std::filesystem::path parent = path.parent_path();
+  if (!parent.empty()) {
+    auto within = qcore::security::is_handle_within_root(parent, opened.value());
+    if (!within.has_value()) {
+      return qcore::result<void>::err(within.error());
+    }
+    if (!within.value()) {
+      return qcore::result<void>::err(qcore::make_error(
+          qcore::security::errors::kSecurityPathOutsideRoot,
+          std::string(label) + " escaped parent directory", kCategory));
+    }
+  }
+#else
+  const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) {
+    if (errno == ELOOP) {
+      return qcore::result<void>::err(qcore::make_error(
+          qcore::security::errors::kSecurityReparsePointRejected,
+          std::string(label) + " is a symlink or reparse point", kCategory));
+    }
+    if (errno == ENOENT) {
+      return qcore::result<void>::ok();
+    }
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageIoFailed,
+        std::string("cannot open ") + label + " for verification: " +
+            std::strerror(errno),
+        kCategory));
+  }
+  struct stat st {};
+  const int fstat_rc = ::fstat(fd, &st);
+  const int fstat_err = errno;
+  (void)::close(fd);
+  if (fstat_rc != 0) {
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageIoFailed,
+        std::string("cannot fstat ") + label + ": " + std::strerror(fstat_err),
+        kCategory));
+  }
+  if (!S_ISREG(st.st_mode)) {
+    return qcore::result<void>::err(qcore::make_error(
+        errors::kStorageIoFailed, std::string(label) + " is not a regular file",
+        kCategory));
+  }
+#endif
+  return qcore::result<void>::ok();
+}
+
+qcore::result<void> verify_database_path_no_reparse(
+    const std::filesystem::path& path) {
+  const std::filesystem::path parent = path.parent_path();
+  if (!parent.empty()) {
+    std::error_code parent_ec;
+    const auto parent_status = std::filesystem::symlink_status(parent, parent_ec);
+    if (parent_ec && parent_ec != std::errc::no_such_file_or_directory) {
+      return qcore::result<void>::err(qcore::make_error(
+          errors::kStorageIoFailed,
+          "cannot stat database parent directory: " + parent_ec.message(),
+          kCategory));
+    }
+    if (!parent_ec && std::filesystem::is_symlink(parent_status)) {
+      return qcore::result<void>::err(qcore::make_error(
+          qcore::security::errors::kSecurityReparsePointRejected,
+          "database parent directory is a symlink or reparse point",
+          kCategory));
+    }
+    if (!parent_ec && std::filesystem::exists(parent_status) &&
+        !std::filesystem::is_directory(parent_status)) {
+      return qcore::result<void>::err(qcore::make_error(
+          errors::kStorageIoFailed,
+          "database parent path is not a directory", kCategory));
+    }
+  }
+  auto main_ok = verify_single_file_no_reparse(path, "database file");
+  if (!main_ok.has_value()) {
+    return main_ok;
+  }
+  for (const char* suffix : {"-wal", "-shm", "-journal"}) {
+    std::filesystem::path sidecar = path;
+    sidecar += suffix;
+    auto sidecar_ok = verify_single_file_no_reparse(sidecar, "database sidecar");
+    if (!sidecar_ok.has_value()) {
+      return sidecar_ok;
+    }
+  }
+  return qcore::result<void>::ok();
+}
+
+}  // namespace
+
 qcore::result<database> database::open(
     const std::filesystem::path& path,
     std::uint32_t max_supported_schema_version) {
+  auto path_safe = verify_database_path_no_reparse(path);
+  if (!path_safe.has_value()) {
+    return qcore::result<database>::err(path_safe.error());
+  }
   const std::string utf8_path = path_to_utf8(path);
   bool exists = false;
   std::error_code stat_ec;
-  const auto status = std::filesystem::status(path, stat_ec);
+  const auto status = std::filesystem::symlink_status(path, stat_ec);
   if (stat_ec && stat_ec != std::errc::no_such_file_or_directory) {
     return qcore::result<database>::err(qcore::make_error(
         errors::kStorageIoFailed,
