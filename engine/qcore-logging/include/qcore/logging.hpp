@@ -125,6 +125,12 @@ class logger {
   std::size_t copy_recent_breadcrumbs(
       std::span<breadcrumb_snapshot> out) const noexcept;
 
+  // Crash-safe wrapper around the global instance (F-18): if instance()
+  // has not been constructed yet (or has already been destroyed), returns
+  // 0 without constructing the global logger or allocating.
+  static std::size_t copy_recent_breadcrumbs_if_constructed(
+      std::span<breadcrumb_snapshot> out) noexcept;
+
   // Records dropped because the async file queue was full.
   std::size_t dropped_count() const;
 

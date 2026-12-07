@@ -62,11 +62,12 @@ class posix_backend final : public io_backend {
  public:
   qcore::result<qcore::security::unique_file_handle> create_new(
       const std::filesystem::path& path) override {
-    const int fd =
-        ::open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    const int fd = ::open(
+        path.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC,
+        0600);
     if (fd < 0) {
       return qcore::result<qcore::security::unique_file_handle>::err(
-          posix_error("open temp file", errno));
+          open_error("open temp file", errno));
     }
     return qcore::result<qcore::security::unique_file_handle>::ok(
         qcore::security::unique_file_handle(encode_fd(fd)));
@@ -229,7 +230,8 @@ class posix_backend final : public io_backend {
     // Durability of the rename itself: fsync the parent directory.
     const std::filesystem::path parent = target.parent_path();
     const int dir_fd =
-        ::open(parent.empty() ? "." : parent.c_str(), O_RDONLY | O_CLOEXEC);
+        ::open(parent.empty() ? "." : parent.c_str(),
+               O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir_fd >= 0) {
       (void)::fsync(dir_fd);
       (void)::close(dir_fd);

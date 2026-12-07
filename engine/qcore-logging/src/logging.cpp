@@ -65,6 +65,10 @@ logger_options& global_options_storage() {
   return options;
 }
 
+// Tracks whether logger::instance() is currently live so the crash handler
+// can read breadcrumbs without triggering static-local construction (F-18).
+std::atomic<const logger*> g_global_instance{nullptr};
+
 }  // namespace
 
 std::string_view level_name(level value) {
@@ -94,6 +98,9 @@ logger::logger(logger_options options)
 }
 
 logger::~logger() {
+  if (g_global_instance.load(std::memory_order_acquire) == this) {
+    g_global_instance.store(nullptr, std::memory_order_release);
+  }
   // A destructor must never let an exception escape
   // (bugprone-exception-escape): flush() and join() can throw, so the whole
   // shutdown is best-effort under try/catch. The catch keeps the shutdown
@@ -203,6 +210,7 @@ void logger::fatal(std::string message, std::string source,
 
 logger& logger::instance() {
   static logger global{global_options_storage()};
+  g_global_instance.store(&global, std::memory_order_release);
   return global;
 }
 
@@ -227,6 +235,16 @@ void copy_bounded(char (&dest)[N], std::string_view value) noexcept {
 }
 
 }  // namespace
+
+std::size_t logger::copy_recent_breadcrumbs_if_constructed(
+    std::span<breadcrumb_snapshot> out) noexcept {
+  const logger* instance_ptr =
+      g_global_instance.load(std::memory_order_acquire);
+  if (instance_ptr == nullptr) {
+    return 0;
+  }
+  return instance_ptr->copy_recent_breadcrumbs(out);
+}
 
 std::size_t logger::copy_recent_breadcrumbs(
     std::span<breadcrumb_snapshot> out) const noexcept {

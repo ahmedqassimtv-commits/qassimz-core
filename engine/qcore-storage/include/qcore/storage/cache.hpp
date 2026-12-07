@@ -68,7 +68,7 @@ class cache {
 
  private:
   struct entry_info {
-    std::uint64_t size = 0;        // payload bytes
+    std::uint64_t size = 0;  // on-disk entry bytes (header + key + payload)
     std::int64_t last_day = 0;
   };
 

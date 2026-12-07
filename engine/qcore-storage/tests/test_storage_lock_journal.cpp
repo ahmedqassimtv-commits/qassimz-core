@@ -81,7 +81,59 @@ TEST_F(LockJournalTest, InstanceLockRejectsReparsePoint) {
                             std::istreambuf_iterator<char>()};
   EXPECT_EQ(content, "untouched");
 }
+
+TEST_F(LockJournalTest, F21_IoBackendOpensRejectSymlinks) {
+  // F-21: every io_backend open site refuses to follow symlinks and leaves
+  // the symlink target untouched.
+  const auto target = dir_ / "real.dat";
+  std::ofstream(target, std::ios::binary) << "untouched";
+  const auto link = dir_ / "link.dat";
+  std::filesystem::create_symlink(target, link);
+
+  auto& backend = qcore::storage::detail::default_io_backend();
+
+  auto appended = backend.open_append(link);
+  ASSERT_FALSE(appended.has_value());
+  EXPECT_EQ(appended.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
+
+  auto rw = backend.open_read_write(link);
+  ASSERT_FALSE(rw.has_value());
+  EXPECT_EQ(rw.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
+
+  auto locked = backend.open_lock_file(link);
+  ASSERT_FALSE(locked.has_value());
+  EXPECT_EQ(locked.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
+
+  auto read_res = backend.read_all(link);
+  ASSERT_FALSE(read_res.has_value());
+  EXPECT_EQ(read_res.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
+
+  auto created = backend.create_new(link);
+  ASSERT_FALSE(created.has_value());
+
+  std::ifstream in(target, std::ios::binary);
+  const std::string content{std::istreambuf_iterator<char>(in),
+                            std::istreambuf_iterator<char>()};
+  EXPECT_EQ(content, "untouched");
+}
 #endif
+
+TEST_F(LockJournalTest, F21_IoBackendOpensRejectDirectories) {
+  // F-21: every io_backend file open refuses a directory target.
+  const auto subdir = dir_ / "subdir";
+  std::filesystem::create_directories(subdir);
+
+  auto& backend = qcore::storage::detail::default_io_backend();
+  EXPECT_FALSE(backend.open_append(subdir).has_value());
+  EXPECT_FALSE(backend.open_read_write(subdir).has_value());
+  EXPECT_FALSE(backend.open_lock_file(subdir).has_value());
+  EXPECT_FALSE(backend.read_all(subdir).has_value());
+  EXPECT_FALSE(backend.create_new(subdir).has_value());
+}
 
 TEST_F(LockJournalTest, JournalRoundTripPending) {
   const auto path = dir_ / "journal.log";

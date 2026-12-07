@@ -13,7 +13,11 @@
 # Behaviour never switches on the QASSIMZ_BUILD_TESTS option; the
 # define lives on the test target alone.
 add_executable(qassimz-ipc-worker src/main.cpp)
-add_executable(qassimz-ipc-worker-test src/main.cpp src/registration.cpp)
+add_executable(qassimz-ipc-worker-test
+  src/main.cpp
+  src/registration.cpp
+  src/token_load.cpp
+)
 
 foreach(worker_target qassimz-ipc-worker qassimz-ipc-worker-test)
   target_link_libraries(${worker_target} PRIVATE
@@ -82,7 +86,10 @@ add_custom_target(qassimz-worker-digest
 # qassimz-ipc-worker-prod-tests links the same objects, so the
 # production test exercises the shipped registration code rather
 # than a header-only stand-in. Compiled without QASSIMZ_TESTING.
-add_library(qassimz-ipc-worker-prod-objects OBJECT src/registration.cpp)
+add_library(qassimz-ipc-worker-prod-objects OBJECT
+  src/registration.cpp
+  src/token_load.cpp
+)
 target_link_libraries(qassimz-ipc-worker-prod-objects PUBLIC
   qcore-ipc
   qcore-security
