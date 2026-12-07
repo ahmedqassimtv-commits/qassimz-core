@@ -1,0 +1,19 @@
+{
+  // No "image" and no "build" on purpose: with neither, Codespaces keeps using
+  // GitHub's default dev container image, so this file does not change the
+  // container, its build time, or its storage. It only pins extensions so every
+  // codespace for this repository gets the C++/CMake tooling without a prompt.
+  "name": "qassimz-core (C++/CMake)",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        // C/C++ + CMake Tools + themes (the pack Codespaces was prompting for).
+        "ms-vscode.cpptools-extension-pack",
+        // CMake language support: syntax for CMakeLists.txt and *.cmake.
+        "twxs.cmake",
+        // This repo is gated by GitHub Actions on every pull request.
+        "GitHub.vscode-github-actions"
+      ]
+    }
+  }
+}
