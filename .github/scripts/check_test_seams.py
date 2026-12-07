@@ -176,7 +176,13 @@ def find_headers(root: Path) -> list[Path]:
     return headers
 
 
-def check(root: Path) -> int:
+# Minimum seam count for the real tree. Measured on main 3eec6af:
+# 13 seams. The floor sits at the current count so a tree that loses
+# its test seams (down to zero) fails instead of passing vacuously.
+MIN_SEAMS = 13
+
+
+def check(root: Path, min_seams: int = 0) -> int:
     failures = []
     checked = 0
     for header in find_headers(root):
@@ -213,6 +219,11 @@ def check(root: Path) -> int:
                     f"{sorted(def_guard)} — the definition is not "
                     f"compiled where the declaration is visible")
                 print(f"seam {name} ({rel}): GUARD VIOLATION")
+    if checked < min_seams:
+        print(f"::error::test seam count {checked} is below the minimum "
+              f"{min_seams} (test seams must not silently disappear)")
+        failures.append(
+            f"test seam count {checked} below minimum {min_seams}")
     if failures:
         for failure in failures:
             print(failure, file=sys.stderr)
@@ -293,7 +304,7 @@ def main(argv: list[str]) -> int:
     if len(argv) > 1 and argv[1] == "--self-test":
         return self_test()
     root = Path(argv[1]) if len(argv) > 1 else Path.cwd()
-    return check(root)
+    return check(root, MIN_SEAMS)
 
 
 if __name__ == "__main__":
