@@ -20,6 +20,8 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -158,19 +160,28 @@ inline bool run_bounded(std::function<void()> fn,
     std::mutex mutex;
     std::condition_variable cv;
     bool done = false;
+    bool threw = false;
   };
   auto state = std::make_shared<completion>();
   std::thread helper;
   try {
     helper = std::thread([state, fn = std::move(fn)] {
+      bool escaped = false;
       try {
         fn();
+      } catch (const std::exception& ex) {
+        escaped = true;
+        std::fprintf(stderr, "teardown_watchdog: bounded helper threw: %s\n",
+                     ex.what());
       } catch (...) {
-        // Bounded helper must never terminate on an escaped exception.
-        (void)0;
+        escaped = true;
+        std::fprintf(
+            stderr,
+            "teardown_watchdog: bounded helper threw unknown exception\n");
       }
       {
         std::lock_guard lock(state->mutex);
+        state->threw = escaped;
         state->done = true;
       }
       state->cv.notify_all();
@@ -182,17 +193,19 @@ inline bool run_bounded(std::function<void()> fn,
     return false;
   }
   bool completed = false;
+  bool threw = false;
   {
     std::unique_lock lock(state->mutex);
     completed = state->cv.wait_for(lock, deadline,
                                    [&state] { return state->done; });
+    threw = state->threw;
   }
   if (completed) {
     helper.join();
   } else {
     helper.detach();
   }
-  return completed;
+  return completed && !threw;
 }
 
 }  // namespace qcore::host::detail
