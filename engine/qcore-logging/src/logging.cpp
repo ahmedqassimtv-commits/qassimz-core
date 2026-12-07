@@ -68,6 +68,12 @@ logger_options& global_options_storage() {
 // Tracks whether logger::instance() is currently live so the crash handler
 // can read breadcrumbs without triggering static-local construction (F-18).
 std::atomic<const logger*> g_global_instance{nullptr};
+// Reader fence for crash-path breadcrumb copies: readers register in
+// g_global_readers and re-validate g_global_alive before touching the
+// global logger; ~logger() closes the fence and waits for registered
+// readers to drain before member destruction can begin.
+std::atomic<bool> g_global_alive{false};
+std::atomic<std::size_t> g_global_readers{0};
 
 }  // namespace
 
@@ -99,7 +105,11 @@ logger::logger(logger_options options)
 
 logger::~logger() {
   if (g_global_instance.load(std::memory_order_acquire) == this) {
-    g_global_instance.store(nullptr, std::memory_order_release);
+    g_global_alive.store(false, std::memory_order_seq_cst);
+    g_global_instance.store(nullptr, std::memory_order_seq_cst);
+    while (g_global_readers.load(std::memory_order_seq_cst) > 0) {
+      std::this_thread::yield();
+    }
   }
   // A destructor must never let an exception escape
   // (bugprone-exception-escape): flush() and join() can throw, so the whole
@@ -170,11 +180,52 @@ void logger::log(level severity, std::string message, std::string source,
   }
   if (options_.debugger_sink) {
 #ifdef _WIN32
-    OutputDebugStringA((line + '\n').c_str());
+    // Log lines are UTF-8; the ANSI debug-string API would reinterpret
+    // them in the system code page and mangle non-ASCII text, so convert
+    // to UTF-16 and use the wide API.
+    const std::string utf8_line = line + '\n';
+    const int wide_size = ::MultiByteToWideChar(
+        CP_UTF8, MB_ERR_INVALID_CHARS, utf8_line.data(),
+        static_cast<int>(utf8_line.size()), nullptr, 0);
+    if (wide_size > 0) {
+      std::wstring wide_line(static_cast<std::size_t>(wide_size), L'\0');
+      if (::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                utf8_line.data(),
+                                static_cast<int>(utf8_line.size()),
+                                wide_line.data(), wide_size) ==
+          wide_size) {
+        ::OutputDebugStringW(wide_line.c_str());
+      }
+    }
 #endif
   }
   if (!options_.file_path.empty()) {
-    enqueue_for_file(std::move(line));
+    if (severity == level::fatal) {
+      // A fatal record must reach the file before log() returns instead
+      // of waiting in the async queue: drain queued records first (so
+      // the fatal line is not dropped behind a full queue), enqueue the
+      // fatal line, then drain again. If the pre-drain fails (e.g.
+      // writer thread timed out), count the drop and report the drain
+      // failure on the line rather than pretending it reached disk.
+      const qcore::result<void> pre_drain = flush();
+      if (!pre_drain.has_value()) {
+        dropped_count_.fetch_add(1, std::memory_order_relaxed);
+        record_file_error("fatal log pre-drain failed: " +
+                          pre_drain.error().message);
+        line += " [fatal_drain_failed: " + pre_drain.error().message + "]";
+        std::cerr << line << '\n';
+        std::cerr.flush();
+      } else {
+        enqueue_for_file(std::move(line));
+        const qcore::result<void> post_drain = flush();
+        if (!post_drain.has_value()) {
+          record_file_error("fatal log post-drain failed: " +
+                            post_drain.error().message);
+        }
+      }
+    } else {
+      enqueue_for_file(std::move(line));
+    }
   }
 }
 
@@ -210,6 +261,7 @@ void logger::fatal(std::string message, std::string source,
 
 logger& logger::instance() {
   static logger global{global_options_storage()};
+  g_global_alive.store(true, std::memory_order_release);
   g_global_instance.store(&global, std::memory_order_release);
   return global;
 }
@@ -238,7 +290,7 @@ void copy_bounded(char (&dest)[N], std::string_view value) noexcept {
 
 std::size_t logger::copy_recent_breadcrumbs_if_constructed(
     std::span<breadcrumb_snapshot> out, bool* out_available) noexcept {
-  const logger* instance_ptr =
+  const logger* const instance_ptr =
       g_global_instance.load(std::memory_order_acquire);
   if (instance_ptr == nullptr) {
     if (out_available != nullptr) {
@@ -246,7 +298,19 @@ std::size_t logger::copy_recent_breadcrumbs_if_constructed(
     }
     return 0;
   }
-  return instance_ptr->copy_recent_breadcrumbs(out, out_available);
+  g_global_readers.fetch_add(1, std::memory_order_seq_cst);
+  if (!g_global_alive.load(std::memory_order_seq_cst) ||
+      g_global_instance.load(std::memory_order_acquire) != instance_ptr) {
+    g_global_readers.fetch_sub(1, std::memory_order_seq_cst);
+    if (out_available != nullptr) {
+      *out_available = false;
+    }
+    return 0;
+  }
+  const std::size_t copied =
+      instance_ptr->copy_recent_breadcrumbs(out, out_available);
+  g_global_readers.fetch_sub(1, std::memory_order_seq_cst);
+  return copied;
 }
 
 std::size_t logger::copy_recent_breadcrumbs(
@@ -345,7 +409,8 @@ std::optional<std::string> logger::file_error() const {
 
 // LOG-01: one record is one physical line in every sink. CR and LF
 // in caller-controlled text (message, source, field key/value) are
-// escaped as the two-character sequences \\r and \\n, and backslash
+// escaped as the two-character sequences \\r and \\n, other C0
+// controls and DEL as \\xHH, and backslash
 // itself is doubled so the escaping stays unambiguous. format_line
 // is the single choke point: console, debugger, file, and the ring
 // buffer all consume its output.
@@ -364,6 +429,15 @@ std::string escape_line_breaks(std::string_view text) {
       out += "\\r";
     } else if (c == '\n') {
       out += "\\n";
+    } else if (static_cast<unsigned char>(c) < 0x20 ||
+               static_cast<unsigned char>(c) == 0x7F) {
+      // Remaining C0 controls and DEL would corrupt terminals and log
+      // parsers (ANSI escapes, bells, NULs); render them as \xHH.
+      constexpr char kHex[] = "0123456789ABCDEF";
+      const auto byte = static_cast<unsigned char>(c);
+      out += "\\x";
+      out += kHex[(byte >> 4) & 0xF];
+      out += kHex[byte & 0xF];
     } else {
       out += c;
     }
@@ -432,17 +506,60 @@ record logger::redact(record rec) const {
 }
 
 bool logger::key_is_sensitive(std::string_view key) {
-  static constexpr std::string_view kNeedles[] = {
-      "password", "passwd", "token", "secret", "api_key", "api-key", "auth"};
-  std::string lowered;
-  lowered.reserve(key.size());
-  for (const char c : key) {
-    const char lower =
-        (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
-    lowered.push_back(lower);
+  // Match on token boundaries, not raw substrings: split the key into
+  // lower-cased tokens on non-alphanumeric delimiters and camel-case
+  // transitions. A substring rule for "auth" also redacted innocent
+  // keys such as "author" and "authority"; token matching keeps
+  // "auth", "auth_token", "x-auth" and "authorization" sensitive
+  // without those false positives.
+  std::vector<std::string> tokens;
+  std::string current;
+  const auto flush_token = [&tokens, &current] {
+    if (!current.empty()) {
+      tokens.push_back(current);
+      current.clear();
+    }
+  };
+  const auto is_upper = [](char c) { return c >= 'A' && c <= 'Z'; };
+  const auto is_lower = [](char c) { return c >= 'a' && c <= 'z'; };
+  const auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
+  for (std::size_t i = 0; i < key.size(); ++i) {
+    const char c = key[i];
+    if (!is_upper(c) && !is_lower(c) && !is_digit(c)) {
+      flush_token();
+      continue;
+    }
+    if (!current.empty()) {
+      const char prev = key[i - 1];
+      const bool next_lower =
+          i + 1 < key.size() && is_lower(key[i + 1]);
+      if (((is_lower(prev) || is_digit(prev)) && is_upper(c)) ||
+          (is_upper(prev) && is_upper(c) && next_lower)) {
+        flush_token();
+      }
+    }
+    current.push_back(is_upper(c) ? static_cast<char>(c - 'A' + 'a') : c);
   }
-  for (const std::string_view needle : kNeedles) {
-    if (lowered.find(needle) != std::string::npos) {
+  flush_token();
+  const auto starts_with = [](const std::string& token,
+                              std::string_view prefix) {
+    return token.size() >= prefix.size() &&
+           token.compare(0, prefix.size(), prefix) == 0;
+  };
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    const std::string& token = tokens[i];
+    if (token == "auth" || token == "authorization" ||
+        token == "authentication" || token == "authenticate" ||
+        token == "oauth" || token == "xauth" || token == "authcode" ||
+        token == "apikey") {
+      return true;
+    }
+    if (starts_with(token, "password") || starts_with(token, "passwd") ||
+        starts_with(token, "token") || starts_with(token, "secret")) {
+      return true;
+    }
+    if (token == "api" && i + 1 < tokens.size() &&
+        tokens[i + 1] == "key") {
       return true;
     }
   }
@@ -482,7 +599,9 @@ void logger::writer_loop() {
     std::string line;
     {
       std::unique_lock<std::mutex> lock(queue_mutex_);
-      queue_cv_.wait(lock, [this] { return !queue_.empty() || stopping_; });
+      queue_cv_.wait(lock, [this] {
+        return stopping_ || (!writer_paused_ && !queue_.empty());
+      });
       if (queue_.empty()) {
         break;  // stopping_ must be true: the wait predicate guarantees it.
       }
@@ -504,13 +623,45 @@ void logger::writer_loop() {
         (void)0;
       }
     }
+    bool queue_empty = false;
     {
       const std::lock_guard<std::mutex> lock(queue_mutex_);
       if (pending_writes_ > 0) {
         --pending_writes_;
       }
+      queue_empty = queue_.empty();
     }
     drained_cv_.notify_all();
+    if (queue_empty) {
+      // The burst has drained: emit one coalesced summary for all
+      // records dropped during it instead of one line per write.
+      write_dropped_summary_if_needed();
+    }
+  }
+  write_dropped_summary_if_needed();
+}
+
+void logger::write_dropped_summary_if_needed() {
+  const std::size_t dropped =
+      dropped_count_.load(std::memory_order_relaxed);
+  if (dropped <= dropped_reported_) {
+    return;
+  }
+  const std::size_t unreported = dropped - dropped_reported_;
+  dropped_reported_ = dropped;
+  record summary;
+  summary.timestamp_text = now_timestamp();
+  summary.severity = level::warning;
+  summary.source = "logging";
+  summary.message = "dropped " + std::to_string(unreported) +
+                    " record(s) due to full queue";
+  try {
+    write_line_to_file(format_line(summary));
+  } catch (const std::exception& ex) {
+    record_file_error(std::string("dropped-record summary failed: ") +
+                      ex.what());
+  } catch (...) {
+    record_file_error("dropped-record summary failed");
   }
 }
 
@@ -541,19 +692,21 @@ void logger::write_line_to_file(const std::string& line) {
     return;
   }
   current_file_bytes_ += line.size() + 1;
+  clear_file_error();
 }
 
 void logger::rotate_file() {
   if (options_.max_rotated_files == 0) {
     // No rotated files are kept: truncate the current file and continue.
     file_.close();
-    file_.open(options_.file_path, std::ios::out | std::ios::trunc);
+    file_.open(options_.file_path, std::ios::out | std::ios::trunc | std::ios::binary);
     if (!file_.is_open()) {
       record_file_error("failed to reopen log file '" +
                         qcore::path_to_utf8(options_.file_path) +
                         "' after rotation");
       return;
     }
+    clear_file_error();
     current_file_bytes_ = 0;
     return;
   }
@@ -596,13 +749,14 @@ void logger::rotate_file() {
                       "': " + ec.message());
     ec.clear();
   }
-  file_.open(options_.file_path, std::ios::out | std::ios::trunc);
+  file_.open(options_.file_path, std::ios::out | std::ios::trunc | std::ios::binary);
   if (!file_.is_open()) {
     record_file_error("failed to reopen log file '" +
                       qcore::path_to_utf8(options_.file_path) +
                       "' after rotation");
     return;
   }
+  clear_file_error();
   current_file_bytes_ = 0;
 }
 
@@ -628,13 +782,15 @@ void logger::open_file() {
       return;
     }
   }
-  file_.open(options_.file_path, std::ios::out | std::ios::app);
+  file_.open(options_.file_path,
+             std::ios::out | std::ios::app | std::ios::binary);
   if (!file_.is_open()) {
     record_file_error("failed to open log file '" +
                       qcore::path_to_utf8(options_.file_path) + "'");
     return;
   }
   current_file_bytes_ = static_cast<std::size_t>(existing);
+  clear_file_error();
 }
 
 void logger::record_file_error(const std::string& message) {
@@ -643,5 +799,26 @@ void logger::record_file_error(const std::string& message) {
     file_error_ = message;
   }
 }
+
+void logger::clear_file_error() {
+  const std::lock_guard<std::mutex> lock(file_error_mutex_);
+  file_error_.reset();
+}
+
+#ifdef QASSIMZ_TESTING
+void logger::set_writer_paused_for_test(bool paused) {
+  {
+    const std::lock_guard<std::mutex> lock(queue_mutex_);
+    writer_paused_ = paused;
+  }
+  if (!paused) {
+    queue_cv_.notify_one();
+  }
+}
+
+std::size_t logger::max_queue_records_for_test() noexcept {
+  return kMaxQueueRecords;
+}
+#endif
 
 }  // namespace qcore::logging

@@ -223,7 +223,7 @@ bool get_current_user_sid(std::vector<std::uint8_t>& sid_out) {
 }
 
 void assert_dacl_is_protected_current_user_only(
-    const std::filesystem::path& dir) {
+    const std::filesystem::path& dir, const bool is_directory = true) {
   std::vector<std::uint8_t> expected_user_sid;
   ASSERT_TRUE(get_current_user_sid(expected_user_sid));
 
@@ -269,8 +269,15 @@ void assert_dacl_is_protected_current_user_only(
     ASSERT_NE(::GetAce(dacl, i, &ace_ptr), FALSE);
     const auto* ace_header = static_cast<const ACE_HEADER*>(ace_ptr);
     EXPECT_EQ(ace_header->AceType, ACCESS_ALLOWED_ACE_TYPE);
-    EXPECT_NE(ace_header->AceFlags & OBJECT_INHERIT_ACE, 0);
-    EXPECT_NE(ace_header->AceFlags & CONTAINER_INHERIT_ACE, 0);
+    if (is_directory) {
+      EXPECT_NE(ace_header->AceFlags & OBJECT_INHERIT_ACE, 0);
+      EXPECT_NE(ace_header->AceFlags & CONTAINER_INHERIT_ACE, 0);
+    } else {
+      // Win32 SetSecurityInfo on a non-container file strips inherit
+      // flags (both CONTAINER_INHERIT_ACE and OBJECT_INHERIT_ACE)
+      // because leaf files have no children to inherit ACEs.
+      EXPECT_EQ(ace_header->AceFlags & CONTAINER_INHERIT_ACE, 0);
+    }
 
     auto* allowed_ace = static_cast<ACCESS_ALLOWED_ACE*>(ace_ptr);
     // TST-02: the granted mask is part of the contract — a silently
@@ -401,6 +408,106 @@ TEST(SecurityHardeningTest, SecureDataDirectoryReSecuresExistingWeakDacl) {
   const qcore::result<void> res = secure_data_directory(dir);
   ASSERT_TRUE(res.has_value()) << res.error().to_string();
   assert_dacl_is_protected_current_user_only(dir);
+}
+
+TEST(SecurityHardeningTest, SecureDataDirectoryReappliesDaclToChildren) {
+  temp_test_dir scratch(L"qcore-data-dir-children-");
+  const auto dir = scratch.path / "data";
+  const auto subdir = dir / "nested";
+  ASSERT_TRUE(std::filesystem::create_directories(subdir));
+  const auto child_file = subdir / "secret.txt";
+  {
+    std::ofstream out(child_file);
+    ASSERT_TRUE(out.is_open());
+    out << "secret";
+  }
+  const auto grant_everyone_read = [](const std::filesystem::path& path) {
+    SID_IDENTIFIER_AUTHORITY world_authority = SECURITY_WORLD_SID_AUTHORITY;
+    sid_guard everyone_sid;
+    ASSERT_NE(::AllocateAndInitializeSid(&world_authority, 1,
+                                         SECURITY_WORLD_RID, 0, 0, 0, 0, 0, 0,
+                                         0, &everyone_sid.sid),
+              FALSE);
+    PSECURITY_DESCRIPTOR old_sd = nullptr;
+    PACL old_dacl = nullptr;
+    ASSERT_EQ(::GetNamedSecurityInfoW(
+                  path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                  nullptr, nullptr, &old_dacl, nullptr, &old_sd),
+              static_cast<DWORD>(ERROR_SUCCESS));
+    local_free_guard sd_guard;
+    sd_guard.ptr = old_sd;
+    EXPLICIT_ACCESS_W ea{};
+    ea.grfAccessPermissions = FILE_GENERIC_READ;
+    ea.grfAccessMode = GRANT_ACCESS;
+    ea.grfInheritance = NO_INHERITANCE;
+    ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    ea.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+    ea.Trustee.ptstrName = static_cast<LPWSTR>(everyone_sid.sid);
+    PACL merged = nullptr;
+    ASSERT_EQ(::SetEntriesInAclW(1, &ea, old_dacl, &merged),
+              static_cast<DWORD>(ERROR_SUCCESS));
+    local_free_guard merged_guard;
+    merged_guard.ptr = merged;
+    std::wstring writable_path = path.wstring();
+    ASSERT_EQ(::SetNamedSecurityInfoW(
+                  writable_path.data(), SE_FILE_OBJECT,
+                  DACL_SECURITY_INFORMATION, nullptr, nullptr, merged,
+                  nullptr),
+              static_cast<DWORD>(ERROR_SUCCESS));
+  };
+  grant_everyone_read(subdir);
+  grant_everyone_read(child_file);
+  ASSERT_TRUE(secure_data_directory(dir).has_value());
+  assert_dacl_is_protected_current_user_only(dir);
+  assert_dacl_is_protected_current_user_only(subdir);
+  assert_dacl_is_protected_current_user_only(child_file,
+                                             /*is_directory=*/false);
+}
+
+TEST(SecurityHardeningTest, SecureDataDirectoryUncAncestorPath) {
+  // UNC paths start with a root name (\\server\share) that has no
+  // root directory of its own: ancestor verification must skip that
+  // bare prefix and continue into the share root (\\server\share\).
+  // Targeting a real loopback admin share (\\127.0.0.1\<drive>$) with
+  // a regular-file ancestor proves the skip ran:
+  //   - with the has_root_directory() skip, the walk skips the bare
+  //     \\127.0.0.1\<drive>$ prefix, opens the share and scratch
+  //     ancestors, and fails at `blocker_file` with kInvalidArgument;
+  //   - without the skip, CreateFileW on bare \\127.0.0.1\<drive>$
+  //     fails immediately with ERROR_BAD_PATHNAME -> kIoError.
+  temp_test_dir scratch(L"qcore-unc-ancestor-");
+  const auto blocker_file = scratch.path / "blocker_file";
+  {
+    std::ofstream out(blocker_file);
+    ASSERT_TRUE(out.is_open());
+    out << "not a directory";
+  }
+  const std::wstring root_name = scratch.path.root_name().wstring();
+  ASSERT_GE(root_name.size(), 2U);
+  ASSERT_EQ(root_name[1], L':');
+  const std::wstring admin_share =
+      L"\\\\127.0.0.1\\" + std::wstring(1, root_name[0]) + L"$\\";
+  const std::filesystem::path unc_path =
+      std::filesystem::path(admin_share) / scratch.path.relative_path() /
+      "blocker_file" / "data";
+  const auto secured = secure_data_directory(unc_path);
+  ASSERT_FALSE(secured.has_value());
+  EXPECT_EQ(secured.error().code, qcore::errors::kInvalidArgument)
+      << secured.error().to_string();
+}
+
+TEST(SecurityHardeningTest, SecureDataDirectoryRefusesReparseChild) {
+  temp_test_dir scratch(L"qcore-data-dir-reparse-child-");
+  const auto dir = scratch.path / "data";
+  const auto outside = scratch.path / "outside";
+  ASSERT_TRUE(std::filesystem::create_directories(dir));
+  ASSERT_TRUE(std::filesystem::create_directories(outside));
+  const auto junction = dir / "link";
+  ASSERT_TRUE(create_ntfs_junction(junction, outside));
+  const auto secured = secure_data_directory(dir);
+  ASSERT_FALSE(secured.has_value());
+  EXPECT_EQ(secured.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
 }
 
 TEST(SecurityHardeningTest, SecureDataDirectoryArabicPathWorksEndToEnd) {

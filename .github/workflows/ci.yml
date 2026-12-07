@@ -131,6 +131,7 @@ jobs:
         run: |
           python .github/scripts/check_timeouts.py ci .github/workflows/ci.yml
           python .github/scripts/check_timeouts.py ci .github/workflows/tidy-next.yml
+          python .github/scripts/check_timeouts.py non-required .github/workflows/tidy-next.yml
           python .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
         if: matrix.run-tests
@@ -139,7 +140,9 @@ jobs:
         if: matrix.run-tests
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
-        run: python .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
+        run: |
+          python .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
+          python .github/scripts/check_junit_counts.py --build-dir out/build/${{ matrix.preset }} out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
       # D-29: CFG/CET alone is not the hardening set — the check
       # also pins /DEPENDENTLOADFLAG per binary and covers
       # qcore-crash-test, which the old inline step never looked at.
@@ -273,6 +276,9 @@ jobs:
           ${{ github.workspace }}/.llvm-22.1.8/bin/clang-tidy --version
           cmake --preset linux-gcc-debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
           python3 .github/scripts/tidy_nonwindows.py --build-dir out/build/linux-gcc-debug --clang-tidy ${{ github.workspace }}/.llvm-22.1.8/bin/clang-tidy
+      - name: Suppression ratchet gate
+        if: matrix.preset == 'linux-gcc-debug'
+        run: python3 .github/scripts/check_suppressions.py
       - name: Timeout gate (D-17)
         run: python3 .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
@@ -280,7 +286,9 @@ jobs:
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
-        run: python3 .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
+        run: |
+          python3 .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
+          python3 .github/scripts/check_junit_counts.py --build-dir out/build/${{ matrix.preset }} out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
 
   # Static analysis (Order 39): full clang-tidy is sharded into 6
   # parallel jobs over compile_commands.json (index % 6 == shard,
@@ -468,7 +476,7 @@ jobs:
       - name: Configure with /analyze
         run: |
           cmake --version
-          cmake --preset windows-msvc-analyze
+          cmake --preset windows-msvc-analyze -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
       - name: Build with /analyze
         # Single /analyze job: configure, build, test and gate run
         # once in this job. Every TU is /analyze-compiled in this
@@ -478,8 +486,40 @@ jobs:
         run: cmake --build --preset windows-msvc-analyze
       - name: Count analyzed objects
         run: |
-          $objs = @(Get-ChildItem out/build/windows-msvc-analyze -Recurse -Filter '*.obj')
+          $buildDir = "out/build/windows-msvc-analyze"
+          $cachePath = Join-Path $buildDir "CMakeCache.txt"
+          $ccPath = Join-Path $buildDir "compile_commands.json"
+          if (-not (Test-Path $cachePath)) {
+            Write-Output "::error::CMakeCache.txt missing in $buildDir"
+            exit 1
+          }
+          if (-not (Select-String -Path $cachePath -Pattern '^QASSIMZ_ENABLE_MSVC_ANALYZE:BOOL=ON\s*$' -Quiet)) {
+            Write-Output "::error::QASSIMZ_ENABLE_MSVC_ANALYZE is not ON in $cachePath"
+            "## Analyzed-objects gate`n`nQASSIMZ_ENABLE_MSVC_ANALYZE=ON missing in CMakeCache.txt - FAIL" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 1
+          }
+          if (-not (Test-Path $ccPath)) {
+            Write-Output "::error::compile_commands.json missing in $buildDir"
+            exit 1
+          }
+          if (-not (Select-String -Path $ccPath -SimpleMatch '/analyze' -Quiet)) {
+            Write-Output "::error::/analyze flag missing from $ccPath"
+            "## Analyzed-objects gate`n`n/analyze flag missing in compile_commands.json - FAIL" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 1
+          }
+          $objs = @(Get-ChildItem $buildDir -Recurse -Filter '*.obj')
           Write-Output "analyze coverage: $($objs.Count) objects compiled with /analyze in the single build"
+          # Strict floor: 113 objects measured on run #273 for this tree;
+          # the floor sits just below that so a collapse in analyzed
+          # coverage (e.g. the analyze build silently producing nothing)
+          # fails loudly instead of passing with a printed count.
+          $minimum = 110
+          if ($objs.Count -lt $minimum) {
+            Write-Output "::error::analyzed object count $($objs.Count) is below the expected minimum $minimum"
+            "## Analyzed-objects gate`n`nAnalyzed objects: $($objs.Count) (minimum $minimum) - FAIL" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 1
+          }
+          "## Analyzed-objects gate`n`nAnalyzed objects: $($objs.Count) (minimum $minimum) - ok" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Test (analyzed build)
         # KEPT by design: this is the only job that runs the test suite
         # against the /analyze-built binaries, and it runs exactly
@@ -488,7 +528,9 @@ jobs:
       - name: GTEST_SKIP gate (analyzed build)
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
-        run: python .github/scripts/check_gtest_skips.py out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
+        run: |
+          python .github/scripts/check_gtest_skips.py out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
+          python .github/scripts/check_junit_counts.py --build-dir out/build/windows-msvc-analyze out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
 
   crash-test:
     # Phase 2: deliberate-crash proof. A plain release build (NO ASan —

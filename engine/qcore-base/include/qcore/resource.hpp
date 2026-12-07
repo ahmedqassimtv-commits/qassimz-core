@@ -147,6 +147,9 @@ class unique_resource {
   unique_resource& operator=(const unique_resource&) = delete;
 
   unique_resource(unique_resource&& other) noexcept(
+      std::is_nothrow_move_constructible_v<R> &&
+      std::is_nothrow_move_assignable_v<R> &&
+      std::is_nothrow_destructible_v<R> &&
       std::is_nothrow_move_constructible_v<Deleter>)
       : resource_(std::move(other.resource_)),
         deleter_(std::move(other.deleter_)),
@@ -155,6 +158,8 @@ class unique_resource {
   }
 
   unique_resource& operator=(unique_resource&& other) noexcept(
+      std::is_nothrow_move_assignable_v<R> &&
+      std::is_nothrow_destructible_v<R> &&
       std::is_nothrow_move_assignable_v<Deleter>) {
     if (this != &other) {
       reset();

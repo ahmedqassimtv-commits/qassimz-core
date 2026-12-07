@@ -169,6 +169,68 @@ TEST(Logging, FileWritingAndFlushMakesContentPresent) {
 // LOG-01 (defect sweep Commit 3): CR/LF in a message, source, or
 // field must be escaped before writing, so one record is always one
 // physical line — a forged "\r\nFAKE" line can never appear.
+TEST(Logging, DroppedRecordsProduceSummaryLine) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "dropped.log";
+  logger log(options);
+  const std::size_t capacity = logger::max_queue_records_for_test();
+  constexpr std::size_t kExpectedDrops = 7;
+  // Block the writer thread before enqueueing so the bounded queue fills
+  // deterministically from a single thread with an exact overflow count.
+  log.set_writer_paused_for_test(true);
+  for (std::size_t i = 0; i < capacity + kExpectedDrops; ++i) {
+    log.info("deterministic record filling the bounded file queue", "test");
+  }
+  EXPECT_EQ(log.dropped_count(), kExpectedDrops);
+  log.set_writer_paused_for_test(false);
+  ASSERT_TRUE(log.flush().has_value());
+  std::string all;
+  for (const auto& entry :
+       std::filesystem::directory_iterator(dir.path())) {
+    all += read_file(entry.path());
+  }
+  EXPECT_NE(all.find("[WARNING]"), std::string::npos);
+  EXPECT_NE(all.find("[logging]"), std::string::npos);
+  EXPECT_NE(all.find("dropped 7 record(s) due to full queue"),
+            std::string::npos);
+}
+
+TEST(Logging, FatalRecordIsOnDiskWhenLogReturns) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "fatal.log";
+  logger log(options);
+  log.fatal("fatal-record-visible", "test");
+  // Neither flush() nor destruction has run: a fatal record must already
+  // be written to the file when log() returns.
+  EXPECT_TRUE(file_contains(options.file_path, "fatal-record-visible"));
+  EXPECT_TRUE(file_contains(options.file_path, "[FATAL]"));
+}
+
+TEST(Logging, ControlBytesAreEscapedAsHex) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "ctl.log";
+  logger log(options);
+  std::string message = "ctl";
+  message.push_back('\x01');
+  message.push_back('\x07');
+  message.push_back('\x1B');
+  message.push_back('\x7F');
+  message.push_back('\t');
+  message += "end";
+  log.info(message, "test");
+  ASSERT_TRUE(log.flush().has_value());
+  const std::string content = read_file(options.file_path);
+  EXPECT_NE(content.find("ctl\\x01\\x07\\x1B\\x7F\\x09end"),
+            std::string::npos);
+  EXPECT_EQ(content.find('\x01'), std::string::npos);
+  EXPECT_EQ(content.find('\x1B'), std::string::npos);
+  EXPECT_EQ(content.find('\x7F'), std::string::npos);
+  EXPECT_EQ(content.find('\t'), std::string::npos);
+}
+
 TEST(Logging, LogInjectionNewlineEscaped) {
   TempDir dir;
   logger_options options = base_options();
@@ -230,6 +292,34 @@ TEST(Logging, RotationProducesRotatedFile) {
     }
   }
   EXPECT_TRUE(found);
+}
+
+TEST(Logging, AuthRedactionUsesTokenBoundaries) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "auth.log";
+  logger log(options);
+  log.info("boundary", "test",
+           {{"auth", "secret-auth-1"},
+            {"auth_token", "secret-authtoken-2"},
+            {"x-auth", "secret-xauth-3"},
+            {"authorization", "secret-authorization-4"},
+            {"oauth", "secret-oauth-7"},
+            {"xauth", "secret-xauth-8"},
+            {"authcode", "secret-authcode-9"},
+            {"author", "visible-author-5"},
+            {"authority", "visible-authority-6"}});
+  ASSERT_TRUE(log.flush().has_value());
+  const std::string content = read_file(options.file_path);
+  EXPECT_EQ(content.find("secret-auth-1"), std::string::npos);
+  EXPECT_EQ(content.find("secret-authtoken-2"), std::string::npos);
+  EXPECT_EQ(content.find("secret-xauth-3"), std::string::npos);
+  EXPECT_EQ(content.find("secret-authorization-4"), std::string::npos);
+  EXPECT_EQ(content.find("secret-oauth-7"), std::string::npos);
+  EXPECT_EQ(content.find("secret-xauth-8"), std::string::npos);
+  EXPECT_EQ(content.find("secret-authcode-9"), std::string::npos);
+  EXPECT_NE(content.find("visible-author-5"), std::string::npos);
+  EXPECT_NE(content.find("visible-authority-6"), std::string::npos);
 }
 
 TEST(Logging, RedactionBySensitiveKey) {
@@ -353,6 +443,40 @@ TEST(Logging, GlobalInstanceIsASingleton) {
     }
   }
   EXPECT_TRUE(found);
+}
+
+TEST(Logging, LogFileUsesLfLineEndingsOnly) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "lf.log";
+  logger log(options);
+  log.info("first", "test");
+  log.info("second", "test");
+  ASSERT_TRUE(log.flush().has_value());
+  const std::string content = read_file(options.file_path);
+  // Binary mode keeps '\n' as one byte on Windows too, so the on-disk
+  // size matches the logger's byte counter (no CRLF translation).
+  EXPECT_EQ(content.find("\r\n"), std::string::npos);
+  EXPECT_EQ(content.find('\r'), std::string::npos);
+  EXPECT_FALSE(content.empty());
+  EXPECT_EQ(content.back(), '\n');
+}
+
+TEST(Logging, FileErrorClearsAfterSuccessfulReopen) {
+  TempDir dir;
+  const auto subdir = dir.path() / "missing";
+  logger_options options = base_options();
+  options.file_path = subdir / "app.log";
+  logger log(options);
+  log.info("before-recovery", "test");
+  ASSERT_TRUE(log.flush().has_value());
+  ASSERT_TRUE(log.file_error().has_value());
+  std::filesystem::create_directories(subdir);
+  log.info("recovered-after-transient-failure", "test");
+  ASSERT_TRUE(log.flush().has_value());
+  EXPECT_FALSE(log.file_error().has_value());
+  EXPECT_TRUE(file_contains(options.file_path,
+                            "recovered-after-transient-failure"));
 }
 
 TEST(Logging, FileOpenFailureDoesNotBreakLogging) {

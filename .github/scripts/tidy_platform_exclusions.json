@@ -1,0 +1,33 @@
+{
+  "description": "Explicit, documented platform-exclusion list for Windows clang-tidy (GATE-4). Every path listed here is gated behind CMake's NOT-WIN32 generator expression and cannot appear in the Windows compile_commands.json; each file is analyzed instead by .github/scripts/tidy_nonwindows.py on Linux.",
+  "exclusions": [
+    {
+      "path": "engine/qcore-security/src/authenticode_stub.cpp",
+      "reason": "Non-Windows stub gated by NOT-WIN32 CMake genex; analyzed on Linux by tidy_nonwindows.py."
+    },
+    {
+      "path": "engine/qcore-security/src/credential_store_stub.cpp",
+      "reason": "Non-Windows stub gated by NOT-WIN32 CMake genex; analyzed on Linux by tidy_nonwindows.py."
+    },
+    {
+      "path": "engine/qcore-security/src/crypto_portable.cpp",
+      "reason": "Non-Windows portable crypto backend gated by NOT-WIN32 CMake genex; analyzed on Linux by tidy_nonwindows.py."
+    },
+    {
+      "path": "engine/qcore-security/src/dpapi_stub.cpp",
+      "reason": "Non-Windows stub gated by NOT-WIN32 CMake genex; analyzed on Linux by tidy_nonwindows.py."
+    },
+    {
+      "path": "engine/qcore-security/src/ipc_identity_stub.cpp",
+      "reason": "Non-Windows stub gated by NOT-WIN32 CMake genex; analyzed on Linux by tidy_nonwindows.py."
+    },
+    {
+      "path": "engine/qcore-security/src/process_hardening_stub.cpp",
+      "reason": "Non-Windows stub gated by NOT-WIN32 CMake genex; analyzed on Linux by tidy_nonwindows.py."
+    },
+    {
+      "path": "engine/qcore-storage/src/io_backend_posix.cpp",
+      "reason": "POSIX I/O backend gated by NOT-WIN32 CMake genex; analyzed on Linux by tidy_nonwindows.py."
+    }
+  ]
+}

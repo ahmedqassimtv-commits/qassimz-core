@@ -454,6 +454,45 @@ TEST(Config, LoadFileMissingIsIoError) {
   EXPECT_EQ(loaded.error().code, qcore::errors::kIoError);
 }
 
+TEST(Config, LoadFileRejectsOversizedFile) {
+  const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / "qcore-config-oversized.cfg";
+  {
+    std::ofstream out(path, std::ios::binary);
+    ASSERT_TRUE(out.is_open());
+    const std::string oversized(1024 * 1024 + 1, 'a');
+    out << oversized;
+  }
+  const auto loaded = qcore::config::load_file(path);
+  EXPECT_FALSE(loaded.has_value());
+  EXPECT_EQ(loaded.error().code, qcore::errors::kIoError);
+  EXPECT_NE(loaded.error().message.find("exceeds size limit"),
+            std::string::npos);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+}
+
+TEST(Config, LoadFileAcceptsFileAtExactlySizeCap) {
+  const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / "qcore-config-at-cap.cfg";
+  {
+    std::ofstream out(path, std::ios::binary);
+    ASSERT_TRUE(out.is_open());
+    std::string content = "port = 1234\n";
+    content += '#';
+    content.append((std::size_t{1024} * std::size_t{1024}) - content.size() - 1,
+                   'a');
+    content += '\n';
+    ASSERT_EQ(content.size(), std::size_t{1024} * std::size_t{1024});
+    out << content;
+  }
+  const auto loaded = qcore::config::load_file(path);
+  ASSERT_TRUE(loaded.has_value());
+  EXPECT_EQ(loaded.value().get_int("port").value(), 1234);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+}
+
 TEST(Config, LoadFileRoundTrip) {
   const std::filesystem::path path =
       std::filesystem::temp_directory_path() / "qcore-foundation-test.cfg";
@@ -741,6 +780,35 @@ struct CountingDeleter {
     }
   }
 };
+
+TEST(UniqueResource, MoveNoexceptReflectsResourceTraits) {
+  struct ThrowingMove {
+    int value = 0;
+    ThrowingMove() = default;
+    ~ThrowingMove() = default;
+    ThrowingMove(const ThrowingMove&) = delete;
+    ThrowingMove& operator=(const ThrowingMove&) = delete;
+    explicit ThrowingMove(int v) : value(v) {}
+    ThrowingMove(ThrowingMove&& other) noexcept(false)
+        : value(other.value) {}
+    ThrowingMove& operator=(ThrowingMove&& other) noexcept(false) {
+      value = other.value;
+      return *this;
+    }
+    bool operator==(const ThrowingMove&) const = default;
+  };
+  struct ThrowingMoveDeleter {
+    void operator()(const ThrowingMove&) const noexcept {}
+  };
+  using ThrowingResource =
+      qcore::unique_resource<ThrowingMove, ThrowingMoveDeleter>;
+  static_assert(!std::is_nothrow_move_constructible_v<ThrowingResource>);
+  static_assert(!std::is_nothrow_move_assignable_v<ThrowingResource>);
+  using IntResource = qcore::unique_resource<int, CountingDeleter>;
+  static_assert(std::is_nothrow_move_constructible_v<IntResource>);
+  static_assert(std::is_nothrow_move_assignable_v<IntResource>);
+  SUCCEED();
+}
 
 TEST(UniqueResource, ClosesOnDestruction) {
   int releases = 0;

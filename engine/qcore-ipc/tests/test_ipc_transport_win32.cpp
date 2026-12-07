@@ -1738,6 +1738,26 @@ TEST_F(IpcTransportTest, ZeroPidRejected) {
 // closes before the server's connect() completes must not wedge
 // the single pipe instance — a second client connects and the
 // handshake succeeds.
+TEST_F(IpcTransportTest, EmbeddedNulInPipeNameRejected) {
+  auto tokens = std::make_shared<deterministic_token_source>(
+      deterministic_token_source::default_token());
+  for (const bool is_server : {true, false}) {
+    auto channel = make_channel(role::worker, tokens, capture_responses(),
+                                nullptr);
+    ASSERT_NE(channel, nullptr);
+    pipe_transport_options options;
+    options.pipe_name = unique_pipe_name();
+    options.pipe_name.push_back('\0');
+    options.pipe_name += "suffix";
+    options.is_server = is_server;
+    options.expected_peer_pid = self_pid();
+    const auto created =
+        named_pipe_transport::create(options, channel.get());
+    ASSERT_FALSE(created.has_value());
+    EXPECT_EQ(created.error().code, qcore::errors::kInvalidArgument);
+  }
+}
+
 TEST_F(IpcTransportTest, EarlyClientCloseLeavesInstanceReusable) {
   const std::string pipe = unique_pipe_name();
   const std::uint32_t self = self_pid();

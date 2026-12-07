@@ -191,7 +191,8 @@ named_pipe_transport::create(pipe_transport_options options, channel* channel,
           kLocalPipePrefix ||
       options.pipe_name.find('\\', kLocalPipePrefix.size()) !=
           std::string::npos ||
-      options.pipe_name.find('/') != std::string::npos) {
+      options.pipe_name.find('/') != std::string::npos ||
+      options.pipe_name.find('\0') != std::string::npos) {
     return qcore::result<std::unique_ptr<named_pipe_transport>>::err(
         ipc_error(qcore::errors::kInvalidArgument,
                   "pipe_name must be a local \\\\.\\pipe\\<name> path"));
@@ -583,8 +584,15 @@ qcore::result<void> named_pipe_transport::pump() {
         static_cast<DWORD>(count), events, FALSE,
         detail::to_wait_ms(im.options.pump_timeout));
     if (waited == WAIT_FAILED) {
-      return qcore::result<void>::err(transport_error(
-          "WaitForMultipleObjects failed", ::GetLastError()));
+      const DWORD error = ::GetLastError();
+      // Tear the pipe down instead of returning with the connection
+      // still marked live: otherwise every subsequent pump() retries
+      // the same failing wait immediately and the caller spins at
+      // full CPU. on_pipe_broken() disconnects and transitions the
+      // channel out of the connected state.
+      im.on_pipe_broken();
+      return qcore::result<void>::err(
+          transport_error("WaitForMultipleObjects failed", error));
     }
   }
   if (im.read_pending) {
@@ -597,10 +605,14 @@ qcore::result<void> named_pipe_transport::pump() {
       if (!completed.has_value()) {
         return completed;
       }
-    } else if (::GetLastError() != ERROR_IO_INCOMPLETE) {
-      im.on_pipe_broken();
-      return qcore::result<void>::err(
-          ipc_error(errors::kIpcNotConnected, "pipe read failed"));
+    } else {
+      const DWORD error = ::GetLastError();
+      if (error != ERROR_IO_INCOMPLETE) {
+        im.on_pipe_broken();
+        return qcore::result<void>::err(ipc_error(
+            errors::kIpcNotConnected,
+            "pipe read failed (win32=" + std::to_string(error) + ")"));
+      }
     }
   }
   if (im.write_pending) {
@@ -613,10 +625,14 @@ qcore::result<void> named_pipe_transport::pump() {
       if (!completed.has_value()) {
         return completed;
       }
-    } else if (::GetLastError() != ERROR_IO_INCOMPLETE) {
-      im.on_pipe_broken();
-      return qcore::result<void>::err(
-          ipc_error(errors::kIpcNotConnected, "pipe write failed"));
+    } else {
+      const DWORD error = ::GetLastError();
+      if (error != ERROR_IO_INCOMPLETE) {
+        im.on_pipe_broken();
+        return qcore::result<void>::err(ipc_error(
+            errors::kIpcNotConnected,
+            "pipe write failed (win32=" + std::to_string(error) + ")"));
+      }
     }
   }
   if (im.connected && !im.read_pending) {
