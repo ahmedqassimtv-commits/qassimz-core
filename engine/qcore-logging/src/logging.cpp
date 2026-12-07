@@ -170,7 +170,23 @@ void logger::log(level severity, std::string message, std::string source,
   }
   if (options_.debugger_sink) {
 #ifdef _WIN32
-    OutputDebugStringA((line + '\n').c_str());
+    // Log lines are UTF-8; the ANSI debug-string API would reinterpret
+    // them in the system code page and mangle non-ASCII text, so convert
+    // to UTF-16 and use the wide API.
+    const std::string utf8_line = line + '\n';
+    const int wide_size = ::MultiByteToWideChar(
+        CP_UTF8, MB_ERR_INVALID_CHARS, utf8_line.data(),
+        static_cast<int>(utf8_line.size()), nullptr, 0);
+    if (wide_size > 0) {
+      std::wstring wide_line(static_cast<std::size_t>(wide_size), L'\0');
+      if (::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                utf8_line.data(),
+                                static_cast<int>(utf8_line.size()),
+                                wide_line.data(), wide_size) ==
+          wide_size) {
+        ::OutputDebugStringW(wide_line.c_str());
+      }
+    }
 #endif
   }
   if (!options_.file_path.empty()) {
