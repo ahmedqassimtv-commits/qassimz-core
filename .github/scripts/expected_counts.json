@@ -1,11 +1,11 @@
 {
-  "junit-linux-gcc-asan.xml": 519,
-  "junit-linux-gcc-debug.xml": 519,
-  "junit-windows-msvc-analyze.xml": 905,
-  "junit-windows-msvc-asan.xml": 903,
-  "junit-windows-msvc-debug.xml": 905,
-  "junit-windows-msvc-release-cxx23.xml": 905,
-  "junit-windows-msvc-release.xml": 905,
+  "junit-linux-gcc-asan.xml": 533,
+  "junit-linux-gcc-debug.xml": 533,
+  "junit-windows-msvc-analyze.xml": 922,
+  "junit-windows-msvc-asan.xml": 920,
+  "junit-windows-msvc-debug.xml": 922,
+  "junit-windows-msvc-release-cxx23.xml": 922,
+  "junit-windows-msvc-release.xml": 922,
   "_portable_suites": [
     "AtomicFileClassify",
     "AtomicFileTest",

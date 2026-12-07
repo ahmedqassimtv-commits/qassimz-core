@@ -22,14 +22,18 @@
 #include <string>
 
 #include "qcore/diagnostics.hpp"
+#include "qcore/host/activation.hpp"
 #include "qcore/host/bridge.hpp"
 #include "qcore/host/host.hpp"
 #include "qcore/logging.hpp"
+#include "qcore/path_text.hpp"
 #include "qcore/security/process_hardening.hpp"
 #include "qcore/storage/errors.hpp"
 
+#include "command_line.hpp"
 #include "crash_notice.hpp"
 #include "host_paths.hpp"
+#include "single_instance_handoff.hpp"
 
 namespace {
 
@@ -65,7 +69,7 @@ void report_startup_failure(const std::string& message) {
 // them MSVC /analyze reports C28251 ("inconsistent annotation").
 // _In_opt_ on prev_instance: it is always NULL on modern Windows.
 int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_instance*/,
-                    _In_ PWSTR /*command_line*/, _In_ int /*show_command*/) {
+                    _In_ PWSTR command_line, _In_ int /*show_command*/) {
   // First statement of wWinMain: harden subsequent dynamic LoadLibrary calls
   // (CRT/static initializers execute before entry; pre-entry import-table
   // loads are restricted at link time by /DEPENDENTLOADFLAG:0xA00).
@@ -76,6 +80,21 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
           qcore::security::dll_search_scope::system32_and_application_dir);
   if (!dll_hardened.has_value()) {
     return qcore::host::kExitStartupFailure;
+  }
+
+  // ORDER 54 Stage 1C: parse the command line for an optional document path.
+  // Invalid paths are rejected with a named error and logged, and the app
+  // starts normally without a document rather than failing to start.
+  std::optional<std::string> startup_document_path;
+  const qcore::result<std::optional<std::string>> parsed_cli =
+      qassimz::host_app::parse_command_line_win32(command_line);
+  if (parsed_cli.has_value()) {
+    startup_document_path = parsed_cli.value();
+  } else {
+    qcore::logging::logger::instance().warning(
+        "command-line document argument rejected: " +
+            parsed_cli.error().to_string(),
+        "qassimz.host.cli");
   }
 
   // Crash dumps go to the app's own folder, next to the window-state
@@ -234,8 +253,14 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     // through to a silent exit. The already-running case keeps its
     // dedicated message.
     if (error.code == qcore::storage::errors::kStorageAlreadyRunning) {
-      report_startup_failure("QASSIMZ Host is already running.");
-      return qcore::host::kExitStartupFailure;
+      const qassimz::host_app::already_running_outcome outcome =
+          qassimz::host_app::handle_already_running(
+              data_directory.value(), startup_document_path,
+              qcore::host::kExitStartupFailure);
+      if (outcome.show_message) {
+        report_startup_failure(outcome.message);
+      }
+      return outcome.exit_code;
     }
     if (error.category == "qcore.host.storage" ||
         error.category == "qcore.storage") {
@@ -254,6 +279,27 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     return qcore::host::kExitStartupFailure;
   }
   *host_cell = app_host.get();
+
+  // ORDER 54 Stage 1A/1C: sweep stale activation records left by any crashed
+  // second process, and if a document path was passed on the command line,
+  // verify it can be opened read-only without following reparse points.
+  const qcore::result<std::size_t> swept =
+      qcore::host::sweep_activation_dir(data_directory.value());
+  if (!swept.has_value()) {
+    qcore::logging::logger::instance().warning(
+        "activation directory sweep failed: " + swept.error().to_string(),
+        "qassimz.host.activation");
+  }
+  if (startup_document_path.has_value()) {
+    const auto opened = qassimz::host_app::open_document_readonly_no_reparse(
+        qcore::path_from_utf8(*startup_document_path));
+    if (!opened.has_value()) {
+      qcore::logging::logger::instance().warning(
+          "startup document could not be opened read-only: " +
+              opened.error().to_string(),
+          "qassimz.host.cli");
+    }
+  }
 
   // Crash-recovery notice (Shell crash dialog): three bridge
   // handlers over the dump directory resolved above. Every

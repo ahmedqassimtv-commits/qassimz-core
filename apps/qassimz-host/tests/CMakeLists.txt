@@ -7,10 +7,16 @@ find_package(GTest CONFIG REQUIRED)
 add_executable(qassimz-host-tests
   test_host_paths.cpp
   test_crash_notice.cpp
+  test_command_line.cpp
+  test_single_instance_handoff.cpp
   ../src/crash_notice.cpp
+  ../src/command_line.cpp
+  ../src/single_instance_handoff.cpp
 )
 target_include_directories(qassimz-host-tests PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src
+  ${CMAKE_SOURCE_DIR}/engine/qcore-host/include
+)
 target_link_libraries(qassimz-host-tests PRIVATE
   qcore-storage
   # crash_notice.hpp reads the dump prefix from the diagnostics
@@ -21,10 +27,50 @@ target_link_libraries(qassimz-host-tests PRIVATE
 )
 if(WIN32)
   # D-15: SHGetKnownFolderPath in host_paths + the env-redirect test.
-  target_link_libraries(qassimz-host-tests PRIVATE shell32)
+  # ORDER 54 Stage 1 PR 2: activation records + no-reparse document open.
+  target_link_libraries(qassimz-host-tests PRIVATE
+    qcore-host
+    qcore-security
+    shell32
+  )
+else()
+  # On Linux qcore-host is not built; compile portable activation.cpp
+  # directly (same pattern as engine/qcore-host/tests/CMakeLists.txt).
+  target_sources(qassimz-host-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/engine/qcore-host/src/activation.cpp
+  )
+  target_link_libraries(qassimz-host-tests PRIVATE
+    qcore-base
+    qcore-json
+    qcore-logging
+  )
 endif()
 qassimz_configure_test_target(qassimz-host-tests)
 include(GoogleTest)
 gtest_discover_tests(qassimz-host-tests
   DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}
   PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
+
+if(WIN32)
+  # Two-process single-instance handoff probe (ORDER 54 Stage 1 PR 2),
+  # following the qcore-host-activation-holder pattern.
+  add_executable(qassimz-host-handoff-probe WIN32
+    handoff_probe.cpp
+    ../src/command_line.cpp
+    ../src/single_instance_handoff.cpp
+  )
+  target_include_directories(qassimz-host-handoff-probe PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+  )
+  target_link_libraries(qassimz-host-handoff-probe PRIVATE
+    qcore-host
+    qcore-security
+    qcore-storage
+    shell32
+  )
+  qassimz_configure_test_target(qassimz-host-handoff-probe)
+  target_compile_definitions(qassimz-host-tests PRIVATE
+    QCORE_HANDOFF_PROBE_PATH="$<TARGET_FILE:qassimz-host-handoff-probe>"
+  )
+  add_dependencies(qassimz-host-tests qassimz-host-handoff-probe)
+endif()
