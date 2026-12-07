@@ -223,7 +223,7 @@ bool get_current_user_sid(std::vector<std::uint8_t>& sid_out) {
 }
 
 void assert_dacl_is_protected_current_user_only(
-    const std::filesystem::path& dir, const bool expect_inheritance = true) {
+    const std::filesystem::path& dir, const bool is_directory = true) {
   std::vector<std::uint8_t> expected_user_sid;
   ASSERT_TRUE(get_current_user_sid(expected_user_sid));
 
@@ -269,9 +269,14 @@ void assert_dacl_is_protected_current_user_only(
     ASSERT_NE(::GetAce(dacl, i, &ace_ptr), FALSE);
     const auto* ace_header = static_cast<const ACE_HEADER*>(ace_ptr);
     EXPECT_EQ(ace_header->AceType, ACCESS_ALLOWED_ACE_TYPE);
-    if (expect_inheritance) {
+    if (is_directory) {
       EXPECT_NE(ace_header->AceFlags & OBJECT_INHERIT_ACE, 0);
       EXPECT_NE(ace_header->AceFlags & CONTAINER_INHERIT_ACE, 0);
+    } else {
+      // Win32 SetSecurityInfo on a non-container file strips inherit
+      // flags (both CONTAINER_INHERIT_ACE and OBJECT_INHERIT_ACE)
+      // because leaf files have no children to inherit ACEs.
+      EXPECT_EQ(ace_header->AceFlags & CONTAINER_INHERIT_ACE, 0);
     }
 
     auto* allowed_ace = static_cast<ACCESS_ALLOWED_ACE*>(ace_ptr);
@@ -456,7 +461,7 @@ TEST(SecurityHardeningTest, SecureDataDirectoryReappliesDaclToChildren) {
   assert_dacl_is_protected_current_user_only(dir);
   assert_dacl_is_protected_current_user_only(subdir);
   assert_dacl_is_protected_current_user_only(child_file,
-                                             /*expect_inheritance=*/false);
+                                             /*is_directory=*/false);
 }
 
 TEST(SecurityHardeningTest, SecureDataDirectoryUncAncestorPath) {
