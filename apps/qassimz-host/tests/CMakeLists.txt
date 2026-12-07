@@ -9,8 +9,13 @@ add_executable(qassimz-host-tests
   test_crash_notice.cpp
   test_command_line.cpp
   test_single_instance_handoff.cpp
+  test_protocol_url.cpp
+  test_association_router.cpp
+  ../src/association_win32.cpp
   ../src/crash_notice.cpp
   ../src/command_line.cpp
+  ../src/document_router.cpp
+  ../src/protocol_url.cpp
   ../src/single_instance_handoff.cpp
 )
 target_include_directories(qassimz-host-tests PRIVATE
@@ -27,10 +32,11 @@ target_link_libraries(qassimz-host-tests PRIVATE
 )
 if(WIN32)
   # D-15: SHGetKnownFolderPath in host_paths + the env-redirect test.
-  # ORDER 54 Stage 1 PR 2: activation records + no-reparse document open.
+  # ORDER 54 Stage 1 PR 2/4: activation records, no-reparse open, HKCU registry.
   target_link_libraries(qassimz-host-tests PRIVATE
     qcore-host
     qcore-security
+    advapi32
     shell32
   )
 else()
@@ -52,11 +58,12 @@ gtest_discover_tests(qassimz-host-tests
   PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
 if(WIN32)
-  # Two-process single-instance handoff probe (ORDER 54 Stage 1 PR 2),
+  # Two-process single-instance handoff probe (ORDER 54 Stage 1 PR 2/4),
   # following the qcore-host-activation-holder pattern.
   add_executable(qassimz-host-handoff-probe WIN32
     handoff_probe.cpp
     ../src/command_line.cpp
+    ../src/protocol_url.cpp
     ../src/single_instance_handoff.cpp
   )
   target_include_directories(qassimz-host-handoff-probe PRIVATE

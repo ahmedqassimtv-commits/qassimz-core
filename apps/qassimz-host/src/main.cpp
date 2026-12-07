@@ -30,9 +30,11 @@
 #include "qcore/security/process_hardening.hpp"
 #include "qcore/storage/errors.hpp"
 
+#include "association_win32.hpp"
 #include "command_line.hpp"
 #include "crash_notice.hpp"
 #include "host_paths.hpp"
+#include "protocol_url.hpp"
 #include "single_instance_handoff.hpp"
 
 namespace {
@@ -82,14 +84,14 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     return qcore::host::kExitStartupFailure;
   }
 
-  // ORDER 54 Stage 1C: parse the command line for an optional document path.
-  // Invalid paths are rejected with a named error and logged, and the app
-  // starts normally without a document rather than failing to start.
-  std::optional<std::string> startup_document_path;
-  const qcore::result<std::optional<std::string>> parsed_cli =
-      qassimz::host_app::parse_command_line_win32(command_line);
+  // ORDER 54 Stage 1C / PR 4: parse the command line for an optional document
+  // path or qassimz:// protocol URL. Invalid inputs are rejected with a named
+  // error and logged, and the app starts normally without a document.
+  std::optional<qassimz::host_app::launch_request> startup_launch;
+  const qcore::result<std::optional<qassimz::host_app::launch_request>>
+      parsed_cli = qassimz::host_app::parse_launch_win32(command_line);
   if (parsed_cli.has_value()) {
-    startup_document_path = parsed_cli.value();
+    startup_launch = parsed_cli.value();
   } else {
     qcore::logging::logger::instance().warning(
         "command-line document argument rejected: " +
@@ -217,21 +219,67 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     box_state->showing = false;
   };
   options.on_degraded = show_degradation_box;
-  // Activation records (ORDER 54 Stage 1 PR 3): poll the secured data
+  // Activation records (ORDER 54 Stage 1 PR 3 & PR 4): poll the secured data
   // directory for handoff records from second instances and notify the UI.
+  // Protocol-originated opens outside known roots ask the user once per path
+  // for the session (ORDER 54 rule 65).
+  auto open_policy = std::make_shared<qassimz::host_app::protocol_open_policy>(
+      std::vector<std::filesystem::path>{data_directory.value()});
   options.activation_root = data_directory.value();
   options.on_activation =
-      [host_cell](const qcore::host::activation_request& request) {
+      [host_cell, open_policy](const qcore::host::activation_request& request) {
         qcore::logging::logger::instance().info(
             "activation request received (origin=" + request.origin + ")",
             "qassimz.host.activation");
         qcore::host::host* const host_ptr = *host_cell;
-        if (host_ptr != nullptr && host_ptr->window_handle() != nullptr) {
-          const HWND hwnd = static_cast<HWND>(host_ptr->window_handle());
-          if (::IsIconic(hwnd) != FALSE) {
-            ::ShowWindow(hwnd, SW_RESTORE);
+        const HWND owner =
+            (host_ptr != nullptr && host_ptr->window_handle() != nullptr)
+                ? static_cast<HWND>(host_ptr->window_handle())
+                : nullptr;
+        if (request.origin == "protocol") {
+          const std::filesystem::path doc_path =
+              qcore::path_from_utf8(request.path);
+          if (!open_policy->is_in_known_root(doc_path)) {
+            auto remembered = open_policy->remembered(request.path);
+            if (!remembered.has_value()) {
+              const std::string prompt =
+                  "Open document requested via qassimz:// link?\n\n" +
+                  request.path;
+              std::wstring wide_prompt;
+              const int needed = ::MultiByteToWideChar(
+                  CP_UTF8, 0, prompt.data(), static_cast<int>(prompt.size()),
+                  nullptr, 0);
+              if (needed > 0) {
+                wide_prompt.resize(static_cast<std::size_t>(needed));
+                ::MultiByteToWideChar(
+                    CP_UTF8, 0, prompt.data(), static_cast<int>(prompt.size()),
+                    wide_prompt.data(), needed);
+              }
+              const int answer = ::MessageBoxW(
+                  owner, wide_prompt.c_str(), L"QASSIMZ Host",
+                  MB_YESNO | MB_ICONQUESTION);
+              const auto choice =
+                  (answer == IDYES)
+                      ? qassimz::host_app::protocol_open_policy::decision::allow
+                      : qassimz::host_app::protocol_open_policy::decision::deny;
+              open_policy->remember(request.path, choice);
+              remembered = choice;
+            }
+            if (remembered.value_or(
+                    qassimz::host_app::protocol_open_policy::decision::deny) ==
+                qassimz::host_app::protocol_open_policy::decision::deny) {
+              if (host_ptr != nullptr) {
+                static_cast<void>(host_ptr->ack_pending_document());
+              }
+              return;
+            }
           }
-          ::SetForegroundWindow(hwnd);
+        }
+        if (owner != nullptr) {
+          if (::IsIconic(owner) != FALSE) {
+            ::ShowWindow(owner, SW_RESTORE);
+          }
+          ::SetForegroundWindow(owner);
         }
       };
   // Worker binary verification (Phase 06 Step 3) stays at its
@@ -271,8 +319,8 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     // dedicated message.
     if (error.code == qcore::storage::errors::kStorageAlreadyRunning) {
       const qassimz::host_app::already_running_outcome outcome =
-          qassimz::host_app::handle_already_running(
-              data_directory.value(), startup_document_path,
+          qassimz::host_app::handle_already_running_launch(
+              data_directory.value(), startup_launch,
               qcore::host::kExitStartupFailure);
       if (outcome.show_message) {
         report_startup_failure(outcome.message);
@@ -297,6 +345,32 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   }
   *host_cell = app_host.get();
 
+  // ORDER 54 Stage 1 PR 4 (rule 37): register per-user .qdt and qassimz://
+  // associations ONLY after host::create() succeeds and the activation root
+  // is live. Best-effort: never steals an existing default handler and never
+  // blocks host startup.
+  {
+    std::wstring exe_buf(32768, L'\0');
+    const DWORD exe_len =
+        ::GetModuleFileNameW(nullptr, exe_buf.data(),
+                             static_cast<DWORD>(exe_buf.size()));
+    if (exe_len > 0 && exe_len < exe_buf.size()) {
+      exe_buf.resize(static_cast<std::size_t>(exe_len));
+      qassimz::host_app::association_options assoc_options;
+      assoc_options.executable_path = std::filesystem::path(exe_buf);
+      assoc_options.manifest_path =
+          data_directory.value() / "uninstall_associations.txt";
+      const auto registered =
+          qassimz::host_app::register_per_user_associations(assoc_options);
+      if (!registered.has_value()) {
+        qcore::logging::logger::instance().warning(
+            "per-user association registration failed: " +
+                registered.error().to_string(),
+            "qassimz.host.association");
+      }
+    }
+  }
+
   // ORDER 54 Stage 1A/1C: sweep stale activation records left by any crashed
   // second process, and if a document path was passed on the command line,
   // verify it can be opened read-only without following reparse points.
@@ -307,9 +381,9 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
         "activation directory sweep failed: " + swept.error().to_string(),
         "qassimz.host.activation");
   }
-  if (startup_document_path.has_value()) {
+  if (startup_launch.has_value()) {
     const auto opened = qassimz::host_app::open_document_readonly_no_reparse(
-        qcore::path_from_utf8(*startup_document_path));
+        qcore::path_from_utf8(startup_launch->path));
     if (!opened.has_value()) {
       qcore::logging::logger::instance().warning(
           "startup document could not be opened read-only: " +

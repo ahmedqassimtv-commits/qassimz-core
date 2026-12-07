@@ -27,6 +27,15 @@ namespace qassimz::host_app {
 // Stage 1C rule 44: maximum accepted command-line document path length.
 inline constexpr std::size_t kMaxCommandLinePathChars = 4096;
 
+struct launch_request {
+  std::string path;
+  std::string doc_type;
+  std::string origin;  // "shell" or "protocol"
+
+  friend bool operator==(const launch_request&,
+                         const launch_request&) = default;
+};
+
 // Pure portable parser over argument tokens (excluding argv[0]).
 // Returns:
 //   - ok(std::nullopt) when no document was requested or the arguments
@@ -36,12 +45,22 @@ inline constexpr std::size_t kMaxCommandLinePathChars = 4096;
 [[nodiscard]] qcore::result<std::optional<std::string>>
 parse_command_line_args(std::span<const std::string_view> args);
 
+// Parses either a qassimz:// protocol URL (origin "protocol") or a file path
+// (--open <path> / <path>, origin "shell").
+[[nodiscard]] qcore::result<std::optional<launch_request>> parse_launch_args(
+    std::span<const std::string_view> args);
+
 #ifdef _WIN32
 // Parses wWinMain's command_line parameter (which excludes the executable
 // name) with ::CommandLineToArgvW, converts arguments via qcore::path_to_utf8,
 // and validates through parse_command_line_args().
 [[nodiscard]] qcore::result<std::optional<std::string>>
 parse_command_line_win32(const wchar_t* command_line);
+
+// Parses wWinMain's command_line parameter for either a qassimz:// URL
+// (origin "protocol") or a shell document path (origin "shell").
+[[nodiscard]] qcore::result<std::optional<launch_request>> parse_launch_win32(
+    const wchar_t* command_line);
 
 // Opens `path` read-only with reparse points rejected through the existing
 // qcore::security::open_file_no_reparse() helper (Stage 1C rule 45).

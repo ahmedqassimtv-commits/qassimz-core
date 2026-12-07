@@ -49,8 +49,8 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/,
   if (!root.has_value()) {
     return 64;
   }
-  const auto parsed = qassimz::host_app::parse_command_line_win32(command_line);
-  const std::optional<std::string> doc_path =
+  const auto parsed = qassimz::host_app::parse_launch_win32(command_line);
+  const std::optional<qassimz::host_app::launch_request> launch =
       parsed.has_value() ? parsed.value() : std::nullopt;
 
   const auto lock_result = qcore::storage::instance_lock::acquire(
@@ -65,8 +65,8 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/,
   }
 
   const qassimz::host_app::already_running_outcome outcome =
-      qassimz::host_app::handle_already_running(
-          *root, doc_path, qcore::host::kExitStartupFailure,
+      qassimz::host_app::handle_already_running_launch(
+          *root, launch, qcore::host::kExitStartupFailure,
           std::chrono::milliseconds{8000});
   return outcome.exit_code;
 }
