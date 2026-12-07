@@ -7,6 +7,7 @@ add_library(qcore-image STATIC
   src/detail/zlib_util.cpp
   src/document.cpp
   src/jpeg.cpp
+  src/kra_xcf.cpp
   src/ora_pdn.cpp
   src/png.cpp
   src/psd.cpp
@@ -34,6 +35,7 @@ if(QASSIMZ_BUILD_TESTS)
   add_executable(qcore-image-tests
     tests/test_image_document.cpp
     tests/test_image_jpeg.cpp
+    tests/test_image_kra_xcf.cpp
     tests/test_image_ora_pdn.cpp
     tests/test_image_png.cpp
     tests/test_image_psd.cpp
