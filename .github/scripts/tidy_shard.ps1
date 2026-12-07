@@ -77,17 +77,18 @@ $workspace = if ($env:GITHUB_WORKSPACE) { $env:GITHUB_WORKSPACE } else { (Get-Lo
 $script:CppExtensions = @('.c', '.cc', '.cpp', '.cxx')
 
 function Write-Counts {
-    param([int]$Analyzed, [int]$Total, [int]$Expected)
+    param([int]$Analyzed, [int]$Total, [int]$Expected, [int]$Excluded = 0)
     $lines = @(
         "mode=$Mode",
         "shard=$Shard",
         "shard_count=$ShardCount",
         "analyzed=$Analyzed",
         "total=$Total",
-        "expected=$Expected"
+        "expected=$Expected",
+        "excluded=$Excluded"
     )
     [System.IO.File]::WriteAllLines($countsPath, $lines)
-    Write-Output "tidy shard $Shard/$ShardCount mode=$Mode analyzed=$Analyzed total=$Total expected=$Expected"
+    Write-Output "tidy shard $Shard/$ShardCount mode=$Mode analyzed=$Analyzed total=$Total expected=$Expected excluded=$Excluded"
     if ($env:GITHUB_OUTPUT) {
         Add-Content -Path $env:GITHUB_OUTPUT -Value "counts-path=$countsPath" -Encoding utf8NoBOM
         Add-Content -Path $env:GITHUB_OUTPUT -Value "files-path=$listPath" -Encoding utf8NoBOM
@@ -256,16 +257,32 @@ function Get-NonWindowsTuSet {
     return $set
 }
 
+function Get-DocumentedPlatformExclusions {
+    $path = Join-Path $workspace '.github/scripts/tidy_platform_exclusions.json'
+    if (-not [System.IO.File]::Exists($path)) {
+        Write-Output "::error::tidy_shard: missing documented platform-exclusion list at $path."
+        throw "tidy_shard: missing documented platform-exclusion list at $path."
+    }
+    $doc = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $doc.exclusions) {
+        if (-not $item.path -or -not $item.reason) {
+            Write-Output "::error::tidy_shard: invalid entry in tidy_platform_exclusions.json (missing path or reason)."
+            throw "tidy_shard: invalid entry in tidy_platform_exclusions.json."
+        }
+        [void]$set.Add(($item.path -replace '\\', '/'))
+    }
+    return $set
+}
+
 function Invoke-TrackedUnionGuard {
     <#
     .SYNOPSIS
         Proves no tracked C++ source escapes tidy analysis: the
-        Windows database set and the non-Windows genex set must be
-        disjoint and their union must equal the tracked C++ source
-        set (git ls-files). The Windows shards analyze the first
-        set; the Linux gate analyzes the second. Without this
-        guard the coverage sum proves 102/102 database entries
-        while 7 tracked sources are analyzed nowhere.
+        Windows database set and the documented platform-exclusion
+        set (which must match the NOT-WIN32 CMake genex set) must
+        be disjoint and their union must equal the tracked C++
+        source set (git ls-files).
     #>
     param([string[]]$WindowsRelative)
 
@@ -280,19 +297,41 @@ function Invoke-TrackedUnionGuard {
     foreach ($p in $WindowsRelative) { [void]$windows.Add($p) }
 
     $nonWindows = Get-NonWindowsTuSet
-    $overlap = @($nonWindows | Where-Object { $windows.Contains($_) })
+    $documented = Get-DocumentedPlatformExclusions
+
+    $undocumented = @($nonWindows | Where-Object { -not $documented.Contains($_) })
+    if ($undocumented.Count -gt 0) {
+        foreach ($u in $undocumented) {
+            Write-Output "::error file=$u::tidy_shard: non-Windows TU '$u' is not documented in .github/scripts/tidy_platform_exclusions.json."
+        }
+        throw "tidy_shard: undocumented non-Windows exclusion(s): $($undocumented -join ', ')"
+    }
+    $stale = @($documented | Where-Object { -not $nonWindows.Contains($_) })
+    if ($stale.Count -gt 0) {
+        foreach ($s in $stale) {
+            Write-Output "::error file=.github/scripts/tidy_platform_exclusions.json::tidy_shard: stale platform exclusion '$s' is not gated by NOT-WIN32 in CMakeLists.txt."
+        }
+        throw "tidy_shard: stale platform exclusion(s) in tidy_platform_exclusions.json: $($stale -join ', ')"
+    }
+
+    $overlap = @($documented | Where-Object { $windows.Contains($_) })
     if ($overlap.Count -gt 0) {
+        Write-Output "::error::tidy_shard: platform-excluded TUs present in the Windows database: $($overlap -join ', ')"
         throw "tidy_shard: non-Windows TUs present in the Windows database (genex drift): $($overlap -join ', ')"
     }
-    $missing = @($tracked | Where-Object { -not $windows.Contains($_) -and -not $nonWindows.Contains($_) })
+    $missing = @($tracked | Where-Object { -not $windows.Contains($_) -and -not $documented.Contains($_) })
     if ($missing.Count -gt 0) {
-        throw "tidy_shard: $($missing.Count) tracked C++ source(s) in neither the Windows database nor the non-Windows genex set — they would escape tidy analysis: $($missing -join ', ')"
+        foreach ($m in $missing) {
+            Write-Output "::error file=$m::tidy_shard: tracked C++ source '$m' is missing from compile_commands.json and not in tidy_platform_exclusions.json."
+        }
+        throw "tidy_shard: $($missing.Count) tracked C++ source(s) in neither the Windows database nor tidy_platform_exclusions.json — they would escape tidy analysis: $($missing -join ', ')"
     }
     $extra = @($windows | Where-Object { -not $tracked.Contains($_) })
     if ($extra.Count -gt 0) {
+        Write-Output "::error::tidy_shard: Windows database holds untracked C++ TUs: $($extra -join ', ')"
         throw "tidy_shard: Windows database holds C++ TUs git does not track: $($extra -join ', ')"
     }
-    Write-Output "tidy_shard: tracked-union guard OK (tracked=$($tracked.Count), windows-db=$($windows.Count), non-windows=$($nonWindows.Count), union=$($windows.Count + $nonWindows.Count))."
+    Write-Output "tidy_shard: tracked-union guard OK (tracked=$($tracked.Count), windows-db=$($windows.Count), documented-exclusions=$($documented.Count), union=$($windows.Count + $documented.Count))."
 }
 
 function Invoke-ChangedTuGuard {
@@ -327,18 +366,22 @@ function Invoke-ChangedTuGuard {
         return
     }
     $changed = @(Split-NulBytes $diff.StdoutBytes)
-    $nonWindows = Get-NonWindowsTuSet
+    $documented = Get-DocumentedPlatformExclusions
     $offenders = @()
     foreach ($rel in $changed) {
         $ext = [System.IO.Path]::GetExtension($rel).ToLowerInvariant()
         if ($script:CppExtensions -notcontains $ext) { continue }
         $full = [System.IO.Path]::GetFullPath((Join-Path $workspace $rel))
         if (-not [System.IO.File]::Exists($full)) { continue }
-        # Non-Windows TUs are analyzed by the Linux gate, not here.
-        if ($nonWindows.Contains($rel)) { continue }
+        # Documented non-Windows TUs are analyzed by the Linux gate, not here.
+        if ($documented.Contains($rel)) { continue }
         if (-not $TuSet.Contains($full)) { $offenders += $rel }
     }
     if ($offenders.Count -gt 0) {
+        foreach ($o in $offenders) {
+            $safe = ConvertTo-SafeDisplay $o
+            Write-Output "::error file=$safe::tidy_shard: changed C++ source '$safe' is not in compile_commands.json and not in tidy_platform_exclusions.json."
+        }
         $shown = ($offenders | ForEach-Object { ConvertTo-SafeDisplay $_ }) -join ', '
         throw "tidy_shard: $($offenders.Count) changed C++ source(s) are not in compile_commands.json and would escape analysis: $shown"
     }
@@ -346,7 +389,7 @@ function Invoke-ChangedTuGuard {
 }
 
 if ($Mode -eq 'skip') {
-    Write-Counts -Analyzed 0 -Total 0 -Expected 0
+    Write-Counts -Analyzed 0 -Total 0 -Expected 0 -Excluded 0
     return
 }
 
@@ -356,7 +399,7 @@ if ($Mode -eq 'changed') {
             throw "tidy_shard: changed mode on shard 0 needs the detect files list."
         }
         Copy-Item -LiteralPath $DetectFilesPath -Destination $listPath -Force
-        Write-Counts -Analyzed $DetectCount -Total $DetectCount -Expected $DetectCount
+        Write-Counts -Analyzed $DetectCount -Total $DetectCount -Expected $DetectCount -Excluded 0
         # Guard runs after counts are written so the coverage job
         # still proves slicing; the guard reds this shard on its own.
         $dbPath = Join-Path $BuildDir 'compile_commands.json'
@@ -367,7 +410,7 @@ if ($Mode -eq 'changed') {
             Write-Output '::warning::tidy_shard: compile_commands.json missing; changed-TU guard skipped (run.ps1 will fail on the missing database).'
         }
     } else {
-        Write-Counts -Analyzed 0 -Total $DetectCount -Expected 0
+        Write-Counts -Analyzed 0 -Total $DetectCount -Expected 0 -Excluded 0
     }
     return
 }
@@ -378,6 +421,7 @@ if (-not [System.IO.File]::Exists($dbPath)) {
     throw "tidy_shard: compile_commands.json not found at $dbPath."
 }
 $db = Read-DatabaseTuSet $dbPath
+$documentedExclusions = Get-DocumentedPlatformExclusions
 
 # Stable deterministic order: workspace-relative paths, sorted
 # case-insensitively (the Windows rule run.ps1 matches with).
@@ -391,8 +435,8 @@ if ($mine.Count -eq 0) {
     throw "tidy_shard: shard $Shard selected zero of $($sorted.Count) C++ translation units."
 }
 [System.IO.File]::WriteAllBytes($listPath, (Join-NulBytes $mine))
-Write-Output "tidy_shard: database $($db.EntryCount) entries, $($sorted.Count) distinct C++ TUs, $($db.NonCpp) non-C++ entries skipped."
-Write-Counts -Analyzed $mine.Count -Total $sorted.Count -Expected $sorted.Count
+Write-Output "tidy_shard: database $($db.EntryCount) entries, $($sorted.Count) distinct C++ TUs, $($db.NonCpp) non-C++ entries skipped, $($documentedExclusions.Count) documented platform exclusions."
+Write-Counts -Analyzed $mine.Count -Total $sorted.Count -Expected $sorted.Count -Excluded $documentedExclusions.Count
 # Guards run after counts are written so the coverage job still
 # proves slicing; each guard reds this shard on its own.
 Invoke-TrackedUnionGuard $sorted

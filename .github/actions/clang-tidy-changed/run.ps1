@@ -260,44 +260,75 @@ if ($dbExcluded.Count -gt 0) {
     }
 }
 
-# Compare the filtered database against the repo's tracked C++ sources.
-# The numbers are computed at run time, never hard-coded; a mismatch only
-# warns, in the direction it actually goes. ls-files -z + NUL parsing, so
-# file names with spaces or newlines cannot skew the count.
-try {
-    $inv = Invoke-GitRaw @('ls-files', '-z', '--', '*.c', '*.cc', '*.cpp', '*.cxx')
-    if ($inv.ExitCode -eq 0) {
-        $invCount = @(Split-NulBytes $inv.StdoutBytes).Count
-        Write-Output "Tracked C++ sources in repo: $invCount."
-        if ($dbCppFiles.Count -gt $invCount) {
-            Write-Output "::warning::clang-tidy: compile_commands.json holds $($dbCppFiles.Count) C++ file(s) but the repo tracks $invCount; $($dbCppFiles.Count - $invCount) database file(s) are extra (not tracked C++ sources)."
-        } elseif ($dbCppFiles.Count -lt $invCount) {
-            Write-Output "::warning::clang-tidy: compile_commands.json holds $($dbCppFiles.Count) C++ file(s) but the repo tracks $invCount; $($invCount - $dbCppFiles.Count) tracked C++ source(s) may be missing from the database."
-        } else {
-            Write-Output "Database C++ file count matches the tracked C++ source count ($invCount)."
-        }
+# GATE-4: load explicit documented platform-exclusion list and fail on any
+# undocumented tracked or changed C++ file missing from compile_commands.json.
+$exclusionsPath = Join-Path $workspace '.github/scripts/tidy_platform_exclusions.json'
+if (-not [System.IO.File]::Exists($exclusionsPath)) {
+    Write-Output "::error::clang-tidy: missing platform exclusion list at $exclusionsPath."
+    throw "clang-tidy: missing platform exclusion list at $exclusionsPath."
+}
+$exclusionsDoc = Get-Content -LiteralPath $exclusionsPath -Raw | ConvertFrom-Json
+$excludedSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($item in $exclusionsDoc.exclusions) {
+    if (-not $item.path -or -not $item.reason) {
+        Write-Output "::error::clang-tidy: invalid entry in tidy_platform_exclusions.json (missing path or reason)."
+        throw "clang-tidy: invalid entry in tidy_platform_exclusions.json."
     }
-} catch {
-    Write-Output "::notice::clang-tidy: could not count tracked C++ sources ($($_.Exception.Message)); continuing without the inventory comparison."
+    [void]$excludedSet.Add(($item.path -replace '\\', '/'))
+}
+
+$inv = Invoke-GitRaw @('ls-files', '-z', '--', '*.c', '*.cc', '*.cpp', '*.cxx')
+if ($inv.ExitCode -ne 0) {
+    Write-Output "::error::clang-tidy: git ls-files failed; cannot verify compile_commands.json completeness."
+    throw "clang-tidy: git ls-files failed."
+}
+$trackedFiles = @(Split-NulBytes $inv.StdoutBytes)
+$dbRelSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($f in $dbCppFiles) {
+    [void]$dbRelSet.Add(((ConvertTo-RelativeDisplay $f) -replace '\\', '/'))
+}
+$missingFromDb = @($trackedFiles | Where-Object {
+    $norm = ($_ -replace '\\', '/')
+    (-not $dbRelSet.Contains($norm)) -and (-not $excludedSet.Contains($norm))
+})
+Write-Output "Tracked C++ sources in repo: $($trackedFiles.Count) ($($dbCppFiles.Count) in compile_commands.json, $($excludedSet.Count) documented platform exclusions)."
+if ($missingFromDb.Count -gt 0) {
+    foreach ($m in $missingFromDb) {
+        Write-Output "::error file=$m::clang-tidy: tracked C++ source '$m' is missing from compile_commands.json and is not in .github/scripts/tidy_platform_exclusions.json."
+    }
+    throw "clang-tidy: $($missingFromDb.Count) tracked C++ source(s) missing from compile_commands.json outside tidy_platform_exclusions.json: $($missingFromDb -join ', ')"
 }
 
 # --- Matching (FullPath, case-insensitive) -------------------------------------
 
 $matched = [System.Collections.Generic.List[string]]::new()
 $dropped = [System.Collections.Generic.List[string]]::new()
+$droppedExcluded = [System.Collections.Generic.List[string]]::new()
 foreach ($rel in $changedFiles) {
     $full = [System.IO.Path]::GetFullPath((Join-Path $workspace $rel))
-    if ($dbFiles.Contains($full)) { [void]$matched.Add($rel) } else { [void]$dropped.Add($rel) }
+    $norm = ($rel -replace '\\', '/')
+    if ($dbFiles.Contains($full)) {
+        [void]$matched.Add($rel)
+    } elseif ($excludedSet.Contains($norm)) {
+        [void]$droppedExcluded.Add($rel)
+    } else {
+        [void]$dropped.Add($rel)
+    }
 }
 
-foreach ($d in $dropped) {
-    Write-Output "::warning::clang-tidy: changed file '$(ConvertTo-SafeDisplay $d)' is not in compile_commands.json and was not analysed."
+if ($dropped.Count -gt 0) {
+    foreach ($d in $dropped) {
+        $safe = ConvertTo-SafeDisplay $d
+        Write-Output "::error file=$safe::clang-tidy: file '$safe' is missing from compile_commands.json and is not in .github/scripts/tidy_platform_exclusions.json."
+    }
+    $unmatched = ($dropped | ForEach-Object { ConvertTo-SafeDisplay $_ }) -join ', '
+    throw "clang-tidy: $($dropped.Count) file(s) missing from compile_commands.json outside tidy_platform_exclusions.json: $unmatched"
 }
 if ($matched.Count -eq 0) {
     $unmatched = ($changedFiles | ForEach-Object { ConvertTo-SafeDisplay $_ }) -join ', '
     throw "0 of $($changedFiles.Count) changed C++ file(s) matched compile_commands.json; refusing a green run with zero files analysed. Unmatched: $unmatched"
 }
-Write-Output "Matched $($matched.Count) of $($changedFiles.Count) changed file(s) in compile_commands.json; dropped $($dropped.Count)."
+Write-Output "Matched $($matched.Count) of $($changedFiles.Count) file(s) in compile_commands.json ($($droppedExcluded.Count) documented platform-excluded)."
 
 # --- Parallel run --------------------------------------------------------------
 

@@ -32,6 +32,7 @@ if ($files.Count -ne $ShardCount) {
 $shards = @{}
 $mode = $null
 $total = $null
+$excluded = $null
 $sum = 0
 foreach ($f in $files) {
     $kv = @{}
@@ -39,7 +40,7 @@ foreach ($f in $files) {
         $parts = $line -split '=', 2
         if ($parts.Count -eq 2) { $kv[$parts[0]] = $parts[1] }
     }
-    foreach ($key in 'mode', 'shard', 'analyzed', 'total', 'expected') {
+    foreach ($key in 'mode', 'shard', 'analyzed', 'total', 'expected', 'excluded') {
         if (-not $kv.ContainsKey($key)) { throw "tidy coverage: $($f.Name) is missing '$key'." }
     }
     $shard = [int]$kv['shard']
@@ -50,9 +51,11 @@ foreach ($f in $files) {
     if ($mode -eq 'full') {
         if ($null -eq $total) { $total = [int]$kv['total'] }
         elseif ($total -ne [int]$kv['total']) { throw "tidy coverage: shards disagree on total entries." }
+        if ($null -eq $excluded) { $excluded = [int]$kv['excluded'] }
+        elseif ($excluded -ne [int]$kv['excluded']) { throw "tidy coverage: shards disagree on documented platform exclusions." }
     }
     $sum += [int]$kv['analyzed']
-    Write-Output "shard $shard analyzed $($kv['analyzed']) (total $($kv['total']))"
+    Write-Output "shard $shard analyzed $($kv['analyzed']) (total $($kv['total']), excluded $($kv['excluded']))"
 }
 
 for ($i = 0; $i -lt $ShardCount; $i++) {
@@ -62,13 +65,15 @@ for ($i = 0; $i -lt $ShardCount; $i++) {
 switch ($mode) {
     'full' {
         if ($sum -ne $total) {
+            Write-Output "::error::tidy coverage: shards analyzed $sum TUs but compile_commands.json has $total entries."
             throw "tidy coverage: shards analyzed $sum TUs but compile_commands.json has $total entries."
         }
-        Write-Output "tidy coverage OK: $sum/$total TUs analyzed across $ShardCount shards."
+        Write-Output "tidy coverage OK: $sum/$total TUs analyzed across $ShardCount shards ($excluded documented platform exclusions)."
     }
     'changed' {
         $expected = [int]$shards[0]['expected']
         if ($sum -ne $expected) {
+            Write-Output "::error::tidy coverage: changed mode analyzed $sum but detect reported $expected."
             throw "tidy coverage: changed mode analyzed $sum but detect reported $expected."
         }
         Write-Output "tidy coverage OK: changed mode analyzed $sum file(s)."
