@@ -94,7 +94,14 @@ class temp_root {
 
   ~temp_root() {
     std::error_code ec;
-    std::filesystem::remove_all(path_, ec);
+    try {
+      std::filesystem::remove_all(path_, ec);
+    } catch (...) {
+      // Destructors must not throw. The error_code overload reports failures
+      // through ec; this guard exists because MSVC does not mark that overload
+      // noexcept, so bugprone-exception-escape cannot see that it cannot throw.
+      ec.clear();
+    }
   }
 
   temp_root(const temp_root&) = delete;
