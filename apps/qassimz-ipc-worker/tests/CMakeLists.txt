@@ -67,6 +67,10 @@ target_link_libraries(qassimz-ipc-worker-prod-tests PRIVATE
 # Deliberately NOT qassimz_configure_test_target: QASSIMZ_TESTING
 # must stay undefined so the production gating is what runs.
 qassimz_configure_target(qassimz-ipc-worker-prod-tests)
+# This target cannot use qassimz_configure_test_target: QASSIMZ_TESTING must
+# stay undefined so the production gating is what runs. It still compiles
+# GoogleTest assertions, so it needs the C6326 suppression on its own.
+qassimz_suppress_gtest_c6326(qassimz-ipc-worker-prod-tests)
 gtest_discover_tests(qassimz-ipc-worker-prod-tests
   DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}
   PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
