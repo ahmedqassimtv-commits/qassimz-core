@@ -7,6 +7,7 @@ add_library(qcore-image STATIC
   src/document.cpp
   src/jpeg.cpp
   src/png.cpp
+  src/psd.cpp
 )
 
 target_include_directories(qcore-image PUBLIC
@@ -31,6 +32,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_image_document.cpp
     tests/test_image_jpeg.cpp
     tests/test_image_png.cpp
+    tests/test_image_psd.cpp
   )
   target_link_libraries(qcore-image-tests PRIVATE
     qcore-image
