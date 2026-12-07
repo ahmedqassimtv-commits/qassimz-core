@@ -118,7 +118,11 @@ jobs:
       - name: Build (${{ matrix.preset }})
         run: cmake --build --preset ${{ matrix.preset }}
       - name: UI output matches source (D-16)
-        run: python .github/scripts/sync_ui.py check apps/qassimz-host/ui out/build/${{ matrix.preset }}/bin/ui
+        run: |
+          python .github/scripts/sync_ui.py check apps/qassimz-host/ui out/build/${{ matrix.preset }}/bin/ui
+          python .github/scripts/sync_ui.py check apps/qassimz-host/ui out/build/${{ matrix.preset }}/apps/qassimz-host/ui
+      - name: Test seams gate (D-43)
+        run: python .github/scripts/check_test_seams.py
       - name: UI events render (D-06)
         run: node .github/scripts/check_ui_events.js
       - name: Crash dialog renders (D-06)
@@ -126,6 +130,7 @@ jobs:
       - name: Timeout gates (D-17)
         run: |
           python .github/scripts/check_timeouts.py ci .github/workflows/ci.yml
+          python .github/scripts/check_timeouts.py ci .github/workflows/tidy-next.yml
           python .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
         if: matrix.run-tests

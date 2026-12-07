@@ -69,7 +69,8 @@ def check_ci(path):
     # (job names at two, step keys deeper). A step-level
     # timeout-minutes must not satisfy the job-level gate: the
     # job's wall-clock cap is what D-17 protects.
-    job_timeout = re.compile(r"^    timeout-minutes:", re.MULTILINE)
+    job_timeout = re.compile(
+        r"^    timeout-minutes:\s*[1-9][0-9]*\s*(?:#.*)?$", re.MULTILINE)
     missing = []
     for index, (name, start) in enumerate(starts):
         end = starts[index + 1][1] if index + 1 < len(starts) else len(body)

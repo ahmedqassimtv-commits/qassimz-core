@@ -98,7 +98,7 @@ qassimz_configure_target(qcore-host)
 # compiled under different conditions (run #188 link failure).
 # Production builds (tests off) never see the seams.
 if(QASSIMZ_BUILD_TESTS)
-  target_compile_definitions(qcore-host PRIVATE QASSIMZ_TESTING)
+  target_compile_definitions(qcore-host PUBLIC QASSIMZ_TESTING)
 endif()
 
 # Order 52: the host consumes the build-generated worker digest
@@ -109,7 +109,7 @@ add_dependencies(qcore-host qassimz-worker-digest)
 target_include_directories(qcore-host PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_compile_definitions(qcore-host PRIVATE QASSIMZ_HAVE_WORKER_DIGEST=1)
 if(QASSIMZ_ALLOW_UNSIGNED_WORKER)
-  target_compile_definitions(qcore-host PRIVATE QASSIMZ_ALLOW_UNSIGNED_WORKER=1)
+  target_compile_definitions(qcore-host PUBLIC QASSIMZ_ALLOW_UNSIGNED_WORKER=1)
 endif()
 
 # --- Tests ------------------------------------------------------------------

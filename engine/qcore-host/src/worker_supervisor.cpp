@@ -1605,11 +1605,11 @@ worker_status worker_supervisor::status() const {
   return current;
 }
 
+#ifdef QASSIMZ_TESTING
 std::size_t worker_supervisor::pending_requests_for_test() const {
   return impl_->pending_requests.load(std::memory_order_acquire);
 }
 
-#ifdef QASSIMZ_TESTING
 bool worker_supervisor::wait_deferred_deletions_for_test(
     std::chrono::milliseconds timeout) {
   deferred_delete_tracker& tracker = deferred_tracker();

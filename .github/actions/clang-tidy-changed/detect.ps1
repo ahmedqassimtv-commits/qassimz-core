@@ -209,6 +209,9 @@ function Test-IsFallbackTrigger {
     # scripts are not build config, so a scripts-only change (e.g.
     # expected_counts.json) must not force full mode (Order 39
     # item 3). Workflows and actions still force full.
+    if ($Path.StartsWith('.github/scripts/tidy_', [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
     if ($Path.StartsWith('.github/', [System.StringComparison]::OrdinalIgnoreCase) -and
         -not $Path.StartsWith('.github/scripts/', [System.StringComparison]::OrdinalIgnoreCase)) {
         return $true

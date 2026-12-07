@@ -70,6 +70,7 @@ if(QASSIMZ_BUILD_TESTS)
   qassimz_configure_test_target(qcore-storage-lock-holder)
   target_compile_definitions(qcore-storage-tests PRIVATE
     QCORE_LOCK_HOLDER_PATH="$<TARGET_FILE:qcore-storage-lock-holder>")
+  add_dependencies(qcore-storage-tests qcore-storage-lock-holder)
 
   include(GoogleTest)
   gtest_discover_tests(qcore-storage-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT} PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})

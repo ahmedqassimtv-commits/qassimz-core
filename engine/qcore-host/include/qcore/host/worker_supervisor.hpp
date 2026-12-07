@@ -282,8 +282,8 @@ class worker_supervisor {
   // (sent, awaiting a reply), as last published by the pump
   // thread. Lets a test prove a request is in flight before
   // calling stop() instead of racing a fixed delay window.
-  std::size_t pending_requests_for_test() const;
 #ifdef QASSIMZ_TESTING
+  std::size_t pending_requests_for_test() const;
   // Test seam (D-23): waits until all deferred self-deletions
   // posted by pump-thread ~worker_supervisor() calls have joined
   // their pump threads and destroyed their impls.
