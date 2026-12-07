@@ -84,12 +84,72 @@ def check_ci(path):
     return 0
 
 
+def check_non_required(path):
+    """GATE-6: enforce that tidy-next.yml stays non-required and warn-only.
+
+    Fails if:
+      - the workflow triggers on pull_request, pull_request_target, or push,
+      - any job lacks job-level `continue-on-error: true`.
+    """
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError as exc:
+        print(f"::error::check_timeouts: cannot read {path}: {exc}")
+        return 2
+    on_section = text.split("\njobs:", 1)[0]
+    forbidden_triggers = re.findall(
+        r"^\s*(pull_request|pull_request_target|push)\s*:", on_section, re.MULTILINE
+    )
+    if forbidden_triggers:
+        triggers = ", ".join(sorted(set(forbidden_triggers)))
+        print(
+            f"::error file={path}::check_timeouts: non-required workflow "
+            f"{path} must not trigger on {triggers}"
+        )
+        return 1
+    jobs_section = text.split("\njobs:", 1)
+    if len(jobs_section) != 2:
+        print(f"::error file={path}::check_timeouts: no jobs: section in {path}")
+        return 2
+    body = jobs_section[1]
+    job_pattern = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$", re.MULTILINE)
+    starts = [(m.group(1), m.start()) for m in job_pattern.finditer(body)]
+    if not starts:
+        print(f"::error file={path}::check_timeouts: no jobs found in {path}")
+        return 2
+    job_coe = re.compile(
+        r"^    continue-on-error:\s*true\s*(?:#.*)?$", re.MULTILINE
+    )
+    missing = []
+    for index, (name, start) in enumerate(starts):
+        end = starts[index + 1][1] if index + 1 < len(starts) else len(body)
+        if not job_coe.search(body[start:end]):
+            missing.append(name)
+    if missing:
+        for name in missing:
+            print(
+                f"::error file={path}::check_timeouts: non-required job '{name}' "
+                f"in {path} must set continue-on-error: true"
+            )
+        return 1
+    print(
+        f"check_timeouts: {path} verified non-required "
+        f"({len(starts)} job(s), continue-on-error: true, no PR/push triggers)"
+    )
+    return 0
+
+
 def main(argv):
-    if len(argv) != 3 or argv[1] not in ("ctest", "ci"):
-        print("usage: check_timeouts.py <ctest|ci> <path>", file=sys.stderr)
+    if len(argv) != 3 or argv[1] not in ("ctest", "ci", "non-required"):
+        print(
+            "usage: check_timeouts.py <ctest|ci|non-required> <path>",
+            file=sys.stderr,
+        )
         return 2
     if argv[1] == "ctest":
         return check_ctest(argv[2])
+    if argv[1] == "non-required":
+        return check_non_required(argv[2])
     return check_ci(argv[2])
 
 

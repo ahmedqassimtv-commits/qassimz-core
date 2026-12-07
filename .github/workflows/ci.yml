@@ -131,6 +131,7 @@ jobs:
         run: |
           python .github/scripts/check_timeouts.py ci .github/workflows/ci.yml
           python .github/scripts/check_timeouts.py ci .github/workflows/tidy-next.yml
+          python .github/scripts/check_timeouts.py non-required .github/workflows/tidy-next.yml
           python .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
         if: matrix.run-tests
