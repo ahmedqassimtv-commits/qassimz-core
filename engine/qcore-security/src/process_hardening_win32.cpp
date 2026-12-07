@@ -208,13 +208,24 @@ qcore::result<void> verify_ancestors_no_reparse(
     if (prefix == absolute_path) {
       break;  // final component: the caller's own open checks it
     }
-    // Skip bare drive-letter ("C:") or UNC server ("\\server") prefixes
-    // before the root directory separator is appended: CreateFileW on "C:"
-    // opens the drive's current working directory instead of "C:\".
+    // Skip bare drive-letter ("C:"), bare UNC server ("\\server"), and
+    // UNC server root ("\\server\") prefixes: none of them is an openable
+    // filesystem directory (CreateFileW on "C:" opens the drive's CWD, and
+    // CreateFileW on "\\server" or "\\server\" fails with ERROR_BAD_PATHNAME).
     if (!prefix.has_root_directory()) {
       continue;
     }
-    auto opened = open_ancestor_no_reparse(prefix);
+    const std::wstring root_name = prefix.root_name().native();
+    const bool is_unc =
+        root_name.size() >= 2 && root_name[0] == L'\\' && root_name[1] == L'\\';
+    if (is_unc && prefix.relative_path().empty()) {
+      continue;
+    }
+    const std::filesystem::path to_open =
+        (is_unc && prefix.parent_path() == prefix.root_path())
+            ? (prefix / L"")
+            : prefix;
+    auto opened = open_ancestor_no_reparse(to_open);
     if (!opened.has_value()) {
       if (stop_at_missing &&
           opened.error().code == qcore::errors::kNotFound) {
