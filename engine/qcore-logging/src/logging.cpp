@@ -459,17 +459,59 @@ record logger::redact(record rec) const {
 }
 
 bool logger::key_is_sensitive(std::string_view key) {
-  static constexpr std::string_view kNeedles[] = {
-      "password", "passwd", "token", "secret", "api_key", "api-key", "auth"};
-  std::string lowered;
-  lowered.reserve(key.size());
-  for (const char c : key) {
-    const char lower =
-        (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
-    lowered.push_back(lower);
+  // Match on token boundaries, not raw substrings: split the key into
+  // lower-cased tokens on non-alphanumeric delimiters and camel-case
+  // transitions. A substring rule for "auth" also redacted innocent
+  // keys such as "author" and "authority"; token matching keeps
+  // "auth", "auth_token", "x-auth" and "authorization" sensitive
+  // without those false positives.
+  std::vector<std::string> tokens;
+  std::string current;
+  const auto flush_token = [&tokens, &current] {
+    if (!current.empty()) {
+      tokens.push_back(current);
+      current.clear();
+    }
+  };
+  const auto is_upper = [](char c) { return c >= 'A' && c <= 'Z'; };
+  const auto is_lower = [](char c) { return c >= 'a' && c <= 'z'; };
+  const auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
+  for (std::size_t i = 0; i < key.size(); ++i) {
+    const char c = key[i];
+    if (!is_upper(c) && !is_lower(c) && !is_digit(c)) {
+      flush_token();
+      continue;
+    }
+    if (!current.empty()) {
+      const char prev = key[i - 1];
+      const bool next_lower =
+          i + 1 < key.size() && is_lower(key[i + 1]);
+      if (((is_lower(prev) || is_digit(prev)) && is_upper(c)) ||
+          (is_upper(prev) && is_upper(c) && next_lower)) {
+        flush_token();
+      }
+    }
+    current.push_back(is_upper(c) ? static_cast<char>(c - 'A' + 'a') : c);
   }
-  for (const std::string_view needle : kNeedles) {
-    if (lowered.find(needle) != std::string::npos) {
+  flush_token();
+  const auto starts_with = [](const std::string& token,
+                              std::string_view prefix) {
+    return token.size() >= prefix.size() &&
+           token.compare(0, prefix.size(), prefix) == 0;
+  };
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    const std::string& token = tokens[i];
+    if (token == "auth" || token == "authorization" ||
+        token == "authentication" || token == "authenticate" ||
+        token == "apikey") {
+      return true;
+    }
+    if (starts_with(token, "password") || starts_with(token, "passwd") ||
+        starts_with(token, "token") || starts_with(token, "secret")) {
+      return true;
+    }
+    if (token == "api" && i + 1 < tokens.size() &&
+        tokens[i + 1] == "key") {
       return true;
     }
   }

@@ -305,6 +305,28 @@ TEST(Logging, RotationProducesRotatedFile) {
   EXPECT_TRUE(found);
 }
 
+TEST(Logging, AuthRedactionUsesTokenBoundaries) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "auth.log";
+  logger log(options);
+  log.info("boundary", "test",
+           {{"auth", "secret-auth-1"},
+            {"auth_token", "secret-authtoken-2"},
+            {"x-auth", "secret-xauth-3"},
+            {"authorization", "secret-authorization-4"},
+            {"author", "visible-author-5"},
+            {"authority", "visible-authority-6"}});
+  ASSERT_TRUE(log.flush().has_value());
+  const std::string content = read_file(options.file_path);
+  EXPECT_EQ(content.find("secret-auth-1"), std::string::npos);
+  EXPECT_EQ(content.find("secret-authtoken-2"), std::string::npos);
+  EXPECT_EQ(content.find("secret-xauth-3"), std::string::npos);
+  EXPECT_EQ(content.find("secret-authorization-4"), std::string::npos);
+  EXPECT_NE(content.find("visible-author-5"), std::string::npos);
+  EXPECT_NE(content.find("visible-authority-6"), std::string::npos);
+}
+
 TEST(Logging, RedactionBySensitiveKey) {
   TempDir dir;
   logger_options options = base_options();
