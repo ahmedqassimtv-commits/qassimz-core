@@ -273,20 +273,24 @@ Phase 06 Step 4.3b and **Subfolders inside the app dir** by
 `security-appdir-dll-load-subdir-negative`; the rest stay open:
 
 - **Non-admin smoke on the owner's machine — partially done**: the
-  standard-user smoke (20 atomic settings writes under real
-  Defender, DPAPI envelope round-trip) and the second-standard-user
-  DPAPI check (another user's envelope fails closed, DPAPI error
-  2005) were run on the owner's PC and closed in Issue #26.
+  second-standard-user DPAPI check (another user's envelope fails
+  closed, DPAPI error 2005, with user B's own plain smoke as the
+  control) was run on the owner's PC on 2026-12-05 and recorded in
+  Issue #26. That run did not exercise the real Defender lock:
+  steps 1 and 2 of `docs/DEFENDER_SMOKE_PLAN.md` (20 settings saves,
+  then again with a large file copy running) were not run as that
+  plan defines them, and the manual steps remain open (GAP-02).
   Plainly: Credential Manager and the app-dir DLL probe under a
-  non-admin account were **not** covered by that check; they are
+  non-admin account were also **not** covered by that check; they are
   covered on hosted CI instead, where the standard-user suites run
   under a throwaway local standard account with a loaded profile
   (Phase 06 Step 4 items 4.1/4.2).
-- **Self-hosted runner**: the plan exists
-  (`qassimz-self-hosted-runner-plan.md`); it now covers the real
-  Defender lock only. Real `sleep_ms` timing and the standard-user
-  suites (4.1/4.2) are closed on hosted CI. (The real Defender lock
-  on `MoveFileExW` was exercised by the Issue #26 manual smoke.)
+- **Self-hosted runner**: no plan file exists in `docs/`; the intended
+  design is the "Self-hosted nightly" section of
+  `docs/DEFENDER_SMOKE_PLAN.md`. It would cover the real Defender
+  lock only. Real `sleep_ms` timing and the standard-user suites
+  (4.1/4.2) are closed on hosted CI. The real Defender lock on
+  `MoveFileExW` has NOT been exercised yet; it stays GAP-02.
 - **Real `sleep_ms` timing**: covered by two wall-clock tests on the
   production backend (Phase 06 Step 4.4):
   `ProductionBackendSleepWaitsAtLeastTheRequest` and
