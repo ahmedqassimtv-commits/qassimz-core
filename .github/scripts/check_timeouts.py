@@ -84,11 +84,67 @@ def check_ci(path):
     return 0
 
 
+def _extract_on_triggers(on_section):
+    """Return trigger names from the `on:` block (block, flow, or scalar YAML)."""
+    lines = on_section.splitlines()
+    on_idx = None
+    on_rest = ""
+    for idx, raw in enumerate(lines):
+        stripped = re.sub(r"#.*$", "", raw).rstrip()
+        m = re.match(r"^on\s*:(.*)$", stripped)
+        if m:
+            on_idx = idx
+            on_rest = m.group(1).strip()
+            break
+    if on_idx is None:
+        return []
+    # Collect the full `on:` value (inline flow/scalar or indented block).
+    collected = []
+    if on_rest:
+        collected.append(on_rest)
+    for raw in lines[on_idx + 1 :]:
+        no_comment = re.sub(r"#.*$", "", raw).rstrip()
+        if not no_comment.strip():
+            continue
+        if not no_comment[0].isspace():
+            break
+        collected.append(no_comment)
+    if not collected:
+        return []
+    joined = " ".join(part.strip() for part in collected).strip()
+    # Flow sequence: on: [pull_request, push] (single- or multi-line)
+    if joined.startswith("["):
+        inner = joined[1 : joined.rfind("]")] if "]" in joined else joined[1:]
+        return [
+            tok.strip().strip("'\"")
+            for tok in inner.split(",")
+            if tok.strip().strip("'\"")
+        ]
+    # Flow mapping: on: { pull_request: {}, push: {} }
+    if joined.startswith("{"):
+        return re.findall(r"['\"]?([A-Za-z0-9_-]+)['\"]?\s*:", joined)
+    # Single inline scalar: on: push / on: pull_request
+    if on_rest:
+        return [on_rest.strip().strip("'\"")]
+    # Block sequence or block mapping under `on:`
+    triggers = []
+    for part in collected:
+        seq = re.match(r"^\s*-\s*['\"]?([A-Za-z0-9_-]+)['\"]?\s*$", part)
+        if seq:
+            triggers.append(seq.group(1))
+            continue
+        mapping = re.match(r"^\s*['\"]?([A-Za-z0-9_-]+)['\"]?\s*:", part)
+        if mapping:
+            triggers.append(mapping.group(1))
+    return triggers
+
+
 def check_non_required(path):
     """GATE-6: enforce that tidy-next.yml stays non-required and warn-only.
 
     Fails if:
-      - the workflow triggers on pull_request, pull_request_target, or push,
+      - the workflow triggers on pull_request, pull_request_target, or push
+        (in block, flow, or scalar YAML form),
       - any job lacks job-level `continue-on-error: true`.
     """
     try:
@@ -97,9 +153,10 @@ def check_non_required(path):
         print(f"::error::check_timeouts: cannot read {path}: {exc}")
         return 2
     on_section = text.split("\njobs:", 1)[0]
-    forbidden_triggers = re.findall(
-        r"^\s*(pull_request|pull_request_target|push)\s*:", on_section, re.MULTILINE
-    )
+    forbidden = {"pull_request", "pull_request_target", "push"}
+    forbidden_triggers = [
+        t for t in _extract_on_triggers(on_section) if t in forbidden
+    ]
     if forbidden_triggers:
         triggers = ", ".join(sorted(set(forbidden_triggers)))
         print(
