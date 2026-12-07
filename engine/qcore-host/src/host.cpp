@@ -266,8 +266,13 @@ host::~host() {
     // D-10: the stop runs under the teardown watchdog like every
     // other teardown step, so a hang here cannot freeze the
     // process without a deadline.
+    auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
     detail::teardown_watchdog watchdog(
-        options_.teardown_watchdog_deadline, [](const char* step) {
+        options_.teardown_watchdog_deadline,
+        [clean_shutdown_done](const char* step) {
+          if (clean_shutdown_done->load(std::memory_order_acquire)) {
+            return;
+          }
           detail::run_bounded(
               [step] {
                 log_host(qcore::logging::level::fatal,
@@ -279,6 +284,9 @@ host::~host() {
                 (void)flushed;
               },
               std::chrono::milliseconds(2000));
+          if (clean_shutdown_done->load(std::memory_order_acquire)) {
+            return;
+          }
           TerminateProcess(GetCurrentProcess(),
                            static_cast<UINT>(kExitTeardownFailure));
         });
@@ -299,6 +307,8 @@ host::~host() {
                  "worker stop in host destructor threw");
       });
     }
+    clean_shutdown_done->store(true, std::memory_order_release);
+    watchdog.finish();
   }
   // The webview owns asynchronous WebView2 startup. Close it
   // explicitly while the window is still alive, so the
@@ -1490,8 +1500,13 @@ int host::run() {
   // storage teardown below. D-10: covered by the teardown
   // watchdog like the ordered path's steps.
   if (worker_ != nullptr) {
+    auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
     detail::teardown_watchdog watchdog(
-        options_.teardown_watchdog_deadline, [](const char* step) {
+        options_.teardown_watchdog_deadline,
+        [clean_shutdown_done](const char* step) {
+          if (clean_shutdown_done->load(std::memory_order_acquire)) {
+            return;
+          }
           detail::run_bounded(
               [step] {
                 log_host(qcore::logging::level::fatal,
@@ -1503,6 +1518,9 @@ int host::run() {
                 (void)flushed;
               },
               std::chrono::milliseconds(2000));
+          if (clean_shutdown_done->load(std::memory_order_acquire)) {
+            return;
+          }
           TerminateProcess(GetCurrentProcess(),
                            static_cast<UINT>(kExitTeardownFailure));
         });
@@ -1514,6 +1532,8 @@ int host::run() {
                "worker stop after message loop failed",
                {{"error", worker_stopped.error().message}});
     }
+    clean_shutdown_done->store(true, std::memory_order_release);
+    watchdog.finish();
   }
 
   // HOST-08: destroy the webview (COM objects) BEFORE releasing
