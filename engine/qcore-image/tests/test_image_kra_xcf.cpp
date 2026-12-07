@@ -2,6 +2,8 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 #include "qcore/image/document.hpp"
@@ -124,6 +126,45 @@ TEST(ImageKraXcf, XcfRoundTripEditAndPreserveUnknownProperties) {
   ASSERT_EQ(reopened.value().preserved_blocks.size(), 1U);
   EXPECT_EQ(reopened.value().preserved_blocks[0].bytes,
             (std::vector<std::uint8_t>{5, 6, 7, 8}));
+}
+
+TEST(ImageKraXcf, RealGimpXcfFixtureDecodesLayersAndProperties) {
+  const std::filesystem::path p =
+      std::filesystem::path(QASSIMZ_IMAGE_FIXTURES_DIR) / "gimp_layers_8bit.xcf";
+  std::ifstream in(p, std::ios::binary);
+  ASSERT_TRUE(in.is_open()) << p.string();
+  const std::vector<std::uint8_t> bytes(std::istreambuf_iterator<char>(in), {});
+
+  auto res = decode_xcf(bytes);
+  ASSERT_TRUE(res.has_value()) << res.error().to_string();
+  const auto& doc = res.value();
+  EXPECT_EQ(doc.source_format, format_id::xcf);
+  EXPECT_EQ(doc.width, 40U);
+  EXPECT_EQ(doc.height, 30U);
+  EXPECT_EQ(doc.mode, color_mode::rgb);
+  EXPECT_EQ(doc.depth, bit_depth::bits8);
+  ASSERT_EQ(doc.layers.size(), 4U);
+
+  EXPECT_EQ(doc.layers[0].name, "Background");
+  EXPECT_TRUE(doc.layers[0].visible);
+  EXPECT_EQ(doc.layers[0].opacity, 255U);
+  EXPECT_EQ(doc.layers[0].pixels.size(), std::size_t{40} * 30U * 3U);
+
+  EXPECT_EQ(doc.layers[1].name, "Multiply 60%");
+  EXPECT_TRUE(doc.layers[1].visible);
+  EXPECT_EQ(doc.layers[1].opacity, 153U);
+  EXPECT_EQ(doc.layers[1].blend, blend_mode::multiply);
+  EXPECT_EQ(doc.layers[1].x, 5);
+  EXPECT_EQ(doc.layers[1].y, 4);
+
+  EXPECT_EQ(doc.layers[2].name, "Screen off-canvas");
+  EXPECT_TRUE(doc.layers[2].visible);
+  EXPECT_EQ(doc.layers[2].blend, blend_mode::screen);
+  EXPECT_EQ(doc.layers[2].x, -8);
+  EXPECT_EQ(doc.layers[2].y, 20);
+
+  EXPECT_EQ(doc.layers[3].name, "Hidden");
+  EXPECT_FALSE(doc.layers[3].visible);
 }
 
 }  // namespace

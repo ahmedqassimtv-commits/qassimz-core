@@ -1,6 +1,6 @@
-# Third-Party Attribution & Licence Record
+# Third-Party Attribution & Licence Record (`engine/qcore-image`)
 
-This repository elects **Apache-2.0** (see [`LICENSE-APACHE`](LICENSE-APACHE) and [`NOTICE`](NOTICE)) for all ported format codec modules listed below, per owner decision recorded on 2026-12-08 in [`docs/QDT_ADOBE_FORMAT_COVERAGE.md`](docs/QDT_ADOBE_FORMAT_COVERAGE.md).
+This directory (`engine/qcore-image/third_party/`) holds the Apache-2.0 licence text ([`LICENSE-APACHE`](LICENSE-APACHE)) and [`NOTICE`](NOTICE) solely for the ported format codec modules listed below under `engine/qcore-image/src/`. It does **not** relicense the rest of `qassimz-core`. Apache-2.0 is elected for these ported modules per owner decision recorded on 2026-12-08 in [`docs/QDT_ADOBE_FORMAT_COVERAGE.md`](../../../docs/QDT_ADOBE_FORMAT_COVERAGE.md).
 
 ## Ported Open-Source Format Modules (Apache-2.0 Elected)
 

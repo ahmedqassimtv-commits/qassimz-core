@@ -2,11 +2,13 @@
 // read/write codecs (ORDER 56 Commit 7).
 //
 // Apache-2.0 ported/adapted into C++20 from pinned commit
-// 45b6c8d9c2b6ed4ca9e5b832de90c2a93ebbd94a (see LICENSE-APACHE, NOTICE,
-// ATTRIBUTION.md). Modified for qcore::image::image_document.
+// 45b6c8d9c2b6ed4ca9e5b832de90c2a93ebbd94a (see
+// engine/qcore-image/third_party/LICENSE-APACHE, NOTICE, ATTRIBUTION.md).
+// Modified for qcore::image::image_document.
 #include "qcore/image/kra_xcf.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -330,6 +332,85 @@ constexpr std::uint32_t kXcfPropMode = 7U;
 constexpr std::uint32_t kXcfPropVisible = 8U;
 constexpr std::uint32_t kXcfPropOffsets = 15U;
 constexpr std::uint32_t kXcfPropCompression = 17U;
+constexpr std::uint32_t kXcfPropFloatOpacity = 33U;
+
+std::uint64_t rd_be64(const std::uint8_t* p) {
+  return (static_cast<std::uint64_t>(rd_be32(p)) << 32U) |
+         static_cast<std::uint64_t>(rd_be32(p + 4U));
+}
+
+int parse_xcf_version(std::span<const std::uint8_t> bytes) {
+  if (bytes.size() < 14U) {
+    return 0;
+  }
+  if (bytes[9] == 'v' && bytes[10] >= '0' && bytes[10] <= '9' &&
+      bytes[11] >= '0' && bytes[11] <= '9' && bytes[12] >= '0' &&
+      bytes[12] <= '9') {
+    return (bytes[10] - '0') * 100 + (bytes[11] - '0') * 10 + (bytes[12] - '0');
+  }
+  return 0;
+}
+
+bool rd_xcf_ptr(std::span<const std::uint8_t> bytes,
+                std::size_t& pos,
+                bool wide_ptrs,
+                std::uint64_t& out) {
+  const std::size_t need = wide_ptrs ? 8U : 4U;
+  if (pos + need > bytes.size()) {
+    return false;
+  }
+  out = wide_ptrs ? rd_be64(bytes.data() + pos)
+                  : static_cast<std::uint64_t>(rd_be32(bytes.data() + pos));
+  pos += need;
+  return true;
+}
+
+std::vector<std::uint8_t> decode_xcf_rle_tile(
+    std::span<const std::uint8_t> slice,
+    std::size_t pixel_count,
+    std::uint32_t bpp) {
+  std::vector<std::uint8_t> out(pixel_count * bpp, 0U);
+  std::size_t pos = 0;
+  for (std::uint32_t ch = 0; ch < bpp; ++ch) {
+    std::size_t written = 0;
+    while (written < pixel_count && pos < slice.size()) {
+      const std::uint8_t n = slice[pos++];
+      if (n < 127U) {
+        if (pos >= slice.size()) break;
+        const std::size_t run = static_cast<std::size_t>(n) + 1U;
+        const std::uint8_t val = slice[pos++];
+        for (std::size_t k = 0; k < run && written < pixel_count; ++k, ++written) {
+          out[written * bpp + ch] = val;
+        }
+      } else if (n == 127U) {
+        if (pos + 3U > slice.size()) break;
+        const std::size_t run =
+            (static_cast<std::size_t>(slice[pos]) << 8U) | slice[pos + 1U];
+        const std::uint8_t val = slice[pos + 2U];
+        pos += 3U;
+        for (std::size_t k = 0; k < run && written < pixel_count; ++k, ++written) {
+          out[written * bpp + ch] = val;
+        }
+      } else if (n == 128U) {
+        if (pos + 2U > slice.size()) break;
+        const std::size_t lit =
+            (static_cast<std::size_t>(slice[pos]) << 8U) | slice[pos + 1U];
+        pos += 2U;
+        for (std::size_t k = 0; k < lit && written < pixel_count && pos < slice.size();
+             ++k, ++written, ++pos) {
+          out[written * bpp + ch] = slice[pos];
+        }
+      } else {
+        const std::size_t lit = 256U - static_cast<std::size_t>(n);
+        for (std::size_t k = 0; k < lit && written < pixel_count && pos < slice.size();
+             ++k, ++written, ++pos) {
+          out[written * bpp + ch] = slice[pos];
+        }
+      }
+    }
+  }
+  return out;
+}
 
 std::uint32_t blend_to_xcf_mode(blend_mode m) {
   switch (m) {
@@ -353,16 +434,22 @@ std::uint32_t blend_to_xcf_mode(blend_mode m) {
 blend_mode xcf_mode_to_blend(std::uint32_t m) {
   switch (m) {
     case 3U:
+    case 30U:
       return blend_mode::multiply;
     case 4U:
+    case 31U:
       return blend_mode::screen;
     case 5U:
+    case 23U:
       return blend_mode::overlay;
     case 6U:
+    case 32U:
       return blend_mode::difference;
     case 9U:
+    case 35U:
       return blend_mode::darken;
     case 10U:
+    case 36U:
       return blend_mode::lighten;
     default:
       return blend_mode::normal;
@@ -376,17 +463,34 @@ qcore::result<image_document> decode_xcf(std::span<const std::uint8_t> bytes) {
     return qcore::result<image_document>::err(qcore::make_error(
         errors::kBadFormat, "invalid XCF signature", "image"));
   }
+  const int version = parse_xcf_version(bytes);
+  const bool wide_ptrs = (version >= 11);
   std::size_t pos = 14U;
   const std::uint32_t width = rd_be32(bytes.data() + pos);
   const std::uint32_t height = rd_be32(bytes.data() + pos + 4U);
   const std::uint32_t base_type = rd_be32(bytes.data() + pos + 8U);
   pos += 12U;
 
+  bit_depth depth = bit_depth::bits8;
+  if (version >= 4) {
+    if (pos + 4U > bytes.size()) {
+      return qcore::result<image_document>::err(qcore::make_error(
+          errors::kBadFormat, "truncated XCF precision header", "image"));
+    }
+    const std::uint32_t precision = rd_be32(bytes.data() + pos);
+    pos += 4U;
+    if (precision == 200U || precision == 250U) {
+      depth = bit_depth::bits16;
+    } else if (precision >= 300U) {
+      depth = bit_depth::bits32;
+    }
+  }
+
   image_document doc;
   doc.width = width;
   doc.height = height;
   doc.mode = (base_type == 1U) ? color_mode::grayscale : color_mode::rgb;
-  doc.depth = bit_depth::bits8;
+  doc.depth = depth;
   doc.source_format = format_id::xcf;
 
   std::uint8_t compression = 0U;
@@ -413,24 +517,23 @@ qcore::result<image_document> decode_xcf(std::span<const std::uint8_t> bytes) {
     pos += plen;
   }
 
-  // Layer pointer table (null-terminated list of 32-bit offsets).
-  std::vector<std::uint32_t> layer_ptrs;
-  while (pos + 4U <= bytes.size()) {
-    const std::uint32_t ptr = rd_be32(bytes.data() + pos);
-    pos += 4U;
-    if (ptr == 0U) {
+  // Layer pointer table (null-terminated list of 32-bit or 64-bit offsets).
+  std::vector<std::uint64_t> layer_ptrs;
+  while (true) {
+    std::uint64_t ptr = 0;
+    if (!rd_xcf_ptr(bytes, pos, wide_ptrs, ptr) || ptr == 0U) {
       break;
     }
     layer_ptrs.push_back(ptr);
   }
 
   std::uint64_t next_id = 1;
-  for (const std::uint32_t lptr : layer_ptrs) {
+  for (const std::uint64_t lptr : layer_ptrs) {
     if (lptr + 16U > bytes.size()) {
       return qcore::result<image_document>::err(qcore::make_error(
           errors::kBadFormat, "XCF layer pointer out of bounds", "image"));
     }
-    std::size_t lp = lptr;
+    std::size_t lp = static_cast<std::size_t>(lptr);
     layer l;
     l.id = next_id++;
     l.kind = layer_kind::raster;
@@ -439,7 +542,8 @@ qcore::result<image_document> decode_xcf(std::span<const std::uint8_t> bytes) {
     const std::uint32_t ltype = rd_be32(bytes.data() + lp + 8U);
     lp += 12U;
     l.name = rd_xcf_string(bytes, lp);
-    l.channel_count = (ltype == 0U) ? 3U : ((ltype == 1U) ? 4U : ((ltype == 2U) ? 1U : 2U));
+    l.channel_count =
+        (ltype == 0U) ? 3U : ((ltype == 1U) ? 4U : ((ltype == 2U) ? 1U : 2U));
 
     while (lp + 8U <= bytes.size()) {
       const std::uint32_t ptype = rd_be32(bytes.data() + lp);
@@ -454,6 +558,13 @@ qcore::result<image_document> decode_xcf(std::span<const std::uint8_t> bytes) {
       if (ptype == kXcfPropOpacity && plen >= 4U) {
         l.opacity = static_cast<std::uint8_t>(
             std::min<std::uint32_t>(255U, rd_be32(bytes.data() + lp)));
+      } else if (ptype == kXcfPropFloatOpacity && plen >= 4U) {
+        const std::uint32_t bits = rd_be32(bytes.data() + lp);
+        float fop = 1.0F;
+        std::memcpy(&fop, &bits, sizeof(fop));
+        const float clamped = std::clamp(fop, 0.0F, 1.0F);
+        l.opacity = static_cast<std::uint8_t>(
+            std::clamp(std::lround(clamped * 255.0F), 0L, 255L));
       } else if (ptype == kXcfPropVisible && plen >= 4U) {
         l.visible = (rd_be32(bytes.data() + lp) != 0U);
       } else if (ptype == kXcfPropMode && plen >= 4U) {
@@ -471,31 +582,89 @@ qcore::result<image_document> decode_xcf(std::span<const std::uint8_t> bytes) {
       lp += plen;
     }
 
-    if (lp + 8U <= bytes.size()) {
-      const std::uint32_t hptr = rd_be32(bytes.data() + lp);
-      if (hptr + 16U <= bytes.size()) {
-        const std::uint32_t bpp = rd_be32(bytes.data() + hptr + 8U);
-        const std::uint32_t lvl_ptr = rd_be32(bytes.data() + hptr + 12U);
-        if (lvl_ptr + 12U <= bytes.size()) {
-          const std::uint32_t tile_ptr = rd_be32(bytes.data() + lvl_ptr + 8U);
-          const std::uint32_t next_ptr =
-              (lvl_ptr + 16U <= bytes.size()) ? rd_be32(bytes.data() + lvl_ptr + 12U) : 0U;
-          const std::size_t expected =
-              static_cast<std::size_t>(l.width) * l.height * bpp;
-          if (tile_ptr < bytes.size()) {
-            const std::size_t avail = (next_ptr > tile_ptr && next_ptr <= bytes.size())
-                                          ? (next_ptr - tile_ptr)
-                                          : (bytes.size() - tile_ptr);
-            const auto slice = bytes.subspan(tile_ptr, avail);
-            if (compression == 2U) {
-              auto inf = detail::zlib_decompress(slice, expected + 64U);
-              if (!inf.has_value()) {
-                return qcore::result<image_document>::err(inf.error());
+    std::uint64_t hptr = 0;
+    if (rd_xcf_ptr(bytes, lp, wide_ptrs, hptr) && hptr != 0U &&
+        hptr + 12U <= bytes.size()) {
+      std::size_t hp = static_cast<std::size_t>(hptr);
+      const std::uint32_t hw = rd_be32(bytes.data() + hp);
+      const std::uint32_t hh = rd_be32(bytes.data() + hp + 4U);
+      const std::uint32_t bpp = rd_be32(bytes.data() + hp + 8U);
+      hp += 12U;
+      std::uint64_t lvl_ptr = 0;
+      if (rd_xcf_ptr(bytes, hp, wide_ptrs, lvl_ptr) && lvl_ptr != 0U &&
+          lvl_ptr + 8U <= bytes.size() && bpp > 0U && bpp <= 32U &&
+          hw == l.width && hh == l.height) {
+        std::size_t lvp = static_cast<std::size_t>(lvl_ptr) + 8U;
+        std::vector<std::uint64_t> tile_ptrs;
+        while (true) {
+          std::uint64_t tptr = 0;
+          if (!rd_xcf_ptr(bytes, lvp, wide_ptrs, tptr) || tptr == 0U) {
+            break;
+          }
+          tile_ptrs.push_back(tptr);
+        }
+        const std::uint32_t tiles_x = (l.width + 63U) / 64U;
+        const std::uint32_t tiles_y = (l.height + 63U) / 64U;
+        if (tile_ptrs.size() == 1U && tiles_x == 1U && tiles_y == 1U &&
+            tile_ptrs[0] < bytes.size()) {
+          const std::size_t t0 = static_cast<std::size_t>(tile_ptrs[0]);
+          const auto slice = bytes.subspan(t0);
+          const std::size_t px_count =
+              static_cast<std::size_t>(l.width) * l.height;
+          const std::size_t expected = px_count * bpp;
+          if (compression == 1U) {
+            l.pixels = decode_xcf_rle_tile(slice, px_count, bpp);
+          } else if (compression == 2U) {
+            auto inf = detail::zlib_decompress(slice, expected + 64U);
+            if (!inf.has_value()) {
+              return qcore::result<image_document>::err(inf.error());
+            }
+            l.pixels = std::move(inf).take_value();
+          } else if (slice.size() >= expected) {
+            l.pixels.assign(slice.begin(),
+                            slice.begin() + static_cast<std::ptrdiff_t>(expected));
+          }
+        } else if (!tile_ptrs.empty()) {
+          l.pixels.assign(static_cast<std::size_t>(l.width) * l.height * bpp, 0U);
+          std::size_t ti = 0;
+          for (std::uint32_t ty = 0; ty < tiles_y && ti < tile_ptrs.size(); ++ty) {
+            const std::uint32_t th = std::min<std::uint32_t>(64U, l.height - ty * 64U);
+            for (std::uint32_t tx = 0; tx < tiles_x && ti < tile_ptrs.size();
+                 ++tx, ++ti) {
+              const std::uint32_t tw =
+                  std::min<std::uint32_t>(64U, l.width - tx * 64U);
+              const std::size_t t0 = static_cast<std::size_t>(tile_ptrs[ti]);
+              if (t0 >= bytes.size()) continue;
+              const std::size_t t_end =
+                  (ti + 1U < tile_ptrs.size() && tile_ptrs[ti + 1U] > t0 &&
+                   tile_ptrs[ti + 1U] <= bytes.size())
+                      ? static_cast<std::size_t>(tile_ptrs[ti + 1U])
+                      : bytes.size();
+              const auto slice = bytes.subspan(t0, t_end - t0);
+              const std::size_t px_count = static_cast<std::size_t>(tw) * th;
+              const std::size_t expected = px_count * bpp;
+              std::vector<std::uint8_t> tile;
+              if (compression == 1U) {
+                tile = decode_xcf_rle_tile(slice, px_count, bpp);
+              } else if (compression == 2U) {
+                auto inf = detail::zlib_decompress(slice, expected + 64U);
+                if (inf.has_value()) {
+                  tile = std::move(inf).take_value();
+                }
+              } else if (slice.size() >= expected) {
+                tile.assign(slice.begin(),
+                            slice.begin() + static_cast<std::ptrdiff_t>(expected));
               }
-              l.pixels = std::move(inf).take_value();
-            } else if (slice.size() >= expected) {
-              l.pixels.assign(slice.begin(),
-                              slice.begin() + static_cast<std::ptrdiff_t>(expected));
+              if (tile.size() < expected) continue;
+              for (std::uint32_t row = 0; row < th; ++row) {
+                const std::size_t dst_off =
+                    ((static_cast<std::size_t>(ty) * 64U + row) * l.width +
+                     static_cast<std::size_t>(tx) * 64U) *
+                    bpp;
+                const std::size_t src_off = static_cast<std::size_t>(row) * tw * bpp;
+                std::memcpy(l.pixels.data() + dst_off, tile.data() + src_off,
+                            static_cast<std::size_t>(tw) * bpp);
+              }
             }
           }
         }

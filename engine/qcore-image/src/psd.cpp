@@ -4,12 +4,14 @@
 // of all unrepresented blocks.
 //
 // Apache-2.0 ported/adapted into C++20 from pinned commit
-// 45b6c8d9c2b6ed4ca9e5b832de90c2a93ebbd94a (see LICENSE-APACHE, NOTICE,
-// ATTRIBUTION.md). Modified for qcore::image::image_document.
+// 45b6c8d9c2b6ed4ca9e5b832de90c2a93ebbd94a (see
+// engine/qcore-image/third_party/LICENSE-APACHE, NOTICE, ATTRIBUTION.md).
+// Modified for qcore::image::image_document.
 #include "qcore/image/psd.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -208,6 +210,41 @@ qcore::result<std::vector<std::uint8_t>> decode_packbits(
   return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
 }
 
+std::uint32_t host_float_to_be32(float f) {
+  std::uint32_t bits = 0U;
+  std::memcpy(&bits, &f, sizeof(float));
+  return bits;
+}
+
+float be32_to_host_float(const std::uint8_t* p) {
+  const std::uint32_t bits = rd_be32(p);
+  float f = 0.0F;
+  std::memcpy(&f, &bits, sizeof(float));
+  return f;
+}
+
+void convert_plane_be32_to_host_float(std::vector<std::uint8_t>& plane) {
+  const std::size_t count = plane.size() / sizeof(float);
+  for (std::size_t i = 0; i < count; ++i) {
+    const float f = be32_to_host_float(plane.data() + i * sizeof(float));
+    std::memcpy(plane.data() + i * sizeof(float), &f, sizeof(float));
+  }
+}
+
+void convert_plane_host_float_to_be32(std::span<const std::uint8_t> src,
+                                      std::uint8_t* dst) {
+  const std::size_t count = src.size() / sizeof(float);
+  for (std::size_t i = 0; i < count; ++i) {
+    float f = 0.0F;
+    std::memcpy(&f, src.data() + i * sizeof(float), sizeof(float));
+    const std::uint32_t bits = host_float_to_be32(f);
+    dst[i * 4U + 0U] = static_cast<std::uint8_t>((bits >> 24U) & 0xFFU);
+    dst[i * 4U + 1U] = static_cast<std::uint8_t>((bits >> 16U) & 0xFFU);
+    dst[i * 4U + 2U] = static_cast<std::uint8_t>((bits >> 8U) & 0xFFU);
+    dst[i * 4U + 3U] = static_cast<std::uint8_t>(bits & 0xFFU);
+  }
+}
+
 struct channel_decode_spec {
   std::uint32_t width = 0;
   std::uint32_t height = 0;
@@ -231,17 +268,15 @@ qcore::result<std::vector<std::uint8_t>> decode_channel_data(
   }
   const std::uint16_t comp = rd_be16(data.data());
   const auto payload = data.subspan(2U);
+  std::vector<std::uint8_t> out;
   if (comp == 0U) {
     if (payload.size() < total_bytes) {
       return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
           errors::kBadFormat, "truncated raw PSD channel", "image"));
     }
-    return qcore::result<std::vector<std::uint8_t>>::ok(
-        std::vector<std::uint8_t>(
-            payload.begin(),
-            payload.begin() + static_cast<std::ptrdiff_t>(total_bytes)));
-  }
-  if (comp == 1U) {
+    out.assign(payload.begin(),
+               payload.begin() + static_cast<std::ptrdiff_t>(total_bytes));
+  } else if (comp == 1U) {
     const std::size_t count_bytes = spec.is_psb ? 4U : 2U;
     const std::size_t table_size =
         static_cast<std::size_t>(spec.height) * count_bytes;
@@ -249,7 +284,6 @@ qcore::result<std::vector<std::uint8_t>> decode_channel_data(
       return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
           errors::kBadFormat, "truncated RLE row count table", "image"));
     }
-    std::vector<std::uint8_t> out;
     out.reserve(total_bytes);
     std::size_t rle_off = table_size;
     for (std::uint32_t y = 0; y < spec.height; ++y) {
@@ -268,21 +302,20 @@ qcore::result<std::vector<std::uint8_t>> decode_channel_data(
       out.insert(out.end(), r.begin(), r.end());
       rle_off += row_len;
     }
-    return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
-  }
-  if (comp == 2U || comp == 3U) {
+  } else if (comp == 2U || comp == 3U) {
     auto inflated = detail::zlib_decompress(payload, total_bytes + 64U);
     if (!inflated.has_value()) {
       return inflated;
     }
-    auto out = std::move(inflated).take_value();
+    out = std::move(inflated).take_value();
     if (out.size() < total_bytes) {
       return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
           errors::kBadFormat, "truncated ZIP PSD channel", "image"));
     }
     out.resize(total_bytes);
     if (comp == 3U) {
-      // Horizontal differencing prediction decode.
+      // Horizontal differencing prediction decode (8-bit, 16-bit, and 32-bit
+      // float planar byte-interleaved delta per Adobe PSD specification).
       for (std::uint32_t y = 0; y < spec.height; ++y) {
         std::uint8_t* row = out.data() + static_cast<std::size_t>(y) * row_bytes;
         if (spec.sample_bytes == 1U) {
@@ -298,14 +331,31 @@ qcore::result<std::vector<std::uint8_t>> decode_channel_data(
             row[sx * 2U] = static_cast<std::uint8_t>((sum >> 8U) & 0xFFU);
             row[sx * 2U + 1U] = static_cast<std::uint8_t>(sum & 0xFFU);
           }
+        } else if (spec.sample_bytes == 4U) {
+          for (std::size_t x = 1U; x < row_bytes; ++x) {
+            row[x] = static_cast<std::uint8_t>((row[x] + row[x - 1U]) & 0xFFU);
+          }
+          std::vector<std::uint8_t> reordered(row_bytes);
+          const std::size_t w = static_cast<std::size_t>(spec.width);
+          for (std::size_t x = 0; x < w; ++x) {
+            reordered[x * 4U + 0U] = row[x];
+            reordered[x * 4U + 1U] = row[w + x];
+            reordered[x * 4U + 2U] = row[2U * w + x];
+            reordered[x * 4U + 3U] = row[3U * w + x];
+          }
+          std::memcpy(row, reordered.data(), row_bytes);
         }
       }
     }
-    return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
+  } else {
+    return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
+        errors::kUnsupportedFeature, "unsupported PSD channel compression",
+        "image"));
   }
-  return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
-      errors::kUnsupportedFeature, "unsupported PSD channel compression",
-      "image"));
+  if (spec.sample_bytes == 4U) {
+    convert_plane_be32_to_host_float(out);
+  }
+  return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
 }
 
 void write_tagged_block(std::vector<std::uint8_t>& out,
@@ -722,37 +772,44 @@ qcore::result<std::vector<std::uint8_t>> encode_psd_layer_block(
         static_cast<std::size_t>(item.width) * item.height;
     const bool has_alpha = has_pixels && (item.channel_count > base_ch);
 
-    if (has_alpha) {
+    const auto extract_channel_plane = [&](std::uint32_t ch_idx) {
       std::vector<std::uint8_t> buf;
       wr_be16(buf, 0U);  // raw
+      if (!has_pixels) {
+        return buf;
+      }
       buf.resize(2U + npix * sample_bytes);
       for (std::size_t p = 0; p < npix; ++p) {
-        std::memcpy(
-            buf.data() + 2U + p * sample_bytes,
-            item.pixels.data() + (p * item.channel_count + base_ch) * sample_bytes,
-            sample_bytes);
-      }
-      chs.push_back(encoded_channel{-1, std::move(buf)});
-    }
-    for (std::uint32_t c = 0; c < base_ch; ++c) {
-      std::vector<std::uint8_t> buf;
-      wr_be16(buf, 0U);
-      if (has_pixels) {
-        buf.resize(2U + npix * sample_bytes);
-        for (std::size_t p = 0; p < npix; ++p) {
-          std::memcpy(
-              buf.data() + 2U + p * sample_bytes,
-              item.pixels.data() + (p * item.channel_count + c) * sample_bytes,
-              sample_bytes);
+        const std::uint8_t* src_ptr =
+            item.pixels.data() + (p * item.channel_count + ch_idx) * sample_bytes;
+        std::uint8_t* dst_ptr = buf.data() + 2U + p * sample_bytes;
+        if (sample_bytes == 4U) {
+          convert_plane_host_float_to_be32(
+              std::span<const std::uint8_t>(src_ptr, 4U), dst_ptr);
+        } else {
+          std::memcpy(dst_ptr, src_ptr, sample_bytes);
         }
       }
+      return buf;
+    };
+
+    if (has_alpha) {
+      chs.push_back(encoded_channel{-1, extract_channel_plane(base_ch)});
+    }
+    for (std::uint32_t c = 0; c < base_ch; ++c) {
       chs.push_back(encoded_channel{static_cast<std::int16_t>(c),
-                                    std::move(buf)});
+                                    extract_channel_plane(c)});
     }
     if (item.mask.has_value()) {
       std::vector<std::uint8_t> buf;
       wr_be16(buf, 0U);
-      buf.insert(buf.end(), item.mask->pixels.begin(), item.mask->pixels.end());
+      if (sample_bytes == 4U && !item.mask->pixels.empty()) {
+        buf.resize(2U + item.mask->pixels.size());
+        convert_plane_host_float_to_be32(item.mask->pixels, buf.data() + 2U);
+      } else {
+        buf.insert(buf.end(), item.mask->pixels.begin(),
+                   item.mask->pixels.end());
+      }
       chs.push_back(encoded_channel{-2, std::move(buf)});
     }
 
@@ -1028,13 +1085,181 @@ qcore::result<image_document> decode_psd(std::span<const std::uint8_t> bytes) {
       if ((blen & 1U) != 0U && pos < lm_end) {
         ++pos;
       }
-      doc.add_preserved_block(preserved_block{
-          key, "psd_global_block",
-          std::vector<std::uint8_t>(bdata.begin(), bdata.end())});
+      if (doc.layers.empty() && (key == "Lr16" || key == "Lr32")) {
+        auto lres = decode_psd_layer_block(bdata, is_psb, doc.depth, doc.mode);
+        if (!lres.has_value()) {
+          return qcore::result<image_document>::err(lres.error());
+        }
+        doc.layers = std::move(lres).take_value();
+      } else {
+        doc.add_preserved_block(preserved_block{
+            key, "psd_global_block",
+            std::vector<std::uint8_t>(bdata.begin(), bdata.end())});
+      }
+    }
+  }
+  pos = lm_end;
+
+  // Section 5: Merged Image Data (used whenever a PSD is flattened / has no
+  // layer section, Review Item 5).
+  if (doc.layers.empty() && pos + 2U <= bytes.size()) {
+    const std::uint16_t header_channels = rd_be16(bytes.data() + 12U);
+    const std::uint32_t base_ch = base_channel_count(doc.mode);
+    const std::uint32_t merged_ch =
+        std::min<std::uint32_t>(std::max<std::uint32_t>(base_ch, header_channels),
+                                base_ch + 1U);
+    const std::size_t sample_bytes = bytes_per_sample(doc.depth);
+    const std::size_t row_bytes =
+        static_cast<std::size_t>(doc.width) * sample_bytes;
+    const std::size_t plane_bytes =
+        row_bytes * static_cast<std::size_t>(doc.height);
+    const std::uint16_t comp = rd_be16(bytes.data() + pos);
+    pos += 2U;
+
+    std::vector<std::vector<std::uint8_t>> planes(merged_ch);
+    bool decoded_merged = false;
+    if (comp == 0U && pos + plane_bytes * merged_ch <= bytes.size()) {
+      for (std::uint32_t c = 0; c < merged_ch; ++c) {
+        planes[c].assign(
+            bytes.begin() + static_cast<std::ptrdiff_t>(pos),
+            bytes.begin() + static_cast<std::ptrdiff_t>(pos + plane_bytes));
+        if (sample_bytes == 4U) {
+          convert_plane_be32_to_host_float(planes[c]);
+        }
+        pos += plane_bytes;
+      }
+      decoded_merged = true;
+    } else if (comp == 1U) {
+      const std::size_t count_bytes = is_psb ? 4U : 2U;
+      const std::size_t total_rows =
+          static_cast<std::size_t>(header_channels) * doc.height;
+      const std::size_t table_bytes = total_rows * count_bytes;
+      if (pos + table_bytes <= bytes.size()) {
+        std::size_t rle_pos = pos + table_bytes;
+        decoded_merged = true;
+        for (std::uint32_t c = 0; c < merged_ch && decoded_merged; ++c) {
+          planes[c].reserve(plane_bytes);
+          for (std::uint32_t y = 0; y < doc.height; ++y) {
+            const std::size_t row_idx =
+                static_cast<std::size_t>(c) * doc.height + y;
+            const std::size_t rlen =
+                is_psb ? rd_be32(bytes.data() + pos + row_idx * 4U)
+                       : rd_be16(bytes.data() + pos + row_idx * 2U);
+            if (rle_pos + rlen > bytes.size()) {
+              decoded_merged = false;
+              break;
+            }
+            auto rres =
+                decode_packbits(bytes.subspan(rle_pos, rlen), row_bytes);
+            if (!rres.has_value()) {
+              decoded_merged = false;
+              break;
+            }
+            const auto row = std::move(rres).take_value();
+            planes[c].insert(planes[c].end(), row.begin(), row.end());
+            rle_pos += rlen;
+          }
+          if (decoded_merged && sample_bytes == 4U) {
+            convert_plane_be32_to_host_float(planes[c]);
+          }
+        }
+      }
+    }
+
+    if (decoded_merged) {
+      const std::size_t npix =
+          static_cast<std::size_t>(doc.width) * doc.height;
+      layer bg;
+      bg.id = 1;
+      bg.kind = layer_kind::raster;
+      bg.name = "Background";
+      bg.width = doc.width;
+      bg.height = doc.height;
+      bg.channel_count = merged_ch;
+      bg.pixels.assign(npix * merged_ch * sample_bytes, 0U);
+      for (std::uint32_t c = 0; c < merged_ch; ++c) {
+        for (std::size_t p = 0; p < npix; ++p) {
+          std::memcpy(
+              bg.pixels.data() + (p * merged_ch + c) * sample_bytes,
+              planes[c].data() + p * sample_bytes, sample_bytes);
+        }
+      }
+      doc.layers.push_back(std::move(bg));
     }
   }
   return qcore::result<image_document>::ok(std::move(doc));
 }
+
+namespace {
+
+void composite_layers_recursive(const std::vector<layer>& list,
+                                std::uint32_t canvas_w,
+                                std::uint32_t canvas_h,
+                                std::uint32_t base_ch,
+                                bit_depth depth,
+                                std::vector<double>& accum) {
+  const std::size_t sample_bytes = bytes_per_sample(depth);
+  const double max_val =
+      (depth == bit_depth::bits16) ? 65535.0
+                                   : ((depth == bit_depth::bits32) ? 1.0 : 255.0);
+  for (const auto& item : list) {
+    if (!item.visible || item.opacity == 0U) {
+      continue;
+    }
+    if (item.kind == layer_kind::group) {
+      composite_layers_recursive(item.children, canvas_w, canvas_h, base_ch,
+                                 depth, accum);
+      continue;
+    }
+    if (item.kind != layer_kind::raster || item.pixels.empty() ||
+        item.width == 0U || item.height == 0U) {
+      continue;
+    }
+    const double layer_op = static_cast<double>(item.opacity) / 255.0;
+    const bool has_alpha = (item.channel_count > base_ch);
+    const auto read_norm = [&](const std::uint8_t* ptr) -> double {
+      if (sample_bytes == 1U) {
+        return static_cast<double>(*ptr) / 255.0;
+      }
+      if (sample_bytes == 2U) {
+        return static_cast<double>(rd_be16(ptr)) / 65535.0;
+      }
+      float f = 0.0F;
+      std::memcpy(&f, ptr, sizeof(float));
+      return static_cast<double>(f);
+    };
+    for (std::uint32_t ly = 0; ly < item.height; ++ly) {
+      const std::int32_t cy = item.y + static_cast<std::int32_t>(ly);
+      if (cy < 0 || static_cast<std::uint32_t>(cy) >= canvas_h) {
+        continue;
+      }
+      for (std::uint32_t lx = 0; lx < item.width; ++lx) {
+        const std::int32_t cx = item.x + static_cast<std::int32_t>(lx);
+        if (cx < 0 || static_cast<std::uint32_t>(cx) >= canvas_w) {
+          continue;
+        }
+        const std::size_t lp =
+            (static_cast<std::size_t>(ly) * item.width + lx) *
+            item.channel_count * sample_bytes;
+        const double pix_a =
+            has_alpha ? read_norm(item.pixels.data() + lp + base_ch * sample_bytes)
+                      : 1.0;
+        const double alpha = std::clamp(pix_a * layer_op, 0.0, 1.0);
+        const std::size_t dst_p =
+            (static_cast<std::size_t>(cy) * canvas_w +
+             static_cast<std::size_t>(cx)) *
+            base_ch;
+        for (std::uint32_t c = 0; c < base_ch; ++c) {
+          const double sv =
+              read_norm(item.pixels.data() + lp + c * sample_bytes) * max_val;
+          accum[dst_p + c] = sv * alpha + accum[dst_p + c] * (1.0 - alpha);
+        }
+      }
+    }
+  }
+}
+
+}  // namespace
 
 qcore::result<std::vector<std::uint8_t>> encode_psd(
     const image_document& doc,
@@ -1122,12 +1347,28 @@ qcore::result<std::vector<std::uint8_t>> encode_psd(
   wr_len(out, lm.size(), is_psb);
   out.insert(out.end(), lm.begin(), lm.end());
 
-  // Section 5: Merged Image Data (raw zero-filled placeholder matching dims)
-  wr_be16(out, 0U);
-  const std::size_t merged_bytes = static_cast<std::size_t>(doc.width) *
-                                   doc.height * base_ch *
-                                   bytes_per_sample(doc.depth);
-  out.insert(out.end(), merged_bytes, 0U);
+  // Section 5: Real flattened composite (Review Item 6).
+  wr_be16(out, 0U);  // raw planar
+  const std::size_t npix = static_cast<std::size_t>(doc.width) * doc.height;
+  std::vector<double> accum(npix * base_ch, 0.0);
+  composite_layers_recursive(doc.layers, doc.width, doc.height, base_ch,
+                             doc.depth, accum);
+  const std::size_t sample_bytes = bytes_per_sample(doc.depth);
+  for (std::uint32_t c = 0; c < base_ch; ++c) {
+    for (std::size_t p = 0; p < npix; ++p) {
+      const double v = accum[p * base_ch + c];
+      if (sample_bytes == 1U) {
+        out.push_back(static_cast<std::uint8_t>(
+            std::clamp(std::lround(v), 0L, 255L)));
+      } else if (sample_bytes == 2U) {
+        wr_be16(out, static_cast<std::uint16_t>(
+                         std::clamp(std::lround(v), 0L, 65535L)));
+      } else {
+        const auto f = static_cast<float>(v);
+        wr_be32(out, host_float_to_be32(f));
+      }
+    }
+  }
   return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
 }
 

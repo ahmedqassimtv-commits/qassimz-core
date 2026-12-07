@@ -61,6 +61,9 @@ if(QASSIMZ_BUILD_TESTS)
     GTest::gtest
     GTest::gtest_main
   )
+  target_compile_definitions(qcore-image-tests PRIVATE
+    QASSIMZ_IMAGE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+  )
   qassimz_configure_test_target(qcore-image-tests)
 
   include(GoogleTest)

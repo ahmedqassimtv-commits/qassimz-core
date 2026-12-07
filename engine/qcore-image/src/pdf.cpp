@@ -1,9 +1,11 @@
-// qcore::image::pdf — PDF structural importer and minimal PDF 1.4 export
-// writer using pinned zlib FlateDecode (ORDER 56 Commit 9).
+// qcore::image::pdf — PDF structural importer (Flate-stream page content; no
+// font rendering, no placed images) and minimal PDF 1.4 export writer using
+// pinned zlib FlateDecode (ORDER 56 Commit 9).
 //
 // Apache-2.0 ported/adapted into C++20 from pinned commit
-// 45b6c8d9c2b6ed4ca9e5b832de90c2a93ebbd94a (see LICENSE-APACHE, NOTICE,
-// ATTRIBUTION.md). Modified for qcore::image::image_document.
+// 45b6c8d9c2b6ed4ca9e5b832de90c2a93ebbd94a (see
+// engine/qcore-image/third_party/LICENSE-APACHE, NOTICE, ATTRIBUTION.md).
+// Modified for qcore::image::image_document.
 #include "qcore/image/pdf.hpp"
 
 #include <algorithm>

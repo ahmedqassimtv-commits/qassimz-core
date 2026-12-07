@@ -103,7 +103,7 @@ TEST(ImageJpeg, DecodesProgressiveGrayscaleFixture) {
   }
 }
 
-TEST(ImageJpeg, PreservesExifAndIccVerbatimAndUnmodifiedSaveIsByteIdentical) {
+TEST(ImageJpeg, UnmodifiedSavePassThroughReturnsOriginalBytes) {
   auto src = make_gradient_rgb(8, 8);
   src.exif_data = {'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8};
   src.icc_profile = {0x00, 0x00, 0x00, 0x10, 'a', 'c', 's', 'p', 1, 2, 3, 4};
@@ -115,12 +115,23 @@ TEST(ImageJpeg, PreservesExifAndIccVerbatimAndUnmodifiedSaveIsByteIdentical) {
   EXPECT_EQ(opened.value().exif_data, src.exif_data);
   EXPECT_EQ(opened.value().icc_profile, src.icc_profile);
 
-  // Unmodified save MUST be byte-identical to original (zero recompression).
+  // Unmodified save is an explicit pass-through returning doc.original_bytes.
   auto resaved = encode_jpeg(opened.value());
   ASSERT_TRUE(resaved.has_value());
   EXPECT_EQ(resaved.value(), enc.value());
+}
 
-  // Edited save produces a valid JPEG reflecting edited pixels + Exif/ICC.
+TEST(ImageJpeg, EditedSaveReencodesAndPreservesExifAndIcc) {
+  auto src = make_gradient_rgb(8, 8);
+  src.exif_data = {'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8};
+  src.icc_profile = {0x00, 0x00, 0x00, 0x10, 'a', 'c', 's', 'p', 1, 2, 3, 4};
+
+  auto enc = encode_jpeg(src, jpeg_encode_options{92, false, 0});
+  ASSERT_TRUE(enc.has_value());
+  auto opened = decode_jpeg(enc.value());
+  ASSERT_TRUE(opened.has_value());
+
+  // Edited save re-encodes pixels through the DCT/Huffman encoder and keeps Exif/ICC.
   auto edited = std::move(opened).take_value();
   std::fill(edited.layers[0].pixels.begin(), edited.layers[0].pixels.end(), 220U);
   edited.modified = true;

@@ -83,4 +83,48 @@ TEST(ImageSvg, DocumentIsReadOnlyAndPreservesUnrepresentedElementsVerbatim) {
   EXPECT_TRUE(saw_foreign);
 }
 
+TEST(ImageSvg, RendersCurveCommandsAndRelativeHV) {
+  // Exercises cubic (C/c, S/s), quadratic (Q/q, T/t), elliptical arc (A/a),
+  // and relative horizontal/vertical (h/v) commands.
+  const std::string svg =
+      "<svg width=\"32\" height=\"32\">"
+      "<path d=\"M 4 4 C 12 4, 20 4, 28 4 S 28 12, 28 16 "
+      "Q 28 24, 20 28 T 12 28 "
+      "A 4 4 0 0 1 4 24 v -10 h 0 Z\" fill=\"#ff0000\" />"
+      "</svg>";
+  auto res = import_svg(std::span<const std::uint8_t>(
+      reinterpret_cast<const std::uint8_t*>(svg.data()), svg.size()));
+  ASSERT_TRUE(res.has_value()) << res.error().to_string();
+  const auto& doc = res.value();
+  // No unsupported path command warnings should be emitted for valid curves.
+  EXPECT_EQ(doc.read_only_warning.find("unsupported command"), std::string::npos);
+  // Center pixel (16, 16) is well inside the closed curved shape: pure red.
+  const std::size_t mid = (std::size_t{16} * 32U + 16U) * 4U;
+  EXPECT_EQ(doc.layers[0].pixels[mid + 0U], 255U);
+  EXPECT_EQ(doc.layers[0].pixels[mid + 1U], 0U);
+  EXPECT_EQ(doc.layers[0].pixels[mid + 2U], 0U);
+  // Corner pixel (0, 0) is outside the shape: transparent.
+  EXPECT_EQ(doc.layers[0].pixels[3U], 0U);
+}
+
+TEST(ImageSvg, UnsupportedPathCommandRaisesVisibleWarningAndPreservesPath) {
+  const std::string svg =
+      "<svg width=\"16\" height=\"16\">"
+      "<path d=\"M 2 2 X 10 10 L 14 14 Z\" fill=\"#00ff00\" />"
+      "</svg>";
+  auto res = import_svg(std::span<const std::uint8_t>(
+      reinterpret_cast<const std::uint8_t*>(svg.data()), svg.size()));
+  ASSERT_TRUE(res.has_value()) << res.error().to_string();
+  const auto& doc = res.value();
+  EXPECT_TRUE(doc.read_only);
+  EXPECT_NE(doc.read_only_warning.find("unsupported command"), std::string::npos);
+  bool preserved_path = false;
+  for (const auto& blk : doc.preserved_blocks) {
+    if (blk.scope == "svg_unsupported_path_command") {
+      preserved_path = true;
+    }
+  }
+  EXPECT_TRUE(preserved_path);
+}
+
 }  // namespace
