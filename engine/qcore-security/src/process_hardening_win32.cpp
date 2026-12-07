@@ -306,6 +306,8 @@ qcore::result<void> harden_dll_loading(dll_search_scope scope) {
   return qcore::result<void>::ok();
 }
 
+namespace {
+
 // Re-applies the protected DACL to every pre-existing child of the data
 // directory (direct and nested). Setting the DACL on the directory alone
 // leaves explicit ACEs on existing children untouched, so a child created
@@ -410,6 +412,8 @@ qcore::result<void> apply_dacl_to_existing_children(
   }
   return qcore::result<void>::ok();
 }
+
+}  // namespace
 
 qcore::result<void> secure_data_directory(
     const std::filesystem::path& directory) {
