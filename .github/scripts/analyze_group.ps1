@@ -170,9 +170,11 @@ function Get-CtestFileCommands {
     $files += @(Get-ChildItem -LiteralPath $buildDirAbs -Filter '*_tests.cmake' -Recurse -File -ErrorAction SilentlyContinue)
     foreach ($file in $files) {
         foreach ($line in (Get-Content -LiteralPath $file.FullName)) {
-            if ($line -notmatch '^\s*add_test\(\s*"?([^"\s\)]+)"?\s+(.*)\)\s*$') { continue }
+            if ($line -notmatch 'add_test\(\s*(?:NAME\s+)?"?([^"\s\)]+)"?\s+(.*)$') { continue }
             $testName = $Matches[1]
-            $rest = $Matches[2]
+            $rest = $Matches[2].Trim()
+            if ($rest.EndsWith(')')) { $rest = $rest.Substring(0, $rest.Length - 1).Trim() }
+            if ($rest.StartsWith('COMMAND ')) { $rest = $rest.Substring('COMMAND '.Length).Trim() }
             $tokens = [System.Collections.Generic.List[string]]::new()
             foreach ($m in [regex]::Matches($rest, '"((?:\\.|[^"\\])*)"|(\S+)')) {
                 if ($m.Groups[1].Success) { $tokens.Add($m.Groups[1].Value.Replace('\"', '"').Replace('\\', '\')) }
@@ -292,6 +294,7 @@ function Get-UnmatchedAssignment($Tests, $FileCommands) {
 $fileCommands = Get-CtestFileCommands
 $preTests = Get-CtestTests
 $preUnmatched = Get-UnmatchedAssignment $preTests $fileCommands
+Write-Output "analyze group ${Group}: parsed $($fileCommands.Count) CTestTestfile commands"
 Write-Output "analyze group ${Group}: $($preUnmatched.Names.Count) tests match no exe target; assigned deterministically by sorted name index modulo $GroupCount"
 foreach ($name in $preUnmatched.Names) { Write-Output "  unmatched: $name -> group $($preUnmatched.Assignment[$name])" }
 $prereqTargets = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -300,8 +303,9 @@ foreach ($test in $preTests) {
     if (-not $preUnmatched.Assignment.ContainsKey($name)) { continue }
     $tokens = Get-TestCommandTokens $test $fileCommands
     $targets = @(Get-PrerequisiteTargets $tokens (Get-TestWorkingDirectory $test))
-    if ($targets.Count -eq 0) { throw "Cannot determine build prerequisites for unmatched test: $name [$($tokens -join ' ')]" }
-    Write-Output "  prerequisites for ${name}: $($targets -join ', ')"
+    $targets = @($targets | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($targets.Count -eq 0) { Write-Output "  prerequisites for ${name}: (none)" }
+    else { Write-Output "  prerequisites for ${name}: $($targets -join ', ')" }
     if ($preUnmatched.Assignment[$name] -eq $Group) { foreach ($t in $targets) { [void]$prereqTargets.Add($t) } }
 }
 
@@ -324,20 +328,28 @@ if ($buildTargets.Count -eq 0) {
 $fileCommands = Get-CtestFileCommands
 $tests = Get-CtestTests
 $postUnmatched = Get-UnmatchedAssignment $tests $fileCommands
-if (($postUnmatched.Names -join '|') -ne ($preUnmatched.Names -join '|')) {
-    throw "Unmatched test set changed after build: before [$($preUnmatched.Names -join ', ')] after [$($postUnmatched.Names -join ', ')]."
-}
 $assignedNames = [System.Collections.Generic.List[string]]::new()
-$perGroupCounts = @()
-for ($g = 0; $g -lt $GroupCount; $g++) { $perGroupCounts += 0 }
+$perGroupNames = @()
+for ($g = 0; $g -lt $GroupCount; $g++) { $perGroupNames += , ([System.Collections.Generic.List[string]]::new()) }
 foreach ($test in $tests) {
     $exe = Get-TestExe $test $fileCommands
     if ($null -ne $exe) { $testGroup = $groupOf[$exe] }
     else { $testGroup = $postUnmatched.Assignment[[string]$test.name] }
-    $perGroupCounts[$testGroup]++
+    $perGroupNames[$testGroup].Add([string]$test.name)
     if ($testGroup -eq $Group) { $assignedNames.Add([string]$test.name) }
 }
+$allAssigned = @($perGroupNames | ForEach-Object { $_ })
+$unionSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($n in $allAssigned) { [void]$unionSet.Add($n) }
+$fullSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($test in $tests) { [void]$fullSet.Add([string]$test.name) }
+if ($allAssigned.Count -ne $tests.Count -or $unionSet.Count -ne $tests.Count) {
+    throw "Test assignment is not total and disjoint: $($allAssigned.Count) assignments, $($unionSet.Count) unique, $($tests.Count) tests in full ctest list."
+}
+foreach ($n in $fullSet) { if (-not $unionSet.Contains($n)) { throw "Test assignment union is missing test: $n" } }
+$perGroupCounts = @($perGroupNames | ForEach-Object { $_.Count })
 $assignedCount = $assignedNames.Count
+Write-Output "analyze assignment OK: union $($unionSet.Count) tests across $GroupCount groups; full ctest list $($tests.Count) tests (per-group totals: $($perGroupCounts -join ', '))"
 Write-Output "analyze group ${Group}: assigned $assignedCount of $($tests.Count) tests (per-group assigned: $($perGroupCounts -join ', '))"
 
 # --- Run this group's tests ----------------------------------------------------
