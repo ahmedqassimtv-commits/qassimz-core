@@ -196,6 +196,11 @@ function Test-FileExists {
 
 function Test-IsFallbackTrigger {
     param([string]$Path)
+    $normalizedPath = $Path -replace '\\', '/'
+    # CI helper scripts never affect compilation: exempt them before the
+    # header/build-file checks below, so a scripts file whose name happens
+    # to look like a header or build file cannot force full mode.
+    if ($normalizedPath.StartsWith('.github/scripts/', [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
     $fileName = [System.IO.Path]::GetFileName($Path)
     $ext = [System.IO.Path]::GetExtension($Path)
     # Headers (any depth).
@@ -205,7 +210,7 @@ function Test-IsFallbackTrigger {
     # CMake scripts.
     if ($ext -eq '.cmake') { return $true }
     if ($Path.StartsWith('cmake/', [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
-    # Anything under .github/ EXCEPT .github/scripts/: CI helper
+    # Anything under .github/ (scripts already exempted above): CI helper
     # scripts are not build config, so a scripts-only change (e.g.
     # expected_counts.json) must not force full mode (Order 39
     # item 3). Workflows and actions still force full.
