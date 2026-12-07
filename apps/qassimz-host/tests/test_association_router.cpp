@@ -221,7 +221,9 @@ TEST(AssociationWin32,
                 nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr,
                 &h_sentinel, nullptr),
             ERROR_SUCCESS);
-  ::RegCloseKey(h_sentinel);
+  if (h_sentinel != nullptr) {
+    ::RegCloseKey(h_sentinel);
+  }
 
   qassimz::host_app::association_options opts;
   opts.classes_root_subkey = assoc_root;
