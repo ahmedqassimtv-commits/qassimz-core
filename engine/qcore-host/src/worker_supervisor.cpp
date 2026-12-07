@@ -193,6 +193,7 @@ qcore::result<std::string> make_seeded_pipe_name(
       hex_encode(digest.value().data(), 8U));
 }
 
+#if !defined(QASSIMZ_ALLOW_UNSIGNED_WORKER)
 // Bounded whole-file read for pre-launch verification. Missing
 // files are named (the user-visible error must say WHICH file
 // the signed-worker gate needs); oversize files are rejected
@@ -231,6 +232,7 @@ qcore::result<std::vector<std::uint8_t>> read_file_bounded(
   }
   return qcore::result<std::vector<std::uint8_t>>::ok(std::move(bytes));
 }
+#endif
 
 #ifdef QASSIMZ_TESTING
 struct deferred_delete_tracker {
@@ -593,7 +595,7 @@ struct worker_supervisor::impl {
           "checks are SKIPPED");
     }
     return qcore::result<void>::ok();
-#endif
+#else
     // D-10: a stop requested during verification must not wait
     // for the whole chain — check between steps and bail out.
     const auto stop_bail = [this]() -> qcore::result<void> {
@@ -743,6 +745,7 @@ struct worker_supervisor::impl {
                                        signature.value(),
                                        exe_bytes.value()},
         verifier);
+#endif
   }
 
   // ---- one launch: connect -> handshake -> ping -> running -------
