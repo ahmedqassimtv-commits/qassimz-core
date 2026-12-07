@@ -604,10 +604,14 @@ qcore::result<void> named_pipe_transport::pump() {
       if (!completed.has_value()) {
         return completed;
       }
-    } else if (::GetLastError() != ERROR_IO_INCOMPLETE) {
-      im.on_pipe_broken();
-      return qcore::result<void>::err(
-          ipc_error(errors::kIpcNotConnected, "pipe read failed"));
+    } else {
+      const DWORD error = ::GetLastError();
+      if (error != ERROR_IO_INCOMPLETE) {
+        im.on_pipe_broken();
+        return qcore::result<void>::err(ipc_error(
+            errors::kIpcNotConnected,
+            "pipe read failed (win32=" + std::to_string(error) + ")"));
+      }
     }
   }
   if (im.write_pending) {
@@ -620,10 +624,14 @@ qcore::result<void> named_pipe_transport::pump() {
       if (!completed.has_value()) {
         return completed;
       }
-    } else if (::GetLastError() != ERROR_IO_INCOMPLETE) {
-      im.on_pipe_broken();
-      return qcore::result<void>::err(
-          ipc_error(errors::kIpcNotConnected, "pipe write failed"));
+    } else {
+      const DWORD error = ::GetLastError();
+      if (error != ERROR_IO_INCOMPLETE) {
+        im.on_pipe_broken();
+        return qcore::result<void>::err(ipc_error(
+            errors::kIpcNotConnected,
+            "pipe write failed (win32=" + std::to_string(error) + ")"));
+      }
     }
   }
   if (im.connected && !im.read_pending) {
