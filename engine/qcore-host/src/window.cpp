@@ -747,6 +747,7 @@ window::window(window&& other) noexcept
           std::move(other.webview_visibility_callback_)),
       webview_focus_callback_(std::move(other.webview_focus_callback_)),
       timer_callback_(std::move(other.timer_callback_)),
+      timer_id_callback_(std::move(other.timer_id_callback_)),
       app_message_callback_(std::move(other.app_message_callback_)),
       end_session_callback_(std::move(other.end_session_callback_)),
       fullscreen_placement_(other.fullscreen_placement_),
@@ -790,6 +791,7 @@ window& window::operator=(window&& other) noexcept {
       std::move(other.webview_visibility_callback_);
   webview_focus_callback_ = std::move(other.webview_focus_callback_);
   timer_callback_ = std::move(other.timer_callback_);
+  timer_id_callback_ = std::move(other.timer_id_callback_);
   app_message_callback_ = std::move(other.app_message_callback_);
   end_session_callback_ = std::move(other.end_session_callback_);
   fullscreen_placement_ = other.fullscreen_placement_;
@@ -1233,6 +1235,11 @@ void window::set_timer_callback(std::function<void()> callback) {
   timer_callback_ = std::move(callback);
 }
 
+void window::set_timer_id_callback(
+    std::function<void(std::uintptr_t timer_id)> callback) {
+  timer_id_callback_ = std::move(callback);
+}
+
 void window::set_app_message_callback(
     std::function<void(std::uint32_t id)> callback) {
   app_message_callback_ = std::move(callback);
@@ -1284,7 +1291,9 @@ void window::handle_window_message(window_message msg) {
       break;
     }
     case WM_TIMER: {
-      if (timer_callback_) {
+      if (timer_id_callback_) {
+        timer_id_callback_(static_cast<std::uintptr_t>(msg.w_param));
+      } else if (timer_callback_) {
         timer_callback_();
       }
       break;

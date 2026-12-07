@@ -24,6 +24,7 @@
 #if defined(_WIN32)
 #include "detail/utf8.hpp"
 #include "detail/webview2_include.hpp"
+#include "qcore/host/host.hpp"
 #include "qcore/security/process_hardening.hpp"
 #endif
 
@@ -34,6 +35,7 @@ using qcore::host::activation_dedupe;
 using qcore::host::activation_record_file_name;
 using qcore::host::activation_request;
 using qcore::host::deliver_activation;
+using qcore::host::document_open_payload;
 using qcore::host::format_iso8601_utc;
 using qcore::host::generate_activation_nonce;
 using qcore::host::is_absolute_path_utf8;
@@ -50,6 +52,10 @@ using qcore::host::kActivationTooOld;
 using qcore::host::kActivationUnsupportedVersion;
 using qcore::host::parse_activation_record;
 using qcore::host::parse_iso8601_utc;
+using qcore::host::pending_activation_state;
+using qcore::host::pending_document;
+using qcore::host::poll_activation_once;
+using qcore::host::prepare_activation_root;
 using qcore::host::serialize_activation_request;
 using qcore::host::sweep_activation_dir;
 using qcore::host::take_record;
@@ -847,6 +853,156 @@ TEST(ActivationDeliver, BadPathFailsFastWithoutWriting) {
   EXPECT_TRUE(directory_names(root.path()).empty());
 }
 
+// --- Stage 1 PR 3 portable tests (ORDER 54 rule 29a-d) ---------------------
+
+TEST(ActivationPendingState, DeliveredStaysPendingUntilAckAndSecondAckIsHarmless) {
+  pending_activation_state state;
+  EXPECT_FALSE(state.has_pending());
+  const pending_document empty_doc = state.get();
+  EXPECT_FALSE(empty_doc.present);
+  EXPECT_TRUE(empty_doc.path.empty());
+
+  const activation_request req = valid_request();
+  state.set(req);
+  EXPECT_TRUE(state.has_pending());
+
+  const pending_document first = state.get();
+  const pending_document second = state.get();
+  EXPECT_TRUE(first.present);
+  EXPECT_EQ(first.path, req.path);
+  EXPECT_EQ(first.doc_type, req.doc_type);
+  EXPECT_EQ(first.origin, req.origin);
+  EXPECT_TRUE(first.reason.empty());
+  EXPECT_EQ(first, second);
+
+  const qcore::json::value payload = document_open_payload(first);
+  ASSERT_TRUE(payload.is_object());
+  EXPECT_EQ(payload.as_object().size(), 5U);
+  ASSERT_NE(payload.find("present"), nullptr);
+  ASSERT_NE(payload.find("path"), nullptr);
+  ASSERT_NE(payload.find("doc_type"), nullptr);
+  ASSERT_NE(payload.find("origin"), nullptr);
+  ASSERT_NE(payload.find("reason"), nullptr);
+  EXPECT_EQ(payload.find("present")->as_boolean(), true);
+  EXPECT_EQ(payload.find("path")->as_string(), req.path);
+  EXPECT_EQ(payload.find("doc_type")->as_string(), req.doc_type);
+  EXPECT_EQ(payload.find("origin")->as_string(), req.origin);
+  EXPECT_EQ(payload.find("reason")->as_string(), "");
+
+  EXPECT_TRUE(state.ack());
+  EXPECT_FALSE(state.has_pending());
+  EXPECT_FALSE(state.get().present);
+  EXPECT_FALSE(state.ack());
+}
+
+TEST(ActivationRootValidation, EmptyActivationRootDisablesAndReadsNothing) {
+  const auto prepared = prepare_activation_root(std::filesystem::path{});
+  ASSERT_TRUE(prepared.has_value());
+  EXPECT_FALSE(prepared.value());
+
+  activation_dedupe dedupe;
+  const auto polled =
+      poll_activation_once(std::filesystem::path{}, dedupe, fixed_now());
+  EXPECT_FALSE(polled.has_value());
+}
+
+TEST(ActivationRootValidation, NonDirectoryTargetFailsWithNamedError) {
+  temp_root root;
+  const std::filesystem::path blocking_file = root.path() / "not-a-dir";
+  write_raw(blocking_file, "occupied");
+  const auto prepared = prepare_activation_root(blocking_file);
+  ASSERT_FALSE(prepared.has_value());
+  EXPECT_NE(prepared.error().code, 0);
+  EXPECT_FALSE(prepared.error().message.empty());
+}
+
+TEST(ActivationRootValidation, ValidRootIsCreatedAndSecuredBeforeFirstRead) {
+  temp_root root;
+  const std::filesystem::path activation_dir = root.path() / "act-root";
+  EXPECT_FALSE(std::filesystem::exists(activation_dir));
+  const auto prepared = prepare_activation_root(activation_dir);
+  ASSERT_TRUE(prepared.has_value()) << prepared.error().to_string();
+  EXPECT_TRUE(prepared.value());
+  EXPECT_TRUE(std::filesystem::is_directory(activation_dir));
+#if !defined(_WIN32)
+  std::error_code ec;
+  const auto perms = std::filesystem::status(activation_dir, ec).permissions();
+  ASSERT_FALSE(ec);
+  EXPECT_EQ(perms & std::filesystem::perms::group_all,
+            std::filesystem::perms::none);
+  EXPECT_EQ(perms & std::filesystem::perms::others_all,
+            std::filesystem::perms::none);
+#endif
+}
+
+TEST(ActivationPoll, ScansOnceConsumesAtMostOneAndSkipsEmptyOrStale) {
+  temp_root root;
+  activation_dedupe dedupe;
+
+  // Empty directory -> no emit.
+  EXPECT_FALSE(poll_activation_once(root.path(), dedupe, fixed_now()).has_value());
+
+  // Stale-only directory -> consumed & deleted, no emit.
+  activation_request stale = valid_request();
+  stale.requested_utc = "2026-12-07T15:18:00Z";
+  const auto stale_file = write_activation_record(root.path(), stale);
+  ASSERT_TRUE(stale_file.has_value());
+  EXPECT_FALSE(poll_activation_once(root.path(), dedupe, fixed_now()).has_value());
+  EXPECT_FALSE(std::filesystem::exists(stale_file.value()));
+
+  // Two valid records -> first poll consumes and emits at most one; second
+  // poll consumes and emits the second.
+  activation_request first_req = valid_request();
+  first_req.nonce = std::string{kNonceA};
+  first_req.path = "/home/user/docs/first.qdt";
+  activation_request second_req = valid_request();
+  second_req.nonce = std::string{kNonceB};
+  second_req.path = "/home/user/docs/second.qdt";
+  ASSERT_TRUE(write_activation_record(root.path(), first_req).has_value());
+  ASSERT_TRUE(write_activation_record(root.path(), second_req).has_value());
+
+  const auto first_out = poll_activation_once(root.path(), dedupe, fixed_now());
+  ASSERT_TRUE(first_out.has_value());
+  EXPECT_EQ(first_out.value_or(activation_request{}).path, first_req.path);
+  EXPECT_EQ(directory_names(root.path()).size(), 1U);
+
+  const auto second_out = poll_activation_once(root.path(), dedupe, fixed_now());
+  ASSERT_TRUE(second_out.has_value());
+  EXPECT_EQ(second_out.value_or(activation_request{}).path, second_req.path);
+  EXPECT_TRUE(directory_names(root.path()).empty());
+}
+
+TEST(ActivationPoll, DedupeWindowSuppressesDuplicatePathOnPollPath) {
+  temp_root root;
+  activation_dedupe dedupe;
+
+  activation_request req1 = valid_request();
+  req1.nonce = std::string{kNonceA};
+  activation_request req2 = valid_request();
+  req2.nonce = std::string{kNonceB};
+  ASSERT_TRUE(write_activation_record(root.path(), req1).has_value());
+  ASSERT_TRUE(write_activation_record(root.path(), req2).has_value());
+
+  const auto first_out = poll_activation_once(root.path(), dedupe, fixed_now());
+  ASSERT_TRUE(first_out.has_value());
+  EXPECT_EQ(first_out.value_or(activation_request{}).path, req1.path);
+
+  // Inside 2-second dedupe window -> consumed from disk, suppressed from emit.
+  const auto dup_out =
+      poll_activation_once(root.path(), dedupe, fixed_now() + 500ms);
+  EXPECT_FALSE(dup_out.has_value());
+  EXPECT_TRUE(directory_names(root.path()).empty());
+
+  // At 2-second boundary -> allowed again.
+  activation_request req3 = valid_request();
+  req3.nonce = "00112233445566778899aabbccddeeff";
+  ASSERT_TRUE(write_activation_record(root.path(), req3).has_value());
+  const auto third_out =
+      poll_activation_once(root.path(), dedupe, fixed_now() + 2000ms);
+  ASSERT_TRUE(third_out.has_value());
+  EXPECT_EQ(third_out.value_or(activation_request{}).path, req3.path);
+}
+
 // --- Win32-only tests (compiled out on Linux, executed on Windows CI) --------
 
 #if defined(_WIN32)
@@ -923,6 +1079,477 @@ TEST(ActivationWin32, TwoProcessHandoff) {
   for (const std::string& name : directory_names(root.path())) {
     EXPECT_FALSE(is_activation_record_file_name(name)) << name;
   }
+}
+
+// --- Stage 1 PR 3 Win32 host tests (ORDER 54 rule 30a-d) -------------------
+
+namespace {
+
+template <typename Predicate>
+bool wait_for_state(const Predicate& predicate, int seconds) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+  while (!predicate() && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return predicate();
+}
+
+}  // namespace
+
+TEST(ActivationHostWin32, TimerCreatedAndKilledWithNoTickAfterTeardown) {
+  temp_root root;
+  const std::filesystem::path activation_dir = root.path() / "activation";
+  const std::filesystem::path webview_dir = root.path() / "webview";
+
+  struct shared_state {
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<bool> create_failed{false};
+    std::atomic<int> exit_code{-1};
+    std::atomic<bool> finished{false};
+    std::unique_ptr<qcore::host::host> retired;
+  };
+  auto shared = std::make_shared<shared_state>();
+  std::thread runner([shared, activation_dir, webview_dir] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    options.webview.user_data_folder = webview_dir;
+    options.activation_root = activation_dir;
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      shared->create_failed.store(true, std::memory_order_release);
+      shared->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto host_instance = std::move(created).take_value();
+    shared->published.store(host_instance.get(), std::memory_order_release);
+    shared->exit_code.store(host_instance->run(), std::memory_order_release);
+    shared->retired = std::move(host_instance);
+    shared->finished.store(true, std::memory_order_release);
+  });
+
+  std::string failure;
+  qcore::host::host* host_instance = nullptr;
+  std::uint64_t ticks_before_shutdown = 0;
+  if (!wait_for_state(
+          [&] {
+            host_instance = shared->published.load(std::memory_order_acquire);
+            return host_instance != nullptr ||
+                   shared->create_failed.load(std::memory_order_acquire);
+          },
+          20) ||
+      host_instance == nullptr) {
+    failure = "host::create failed or timed out";
+  } else if (!wait_for_state(
+                 [&] {
+                   return host_instance->current_state() ==
+                              qcore::host::lifecycle_state::running &&
+                          host_instance->activation_timer_ticks_for_test() > 0;
+                 },
+                 30)) {
+    failure = "activation timer never ticked while running";
+  } else {
+    ticks_before_shutdown = host_instance->activation_timer_ticks_for_test();
+    static_cast<void>(host_instance->request_shutdown());
+    if (!wait_for_state(
+            [&] {
+              return shared->exit_code.load(std::memory_order_acquire) != -1;
+            },
+            30)) {
+      failure = "host did not shut down within 30s";
+    }
+  }
+
+  if (shared->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    if (failure.empty()) {
+      failure = "runner thread did not finish";
+    }
+    runner.detach();
+  }
+  ASSERT_TRUE(failure.empty()) << failure;
+  ASSERT_NE(shared->retired, nullptr);
+  EXPECT_EQ(shared->exit_code.load(std::memory_order_acquire),
+            qcore::host::kExitClean);
+  EXPECT_GT(ticks_before_shutdown, 0U);
+  EXPECT_TRUE(shared->retired->activation_timer_killed_for_test());
+  const std::uint64_t ticks_after_shutdown =
+      shared->retired->activation_timer_ticks_for_test();
+  shared->retired->poll_activation_for_test();
+  EXPECT_EQ(shared->retired->activation_timer_ticks_for_test(),
+            ticks_after_shutdown);
+}
+
+TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
+  temp_root root;
+  const std::filesystem::path activation_dir = root.path() / "activation";
+  const std::filesystem::path webview_dir = root.path() / "webview";
+
+  struct shared_state {
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<bool> create_failed{false};
+    std::atomic<int> exit_code{-1};
+    std::atomic<bool> finished{false};
+    std::unique_ptr<qcore::host::host> retired;
+  };
+  auto shared = std::make_shared<shared_state>();
+  std::thread runner([shared, activation_dir, webview_dir] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    options.webview.user_data_folder = webview_dir;
+    options.activation_root = activation_dir;
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      shared->create_failed.store(true, std::memory_order_release);
+      shared->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto host_instance = std::move(created).take_value();
+    shared->published.store(host_instance.get(), std::memory_order_release);
+    shared->exit_code.store(host_instance->run(), std::memory_order_release);
+    shared->retired = std::move(host_instance);
+    shared->finished.store(true, std::memory_order_release);
+  });
+
+  std::string failure;
+  qcore::host::host* host_instance = nullptr;
+  std::string emitted_event;
+  if (!wait_for_state(
+          [&] {
+            host_instance = shared->published.load(std::memory_order_acquire);
+            return host_instance != nullptr ||
+                   shared->create_failed.load(std::memory_order_acquire);
+          },
+          20) ||
+      host_instance == nullptr) {
+    failure = "host::create failed or timed out";
+  } else if (!wait_for_state(
+                 [&] {
+                   return host_instance->current_state() ==
+                          qcore::host::lifecycle_state::running;
+                 },
+                 30)) {
+    failure = "host never reached running";
+  } else {
+    const auto delivered =
+        deliver_activation(activation_dir, deliverable_request(), 10000ms);
+    if (!delivered.has_value()) {
+      failure = "deliver_activation failed: " + delivered.error().to_string();
+    } else if (!wait_for_state(
+                   [&] {
+                     emitted_event =
+                         host_instance->last_document_open_event_for_test();
+                     return !emitted_event.empty();
+                   },
+                   10)) {
+      failure = "host.document_open event was not emitted";
+    }
+    static_cast<void>(host_instance->request_shutdown());
+    if (!wait_for_state(
+            [&] {
+              return shared->exit_code.load(std::memory_order_acquire) != -1;
+            },
+            30)) {
+      failure = "host did not shut down within 30s";
+    }
+  }
+
+  if (shared->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    if (failure.empty()) {
+      failure = "runner thread did not finish";
+    }
+    runner.detach();
+  }
+  ASSERT_TRUE(failure.empty()) << failure;
+  const auto parsed = qcore::json::parse(emitted_event);
+  ASSERT_TRUE(parsed.has_value()) << emitted_event;
+  const qcore::json::value& env = parsed.value();
+  ASSERT_TRUE(env.is_object());
+  ASSERT_NE(env.find("v"), nullptr);
+  ASSERT_NE(env.find("type"), nullptr);
+  ASSERT_NE(env.find("payload"), nullptr);
+  EXPECT_EQ(env.find("v")->as_integer(), 1);
+  EXPECT_EQ(env.find("type")->as_string(), "host.document_open");
+  const qcore::json::value& payload = *env.find("payload");
+  ASSERT_TRUE(payload.is_object());
+  EXPECT_EQ(payload.as_object().size(), 5U);
+  ASSERT_NE(payload.find("present"), nullptr);
+  ASSERT_NE(payload.find("path"), nullptr);
+  ASSERT_NE(payload.find("doc_type"), nullptr);
+  ASSERT_NE(payload.find("origin"), nullptr);
+  ASSERT_NE(payload.find("reason"), nullptr);
+  EXPECT_EQ(payload.find("present")->as_boolean(), true);
+  EXPECT_EQ(payload.find("path")->as_string(), deliverable_request().path);
+  EXPECT_EQ(payload.find("doc_type")->as_string(),
+            deliverable_request().doc_type);
+  EXPECT_EQ(payload.find("origin")->as_string(), deliverable_request().origin);
+  EXPECT_EQ(payload.find("reason")->as_string(), "");
+  EXPECT_EQ(emitted_event.find('['), std::string::npos);
+}
+
+TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
+  temp_root root;
+  const std::filesystem::path activation_dir = root.path() / "activation";
+  const std::filesystem::path webview_dir = root.path() / "webview";
+  const std::filesystem::path doc_path = root.path() / "handoff-doc.qdt";
+
+  struct shared_state {
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<bool> create_failed{false};
+    std::atomic<bool> on_activation_fired{false};
+    std::atomic<int> exit_code{-1};
+    std::atomic<bool> finished{false};
+    std::unique_ptr<qcore::host::host> retired;
+  };
+  auto shared = std::make_shared<shared_state>();
+  std::thread runner([shared, activation_dir, webview_dir] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    options.webview.user_data_folder = webview_dir;
+    options.activation_root = activation_dir;
+    options.on_activation = [shared](const activation_request& /*req*/) {
+      shared->on_activation_fired.store(true, std::memory_order_release);
+    };
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      shared->create_failed.store(true, std::memory_order_release);
+      shared->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto host_instance = std::move(created).take_value();
+    shared->published.store(host_instance.get(), std::memory_order_release);
+    shared->exit_code.store(host_instance->run(), std::memory_order_release);
+    shared->retired = std::move(host_instance);
+    shared->finished.store(true, std::memory_order_release);
+  });
+
+  std::string failure;
+  qcore::host::host* host_instance = nullptr;
+  std::string emitted_event;
+  DWORD probe_exit_code = 99;
+  if (!wait_for_state(
+          [&] {
+            host_instance = shared->published.load(std::memory_order_acquire);
+            return host_instance != nullptr ||
+                   shared->create_failed.load(std::memory_order_acquire);
+          },
+          20) ||
+      host_instance == nullptr) {
+    failure = "host::create failed or timed out";
+  } else if (!wait_for_state(
+                 [&] {
+                   return host_instance->current_state() ==
+                          qcore::host::lifecycle_state::running;
+                 },
+                 30)) {
+    failure = "host never reached running";
+  } else {
+    const std::string command_line =
+        std::string{"\""} + QCORE_ACTIVATION_HOLDER_PATH + "\" --deliver \"" +
+        activation_dir.string() + "\" \"" + doc_path.string() + "\"";
+    const auto wide_command = qcore::host::detail::utf8_to_wide(command_line);
+    if (!wide_command.has_value()) {
+      failure = "utf8_to_wide failed for probe command line";
+    } else {
+      std::wstring command = wide_command.value();
+      STARTUPINFOW startup{};
+      startup.cb = sizeof(startup);
+      PROCESS_INFORMATION process_info{};
+      const BOOL created = ::CreateProcessW(
+          nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+          &startup, &process_info);
+      if (created != TRUE) {
+        failure = "CreateProcessW failed for delivery probe";
+      } else {
+        qcore::security::unique_file_handle process_handle{
+            process_info.hProcess};
+        qcore::security::unique_file_handle thread_handle{
+            process_info.hThread};
+        const DWORD waited = ::WaitForSingleObject(
+            static_cast<HANDLE>(process_handle.native_handle()), 15000);
+        if (waited != WAIT_OBJECT_0) {
+          failure = "delivery probe did not exit within 15s";
+        } else if (::GetExitCodeProcess(
+                       static_cast<HANDLE>(process_handle.native_handle()),
+                       &probe_exit_code) != TRUE) {
+          failure = "GetExitCodeProcess failed";
+        } else if (!wait_for_state(
+                       [&] {
+                         emitted_event =
+                             host_instance->last_document_open_event_for_test();
+                         return !emitted_event.empty() &&
+                                shared->on_activation_fired.load(
+                                    std::memory_order_acquire);
+                       },
+                       10)) {
+          failure = "running host did not emit host.document_open";
+        }
+      }
+    }
+    static_cast<void>(host_instance->request_shutdown());
+    if (!wait_for_state(
+            [&] {
+              return shared->exit_code.load(std::memory_order_acquire) != -1;
+            },
+            30)) {
+      failure = "host did not shut down within 30s";
+    }
+  }
+
+  if (shared->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    if (failure.empty()) {
+      failure = "runner thread did not finish";
+    }
+    runner.detach();
+  }
+  ASSERT_TRUE(failure.empty()) << failure;
+  EXPECT_EQ(probe_exit_code, 0U);
+  EXPECT_TRUE(shared->on_activation_fired.load(std::memory_order_acquire));
+  EXPECT_NE(emitted_event.find("host.document_open"), std::string::npos);
+  EXPECT_NE(emitted_event.find("handoff-doc.qdt"), std::string::npos);
+}
+
+TEST(ActivationHostWin32, PendingDocumentSurvivesReloadUntilAck) {
+  temp_root root;
+  const std::filesystem::path activation_dir = root.path() / "activation";
+  const std::filesystem::path webview_dir = root.path() / "webview";
+
+  struct shared_state {
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<bool> create_failed{false};
+    std::atomic<bool> configured{false};
+    std::atomic<int> exit_code{-1};
+    std::atomic<bool> finished{false};
+    std::unique_ptr<qcore::host::host> retired;
+  };
+  auto shared = std::make_shared<shared_state>();
+  std::thread runner([shared, activation_dir, webview_dir] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    options.webview.user_data_folder = webview_dir;
+    options.activation_root = activation_dir;
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      shared->create_failed.store(true, std::memory_order_release);
+      shared->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto host_instance = std::move(created).take_value();
+    shared->published.store(host_instance.get(), std::memory_order_release);
+    shared->exit_code.store(host_instance->run(), std::memory_order_release);
+    shared->retired = std::move(host_instance);
+    shared->finished.store(true, std::memory_order_release);
+  });
+
+  std::string failure;
+  qcore::host::host* host_instance = nullptr;
+  std::string reply_first_load;
+  std::string reply_after_reload;
+  std::string reply_ack;
+  std::string reply_after_ack;
+
+  const auto round_trip = [&](const std::string& id, const std::string& type,
+                              std::string& out_reply) -> bool {
+    host_instance->simulate_web_message_for_test(
+        "{\"v\":1,\"id\":\"" + id + "\",\"type\":\"" + type +
+        "\",\"payload\":{}}");
+    return wait_for_state(
+        [&] {
+          out_reply = host_instance->last_bridge_reply_for_test();
+          return out_reply.find("\"" + id + "\"") != std::string::npos;
+        },
+        10);
+  };
+
+  if (!wait_for_state(
+          [&] {
+            host_instance = shared->published.load(std::memory_order_acquire);
+            return host_instance != nullptr ||
+                   shared->create_failed.load(std::memory_order_acquire);
+          },
+          20) ||
+      host_instance == nullptr) {
+    failure = "host::create failed or timed out";
+  } else if (!wait_for_state(
+                 [&] {
+                   return host_instance->current_state() ==
+                          qcore::host::lifecycle_state::running;
+                 },
+                 30)) {
+    failure = "host never reached running";
+  } else {
+    // Register handlers and stage the pending document on the UI thread after
+    // the proof page's initial startup check so app.js cannot auto-ack before
+    // the reload-persistence assertions run.
+    host_instance->run_on_ui_for_test([host_instance, shared] {
+      static_cast<void>(host_instance->register_handler(
+          "host.get_pending_document",
+          [host_instance](const qcore::host::json_value& /*payload*/) {
+            return qcore::result<qcore::host::json_value>::ok(
+                document_open_payload(host_instance->pending_document_state()));
+          },
+          qcore::host::validate_empty_payload));
+      static_cast<void>(host_instance->register_handler(
+          "host.ack_document_open",
+          [host_instance](const qcore::host::json_value& /*payload*/) {
+            const bool acked = host_instance->ack_pending_document();
+            return qcore::result<qcore::host::json_value>::ok(
+                qcore::host::json_value::object(
+                    {{"acknowledged",
+                      qcore::host::json_value::boolean(acked)}}));
+          },
+          qcore::host::validate_empty_payload));
+      host_instance->set_pending_document(deliverable_request());
+      shared->configured.store(true, std::memory_order_release);
+    });
+    if (!wait_for_state(
+            [&] { return shared->configured.load(std::memory_order_acquire); },
+            10)) {
+      failure = "UI-thread setup did not complete";
+    } else if (!round_trip("rel-1", "host.get_pending_document",
+                           reply_first_load)) {
+      failure = "first get_pending_document timed out";
+    } else if (!round_trip("rel-2", "host.get_pending_document",
+                           reply_after_reload)) {
+      failure = "second get_pending_document (reload) timed out";
+    } else if (!round_trip("rel-3", "host.ack_document_open", reply_ack)) {
+      failure = "ack_document_open timed out";
+    } else if (!round_trip("rel-4", "host.get_pending_document",
+                           reply_after_ack)) {
+      failure = "post-ack get_pending_document timed out";
+    }
+    static_cast<void>(host_instance->request_shutdown());
+    if (!wait_for_state(
+            [&] {
+              return shared->exit_code.load(std::memory_order_acquire) != -1;
+            },
+            30)) {
+      failure = "host did not shut down within 30s";
+    }
+  }
+
+  if (shared->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    if (failure.empty()) {
+      failure = "runner thread did not finish";
+    }
+    runner.detach();
+  }
+  ASSERT_TRUE(failure.empty()) << failure;
+  EXPECT_NE(reply_first_load.find("\"present\":true"), std::string::npos)
+      << reply_first_load;
+  EXPECT_NE(reply_after_reload.find("\"present\":true"), std::string::npos)
+      << reply_after_reload;
+  EXPECT_NE(reply_ack.find("\"acknowledged\":true"), std::string::npos)
+      << reply_ack;
+  EXPECT_NE(reply_after_ack.find("\"present\":false"), std::string::npos)
+      << reply_after_ack;
 }
 
 #endif  // defined(_WIN32)

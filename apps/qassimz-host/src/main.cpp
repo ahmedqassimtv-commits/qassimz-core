@@ -217,6 +217,23 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     box_state->showing = false;
   };
   options.on_degraded = show_degradation_box;
+  // Activation records (ORDER 54 Stage 1 PR 3): poll the secured data
+  // directory for handoff records from second instances and notify the UI.
+  options.activation_root = data_directory.value();
+  options.on_activation =
+      [host_cell](const qcore::host::activation_request& request) {
+        qcore::logging::logger::instance().info(
+            "activation request received (origin=" + request.origin + ")",
+            "qassimz.host.activation");
+        qcore::host::host* const host_ptr = *host_cell;
+        if (host_ptr != nullptr && host_ptr->window_handle() != nullptr) {
+          const HWND hwnd = static_cast<HWND>(host_ptr->window_handle());
+          if (::IsIconic(hwnd) != FALSE) {
+            ::ShowWindow(hwnd, SW_RESTORE);
+          }
+          ::SetForegroundWindow(hwnd);
+        }
+      };
   // Worker binary verification (Phase 06 Step 3) stays at its
   // secure default (require_signed_worker = true). Since Order 52
   // (PR #57) the trust root is the build-generated SHA-256 pin: the
@@ -421,6 +438,51 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
       qcore::logging::logger::instance().warning(
           "crash notice handlers could not be registered",
           "qassimz.host.crash_notice");
+    }
+  }
+  // Pending-activation bridge handlers (ORDER 54 Stage 1 PR 3): mirror the
+  // crash-notice pattern — empty payload validator, never throw, flat
+  // five-field object with no arrays.
+  {
+    const auto registered_pending = app_host->register_handler(
+        "host.get_pending_document",
+        [host_cell](const qcore::host::json_value& /*payload*/) {
+          try {
+            qcore::host::host* const host_ptr = *host_cell;
+            const qcore::host::pending_document doc =
+                host_ptr != nullptr ? host_ptr->pending_document_state()
+                                    : qcore::host::pending_document{};
+            return qcore::result<qcore::host::json_value>::ok(
+                qcore::host::document_open_payload(doc));
+          } catch (...) {
+            return qcore::result<qcore::host::json_value>::ok(
+                qcore::host::document_open_payload(
+                    qcore::host::pending_document{}));
+          }
+        },
+        qcore::host::validate_empty_payload);
+    const auto registered_ack_doc = app_host->register_handler(
+        "host.ack_document_open",
+        [host_cell](const qcore::host::json_value& /*payload*/) {
+          bool acknowledged = false;
+          try {
+            qcore::host::host* const host_ptr = *host_cell;
+            if (host_ptr != nullptr) {
+              acknowledged = host_ptr->ack_pending_document();
+            }
+          } catch (...) {
+            acknowledged = false;
+          }
+          return qcore::result<qcore::host::json_value>::ok(
+              qcore::host::json_value::object(
+                  {{"acknowledged",
+                    qcore::host::json_value::boolean(acknowledged)}}));
+        },
+        qcore::host::validate_empty_payload);
+    if (!registered_pending.has_value() || !registered_ack_doc.has_value()) {
+      qcore::logging::logger::instance().warning(
+          "activation bridge handlers could not be registered",
+          "qassimz.host.activation");
     }
   }
   // Degraded features are visible at startup (Phase 06 Steps 1

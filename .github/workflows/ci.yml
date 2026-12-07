@@ -131,6 +131,8 @@ jobs:
         run: node .github/scripts/check_ui_events.js
       - name: Crash dialog renders (D-06)
         run: node .github/scripts/check_crash_dialog.js
+      - name: Document open UI renders (ORDER 54)
+        run: node .github/scripts/check_document_open.js
       - name: Timeout gates (D-17)
         run: |
           python .github/scripts/check_timeouts.py ci .github/workflows/ci.yml

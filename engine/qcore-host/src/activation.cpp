@@ -848,4 +848,129 @@ void activation_dedupe::reset() noexcept {
   last_open_.reset();
 }
 
+qcore::json::value document_open_payload(const pending_document& doc) {
+  return qcore::json::value::object({
+      {"present", qcore::json::value::boolean(doc.present)},
+      {"path", qcore::json::value::string(doc.path)},
+      {"doc_type", qcore::json::value::string(doc.doc_type)},
+      {"origin", qcore::json::value::string(doc.origin)},
+      {"reason", qcore::json::value::string(doc.reason)},
+  });
+}
+
+void pending_activation_state::set(const activation_request& request) {
+  pending_document doc;
+  doc.present = true;
+  doc.path = request.path;
+  doc.doc_type = request.doc_type;
+  doc.origin = request.origin;
+  doc.reason.clear();
+  pending_ = std::move(doc);
+}
+
+void pending_activation_state::set(pending_document doc) {
+  if (!doc.present) {
+    pending_.reset();
+    return;
+  }
+  pending_ = std::move(doc);
+}
+
+bool pending_activation_state::has_pending() const noexcept {
+  return pending_.has_value();
+}
+
+pending_document pending_activation_state::get() const {
+  return pending_.value_or(pending_document{});
+}
+
+bool pending_activation_state::ack() noexcept {
+  if (!pending_.has_value()) {
+    return false;
+  }
+  pending_.reset();
+  return true;
+}
+
+result<bool> prepare_activation_root(
+    const std::filesystem::path& activation_root) {
+  if (activation_root.empty()) {
+    return result<bool>::ok(false);
+  }
+#if defined(_WIN32)
+  const result<void> secured =
+      qcore::security::secure_data_directory(activation_root);
+  if (!secured.has_value()) {
+    return err(secured.error());
+  }
+  return result<bool>::ok(true);
+#else
+  std::error_code ec;
+  const std::filesystem::file_status st =
+      std::filesystem::symlink_status(activation_root, ec);
+  if (!ec && std::filesystem::exists(st)) {
+    if (std::filesystem::is_symlink(st)) {
+      return err(make_error(
+          errors::kIoError,
+          "activation_root must not be a symbolic link", kLogSource));
+    }
+    if (!std::filesystem::is_directory(st)) {
+      return err(make_error(
+          errors::kIoError,
+          "activation_root exists and is not a directory", kLogSource));
+    }
+  } else {
+    ec.clear();
+    std::filesystem::create_directories(activation_root, ec);
+    if (ec) {
+      return err(make_error(
+          errors::kIoError,
+          "failed to create activation_root directory: " + ec.message(),
+          kLogSource));
+    }
+  }
+  std::filesystem::permissions(
+      activation_root, std::filesystem::perms::owner_all,
+      std::filesystem::perm_options::replace, ec);
+  if (ec) {
+    return err(make_error(
+        errors::kIoError,
+        "failed to secure activation_root directory permissions: " +
+            ec.message(),
+        kLogSource));
+  }
+  return result<bool>::ok(true);
+#endif
+}
+
+std::optional<activation_request> poll_activation_once(
+    const std::filesystem::path& root, activation_dedupe& dedupe,
+    std::chrono::system_clock::time_point now) {
+  if (root.empty()) {
+    return std::nullopt;
+  }
+  result<std::optional<activation_request>> taken = take_record(root, now);
+  if (!taken.has_value()) {
+    // Validation errors are already consumed and logged with the file name
+    // only by take_record(). Directory I/O errors are non-fatal for a tick.
+    return std::nullopt;
+  }
+  std::optional<activation_request> maybe_request = std::move(taken).take_value();
+  if (!maybe_request.has_value()) {
+    return std::nullopt;
+  }
+  activation_request request = std::move(*maybe_request);
+  if (!dedupe.should_open(request.path, now)) {
+    qcore::logging::logger::instance().info(
+        "activation record suppressed inside dedupe window", kLogSource);
+    return std::nullopt;
+  }
+  return request;
+}
+
+std::optional<activation_request> poll_activation_once(
+    const std::filesystem::path& root, activation_dedupe& dedupe) {
+  return poll_activation_once(root, dedupe, std::chrono::system_clock::now());
+}
+
 }  // namespace qcore::host

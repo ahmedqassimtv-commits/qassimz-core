@@ -81,6 +81,9 @@ struct host_test_state {
   std::string last_bridge_reply;
   std::function<void()> pending_test_action;
   int worker_setup_error_code = 0;
+  std::string last_document_open_event;
+  std::uint64_t activation_timer_ticks = 0;
+  bool activation_timer_killed = false;
 };
 
 std::mutex& host_test_state_mutex() {
@@ -103,6 +106,9 @@ inline constexpr const char* kLogSource = "host.host";
 // WM_TIMER id + interval for memory sampling (§2.2: every 5 s).
 inline constexpr std::uintptr_t kMemoryTimerId = 1;
 inline constexpr unsigned int kMemorySampleIntervalMs = 5000;
+// WM_TIMER id + interval for activation-record polling (ORDER 54 Stage 1 PR 3).
+inline constexpr std::uintptr_t kActivationTimerId = 2;
+inline constexpr unsigned int kActivationPollIntervalMs = 200;
 // App-message id (WM_APP + this) carrying degradation delivery
 // out of the timer path into the message loop (Phase 06).
 inline constexpr std::uint32_t kDegradationAppMessage = 1;
@@ -555,6 +561,22 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
     }
   }
 
+  // Activation root validation (ORDER 54 Stage 1 PR 3, rules 55-56):
+  // empty disables activation completely; non-empty must exist or be
+  // creatable and secured before any record is read. Failure is a named
+  // startup failure, never a silent disable.
+  const qcore::result<bool> activation_prepared =
+      prepare_activation_root(options.activation_root);
+  if (!activation_prepared.has_value()) {
+    log_host(qcore::logging::level::fatal,
+             "activation_root validation or securing failed",
+             {{"error", activation_prepared.error().message},
+              {"code", std::to_string(activation_prepared.error().code)}});
+    return qcore::result<std::unique_ptr<host>>::err(
+        activation_prepared.error());
+  }
+  const bool activation_enabled = activation_prepared.value();
+
   com_init_guard com;
   log_host(qcore::logging::level::info, "com init starting");
   const qcore::result<void> com_init = com.init();
@@ -606,6 +628,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
         qcore::errors::kInternal, "out of memory creating the host"));
   }
   instance->options_ = options;
+  instance->activation_enabled_ = activation_enabled;
   instance->storage_ = std::move(storage);
   instance->worker_ = std::move(worker);
   instance->worker_failure_notified_ = worker_failed_at_startup;
@@ -836,7 +859,14 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
         }
 #endif
       });
-  instance->window_->set_timer_callback([self] {
+  instance->window_->set_timer_id_callback([self](std::uintptr_t timer_id) {
+    if (timer_id == kActivationTimerId) {
+      self->poll_activation();
+      return;
+    }
+    if (timer_id != kMemoryTimerId) {
+      return;
+    }
     // Worker-state poll (Phase 06 Step 2) runs first and
     // unconditionally: a memory-sampling failure below must not
     // skip a worker state change.
@@ -1098,6 +1128,10 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
       // teardown.
       KillTimer(static_cast<HWND>(self->window_->native_handle()),
                 kMemoryTimerId);
+      if (self->activation_enabled_) {
+        KillTimer(static_cast<HWND>(self->window_->native_handle()),
+                  kActivationTimerId);
+      }
     }
     switch (self->lifecycle_.state()) {
       case lifecycle_state::created:
@@ -1416,6 +1450,19 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
     return qcore::result<std::unique_ptr<host>>::err(host_error(
         qcore::errors::kInternal,
         "SetTimer failed while starting memory sampling"));
+  }
+  if (instance->activation_enabled_) {
+    if (SetTimer(static_cast<HWND>(instance->window_->native_handle()),
+                 kActivationTimerId, kActivationPollIntervalMs,
+                 nullptr) == 0) {
+      KillTimer(static_cast<HWND>(instance->window_->native_handle()),
+                kMemoryTimerId);
+      log_host(qcore::logging::level::fatal,
+               "failed to start the activation polling timer");
+      return qcore::result<std::unique_ptr<host>>::err(host_error(
+          qcore::errors::kInternal,
+          "SetTimer failed while starting activation polling"));
+    }
   }
 
   // Success: COM ownership moves to the host (run() releases it), and
@@ -1845,6 +1892,16 @@ qcore::result<void> host::perform_shutdown() {
   teardown_step("kill_timer", [this] {
     if (window_ != nullptr) {
       KillTimer(static_cast<HWND>(window_->native_handle()), kMemoryTimerId);
+      if (activation_enabled_) {
+        KillTimer(static_cast<HWND>(window_->native_handle()),
+                  kActivationTimerId);
+#ifdef QASSIMZ_TESTING
+        {
+          const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+          host_test_states()[this].activation_timer_killed = true;
+        }
+#endif
+      }
     }
   });
 
@@ -2004,7 +2061,48 @@ int host::worker_setup_error_code_for_test() const {
   }
   return it->second.worker_setup_error_code;
 }
+
+std::string host::last_document_open_event_for_test() const {
+  const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+  const auto it = host_test_states().find(this);
+  if (it == host_test_states().end()) {
+    return {};
+  }
+  return it->second.last_document_open_event;
+}
+
+std::uint64_t host::activation_timer_ticks_for_test() const {
+  const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+  const auto it = host_test_states().find(this);
+  if (it == host_test_states().end()) {
+    return 0;
+  }
+  return it->second.activation_timer_ticks;
+}
+
+bool host::activation_timer_killed_for_test() const {
+  const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+  const auto it = host_test_states().find(this);
+  if (it == host_test_states().end()) {
+    return false;
+  }
+  return it->second.activation_timer_killed;
+}
+
+void host::poll_activation_for_test() { poll_activation(); }
 #endif
+
+pending_document host::pending_document_state() const {
+  return pending_activation_.get();
+}
+
+bool host::ack_pending_document() noexcept {
+  return pending_activation_.ack();
+}
+
+void host::set_pending_document(const activation_request& request) {
+  pending_activation_.set(request);
+}
 
 qcore::result<void> host::register_handler(std::string type,
                                            bridge::handler fn) {
@@ -2357,6 +2455,51 @@ void host::poll_worker_status() {
             {"restarts", std::to_string(status.restart_count)},
             {"error", status.last_error}});
   emit_worker_status();
+}
+
+void host::poll_activation() {
+  if (!activation_enabled_ ||
+      lifecycle_.state() != lifecycle_state::running ||
+      shutdown_requested_.load(std::memory_order_acquire)) {
+    return;
+  }
+#ifdef QASSIMZ_TESTING
+  {
+    const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+    host_test_states()[this].activation_timer_ticks += 1;
+  }
+#endif
+  const std::optional<activation_request> accepted =
+      poll_activation_once(options_.activation_root, activation_dedupe_);
+  if (!accepted.has_value()) {
+    return;
+  }
+  const activation_request& request = *accepted;
+  pending_activation_.set(request);
+  const std::string event = bridge_.make_event(
+      "host.document_open", document_open_payload(pending_activation_.get()));
+#ifdef QASSIMZ_TESTING
+  {
+    const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+    host_test_states()[this].last_document_open_event = event;
+  }
+#endif
+  if (webview_ != nullptr) {
+    const qcore::result<void> posted = webview_->post_message(event);
+    if (!posted.has_value()) {
+      log_host(qcore::logging::level::warning,
+               "failed to post host.document_open event",
+               {{"error", posted.error().message}});
+    }
+  }
+  if (options_.on_activation) {
+    try {
+      options_.on_activation(request);
+    } catch (...) {
+      log_host(qcore::logging::level::warning,
+               "on_activation callback threw");
+    }
+  }
 }
 
 }  // namespace qcore::host
