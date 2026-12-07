@@ -123,13 +123,16 @@ class logger {
   // mark breadcrumbs unavailable instead of deadlocking in a dying
   // process. Returns the number of snapshots written.
   std::size_t copy_recent_breadcrumbs(
-      std::span<breadcrumb_snapshot> out) const noexcept;
+      std::span<breadcrumb_snapshot> out,
+      bool* out_available = nullptr) const noexcept;
 
-  // Crash-safe wrapper around the global instance (F-18): if instance()
-  // has not been constructed yet (or has already been destroyed), returns
-  // 0 without constructing the global logger or allocating.
+  // Crash-safe wrapper around the global instance (F-18 / A-10): if
+  // instance() has not been constructed yet (or has already been destroyed),
+  // sets *out_available = false (when non-null) and returns 0 without
+  // constructing the global logger or allocating.
   static std::size_t copy_recent_breadcrumbs_if_constructed(
-      std::span<breadcrumb_snapshot> out) noexcept;
+      std::span<breadcrumb_snapshot> out,
+      bool* out_available = nullptr) noexcept;
 
   // Records dropped because the async file queue was full.
   std::size_t dropped_count() const;

@@ -490,10 +490,12 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
     data.frames = std::span<const detail::fixed_frame>(g_frames.data(),
                                                        captured);
 
+    bool breadcrumbs_available = false;
     const std::size_t crumb_count =
         qcore::logging::logger::copy_recent_breadcrumbs_if_constructed(
-            std::span<qcore::logging::breadcrumb_snapshot>(g_breadcrumbs));
-    data.breadcrumbs_available = crumb_count > 0;
+            std::span<qcore::logging::breadcrumb_snapshot>(g_breadcrumbs),
+            &breadcrumbs_available);
+    data.breadcrumbs_available = breadcrumbs_available;
     data.breadcrumbs =
         std::span<const qcore::logging::breadcrumb_snapshot>(
             g_breadcrumbs.data(), crumb_count);

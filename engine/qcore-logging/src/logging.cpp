@@ -237,25 +237,34 @@ void copy_bounded(char (&dest)[N], std::string_view value) noexcept {
 }  // namespace
 
 std::size_t logger::copy_recent_breadcrumbs_if_constructed(
-    std::span<breadcrumb_snapshot> out) noexcept {
+    std::span<breadcrumb_snapshot> out, bool* out_available) noexcept {
   const logger* instance_ptr =
       g_global_instance.load(std::memory_order_acquire);
   if (instance_ptr == nullptr) {
+    if (out_available != nullptr) {
+      *out_available = false;
+    }
     return 0;
   }
-  return instance_ptr->copy_recent_breadcrumbs(out);
+  return instance_ptr->copy_recent_breadcrumbs(out, out_available);
 }
 
 std::size_t logger::copy_recent_breadcrumbs(
-    std::span<breadcrumb_snapshot> out) const noexcept {
-  if (out.empty()) {
-    return 0;
-  }
+    std::span<breadcrumb_snapshot> out, bool* out_available) const noexcept {
   // try_to_lock: the crash handler must never block on a lock another
   // thread may hold forever (the process is dying). Contention means
-  // "breadcrumbs unavailable", reported as 0.
+  // "breadcrumbs unavailable", reported via *out_available = false.
   const std::unique_lock<std::mutex> lock(ring_mutex_, std::try_to_lock);
-  if (!lock.owns_lock() || ring_.empty()) {
+  if (!lock.owns_lock()) {
+    if (out_available != nullptr) {
+      *out_available = false;
+    }
+    return 0;
+  }
+  if (out_available != nullptr) {
+    *out_available = true;
+  }
+  if (out.empty() || ring_.empty()) {
     return 0;
   }
   const std::size_t count = std::min(out.size(), ring_.size());
