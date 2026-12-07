@@ -462,14 +462,33 @@ TEST(SecurityHardeningTest, SecureDataDirectoryReappliesDaclToChildren) {
 TEST(SecurityHardeningTest, SecureDataDirectoryUncAncestorPath) {
   // UNC paths start with a root name (\\server\share) that has no
   // root directory of its own: ancestor verification must skip that
-  // bare prefix instead of trying to open the server as a directory,
-  // then fail cleanly when the share itself cannot be opened.
+  // bare prefix and continue into the share root (\\server\share\).
+  // Targeting a real loopback admin share (\\127.0.0.1\<drive>$) with
+  // a regular-file ancestor proves the skip ran:
+  //   - with the has_root_directory() skip, the walk skips the bare
+  //     \\127.0.0.1\<drive>$ prefix, opens the share and scratch
+  //     ancestors, and fails at `blocker_file` with kInvalidArgument;
+  //   - without the skip, CreateFileW on bare \\127.0.0.1\<drive>$
+  //     fails immediately with ERROR_BAD_PATHNAME -> kIoError.
+  temp_test_dir scratch(L"qcore-unc-ancestor-");
+  const auto blocker_file = scratch.path / "blocker_file";
+  {
+    std::ofstream out(blocker_file);
+    ASSERT_TRUE(out.is_open());
+    out << "not a directory";
+  }
+  const std::wstring root_name = scratch.path.root_name().wstring();
+  ASSERT_GE(root_name.size(), 2U);
+  ASSERT_EQ(root_name[1], L':');
+  const std::wstring admin_share =
+      L"\\\\127.0.0.1\\" + std::wstring(1, root_name[0]) + L"$\\";
   const std::filesystem::path unc_path =
-      L"\\\\127.0.0.1\\qcore-nonexistent-share\\data";
+      std::filesystem::path(admin_share) / scratch.path.relative_path() /
+      "blocker_file" / "data";
   const auto secured = secure_data_directory(unc_path);
   ASSERT_FALSE(secured.has_value());
-  EXPECT_TRUE(secured.error().code == qcore::errors::kIoError ||
-              secured.error().code == qcore::errors::kNotFound);
+  EXPECT_EQ(secured.error().code, qcore::errors::kInvalidArgument)
+      << secured.error().to_string();
 }
 
 TEST(SecurityHardeningTest, SecureDataDirectoryRefusesReparseChild) {
