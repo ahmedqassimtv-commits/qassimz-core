@@ -1,6 +1,7 @@
 #include "qcore/config.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdlib>
 #include <cstring>
@@ -88,14 +89,36 @@ result<config> config::load_file(const std::filesystem::path& path) {
         errors::kIoError,
         "cannot open config file: '" + path_to_utf8(path) + "'", "io"));
   }
-  std::ostringstream contents;
-  contents << file.rdbuf();
-  if (file.bad() || (file.fail() && !file.eof()) || contents.fail()) {
+  // Enforce the cap during the read itself, not only via the file_size
+  // pre-check above: a file that grows between the size check and the
+  // read must not be slurped unbounded. Read at most cap+1 bytes and
+  // reject as soon as the cap is exceeded.
+  std::string contents;
+  contents.reserve(static_cast<std::size_t>(size));
+  std::array<char, 8192> buffer{};
+  while (file) {
+    const std::size_t remaining =
+        static_cast<std::size_t>(kMaxConfigFileBytes) + 1 - contents.size();
+    const std::size_t chunk = std::min(buffer.size(), remaining);
+    file.read(buffer.data(), static_cast<std::streamsize>(chunk));
+    const std::size_t got = static_cast<std::size_t>(file.gcount());
+    contents.append(buffer.data(), got);
+    if (contents.size() > kMaxConfigFileBytes) {
+      return result<config>::err(make_error(
+          errors::kIoError,
+          "config file exceeds size limit: '" + path_to_utf8(path) + "'",
+          "io"));
+    }
+    if (got < chunk) {
+      break;
+    }
+  }
+  if (file.bad() || (file.fail() && !file.eof())) {
     return result<config>::err(make_error(
         errors::kIoError,
         "failed while reading config file: '" + path_to_utf8(path) + "'", "io"));
   }
-  return from_string(contents.str());
+  return from_string(contents);
 }
 
 result<config> config::from_string(std::string_view text) {

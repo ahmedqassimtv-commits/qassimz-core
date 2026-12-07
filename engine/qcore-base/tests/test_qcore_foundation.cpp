@@ -451,6 +451,44 @@ TEST(Config, LoadFileMissingIsIoError) {
   EXPECT_EQ(loaded.error().code, qcore::errors::kIoError);
 }
 
+TEST(Config, LoadFileRejectsOversizedFile) {
+  const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / "qcore-config-oversized.cfg";
+  {
+    std::ofstream out(path, std::ios::binary);
+    ASSERT_TRUE(out.is_open());
+    const std::string oversized(1024 * 1024 + 1, 'a');
+    out << oversized;
+  }
+  const auto loaded = qcore::config::load_file(path);
+  EXPECT_FALSE(loaded.has_value());
+  EXPECT_EQ(loaded.error().code, qcore::errors::kIoError);
+  EXPECT_NE(loaded.error().message.find("exceeds size limit"),
+            std::string::npos);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+}
+
+TEST(Config, LoadFileAcceptsFileAtExactlySizeCap) {
+  const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / "qcore-config-at-cap.cfg";
+  {
+    std::ofstream out(path, std::ios::binary);
+    ASSERT_TRUE(out.is_open());
+    std::string content = "port = 1234\n";
+    content += '#';
+    content.append(1024 * 1024 - content.size() - 1, 'a');
+    content += '\n';
+    ASSERT_EQ(content.size(), 1024U * 1024U);
+    out << content;
+  }
+  const auto loaded = qcore::config::load_file(path);
+  ASSERT_TRUE(loaded.has_value());
+  EXPECT_EQ(loaded.value().get_int("port").value(), 1234);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+}
+
 TEST(Config, LoadFileRoundTrip) {
   const std::filesystem::path path =
       std::filesystem::temp_directory_path() / "qcore-foundation-test.cfg";
