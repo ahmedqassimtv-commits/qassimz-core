@@ -174,7 +174,17 @@ void logger::log(level severity, std::string message, std::string source,
 #endif
   }
   if (!options_.file_path.empty()) {
-    enqueue_for_file(std::move(line));
+    if (severity == level::fatal) {
+      // A fatal record must reach the file before log() returns instead
+      // of waiting in the async queue: drain queued records first (so
+      // the fatal line is not dropped behind a full queue), enqueue the
+      // fatal line, then drain again.
+      (void)flush();
+      enqueue_for_file(std::move(line));
+      (void)flush();
+    } else {
+      enqueue_for_file(std::move(line));
+    }
   }
 }
 

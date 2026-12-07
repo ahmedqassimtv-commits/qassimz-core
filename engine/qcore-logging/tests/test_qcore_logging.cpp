@@ -169,6 +169,18 @@ TEST(Logging, FileWritingAndFlushMakesContentPresent) {
 // LOG-01 (defect sweep Commit 3): CR/LF in a message, source, or
 // field must be escaped before writing, so one record is always one
 // physical line — a forged "\r\nFAKE" line can never appear.
+TEST(Logging, FatalRecordIsOnDiskWhenLogReturns) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "fatal.log";
+  logger log(options);
+  log.fatal("fatal-record-visible", "test");
+  // Neither flush() nor destruction has run: a fatal record must already
+  // be written to the file when log() returns.
+  EXPECT_TRUE(file_contains(options.file_path, "fatal-record-visible"));
+  EXPECT_TRUE(file_contains(options.file_path, "[FATAL]"));
+}
+
 TEST(Logging, LogInjectionNewlineEscaped) {
   TempDir dir;
   logger_options options = base_options();
