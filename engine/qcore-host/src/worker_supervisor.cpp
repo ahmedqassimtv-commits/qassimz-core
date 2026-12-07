@@ -1612,6 +1612,14 @@ worker_status worker_supervisor::status() const {
   return current;
 }
 
+bool worker_supervisor::allow_unsigned_worker_compiled() noexcept {
+#if defined(QASSIMZ_ALLOW_UNSIGNED_WORKER)
+  return true;
+#else
+  return false;
+#endif
+}
+
 #ifdef QASSIMZ_TESTING
 std::size_t worker_supervisor::pending_requests_for_test() const {
   return impl_->pending_requests.load(std::memory_order_acquire);

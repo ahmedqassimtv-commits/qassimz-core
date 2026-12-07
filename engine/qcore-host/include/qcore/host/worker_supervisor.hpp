@@ -262,17 +262,12 @@ class worker_supervisor {
   // its next stop check), and the worker remains bounded by the
   // job object's kill-on-close.
   static constexpr std::chrono::milliseconds kStopDeadline{10000};
-  // Order 52: true only in a build configured with
+  // Order 52 / A-02: true only when qcore-host was compiled with
   // QASSIMZ_ALLOW_UNSIGNED_WORKER=ON (development override that
-  // skips worker trust checks with a loud UNSIGNED warning). The
-  // release presets force the option OFF and the build fails if
-  // it is ON in a release configuration, so this is false in
-  // every release artifact.
-#if defined(QASSIMZ_ALLOW_UNSIGNED_WORKER)
-  static constexpr bool kAllowUnsignedWorkerCompiled = true;
-#else
-  static constexpr bool kAllowUnsignedWorkerCompiled = false;
-#endif
+  // skips worker trust checks with a loud UNSIGNED warning). Defined
+  // out-of-line in worker_supervisor.cpp so callers observe the
+  // library's compiled state rather than their own preprocessor macros.
+  static bool allow_unsigned_worker_compiled() noexcept;
   qcore::result<void> stop();
 
   // Current state snapshot. Safe from any thread.

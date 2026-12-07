@@ -1088,14 +1088,15 @@ TEST(WorkerSupervisor, ManifestConditional_PresentManifestVerifiedAndGuardCommit
   std::filesystem::remove_all(staged.dir, ignored);
 }
 
-// Order 52: the unsigned development override is compiled out of
-// release builds (CMake also refuses the option in release
-// configurations, so this is false in every release artifact).
+// Order 52 / A-02: the unsigned development override is compiled privately
+// into qcore-host and exposed out-of-line via allow_unsigned_worker_compiled().
+// The test target does not see QASSIMZ_ALLOW_UNSIGNED_WORKER; it compares the
+// library's out-of-line answer against its own build-time expectation.
 TEST(WorkerSupervisor, Order52_UnsignedOverrideCompiledOutInRelease) {
-#if defined(QASSIMZ_ALLOW_UNSIGNED_WORKER)
-  EXPECT_TRUE(worker_supervisor::kAllowUnsignedWorkerCompiled);
+#if QASSIMZ_EXPECT_UNSIGNED_WORKER
+  EXPECT_TRUE(worker_supervisor::allow_unsigned_worker_compiled());
 #else
-  EXPECT_FALSE(worker_supervisor::kAllowUnsignedWorkerCompiled);
+  EXPECT_FALSE(worker_supervisor::allow_unsigned_worker_compiled());
 #endif
 }
 
