@@ -435,6 +435,16 @@ There is no "zero NOLINT" claim anywhere in the docs: the
 policy is zero *unjustified* suppressions, with the inventory
 above as the complete list.
 
+The suppression baseline (`.github/scripts/suppressions_baseline.json`)
+is **shrink-only**: `check_suppressions.py` refuses both a stale
+baseline above the measured count and any `--update-baseline` run
+that would raise a per-pattern count or the total. On a personal
+repository, GitHub only enforces `CODEOWNERS` when an approving
+review is required and a solo owner cannot approve his own PR, so
+the script enforces monotonicity directly. By contrast,
+`.github/scripts/expected_counts.json` tracks real tests and may
+rise whenever a PR adds tests.
+
 ## 11. Linux job (CI-02)
 
 `build-test-linux` on `ubuntu-latest` builds and tests the
