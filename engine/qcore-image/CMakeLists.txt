@@ -1,7 +1,11 @@
 # engine/qcore-image — layered engine document model and image format codecs
 # (ORDER 56). Pure C++20; pinned zlib is the single permitted dependency.
+find_package(ZLIB REQUIRED)
+
 add_library(qcore-image STATIC
+  src/detail/zlib_util.cpp
   src/document.cpp
+  src/png.cpp
 )
 
 target_include_directories(qcore-image PUBLIC
@@ -14,6 +18,9 @@ qassimz_configure_target(qcore-image)
 target_link_libraries(qcore-image PUBLIC
   qcore-base
 )
+target_link_libraries(qcore-image PRIVATE
+  ZLIB::ZLIB
+)
 
 # --- Tests ------------------------------------------------------------------
 if(QASSIMZ_BUILD_TESTS)
@@ -21,9 +28,11 @@ if(QASSIMZ_BUILD_TESTS)
 
   add_executable(qcore-image-tests
     tests/test_image_document.cpp
+    tests/test_image_png.cpp
   )
   target_link_libraries(qcore-image-tests PRIVATE
     qcore-image
+    ZLIB::ZLIB
     GTest::gtest
     GTest::gtest_main
   )
