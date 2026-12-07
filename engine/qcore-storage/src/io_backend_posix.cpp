@@ -26,9 +26,12 @@ namespace {
 constexpr const char* kCategory = "storage.io_posix";
 
 qcore::error posix_error(const char* what, int err) {
-  const int code = (err == ENOSPC || err == EDQUOT)
-                       ? errors::kStorageDiskFull
-                       : errors::kStorageIoFailed;
+  int code = errors::kStorageIoFailed;
+  if (err == ENOSPC || err == EDQUOT) {
+    code = errors::kStorageDiskFull;
+  } else if (err == EACCES || err == EPERM) {
+    code = errors::kStorageAccessDenied;
+  }
   return qcore::error{code,
                       std::string(what) + ": " + std::strerror(err),
                       kCategory};
@@ -59,7 +62,8 @@ class posix_backend final : public io_backend {
  public:
   qcore::result<qcore::security::unique_file_handle> create_new(
       const std::filesystem::path& path) override {
-    const int fd = ::open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+    const int fd =
+        ::open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
     if (fd < 0) {
       return qcore::result<qcore::security::unique_file_handle>::err(
           posix_error("open temp file", errno));
@@ -70,7 +74,8 @@ class posix_backend final : public io_backend {
 
   qcore::result<qcore::security::unique_file_handle> open_append(
       const std::filesystem::path& path) override {
-    const int fd = ::open(path.c_str(), O_CREAT | O_APPEND | O_WRONLY, 0600);
+    const int fd =
+        ::open(path.c_str(), O_CREAT | O_APPEND | O_WRONLY | O_CLOEXEC, 0600);
     if (fd < 0) {
       return qcore::result<qcore::security::unique_file_handle>::err(
           posix_error("open append file", errno));
@@ -81,7 +86,7 @@ class posix_backend final : public io_backend {
 
   qcore::result<qcore::security::unique_file_handle> open_read_write(
       const std::filesystem::path& path) override {
-    const int fd = ::open(path.c_str(), O_CREAT | O_RDWR, 0600);
+    const int fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
     if (fd < 0) {
       return qcore::result<qcore::security::unique_file_handle>::err(
           posix_error("open read/write file", errno));
@@ -92,7 +97,8 @@ class posix_backend final : public io_backend {
 
   qcore::result<qcore::security::unique_file_handle> open_lock_file(
       const std::filesystem::path& path) override {
-    const int fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
+    const int fd =
+        ::open(path.c_str(), O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {
       return qcore::result<qcore::security::unique_file_handle>::err(
           open_error("open lock file", errno));
@@ -194,7 +200,8 @@ class posix_backend final : public io_backend {
     }
     // Durability of the rename itself: fsync the parent directory.
     const std::filesystem::path parent = target.parent_path();
-    const int dir_fd = ::open(parent.empty() ? "." : parent.c_str(), O_RDONLY);
+    const int dir_fd =
+        ::open(parent.empty() ? "." : parent.c_str(), O_RDONLY | O_CLOEXEC);
     if (dir_fd >= 0) {
       (void)::fsync(dir_fd);
       (void)::close(dir_fd);

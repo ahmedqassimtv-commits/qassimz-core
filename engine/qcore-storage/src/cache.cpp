@@ -142,12 +142,15 @@ std::int64_t cache::today() const {
   return days.count();
 }
 
-std::filesystem::path cache::entry_path(const std::string& key) const {
+qcore::result<std::filesystem::path> cache::entry_path(
+    const std::string& key) const {
   auto digest = qcore::security::sha256(
       {reinterpret_cast<const std::uint8_t*>(key.data()), key.size()});
-  const std::string name =
-      digest.has_value() ? to_hex(digest.value()) : std::string("unavailable");
-  return directory_ / (name + ".bin");
+  if (!digest.has_value()) {
+    return qcore::result<std::filesystem::path>::err(digest.error());
+  }
+  return qcore::result<std::filesystem::path>::ok(
+      directory_ / (to_hex(digest.value()) + ".bin"));
 }
 
 qcore::result<cache> cache::open(const std::filesystem::path& directory,
@@ -201,27 +204,34 @@ qcore::result<cache> cache::open(const std::filesystem::path& directory,
     return qcore::result<cache>::err(cache_error(
         errors::kStorageIoFailed, "cannot list cache directory"));
   }
-  for (const auto& file : it) {
-    if (file.path().extension() != ".bin") {
+  const std::filesystem::directory_iterator end;
+  for (; !ec && it != end; it.increment(ec)) {
+    const std::filesystem::path file_path = it->path();
+    if (file_path.extension() != ".bin") {
       continue;
     }
-    auto bytes = read_file_bytes(file.path());
+    auto bytes = read_file_bytes(file_path);
     if (!bytes.has_value()) {
       continue;
     }
     auto entry = parse_entry(bytes.value());
     if (!entry.has_value()) {
       if (entry.error().code == errors::kStorageCorrupt) {
-        (void)std::filesystem::remove(file.path(), ec);
+        std::error_code rm_ec;
+        (void)std::filesystem::remove(file_path, rm_ec);
       }
       continue;
     }
     // Reject spoofed/misnamed .bin files whose filename does not match the
     // canonical sha256(key).bin path, preventing duplicate key accounting
     // (STO-10).
-    if (file.path().filename() !=
-        opened.entry_path(entry.value().key).filename()) {
-      (void)std::filesystem::remove(file.path(), ec);
+    auto expected_path = opened.entry_path(entry.value().key);
+    if (!expected_path.has_value()) {
+      return qcore::result<cache>::err(expected_path.error());
+    }
+    if (file_path.filename() != expected_path.value().filename()) {
+      std::error_code rm_ec;
+      (void)std::filesystem::remove(file_path, rm_ec);
       continue;
     }
     bool duplicate = false;
@@ -252,6 +262,15 @@ qcore::result<cache> cache::open(const std::filesystem::path& directory,
     opened.entries_.emplace_back(
         entry.value().key,
         entry_info{entry.value().payload.size(), day});
+  }
+  if (ec) {
+    return qcore::result<cache>::err(cache_error(
+        errors::kStorageIoFailed,
+        "failed listing cache directory: " + ec.message()));
+  }
+  auto evicted = opened.evict_to_quota("");
+  if (!evicted.has_value()) {
+    return qcore::result<cache>::err(evicted.error());
   }
   return qcore::result<cache>::ok(std::move(opened));
 }
@@ -295,8 +314,12 @@ qcore::result<void> cache::evict_to_quota(const std::string& protected_key) {
     if (victim == entries_.end()) {
       break;
     }
+    auto victim_path = entry_path(victim->first);
+    if (!victim_path.has_value()) {
+      return qcore::result<void>::err(victim_path.error());
+    }
     std::error_code ec;
-    if (!remove_entry_file(entry_path(victim->first), ec)) {
+    if (!remove_entry_file(victim_path.value(), ec)) {
       return qcore::result<void>::err(cache_error(
           errors::kStorageIoFailed,
           "failed to remove evicted cache entry: " + ec.message()));
@@ -339,7 +362,11 @@ qcore::result<void> cache::put(const std::string& key,
   bytes.insert(bytes.end(), digest.value().begin(), digest.value().end());
   bytes.insert(bytes.end(), data.begin(), data.end());
 
-  auto written = write_file_atomic(entry_path(key), bytes);
+  auto target_path = entry_path(key);
+  if (!target_path.has_value()) {
+    return qcore::result<void>::err(target_path.error());
+  }
+  auto written = write_file_atomic(target_path.value(), bytes);
   if (!written.has_value()) {
     return written;
   }
@@ -383,7 +410,11 @@ qcore::result<std::vector<std::uint8_t>> cache::get(const std::string& key) {
     return qcore::result<std::vector<std::uint8_t>>::err(
         cache_error(errors::kStorageNotFound, "cache miss"));
   }
-  auto bytes = read_file_bytes(entry_path(key));
+  auto target_path = entry_path(key);
+  if (!target_path.has_value()) {
+    return qcore::result<std::vector<std::uint8_t>>::err(target_path.error());
+  }
+  auto bytes = read_file_bytes(target_path.value());
   if (!bytes.has_value()) {
     return qcore::result<std::vector<std::uint8_t>>::err(bytes.error());
   }
@@ -419,8 +450,12 @@ qcore::result<std::vector<std::uint8_t>> cache::get(const std::string& key) {
 qcore::result<void> cache::erase(const std::string& key) {
   for (auto it = entries_.begin(); it != entries_.end(); ++it) {
     if (it->first == key) {
+      auto target_path = entry_path(key);
+      if (!target_path.has_value()) {
+        return qcore::result<void>::err(target_path.error());
+      }
       std::error_code ec;
-      if (!remove_entry_file(entry_path(key), ec)) {
+      if (!remove_entry_file(target_path.value(), ec)) {
         return qcore::result<void>::err(cache_error(
             errors::kStorageIoFailed,
             "failed to remove cache entry: " + ec.message()));
@@ -440,8 +475,12 @@ qcore::result<void> cache::erase(const std::string& key) {
 qcore::result<void> cache::clear() {
   std::error_code first_ec;
   for (auto it = entries_.begin(); it != entries_.end();) {
+    auto target_path = entry_path(it->first);
+    if (!target_path.has_value()) {
+      return qcore::result<void>::err(target_path.error());
+    }
     std::error_code ec;
-    if (remove_entry_file(entry_path(it->first), ec)) {
+    if (remove_entry_file(target_path.value(), ec)) {
       const std::uint64_t removed_bytes =
           static_cast<std::uint64_t>(it->second.size);
       total_bytes_ = total_bytes_ >= removed_bytes

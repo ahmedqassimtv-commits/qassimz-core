@@ -181,7 +181,7 @@ qcore::result<std::string> read_text_file(const std::filesystem::path& path) {
   }
   return qcore::result<std::string>::ok(std::move(text));
 #else
-  const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+  const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
   if (fd < 0) {
     const int err = errno;
     if (err == ELOOP) {
@@ -381,10 +381,19 @@ qcore::result<settings_store> settings_store::load(
   }
   auto bak_text = read_text_file(bak);
   if (!bak_text.has_value()) {
+    if (bak_text.error().code ==
+            qcore::security::errors::kSecurityReparsePointRejected ||
+        bak_text.error().code ==
+            qcore::security::errors::kSecurityPathOutsideRoot) {
+      return qcore::result<settings_store>::err(bak_text.error());
+    }
     return qcore::result<settings_store>::err(doc.error());
   }
   auto bak_doc = parse_document(bak_text.value(), supported_schema);
   if (!bak_doc.has_value()) {
+    if (bak_doc.error().code == errors::kStorageSchemaTooNew) {
+      return qcore::result<settings_store>::err(bak_doc.error());
+    }
     return qcore::result<settings_store>::err(doc.error());
   }
   auto value = std::move(bak_doc).take_value();
