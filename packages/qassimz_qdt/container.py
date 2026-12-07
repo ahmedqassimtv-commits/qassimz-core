@@ -47,6 +47,7 @@ class QdtDocument:
     read_only: bool = False
     read_only_reason: str = ""
     source_path: Optional[Path] = None
+    version_gate: str = "not_evaluated"
 
 
 def _sha256_hex(data: bytes) -> str:
@@ -269,6 +270,7 @@ def open_container(
                 read_only=read_only,
                 read_only_reason="; ".join(read_only_reasons),
                 source_path=target,
+                version_gate="passed" if app_version is not None else "not_evaluated",
             )
         )
 

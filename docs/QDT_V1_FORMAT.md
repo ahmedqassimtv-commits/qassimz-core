@@ -49,13 +49,16 @@ The container **describes and never instructs** (Rule 93): no field may name an 
 - Every entry's byte length and SHA-256 are verified against the bytes read from the archive before use; any mismatch is `qdt_hash_mismatch` (Rule 95). Hashes verify integrity only — they are **not** signatures, and the word `trusted` never appears in code or verify output (Rules 96, 110).
 - **Version & compatibility matrix (Rules 97–101):**
   - `qdt_version > reader_version`: refused immediately with `qdt_too_new` naming both versions; never partially parsed.
-  - `app_min_version > running_app_version`: refused with `qdt_app_too_old`.
+  - `app_min_version > app_version`: refused with `qdt_app_too_old` (comparing the three numeric parts of `app_version` only). When `app_version` is `None` (omitted), no default is substituted from the package's `__version__`, and the version gate is reported as `not_evaluated` rather than passed.
   - Unknown top-level manifest key or unknown entry role: document opens marked **read-only** for the session; in-place overwrite is refused and saving requires writing a new file (`save_as`) so unknown future data is never silently destroyed (Rules 98, 99, 121).
 - **Atomic save & `save_as` (Rules 111–112):**
   - Writes to a temporary file in the target's parent directory, flushes and `fsync`s, then atomically replaces the target (`os.replace`).
   - `save_as` writes a distinct file preserving `doc_id` and incrementing `doc_rev`.
 - **Verify command (`packages.qassimz_qdt.verify`, Rule 110):**
-  - Answers one question: is this file intact and readable by this app? Prints `doc_type`, `doc_id`, `revision`, `owning_app`, and `version_gate`. Never prints the word `trusted`.
+  - Answers one question: is this file intact and readable by this app? Accepts `<path.qdt>` and an optional `--app-version <semver>` argument (never defaulting to the package's `__version__`).
+  - Prints `doc_type`, `doc_id`, `revision`, `owning_app`, `version_gate`, and a separate `read_only` field (with reason when `true`).
+  - `version_gate` takes only one of three values: `passed` (evaluated against an explicit `app_version` and accepted), `refused:<error_code>` (refused with that exact named error code), or `not_evaluated` (`app_version` was omitted / `None`). Read-only status is never merged into `version_gate`.
+  - Never prints the word `trusted`.
 
 ## 5. Limits (Rule 104)
 Enforced identically on read and write (`qdt_limit_exceeded` when exceeded):

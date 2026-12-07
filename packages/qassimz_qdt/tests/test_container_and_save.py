@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import tempfile
 import unittest
 from dataclasses import replace
@@ -16,6 +18,7 @@ from packages.qassimz_qdt.container import (
 )
 from packages.qassimz_qdt.entries import QdtEntry
 from packages.qassimz_qdt.errors import (
+    QDT_APP_TOO_OLD,
     QDT_BAD_CONTAINER,
     QDT_BAD_ENTRY_NAME,
     QDT_BAD_MANIFEST,
@@ -23,7 +26,11 @@ from packages.qassimz_qdt.errors import (
     QDT_MISSING_PRIMARY,
 )
 from packages.qassimz_qdt.manifest import QdtManifest
-from packages.qassimz_qdt.verify import format_verify_report, verify_container
+from packages.qassimz_qdt.verify import (
+    format_verify_report,
+    main as verify_main,
+    verify_container,
+)
 
 
 def make_valid_doc_parts():
@@ -180,13 +187,106 @@ class TestSaveAtomicityVerifyAndRules119To121(unittest.TestCase):
         corpus_valid = Path(__file__).parent / "corpus" / "01_valid_minimal.qdt"
         report = verify_container(corpus_valid)
         self.assertTrue(report.intact_and_readable)
+        self.assertEqual(report.version_gate, "not_evaluated")
+        self.assertFalse(report.read_only)
         text = format_verify_report(report)
         self.assertIn("doc_type: qassimz.hub.workspace", text)
         self.assertIn("doc_id: 11111111-2222-4333-8444-555555555555", text)
         self.assertIn("revision: 1", text)
         self.assertIn("owning_app: QASSIMZ.Host", text)
-        self.assertIn("version_gate: ok", text)
+        self.assertIn("version_gate: not_evaluated", text)
+        self.assertIn("read_only: false", text)
+        self.assertNotIn("version_gate: ok", text)
         self.assertNotIn("trusted", text.lower())
+
+    def test_verify_cli_refuses_when_app_min_version_exceeds_app_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "needs_newer.qdt"
+            manifest, entries, payloads = make_valid_doc_parts()
+            manifest_newer = replace(manifest, app_min_version="2.0.0")
+            self.assertTrue(write_container(target, manifest_newer, entries, payloads).ok)
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = verify_main([str(target), "--app-version", "1.9.9"])
+            out = buf.getvalue()
+            self.assertEqual(rc, 1)
+            self.assertIn(f"error_code: {QDT_APP_TOO_OLD}", out)
+            self.assertIn(f"version_gate: refused:{QDT_APP_TOO_OLD}", out)
+            self.assertNotIn("trusted", out.lower())
+
+    def test_verify_cli_passes_when_app_version_meets_or_exceeds_min(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "doc.qdt"
+            manifest, entries, payloads = make_valid_doc_parts()
+            self.assertTrue(write_container(target, manifest, entries, payloads).ok)
+
+            for app_ver in ("0.3.0", "0.3.0-rc.1", "1.0.0+build.1"):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = verify_main([str(target), "--app-version", app_ver])
+                out = buf.getvalue()
+                self.assertEqual(rc, 0, f"{app_ver}: {out}")
+                self.assertIn("version_gate: passed", out)
+                self.assertIn("read_only: false", out)
+                self.assertNotIn("version_gate: ok", out)
+
+                opened = open_container(target, app_version=app_ver)
+                self.assertTrue(opened.ok, opened.error)
+                assert opened.value is not None
+                self.assertEqual(opened.value.version_gate, "passed")
+
+    def test_verify_cli_and_api_report_not_evaluated_without_app_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "high_min.qdt"
+            manifest, entries, payloads = make_valid_doc_parts()
+            # Even when app_min_version > package __version__ ("1.0.0"), omitting
+            # --app-version must NOT substitute __version__ and must report not_evaluated.
+            manifest_high = replace(manifest, app_min_version="9.9.9")
+            self.assertTrue(write_container(target, manifest_high, entries, payloads).ok)
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = verify_main([str(target)])
+            out = buf.getvalue()
+            self.assertEqual(rc, 0, out)
+            self.assertIn("version_gate: not_evaluated", out)
+            self.assertNotIn("version_gate: ok", out)
+            self.assertNotIn("version_gate: passed", out)
+
+            opened = open_container(target)
+            self.assertTrue(opened.ok, opened.error)
+            assert opened.value is not None
+            self.assertEqual(opened.value.version_gate, "not_evaluated")
+
+    def test_verify_unknown_key_reports_read_only_separately_without_polluting_version_gate(self):
+        corpus_unknown = Path(__file__).parent / "corpus" / "05_unknown_manifest_key.qdt"
+
+        # With explicit --app-version: version_gate is strictly "passed", read_only is separate.
+        buf_with_ver = io.StringIO()
+        with contextlib.redirect_stdout(buf_with_ver):
+            rc = verify_main([str(corpus_unknown), "--app-version", "0.3.0"])
+        out_with_ver = buf_with_ver.getvalue()
+        self.assertEqual(rc, 0, out_with_ver)
+        lines_with_ver = out_with_ver.splitlines()
+        self.assertIn("version_gate: passed", lines_with_ver)
+        self.assertTrue(
+            any(line.startswith("read_only: true (") and "unknown manifest keys" in line for line in lines_with_ver),
+            out_with_ver,
+        )
+
+        # Without --app-version: version_gate is strictly "not_evaluated", read_only is separate.
+        report_no_ver = verify_container(corpus_unknown)
+        self.assertTrue(report_no_ver.intact_and_readable)
+        self.assertEqual(report_no_ver.version_gate, "not_evaluated")
+        self.assertTrue(report_no_ver.read_only)
+        self.assertIn("unknown manifest keys", report_no_ver.read_only_reason)
+        lines_no_ver = format_verify_report(report_no_ver).splitlines()
+        self.assertIn("version_gate: not_evaluated", lines_no_ver)
+        self.assertTrue(
+            any(line.startswith("read_only: true (") and "unknown manifest keys" in line for line in lines_no_ver),
+            lines_no_ver,
+        )
 
 
 if __name__ == "__main__":

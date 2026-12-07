@@ -201,12 +201,12 @@ def parse_manifest_json(
         if parsed_app is None:
             return QdtResult.failure(
                 QDT_BAD_MANIFEST,
-                f"running app_version must be a valid SemVer string: {app_version!r}",
+                f"app_version must be a valid SemVer string: {app_version!r}",
             )
         if parsed_app < parsed_min:
             return QdtResult.failure(
                 QDT_APP_TOO_OLD,
-                f"document requires app version {app_min_version}, but running app is {app_version}",
+                f"document requires app version {app_min_version}, but app_version is {app_version}",
             )
 
     created_utc = parsed["created_utc"]
