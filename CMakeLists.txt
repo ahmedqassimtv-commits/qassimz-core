@@ -116,4 +116,8 @@ elseif(QASSIMZ_BUILD_TESTS)
   # Linux; the WIN32 executables stay Windows-only above.
   add_subdirectory(apps/qassimz-host/tests)
   add_subdirectory(apps/qassimz-ipc-worker/tests)
+  # ORDER 54 Stage 1 PR 1: the activation record's portable test
+  # suite. The qcore-host library itself stays Windows-only above;
+  # activation.cpp is portable, so its pure tests also run on Linux.
+  add_subdirectory(engine/qcore-host/tests)
 endif()

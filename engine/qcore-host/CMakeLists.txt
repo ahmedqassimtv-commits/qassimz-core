@@ -3,6 +3,7 @@
 # recovery, diagnostics. Step 3 (WebView2 adapter + window + host wiring)
 # implemented: window.cpp, webview.cpp, host.cpp completion.
 add_library(qcore-host STATIC
+  src/activation.cpp
   src/host.cpp
   src/storage_runtime.cpp
   src/worker_supervisor.cpp
@@ -116,6 +117,7 @@ if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
 
   add_executable(qcore-host-tests
+  tests/test_host_activation.cpp
     tests/test_host_bridge.cpp
     tests/test_host_security.cpp
     tests/test_host_lifecycle.cpp
@@ -206,6 +208,19 @@ if(QASSIMZ_BUILD_TESTS)
   gtest_discover_tests(qcore-host-tests
     DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}
     PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
+
+  # Two-process activation handoff holder (ORDER 54 Stage 1 PR 1),
+  # following the qcore-storage-lock-holder pattern: the test launches
+  # it through the QCORE_ACTIVATION_HOLDER_PATH compile definition.
+  add_executable(qcore-host-activation-holder tests/activation_holder.cpp)
+  qassimz_configure_test_target(qcore-host-activation-holder)
+  target_link_libraries(qcore-host-activation-holder PRIVATE
+    qcore-host
+  )
+  target_compile_definitions(qcore-host-tests PRIVATE
+    QCORE_ACTIVATION_HOLDER_PATH="$<TARGET_FILE:qcore-host-activation-holder>"
+  )
+  add_dependencies(qcore-host-tests qcore-host-activation-holder)
 
   if(MSVC)
     # PDBs must exist next to the test binary (Debug produces them by
