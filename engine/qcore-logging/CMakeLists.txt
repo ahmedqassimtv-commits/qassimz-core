@@ -20,6 +20,7 @@ endif()
 
 # --- Tests ------------------------------------------------------------------
 if(QASSIMZ_BUILD_TESTS)
+  target_compile_definitions(qcore-logging PRIVATE QASSIMZ_TESTING)
   find_package(GTest CONFIG REQUIRED)
 
   add_executable(qcore-logging-tests tests/test_qcore_logging.cpp)

@@ -599,7 +599,9 @@ void logger::writer_loop() {
     std::string line;
     {
       std::unique_lock<std::mutex> lock(queue_mutex_);
-      queue_cv_.wait(lock, [this] { return !queue_.empty() || stopping_; });
+      queue_cv_.wait(lock, [this] {
+        return stopping_ || (!writer_paused_ && !queue_.empty());
+      });
       if (queue_.empty()) {
         break;  // stopping_ must be true: the wait predicate guarantees it.
       }
@@ -802,5 +804,21 @@ void logger::clear_file_error() {
   const std::lock_guard<std::mutex> lock(file_error_mutex_);
   file_error_.reset();
 }
+
+#ifdef QASSIMZ_TESTING
+void logger::set_writer_paused_for_test(bool paused) {
+  {
+    const std::lock_guard<std::mutex> lock(queue_mutex_);
+    writer_paused_ = paused;
+  }
+  if (!paused) {
+    queue_cv_.notify_one();
+  }
+}
+
+std::size_t logger::max_queue_records_for_test() noexcept {
+  return kMaxQueueRecords;
+}
+#endif
 
 }  // namespace qcore::logging

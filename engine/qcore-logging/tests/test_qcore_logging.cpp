@@ -173,28 +173,17 @@ TEST(Logging, DroppedRecordsProduceSummaryLine) {
   TempDir dir;
   logger_options options = base_options();
   options.file_path = dir.path() / "dropped.log";
-  // Frequent rotation keeps the single writer thread busy so the bounded
-  // queue fills under a multi-producer burst and records drop.
-  options.max_file_bytes = 8192;
-  options.max_rotated_files = 200;
   logger log(options);
-  constexpr int kThreads = 8;
-  constexpr int kPerThread = 2000;
-  std::vector<std::thread> threads;
-  threads.reserve(kThreads);
-  for (int t = 0; t < kThreads; ++t) {
-    threads.emplace_back([&log] {
-      for (int i = 0; i < kPerThread; ++i) {
-        log.info("burst record filling the bounded file queue", "test");
-      }
-    });
+  const std::size_t capacity = logger::max_queue_records_for_test();
+  constexpr std::size_t kExpectedDrops = 7;
+  // Block the writer thread before enqueueing so the bounded queue fills
+  // deterministically from a single thread with an exact overflow count.
+  log.set_writer_paused_for_test(true);
+  for (std::size_t i = 0; i < capacity + kExpectedDrops; ++i) {
+    log.info("deterministic record filling the bounded file queue", "test");
   }
-  for (auto& thread : threads) {
-    thread.join();
-  }
-  ASSERT_GT(log.dropped_count(), 0U);
-  ASSERT_TRUE(log.flush().has_value());
-  log.info("after-burst", "test");
+  EXPECT_EQ(log.dropped_count(), kExpectedDrops);
+  log.set_writer_paused_for_test(false);
   ASSERT_TRUE(log.flush().has_value());
   std::string all;
   for (const auto& entry :
@@ -203,8 +192,8 @@ TEST(Logging, DroppedRecordsProduceSummaryLine) {
   }
   EXPECT_NE(all.find("[WARNING]"), std::string::npos);
   EXPECT_NE(all.find("[logging]"), std::string::npos);
-  EXPECT_NE(all.find("dropped "), std::string::npos);
-  EXPECT_NE(all.find("record(s) due to full queue"), std::string::npos);
+  EXPECT_NE(all.find("dropped 7 record(s) due to full queue"),
+            std::string::npos);
 }
 
 TEST(Logging, FatalRecordIsOnDiskWhenLogReturns) {

@@ -155,6 +155,13 @@ class logger {
   // file sink has failed.
   std::optional<std::string> file_error() const;
 
+#ifdef QASSIMZ_TESTING
+  // Blocks the async writer thread from popping queued records so tests
+  // can fill the queue deterministically from a single thread (L-02).
+  void set_writer_paused_for_test(bool paused);
+  static std::size_t max_queue_records_for_test() noexcept;
+#endif
+
  private:
   static constexpr std::size_t kMaxQueueRecords = 1024;
   static constexpr std::size_t kFlushTimeoutSeconds = 5;
@@ -204,6 +211,7 @@ class logger {
   std::deque<std::string> queue_;
   std::size_t pending_writes_ = 0;  // queued but not yet written to disk
   bool stopping_ = false;
+  bool writer_paused_ = false;
   std::atomic<std::size_t> dropped_count_{0};
   std::size_t dropped_reported_ = 0;  // writer thread only
   std::thread writer_thread_;
