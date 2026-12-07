@@ -501,7 +501,7 @@ x86_64 وSHA-256
 
 قيد محرك موثّق (لا كود في هذا القيد): بارسر JSON عندنا يرفض
 الـ arrays رفضًا قاطعًا — `bad_json("arrays are not
-supported")` عند `engine/qcore-json/src/json.cpp:201`،
+supported")` عند `engine/qcore-json/src/json.cpp:214`،
 والـ bridge يشترط أن يكون `payload` كائنًا
 (`engine/qcore-host/include/qcore/host/bridge.hpp:15`).
 الأنواع المدعومة: objects/strings/numbers/booleans/null
