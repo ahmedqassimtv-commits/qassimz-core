@@ -61,9 +61,12 @@ undone in a follow-up pull request: the same work twice, plus a merge.
 
 **The one allowed suppression.** `docs/CI_GUARDRAILS.md` section 15 documents a genuine false positive:
 MSVC `/analyze` C6326 fired by GoogleTest's `GTEST_AMBIGUOUS_ELSE_BLOCKER_` inside `EXPECT_*` and
-`ASSERT_*`. That one is allowed, and only through the single helper `qassimz_suppress_gtest_c6326`
-(`cmake/QassimzCompiler.cmake:104`, called once from `qassimz_configure_test_target`), applied per test
-target, never globally.
+`ASSERT_*`. That one is allowed, and only through the single helper `qassimz_suppress_gtest_c6326`,
+defined at `cmake/QassimzCompiler.cmake:104`, which adds `/wd6326` at line 106 of that same file. It
+reaches targets from exactly two call sites: `qassimz_configure_test_target` at
+`cmake/QassimzCompiler.cmake:119`, and directly for `qassimz-ipc-worker-prod-tests` at
+`apps/qassimz-ipc-worker/tests/CMakeLists.txt:73`, because that target must not receive
+`QASSIMZ_TESTING`. Applied per target, never globally.
 
 **Correct behaviour.** Never suppress a finding in your own code to make a job pass: no `/wd`, no
 `#pragma warning(disable)`, no `NOLINT`, no `GTEST_SKIP`, no `DISABLED_`, no `#if 0`. If a warning is
