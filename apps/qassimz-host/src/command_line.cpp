@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "protocol_url.hpp"
 #include "qcore/error.hpp"
 #include "qcore/host/activation.hpp"
 #include "qcore/path_text.hpp"
@@ -132,6 +133,29 @@ qcore::result<std::optional<std::string>> parse_command_line_args(
   return qcore::result<std::optional<std::string>>::ok(std::nullopt);
 }
 
+qcore::result<std::optional<launch_request>> parse_launch_args(
+    std::span<const std::string_view> args) {
+  if (args.size() == 1 && is_protocol_url(args[0])) {
+    auto parsed = parse_protocol_url(args[0]);
+    if (!parsed.has_value()) {
+      return qcore::result<std::optional<launch_request>>::err(parsed.error());
+    }
+    const parsed_protocol_url url = std::move(parsed).take_value();
+    return qcore::result<std::optional<launch_request>>::ok(
+        launch_request{url.path, url.doc_type, "protocol"});
+  }
+  auto path_res = parse_command_line_args(args);
+  if (!path_res.has_value()) {
+    return qcore::result<std::optional<launch_request>>::err(path_res.error());
+  }
+  const std::optional<std::string> path = std::move(path_res).take_value();
+  if (!path.has_value()) {
+    return qcore::result<std::optional<launch_request>>::ok(std::nullopt);
+  }
+  return qcore::result<std::optional<launch_request>>::ok(
+      launch_request{path.value_or(std::string{}), {}, "shell"});
+}
+
 #ifdef _WIN32
 qcore::result<std::optional<std::string>> parse_command_line_win32(
     const wchar_t* command_line) {
@@ -159,6 +183,31 @@ qcore::result<std::optional<std::string>> parse_command_line_win32(
     views.emplace_back(item);
   }
   return parse_command_line_args(views);
+}
+
+qcore::result<std::optional<launch_request>> parse_launch_win32(
+    const wchar_t* command_line) {
+  if (is_all_whitespace(command_line)) {
+    return qcore::result<std::optional<launch_request>>::ok(std::nullopt);
+  }
+  const std::wstring full =
+      std::wstring(L"qassimz-host.exe ") + std::wstring(command_line);
+  int argc = 0;
+  const local_free_argv argv(::CommandLineToArgvW(full.c_str(), &argc));
+  if (argv.ptr == nullptr || argc <= 1) {
+    return qcore::result<std::optional<launch_request>>::ok(std::nullopt);
+  }
+  std::vector<std::string> owned;
+  owned.reserve(static_cast<std::size_t>(argc - 1));
+  for (int i = 1; i < argc; ++i) {
+    owned.push_back(qcore::path_to_utf8(std::filesystem::path(argv.ptr[i])));
+  }
+  std::vector<std::string_view> views;
+  views.reserve(owned.size());
+  for (const std::string& item : owned) {
+    views.emplace_back(item);
+  }
+  return parse_launch_args(views);
 }
 
 qcore::result<qcore::security::unique_file_handle>
