@@ -405,6 +405,23 @@ TEST(Logging, GlobalInstanceIsASingleton) {
   EXPECT_TRUE(found);
 }
 
+TEST(Logging, LogFileUsesLfLineEndingsOnly) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "lf.log";
+  logger log(options);
+  log.info("first", "test");
+  log.info("second", "test");
+  ASSERT_TRUE(log.flush().has_value());
+  const std::string content = read_file(options.file_path);
+  // Binary mode keeps '\n' as one byte on Windows too, so the on-disk
+  // size matches the logger's byte counter (no CRLF translation).
+  EXPECT_EQ(content.find("\r\n"), std::string::npos);
+  EXPECT_EQ(content.find('\r'), std::string::npos);
+  EXPECT_FALSE(content.empty());
+  EXPECT_EQ(content.back(), '\n');
+}
+
 TEST(Logging, FileErrorClearsAfterSuccessfulReopen) {
   TempDir dir;
   const auto subdir = dir.path() / "missing";

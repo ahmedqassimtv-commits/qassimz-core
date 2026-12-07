@@ -581,7 +581,7 @@ void logger::rotate_file() {
   if (options_.max_rotated_files == 0) {
     // No rotated files are kept: truncate the current file and continue.
     file_.close();
-    file_.open(options_.file_path, std::ios::out | std::ios::trunc);
+    file_.open(options_.file_path, std::ios::out | std::ios::trunc | std::ios::binary);
     if (!file_.is_open()) {
       record_file_error("failed to reopen log file '" +
                         qcore::path_to_utf8(options_.file_path) +
@@ -629,7 +629,7 @@ void logger::rotate_file() {
                       "': " + ec.message());
     ec.clear();
   }
-  file_.open(options_.file_path, std::ios::out | std::ios::trunc);
+  file_.open(options_.file_path, std::ios::out | std::ios::trunc | std::ios::binary);
   if (!file_.is_open()) {
     record_file_error("failed to reopen log file '" +
                       qcore::path_to_utf8(options_.file_path) +
@@ -647,7 +647,7 @@ void logger::open_file() {
   std::error_code ec;
   const std::uintmax_t existing =
       std::filesystem::file_size(options_.file_path, ec);
-  file_.open(options_.file_path, std::ios::out | std::ios::app);
+  file_.open(options_.file_path, std::ios::out | std::ios::app | std::ios::binary);
   if (!file_.is_open()) {
     record_file_error("failed to open log file '" +
                       qcore::path_to_utf8(options_.file_path) + "'");
