@@ -2,7 +2,7 @@
 
 **حالة الملف:** سجل مرجعي حي. أي تغيير يمس `engine/` أو يغيّر قيمة قابلة للضبط يضيف قيدًا جديدًا هنا في نفس الـ PR.
 
-**مبني من:** شجرة `main` عند `0c5fd4d` (Merge pull request #61 from ahmedqassimtv-commits/fix/worker-manifest-conditional, 2026-12-07 00:16 +0200). 362 كوميتًا، 48 PR مدمجًا، 5 تاجات: `phase-02-complete`, `phase-03-complete`, `v0.2.1`, `phase-05-complete`, `phase-06-complete`.
+**مبني من:** شجرة `main` عند `1254b7e` (Merge pull request #70 from ahmedqassimtv-commits/fix/low-findings-and-ci-gates, 2026-12-07 08:32 +0200). 300 كوميتًا (`git rev-list --count origin/main`)، 56 PR مدمجًا (`gh pr list --state merged`)، 5 تاجات: `phase-02-complete`, `phase-03-complete`, `v0.2.1`, `phase-05-complete`, `phase-06-complete`.
 
 **طريقة القراءة:** الفهرس في §1 يكفي للمسح السريع. التفاصيل في §2 مرتبة زمنيًا بمعرّف ثابت `REG-xxx`. جدول القيم الحيّة في §3 هو ما يُفتح عند الحاجة لضبط رقم. قرارات المالك في §4. المعلّق وغير المتحقق في §5.
 
@@ -66,7 +66,13 @@
 | REG-041 | 2026-12-06 | PR #56 (`1e4c078`) | تخزين/host | Order 49 Batch 5: F-11، F-14، F-12، F-15، F-17 + تثبيت tidy-next بالهاش |
 | REG-042 | 2026-12-06 | PR #57 (`78d7b8c`) | أمان | Order 52: الثقة في الـ worker ببصمة المحتوى بدل الشهادة |
 | REG-043 | 2026-12-06 | PR #58 (غير مدمج) | تصميم | ستة تعديلات BULK-01 + اعتماد أربع حصص v1 |
-| REG-044 | 2026-12-06 | (هذا الملف) | حكم | إنشاء سجل تغييرات المحرك نفسه |
+| REG-044 | 2026-12-06 | PR #63 (محمول هنا) | حكم | إنشاء سجل تغييرات المحرك وبوابة فرضه |
+| REG-045 | 2026-12-07 | PR #65 (`9320112`) | تخزين/host | إصلاحات مراجعة التخزين (`cache`, `database`, `settings_store`, `io_backend_posix`) و`crash_notice` |
+| REG-046 | 2026-12-07 | PR #66 (`8ca884f`) | شامل | إغلاق نتائج تدقيق المحرك (base/diagnostics/host/ipc/security/storage/CI) |
+| REG-047 | 2026-12-07 | PR #68 (`9a59ab4`) | شامل | إغلاق النتائج المتبقية v2 (`token_load`, `logging`, `cache`, `io_backend`, `diagnostics`) |
+| REG-048 | 2026-12-07 | PR #67 (`3eec6af`) | CI | توحيد MSVC `/analyze` في وظيفة واحدة مكتفية ذاتيًا وإزالة `analyze_shard.ps1` |
+| REG-049 | 2026-12-07 | PR #69 (`8e14cec`) | شامل | إغلاق Neon (A-02، A-24 `win32_handle.hpp`، A-33، A-35، A-42، A-44، A-59 + عيوب D1..D7) |
+| REG-050 | 2026-12-07 | PR #70 (`1254b7e`) | شامل/CI | إصلاحات LOW (L-01..L-17) وبوابات كشف الفشل (GATE-1..GATE-6) + CODEOWNERS |
 
 ---
 
@@ -563,6 +569,72 @@
 - **التراجع:** حذف الملف يلغي السجل (لا كود يتأثر).
 - **الضبط:** يُحدَّث مع كل PR يمس المحرك.
 
+### REG-045 · إصلاحات مراجعة التخزين وإشعار الأعطال
+
+- **التاريخ:** 2026-12-07
+- **PR / كوميت:** PR #65 (`9320112`)
+- **ما تغيَّر:** تقوية `cache.cpp`، `database.cpp`، `settings_store.cpp`، `io_backend_posix.cpp`، و`crash_notice.cpp` مع اختبارات تغطي الإعدادات والـ cache وقاعدة البيانات وإشعارات الأعطال، وتحديث `docs/THREAT_MODEL.md`.
+- **لماذا:** إغلاق ملاحظات المراجعة على طبقة التخزين ومعالجة أخطاء القرص وإشعار الأعطال.
+- **الملفات:** `engine/qcore-storage/src/cache.cpp`، `database.cpp`، `io_backend_posix.cpp`، `settings_store.cpp`، `apps/qassimz-host/src/crash_notice.cpp`، `docs/THREAT_MODEL.md`، الاختبارات، `.github/scripts/expected_counts.json`.
+- **الثوابت والقيم:** لا تغيير في الثوابت العامة؛ تحديث عدّادات الاختبارات في `expected_counts.json`.
+- **التراجع:** `git revert -m 1 9320112`.
+- **الضبط:** ملفات `engine/qcore-storage/src/` و`apps/qassimz-host/src/crash_notice.cpp`.
+
+### REG-046 · إغلاق تدقيق المحرك الشامل
+
+- **التاريخ:** 2026-12-07
+- **PR / كوميت:** PR #66 (`8ca884f`)
+- **ما تغيَّر:** معالجة مجمّعة لنتائج تدقيق المحرك عبر `qcore-base`، `qcore-diagnostics`، `qcore-host`، `qcore-ipc`، `qcore-security`، `qcore-storage`، و`ci.yml`، شاملة تنظيف `config.cpp` و`result.hpp` و`host.cpp` و`utf8.hpp` و`window.cpp` و`worker_supervisor.cpp` وبوابات CI.
+- **لماذا:** إغلاق حزمة الملاحظات الحرجة والمتوسطة من تدقيق المحرك الشامل في PR واحد.
+- **الملفات:** `engine/qcore-base/`، `engine/qcore-diagnostics/`، `engine/qcore-host/`، `apps/qassimz-ipc-worker/`، `apps/qassimz-smoke/`، `CMakeLists.txt`، `.github/workflows/ci.yml`.
+- **الثوابت والقيم:** تحديث `expected_counts.json` ومهل الاختبار في `CMakeLists.txt`.
+- **التراجع:** `git revert -m 1 8ca884f`.
+- **الضبط:** راجع `engine/qcore-host/src/host.cpp` و`CMakeLists.txt`.
+
+### REG-047 · إغلاق النتائج المتبقية v2
+
+- **التاريخ:** 2026-12-07
+- **PR / كوميت:** PR #68 (`9a59ab4`)
+- **ما تغيَّر:** فصل تحميل توكن الجلسة في `apps/qassimz-ipc-worker/src/token_load.{hpp,cpp}` مع مسح المخزن المؤقت، وتحديث `logging.{hpp,cpp}` و`cache.{hpp,cpp}` و`io_backend_{posix,win32}.cpp` و`diagnostics.cpp` مع اختبارات وحدة جديدة.
+- **لماذا:** إغلاق البنود المتبقية من تدقيق المحرك مع عزل تحميل التوكن ليُختبر مباشرة.
+- **الملفات:** `apps/qassimz-ipc-worker/src/token_load.{hpp,cpp}`، `engine/qcore-logging/`، `engine/qcore-storage/`، `engine/qcore-diagnostics/src/diagnostics.cpp`، الاختبارات، `.github/scripts/expected_counts.json`.
+- **الثوابت والقيم:** لا تغيير في الحدود العامة؛ تحديث `expected_counts.json`.
+- **التراجع:** `git revert -m 1 9a59ab4`.
+- **الضبط:** `apps/qassimz-ipc-worker/src/token_load.cpp` و`engine/qcore-storage/src/cache.cpp`.
+
+### REG-048 · توحيد وظيفة MSVC `/analyze`
+
+- **التاريخ:** 2026-12-07
+- **PR / كوميت:** PR #67 (`3eec6af`)
+- **ما تغيَّر:** دمج شرائح MSVC `/analyze` في وظيفة واحدة مكتفية ذاتيًا (`static-analysis (MSVC /analyze)`)، وحذف `.github/scripts/analyze_shard.ps1`، وتحديث `detect.ps1` و`docs/CI_GUARDRAILS.md`.
+- **لماذا:** إلغاء تسليم ملفات `.obj` بين الشرائح وتجنّب البناء المزدوج مع إبقاء التحليل كاملًا.
+- **الملفات:** `.github/workflows/ci.yml`، `.github/actions/clang-tidy-changed/detect.ps1`، حذف `.github/scripts/analyze_shard.ps1`، `docs/CI_GUARDRAILS.md`.
+- **الثوابت والقيم:** وظيفة `/analyze` واحدة بمهلة 25 دقيقة بدل شريحتين.
+- **التراجع:** `git revert -m 1 3eec6af`.
+- **الضبط:** `.github/workflows/ci.yml` (وظيفة `static-analysis-analyze`).
+
+### REG-049 · إغلاق Neon (A-02..A-59 وعيوب D1..D7)
+
+- **التاريخ:** 2026-12-07
+- **PR / كوميت:** PR #69 (`8e14cec`)
+- **ما تغيَّر:** فصل مقبض Win32 في `engine/qcore-base/include/qcore/win32_handle.hpp` (A-24) وإزالة `<windows.h>` من `resource.hpp`، وإضافة wide helpers في `path_text.hpp` (A-35)، وتشديد فحص A-02 عبر `qcore::build_type()` (D6)، وتسجيل أخطاء `exists`/`file_size` في `logging.cpp` (A-33)، وإرجاع كود خروج مميز عند `kIpcNotConnected` في الـ worker (A-42)، وتغطية مولد fuzz لمدى `[0,21]` وكامل الـ 26 بايت من الترويسة مع عدّادات من الإدخال الفعلي (A-44، D1–D3)، وإلغاء `teardown_watchdog` النظيف ووسم `run_bounded` بـ `[[nodiscard]]` (A-59، D4–D5)، وتثبيت مقبض ملف SQLite وإعادة التحقق من هويته عبر `sqlite3_open_v2` (D7).
+- **لماذا:** إغلاق النقاط السبع المرفوضة في المراجعة المستقلة وعيوب D1..D7 المكتشفة بعدها.
+- **الملفات:** `engine/qcore-base/include/qcore/{win32_handle,resource,path_text}.hpp`، `engine/qcore-diagnostics/src/diagnostics.cpp`، `engine/qcore-host/`، `engine/qcore-ipc/`، `engine/qcore-logging/`، `engine/qcore-storage/src/{database,cache}.cpp`، `apps/qassimz-ipc-worker/src/main.cpp`، `.github/scripts/expected_counts.json`.
+- **الثوابت والقيم:** تغطية fuzz للمدى `[0,21]` والـ 26 بايت؛ `expected_counts.json` ارتفع إلى 445 / 823 / 821 عند الدمج.
+- **التراجع:** `git revert -m 1 8e14cec`.
+- **الضبط:** `engine/qcore-storage/src/database.cpp`، `engine/qcore-host/src/teardown_watchdog.hpp`، `engine/qcore-ipc/tests/test_ipc_framing_fuzz.cpp`.
+
+### REG-050 · إصلاحات LOW (L-01..L-17) وبوابات CI (GATE-1..GATE-6)
+
+- **التاريخ:** 2026-12-07
+- **PR / كوميت:** PR #70 (`1254b7e`)
+- **ما تغيَّر:** إغلاق بنود التدقيق المنخفضة L-01..L-17 في `qcore-base` و`qcore-logging` (فحص `flush()` في المسار القاتل، اختبار drop حتمي عبر `set_writer_paused_for_test`، استعادة `oauth`/`xauth`/`authcode` في التنقيح، `std::ios::binary` وحارس `g_global_readers`) و`qcore-diagnostics` (Rule of Five لـ `dbghelp_lock_guard` وfallback بالعنوان الخام) و`qcore-ipc` و`qcore-security` (إعادة تطبيق DACL على الأبناء مع تخطي العناصر المحذوفة تزامنياً، وتخطي جذر سيرفر UNC `\\server\` وفتح المشاركة بـ `\`). إضافة بوابات GATE-1 (`check_suppressions.py` مع `nolint_bare` واختباره)، GATE-2 (`check_test_seams.py` بأرضية 13)، GATE-3 (التحقق من `QASSIMZ_ENABLE_MSVC_ANALYZE=ON` و`/analyze` في `compile_commands.json` وأرضية 110 كائنًا)، GATE-4 (`tidy_platform_exclusions.json` وفشل الملفات المفقودة)، GATE-5 (`check_junit_counts.py` لكل جناح وملف تنفيذي)، GATE-6 (فرض `tidy-next.yml` غير إلزامي بنمطي block وflow)، و`.github/CODEOWNERS`.
+- **لماذا:** إغلاق جميع ملاحظات LOW وتحويل البوابات من تحذيرات صامتة إلى فشل صريح.
+- **الملفات:** `.github/CODEOWNERS`، `.github/scripts/{check_suppressions,test_check_suppressions,check_junit_counts,check_test_seams,check_timeouts}.py`، `.github/scripts/{suppressions_baseline,expected_counts,tidy_platform_exclusions}.json`، `.github/scripts/tidy_{shard,coverage}.ps1`، `.github/workflows/ci.yml`، `engine/qcore-{base,diagnostics,ipc,logging,security}/`، `apps/qassimz-ipc-worker/src/main.cpp`.
+- **الثوابت والقيم:** `expected_counts.json` = **455** Linux / **837** Windows / **835** Windows ASan؛ أرضية الكائنات المحلَّلة = **110**؛ أرضية دروز الاختبار = **13** (15 فعليًا)؛ `suppressions_baseline.json` = 11 `nolint`، 1 `nolint_bare`، 3 `pragma_warning_disable` (تنخفض إلى 2 في الكوميت 2 من هذا الـ PR).
+- **التراجع:** `git revert -m 1 1254b7e`.
+- **الضبط:** `.github/scripts/expected_counts.json`، `.github/scripts/suppressions_baseline.json`، `.github/scripts/tidy_platform_exclusions.json`.
+
 ---
 
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
@@ -680,11 +752,11 @@
 
 | البند | القيمة الحالية | الموضع | مصدره |
 |---|---|---|---|
-| اختبارات Windows debug/release/analyze | 801 لكل منها | `.github/scripts/expected_counts.json` | REG-036 |
-| اختبارات Windows ASan | 799 | نفس الملف | REG-036 |
-| اختبارات Linux debug وasan | 425 لكل منهما | نفس الملف | REG-041 |
-| تغطية clang-tidy | 108/108 | وظيفة `static-analysis-tidy-coverage` | REG-031 |
-| shards | tidy ×6، analyze ×2 | `.github/workflows/ci.yml:295,435` | REG-031 |
+| اختبارات Windows debug/release/analyze | 837 لكل منها | `.github/scripts/expected_counts.json` | REG-050 |
+| اختبارات Windows ASan | 835 | نفس الملف | REG-050 |
+| اختبارات Linux debug وasan | 455 لكل منهما | نفس الملف | REG-050 |
+| تغطية clang-tidy | 100% مع قائمة استثناءات منصّة موثقة | `tidy_coverage.ps1` + `tidy_platform_exclusions.json` | REG-050 |
+| shards | tidy ×6، analyze ×1 (أرضية 110 كائنات) | `.github/workflows/ci.yml` | REG-048، REG-050 |
 | مهلة اكتشاف gtest | 30 ثانية | كل مواضع `gtest_discover_tests` | REG-021 |
 | clang-tidy البوابة / التالي | 22.1.8 / 23.1.6 (بالهاش) | `ci.yml`، `tidy-next.yml` | REG-039، REG-041 |
 
