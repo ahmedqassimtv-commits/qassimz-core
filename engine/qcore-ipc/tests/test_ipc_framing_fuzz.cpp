@@ -107,8 +107,6 @@ void CheckDecoded(const std::vector<envelope>& decoded) {
   }
 }
 
-void RunA44StructuredGeneratorCoverage();
-
 TEST(FramingFuzz, TenThousandFixedSeedInputs) {
   std::mt19937_64 rng = MakeFuzzRng();
   frame_decoder decoder;
@@ -155,7 +153,6 @@ TEST(FramingFuzz, TenThousandFixedSeedInputs) {
   // every platform, so the assertions cannot flake.)
   EXPECT_GT(error_total, 0U);
   EXPECT_GT(decoded_total, 0U);
-  RunA44StructuredGeneratorCoverage();
 }
 
 TEST(FramingFuzz, SplitFeedIsDeterministic) {
@@ -214,7 +211,7 @@ TEST(FramingFuzz, SplitFeedIsDeterministic) {
 //  3) multi-frame streams with a corrupted trailing frame,
 //  4) coverage table proving every length, header byte, error class, and
 //     corrupt-tail stream was actually exercised.
-void RunA44StructuredGeneratorCoverage() {
+TEST(FramingFuzz, A44_StructuredGeneratorCoverage) {
   struct FuzzCoverage {
     std::array<std::size_t, 22> length_hits{};
     // Fixed wire header is 26 bytes (frame_len[0..3], magic[4..7], ver[8],
