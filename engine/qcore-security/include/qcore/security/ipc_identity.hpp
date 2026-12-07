@@ -33,11 +33,11 @@ struct pipe_client_identity {
   std::uint32_t token_win32_error = 0;  // Win32 code behind the reason, if any
 };
 
-// Pure decision function: when expected_pid != 0, rejects if pid == 0 or
+// Pure decision function: rejects expected_pid == 0, pid == 0, or
 // pid != expected_pid (kSecurityPeerPidMismatch). Unconditionally rejects when
 // the client process token could not be read (kSecurityPeerTokenUnreadable) or
 // when the client SID does not match the current user SID
-// (kSecurityPeerSidMismatch) — even when expected_pid == 0 (PID check omitted).
+// (kSecurityPeerSidMismatch).
 qcore::result<void> decide_pipe_client(const pipe_client_identity& identity,
                                        std::uint32_t expected_pid);
 

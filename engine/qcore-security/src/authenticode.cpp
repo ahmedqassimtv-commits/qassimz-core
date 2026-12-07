@@ -57,6 +57,10 @@ qcore::result<void> evaluate_revocation_policy(
           "Authenticode signer certificate is revoked", "qcore.security"));
     case revocation_check_outcome::offline_unavailable:
       break;
+    default:
+      return qcore::result<void>::err(qcore::make_error(
+          qcore::errors::kInvalidArgument,
+          "unknown revocation_check_outcome value", "qcore.security"));
   }
 
   // Decision D2: pinned + cryptographically valid cert accepted offline ONLY
