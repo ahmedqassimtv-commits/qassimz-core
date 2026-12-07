@@ -870,8 +870,9 @@ struct worker_supervisor::impl {
         record_error(verified.error());
         return {false, true, std::chrono::milliseconds{0}};
       }
-      pinned_exe_handle = std::move(verified.value().pinned_handle);
-      launch_exe_path = std::move(verified.value().launch_path);
+      auto launch_info = std::move(verified).take_value();
+      pinned_exe_handle = std::move(launch_info.pinned_handle);
+      launch_exe_path = std::move(launch_info.launch_path);
     } else if (!signature_skip_logged) {
       signature_skip_logged = true;
       log(qcore::logging::level::warning,
