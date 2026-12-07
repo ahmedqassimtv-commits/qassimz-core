@@ -739,6 +739,32 @@ struct CountingDeleter {
   }
 };
 
+TEST(UniqueResource, MoveNoexceptReflectsResourceTraits) {
+  struct ThrowingMove {
+    int value = 0;
+    ThrowingMove() = default;
+    explicit ThrowingMove(int v) : value(v) {}
+    ThrowingMove(ThrowingMove&& other) noexcept(false)
+        : value(other.value) {}
+    ThrowingMove& operator=(ThrowingMove&& other) noexcept(false) {
+      value = other.value;
+      return *this;
+    }
+    bool operator==(const ThrowingMove&) const = default;
+  };
+  struct ThrowingMoveDeleter {
+    void operator()(const ThrowingMove&) const noexcept {}
+  };
+  using ThrowingResource =
+      qcore::unique_resource<ThrowingMove, ThrowingMoveDeleter>;
+  static_assert(!std::is_nothrow_move_constructible_v<ThrowingResource>);
+  static_assert(!std::is_nothrow_move_assignable_v<ThrowingResource>);
+  using IntResource = qcore::unique_resource<int, CountingDeleter>;
+  static_assert(std::is_nothrow_move_constructible_v<IntResource>);
+  static_assert(std::is_nothrow_move_assignable_v<IntResource>);
+  SUCCEED();
+}
+
 TEST(UniqueResource, ClosesOnDestruction) {
   int releases = 0;
   int last_value = 0;
