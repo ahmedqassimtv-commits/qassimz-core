@@ -38,9 +38,12 @@ Only five support words exist across every app and UI string: **`carry`**, **`id
 - **Primary raster target (PR 10+):** Full Photoshop-class layered interchange:
   - **PSD & PSB** layered read and write across **8-bit, 16-bit, and 32-bit** per channel and **RGB, Grayscale, CMYK, and Lab** color modes.
   - **TIFF with Photoshop layers** read and write.
-- **Owner-approved open-source porting source:** `https://github.com/storytold/photocraft` (pure **Rust**, dual-licensed **Apache-2.0 / MIT**).
-  - **Porting & licensing posture (decided by owner 2026-12-07):** Because `photocraft` is written in Rust while `qassimz-core` is C++20 + Python, we **port and adapt** its format-opening/writing logic (`psd_import`, `psd_export`, `tiff_layers`, `ora`, `pdn`, `kra`, `xcf`) directly into our C++20/Python library without adding a Rust toolchain or external Rust crate dependency.
+- **Owner-approved open-source porting sources (decided by owner 2026-12-07):**
+  1. **Raster / Layered Image Formats:** `https://github.com/storytold/photocraft` (pure **Rust**, dual-licensed **Apache-2.0 / MIT**) — `crates/io/src/` (`psd_import`, `psd_export`, `tiff_layers`, `ora`, `pdn`, `kra`, `xcf`, `blocks`, `channel_map`, `adjust_map`, `effects_map`, `text_import`).
+  2. **Video / Media Containers & NLE Timeline Interchange:** `https://github.com/storytold/filmcraft` (pure **Rust**, dual-licensed **Apache-2.0 / MIT**) — `crates/isobmff` (MP4/MOV), `crates/matroska` (MKV/WebM), `crates/codecs` (`mp4`, `mkv`, `mxf`, `avi`, `mpeg`, `ogg`, `y4m`, `webm_alpha`), `crates/interchange` (`fcpxml`, `fcp7`, `otio`, `edl`, `aaf`, `omf`, `ale`), `crates/cfb`, `crates/captions`.
+  - **Porting & licensing posture:** Because both `photocraft` and `filmcraft` are written in Rust while `qassimz-core` is C++20 + Python, we **port and adapt** their format parsing/writing logic directly into our C++20/Python library without adding a Rust toolchain or external Rust crate dependency.
   - **Mandatory Apache-2.0 / MIT compliance:** Every ported/adapted module MUST preserve upstream copyright attribution, include `LICENSE-APACHE` and `NOTICE` in the repository, and carry a clear file-level notice of modifications.
+  - **Sequencing:** PR 9 remains unchanged (`identify` + `carry` + `PNG`). Layered image formats from `photocraft` begin in PR 10+ after the image document model exists; video/NLE interchange formats from `filmcraft` begin in their dedicated video/timeline PRs after the timeline model exists.
 - **Secondary layered format sequence (after PSD / PSB / TIFF):**
   1. **OpenRaster (`.ora`)** and **Paint.NET (`.pdn`)** — simpler layered formats first.
   2. **Krita (`.kra`)** and **GIMP XCF (`.xcf`)** — after `.ora` and `.pdn`.
