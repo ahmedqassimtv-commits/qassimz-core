@@ -71,10 +71,10 @@ namespace qcore::host::detail {
 // Error category for every conversion failure from this file.
 inline constexpr std::string_view kUtf8Category = "host.utf8";
 
-namespace {
+namespace utf8_detail {
 
 // Builds the error every converter below returns on invalid input.
-qcore::error utf8_error(const std::string& message) {
+inline qcore::error utf8_error(const std::string& message) {
   return qcore::make_error(qcore::errors::kInvalidArgument, message,
                            std::string(kUtf8Category));
 }
@@ -85,7 +85,8 @@ qcore::error utf8_error(const std::string& message) {
 // byte ranges already exclude the overlong 2-byte forms (C2 is the
 // lowest valid 2-byte lead); the explicit range checks below catch the
 // 3- and 4-byte overlong forms.
-qcore::result<std::vector<char32_t>> decode_utf8(std::string_view text) {
+inline qcore::result<std::vector<char32_t>> decode_utf8(
+    std::string_view text) {
   std::vector<char32_t> out;
   out.reserve(text.size());
   std::size_t i = 0;
@@ -156,7 +157,7 @@ qcore::result<std::vector<char32_t>> decode_utf8(std::string_view text) {
 // caller decodes first, so the input is already known-valid).
 // Same idiom as the JSON string encoder in bridge.cpp (unsigned
 // constants, proven clean under the project's clang-tidy gate).
-void append_utf8(std::string& out, char32_t code_point) {
+inline void append_utf8(std::string& out, char32_t code_point) {
   if (code_point < 0x80U) {
     out.push_back(static_cast<char>(code_point));
   } else if (code_point < 0x800U) {
@@ -176,7 +177,7 @@ void append_utf8(std::string& out, char32_t code_point) {
 
 // Strict UTF-16 -> scalar values. Rejects lone high surrogates (including
 // a high surrogate at the end) and lone low surrogates.
-qcore::result<std::vector<char32_t>> decode_utf16(
+inline qcore::result<std::vector<char32_t>> decode_utf16(
     std::u16string_view text) {
   std::vector<char32_t> out;
   out.reserve(text.size());
@@ -210,7 +211,7 @@ qcore::result<std::vector<char32_t>> decode_utf16(
 
 // Scalar values -> UTF-16 (surrogate pairs above the BMP). Infallible for
 // validated scalar values.
-void append_utf16(std::u16string& out, char32_t code_point) {
+inline void append_utf16(std::u16string& out, char32_t code_point) {
   if (code_point <= 0xFFFF) {
     out.push_back(static_cast<char16_t>(code_point));
   } else {
@@ -224,7 +225,8 @@ void append_utf16(std::u16string& out, char32_t code_point) {
 // On Windows (wchar_t 16-bit) the units are UTF-16 and go through the
 // shared UTF-16 decoder (surrogate validation included). Elsewhere
 // (wchar_t 32-bit) each unit is a scalar value and is range-checked.
-qcore::result<std::vector<char32_t>> decode_wide(std::wstring_view text) {
+inline qcore::result<std::vector<char32_t>> decode_wide(
+    std::wstring_view text) {
   if constexpr (sizeof(wchar_t) == 2) {
     std::u16string units;
     units.resize(text.size());
@@ -252,7 +254,7 @@ qcore::result<std::vector<char32_t>> decode_wide(std::wstring_view text) {
 // Scalar values -> wide string, wchar_t-width aware (see the file header).
 // On Windows (wchar_t 16-bit) this is the UTF-16 encoding, copied
 // bitwise into the wstring; elsewhere each scalar value is one unit.
-std::wstring encode_wide(const std::vector<char32_t>& code_points) {
+inline std::wstring encode_wide(const std::vector<char32_t>& code_points) {
   std::wstring out;
   if constexpr (sizeof(wchar_t) == 2) {
     std::u16string units;
@@ -273,7 +275,7 @@ std::wstring encode_wide(const std::vector<char32_t>& code_points) {
   return out;
 }
 
-}  // namespace
+}  // namespace utf8_detail
 
 // UTF-8 -> UTF-16. The platform-independent form of the UTF-16 logic:
 // on Windows this is exactly what utf8_to_wide is made of, and the
@@ -281,13 +283,13 @@ std::wstring encode_wide(const std::vector<char32_t>& code_points) {
 // (on Linux wchar_t is 32-bit, so the 16-bit branch of utf8_to_wide
 // cannot run there — this function is how that logic is still tested).
 inline qcore::result<std::u16string> utf8_to_utf16(std::string_view text) {
-  qcore::result<std::vector<char32_t>> decoded = decode_utf8(text);
+  qcore::result<std::vector<char32_t>> decoded = utf8_detail::decode_utf8(text);
   if (!decoded.has_value()) {
     return qcore::result<std::u16string>::err(decoded.error());
   }
   std::u16string out;
   for (const char32_t code_point : decoded.value()) {
-    append_utf16(out, code_point);
+    utf8_detail::append_utf16(out, code_point);
   }
   return qcore::result<std::u16string>::ok(std::move(out));
 }
@@ -295,13 +297,14 @@ inline qcore::result<std::u16string> utf8_to_utf16(std::string_view text) {
 // UTF-16 -> UTF-8. The platform-independent form of the wide decode:
 // the same surrogate validation the Windows wide_to_utf8 runs.
 inline qcore::result<std::string> utf16_to_utf8(std::u16string_view text) {
-  qcore::result<std::vector<char32_t>> decoded = decode_utf16(text);
+  qcore::result<std::vector<char32_t>> decoded =
+      utf8_detail::decode_utf16(text);
   if (!decoded.has_value()) {
     return qcore::result<std::string>::err(decoded.error());
   }
   std::string out;
   for (const char32_t code_point : decoded.value()) {
-    append_utf8(out, code_point);
+    utf8_detail::append_utf8(out, code_point);
   }
   return qcore::result<std::string>::ok(std::move(out));
 }
@@ -313,11 +316,12 @@ inline qcore::result<std::string> utf16_to_utf8(std::u16string_view text) {
 // UTF-8 — callers decide the fallback (title: default title; app_id:
 // fail startup; message/URL/host: fail the call).
 inline qcore::result<std::wstring> utf8_to_wide(std::string_view text) {
-  qcore::result<std::vector<char32_t>> decoded = decode_utf8(text);
+  qcore::result<std::vector<char32_t>> decoded = utf8_detail::decode_utf8(text);
   if (!decoded.has_value()) {
     return qcore::result<std::wstring>::err(decoded.error());
   }
-  return qcore::result<std::wstring>::ok(encode_wide(decoded.value()));
+  return qcore::result<std::wstring>::ok(
+      utf8_detail::encode_wide(decoded.value()));
 }
 
 // Native wide string -> UTF-8. This is the function COM strings come
@@ -326,13 +330,13 @@ inline qcore::result<std::wstring> utf8_to_wide(std::string_view text) {
 // err() on invalid UTF-16 (lone surrogates) — callers drop the value
 // (with a warning log) instead of forwarding a mangled string.
 inline qcore::result<std::string> wide_to_utf8(std::wstring_view text) {
-  qcore::result<std::vector<char32_t>> decoded = decode_wide(text);
+  qcore::result<std::vector<char32_t>> decoded = utf8_detail::decode_wide(text);
   if (!decoded.has_value()) {
     return qcore::result<std::string>::err(decoded.error());
   }
   std::string out;
   for (const char32_t code_point : decoded.value()) {
-    append_utf8(out, code_point);
+    utf8_detail::append_utf8(out, code_point);
   }
   return qcore::result<std::string>::ok(std::move(out));
 }
@@ -349,7 +353,7 @@ inline qcore::result<std::filesystem::path> utf8_to_path(
     return qcore::result<std::filesystem::path>::ok(
         std::filesystem::path{});
   }
-  qcore::result<std::vector<char32_t>> decoded = decode_utf8(text);
+  qcore::result<std::vector<char32_t>> decoded = utf8_detail::decode_utf8(text);
   if (!decoded.has_value()) {
     return qcore::result<std::filesystem::path>::err(decoded.error());
   }

@@ -21,6 +21,10 @@
 // decision: no silent catch, no bare return code.
 #include "qcore/host/worker_supervisor.hpp"
 
+#if defined(NDEBUG) && defined(QASSIMZ_ALLOW_UNSIGNED_WORKER)
+#error "QASSIMZ_ALLOW_UNSIGNED_WORKER must never be defined in Release (NDEBUG) builds"
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>

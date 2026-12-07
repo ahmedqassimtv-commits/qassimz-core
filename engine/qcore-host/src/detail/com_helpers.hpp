@@ -27,10 +27,10 @@ namespace qcore::host::detail {
 // Error category for every error produced here.
 inline constexpr std::string_view kWebViewCategory = "host.webview";
 
-namespace {
+namespace com_detail {
 
 // Renders an HRESULT as 8 uppercase hex digits (no "0x" prefix).
-std::string hresult_hex(HRESULT hr) {
+inline std::string hresult_hex(HRESULT hr) {
   static constexpr char kDigits[] = "0123456789ABCDEF";
   const auto value = static_cast<std::uint32_t>(hr);
   std::string out;
@@ -41,7 +41,7 @@ std::string hresult_hex(HRESULT hr) {
   return out;
 }
 
-}  // namespace
+}  // namespace com_detail
 
 // Converts a failed HRESULT to a qcore::error. `context` names the COM call
 // that failed (e.g. "CreateCoreWebView2Controller"); the message is
@@ -64,7 +64,7 @@ inline qcore::error hresult_to_error(HRESULT hr, std::string_view context) {
   }
   std::string message{context};
   message += " (HRESULT 0x";
-  message += hresult_hex(hr);
+  message += com_detail::hresult_hex(hr);
   message += ")";
   return qcore::make_error(code, std::move(message),
                            std::string(kWebViewCategory));

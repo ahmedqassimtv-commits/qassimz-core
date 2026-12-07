@@ -1,7 +1,7 @@
 // qcore::host::bridge — structured messaging protocol v1 (Phase 3, Step 2).
 //
 // Pure logic, headless-testable. The JSON value type and the strict parser
-// are built from scratch in bridge.cpp — NO new JSON dependency. The
+// live in qcore::json (engine/qcore-json) — NO third-party JSON dependency. The
 // protocol needs objects/strings/numbers/booleans/null only; arrays are NOT
 // part of the protocol and the parser rejects them as bad_json.
 //

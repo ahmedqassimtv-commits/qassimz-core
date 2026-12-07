@@ -71,8 +71,9 @@ inline constexpr int kExitBrowserFailure = 4;
 // the two paths cannot drift apart. Inline in the header so the
 // mapping is unit-testable without the Win32 host TU.
 inline int exit_code_for_startup_error(const qcore::error& error) {
-  if (error.code == kErrorWebView2RuntimeMissing ||
-      error.code == kErrorWebView2RuntimeTooOld) {
+  if (error.category == "host.webview" &&
+      (error.code == kErrorWebView2RuntimeMissing ||
+       error.code == kErrorWebView2RuntimeTooOld)) {
     return kExitRuntimeMissing;
   }
   return kExitStartupFailure;

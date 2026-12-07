@@ -623,6 +623,9 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // (30 s stability gate, steady_clock).
   {
     recovery_options recovery_opts;
+    recovery_opts.max_failures = instance->options_.max_renderer_failures;
+    recovery_opts.window_seconds =
+        instance->options_.renderer_failure_window_seconds;
     recovery_opts.logger = &qcore::logging::logger::instance();
     // HOST-10: checked construction — invalid recovery options
     // fail startup with the validation error.
@@ -1232,8 +1235,10 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
                   qcore::errors::kInternal, "webview is not created"));
             }
             // Local UI only — never a process restart. The fallback
-            // page's Restart button uses this path.
-            const qcore::result<void> reloaded = self->webview_->reload();
+            // page's Restart button uses this path, so navigate back to
+            // the mapped home URL rather than reloading the fallback page.
+            const qcore::result<void> reloaded =
+                self->webview_->navigate_home();
             if (!reloaded.has_value()) {
               return qcore::result<json_value>::err(reloaded.error());
             }
@@ -2130,12 +2135,27 @@ void host::deliver_degradations() {
   }
   if (options_.on_worker_failed) {
     for (const host_worker_status& failed_worker : worker_episodes) {
-      try {
-        options_.on_worker_failed(failed_worker);
-      } catch (...) {
-        log_host(qcore::logging::level::warning,
-                 "on_worker_failed callback threw",
-                 {{"error", failed_worker.last_error}});
+      const bool shutdown_before =
+          shutdown_requested_.load(std::memory_order_acquire);
+      {
+        delivery_active_guard delivery_guard(degradation_delivery_active_);
+        try {
+          options_.on_worker_failed(failed_worker);
+        } catch (...) {
+          log_host(qcore::logging::level::warning,
+                   "on_worker_failed callback threw",
+                   {{"error", failed_worker.last_error}});
+        }
+      }
+      if (!shutdown_before &&
+          shutdown_requested_.load(std::memory_order_acquire) &&
+          window_ != nullptr) {
+        window_->post_app_message(kShutdownAppMessage);
+      }
+      if (lifecycle_.state() != lifecycle_state::running ||
+          shutdown_requested_.load(std::memory_order_acquire)) {
+        delivering_degradations_ = false;
+        return;
       }
     }
   }

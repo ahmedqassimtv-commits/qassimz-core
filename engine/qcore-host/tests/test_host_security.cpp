@@ -327,13 +327,19 @@ TEST(RuntimeVersion, AtLeastComparesLexicographically) {
 
 TEST(StartupExitCode, MissingAndTooOldRuntimeExitThree) {
   const qcore::error missing = qcore::make_error(
-      qcore::host::kErrorWebView2RuntimeMissing, "missing", "test");
+      qcore::host::kErrorWebView2RuntimeMissing, "missing", "host.webview");
   EXPECT_EQ(qcore::host::exit_code_for_startup_error(missing),
             qcore::host::kExitRuntimeMissing);
   const qcore::error too_old = qcore::make_error(
-      qcore::host::kErrorWebView2RuntimeTooOld, "too old", "test");
+      qcore::host::kErrorWebView2RuntimeTooOld, "too old", "host.webview");
   EXPECT_EQ(qcore::host::exit_code_for_startup_error(too_old),
             qcore::host::kExitRuntimeMissing);
+  // Colliding numeric codes from other categories (e.g. IPC 1001/1002) must
+  // not be misclassified as missing WebView2 Runtime.
+  const qcore::error ipc_collision = qcore::make_error(
+      qcore::host::kErrorWebView2RuntimeMissing, "ipc error", "qcore.ipc");
+  EXPECT_EQ(qcore::host::exit_code_for_startup_error(ipc_collision),
+            qcore::host::kExitStartupFailure);
 }
 
 TEST(StartupExitCode, EveryOtherStartupErrorExitsOne) {
