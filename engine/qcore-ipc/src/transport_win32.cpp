@@ -868,8 +868,8 @@ void named_pipe_transport::disconnect() noexcept {
   impl_->on_pipe_broken();
 }
 
-void named_pipe_transport::fail_writes_for_test() noexcept {
-  impl_->fail_writes_for_test = true;
+void fail_writes_for_test(named_pipe_transport& transport) noexcept {
+  transport.impl_->fail_writes_for_test = true;
 }
 
 void named_pipe_transport::close() noexcept {

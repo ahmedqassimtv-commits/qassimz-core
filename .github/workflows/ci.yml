@@ -673,3 +673,42 @@ jobs:
             crash-dumps/
             out/build/windows-msvc-release/engine/qcore-diagnostics/qcore-crash-test.pdb
           if-no-files-found: error
+
+  unsigned-worker-debug:
+    name: unsigned-worker override (windows-msvc-debug)
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite"
+    steps:
+      - name: Check out
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@6a374c15ba6159a8e91839c73d6be45b3847f6e7 # v1.13.0
+        with:
+          arch: x64
+      - name: Restore vcpkg executable
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: vcpkg-exe-cache
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        if: steps.vcpkg-exe-cache.outputs.cache-hit != 'true'
+        run: .\third_party\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Configure (windows-msvc-debug + QASSIMZ_ALLOW_UNSIGNED_WORKER=ON)
+        run: cmake --preset windows-msvc-debug -DQASSIMZ_ALLOW_UNSIGNED_WORKER=ON
+      - name: Build qcore-host-tests
+        run: cmake --build --preset windows-msvc-debug --target qcore-host-tests
+      - name: Verify Order52 unsigned-override true branch (A-02)
+        run: .\out\build\windows-msvc-debug\bin\qcore-host-tests.exe --gtest_filter=WorkerSupervisor.Order52_UnsignedOverrideCompiledOutInRelease
+

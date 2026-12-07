@@ -57,6 +57,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#ifdef QASSIMZ_TESTING
+#include <map>
+#endif
 #include <memory>
 #include <mutex>
 #include <new>
@@ -68,6 +71,28 @@
 namespace qcore::host {
 
 namespace {
+
+#ifdef QASSIMZ_TESTING
+// A-01: test-seam state lives in a side table keyed by host* rather than
+// as #ifdef QASSIMZ_TESTING members on class host, so host keeps an
+// identical data layout in both test and production builds.
+struct host_test_state {
+  std::string pending_test_message;
+  std::string last_bridge_reply;
+  std::function<void()> pending_test_action;
+  int worker_setup_error_code = 0;
+};
+
+std::mutex& host_test_state_mutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+std::map<const host*, host_test_state>& host_test_states() {
+  static std::map<const host*, host_test_state> states;
+  return states;
+}
+#endif
 
 // Source tag for every log record from this file.
 inline constexpr const char* kLogSource = "host.host";
@@ -302,6 +327,14 @@ host::~host() {
     });
     window_.reset();
   }
+#ifdef QASSIMZ_TESTING
+  try {
+    const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+    host_test_states().erase(this);
+  } catch (...) {
+    (void)0;
+  }
+#endif
 }
 
 qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
@@ -561,7 +594,11 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   instance->worker_failure_notified_ = worker_failed_at_startup;
   instance->worker_setup_failure_ = std::move(worker_setup_failure);
 #ifdef QASSIMZ_TESTING
-  instance->worker_setup_error_code_ = worker_setup_error_code;
+  {
+    const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+    host_test_states()[instance.get()].worker_setup_error_code =
+        worker_setup_error_code;
+  }
 #endif
   // The create() caller is the UI thread: it owns the window created
   // below, the WebView2 STA, and run()'s message loop. Capture its id
@@ -758,10 +795,26 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
         }
 #ifdef QASSIMZ_TESTING
         else if (id == kTestMessageAppMessage) {
-          self->handle_web_message(self->pending_test_message_);
+          std::string msg;
+          {
+            const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+            const auto it = host_test_states().find(self);
+            if (it != host_test_states().end()) {
+              msg = it->second.pending_test_message;
+            }
+          }
+          self->handle_web_message(msg);
         } else if (id == kTestActionAppMessage) {
-          if (self->pending_test_action_) {
-            self->pending_test_action_();
+          std::function<void()> action;
+          {
+            const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+            const auto it = host_test_states().find(self);
+            if (it != host_test_states().end()) {
+              action = it->second.pending_test_action;
+            }
+          }
+          if (action) {
+            action();
           }
         }
 #endif
@@ -1838,7 +1891,10 @@ void host::handle_web_message(const std::string& raw) {
     return;
   }
 #ifdef QASSIMZ_TESTING
-  last_bridge_reply_for_test_ = response.value();
+  {
+    const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+    host_test_states()[this].last_bridge_reply = response.value();
+  }
 #endif
   if (webview_ == nullptr) {
     return;
@@ -1854,14 +1910,29 @@ void host::handle_web_message(const std::string& raw) {
 
 #ifdef QASSIMZ_TESTING
 void host::simulate_web_message_for_test(std::string raw) {
-  pending_test_message_ = std::move(raw);
+  {
+    const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+    host_test_states()[this].pending_test_message = std::move(raw);
+  }
   if (window_ != nullptr) {
     window_->post_app_message(kTestMessageAppMessage);
   }
 }
 
+std::string host::last_bridge_reply_for_test() const {
+  const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+  const auto it = host_test_states().find(this);
+  if (it == host_test_states().end()) {
+    return {};
+  }
+  return it->second.last_bridge_reply;
+}
+
 void host::run_on_ui_for_test(std::function<void()> action) {
-  pending_test_action_ = std::move(action);
+  {
+    const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+    host_test_states()[this].pending_test_action = std::move(action);
+  }
   if (window_ != nullptr) {
     window_->post_app_message(kTestActionAppMessage);
   }
@@ -1875,7 +1946,12 @@ void* host::cached_window_handle_for_test() const {
 void host::poll_worker_status_for_test() { poll_worker_status(); }
 
 int host::worker_setup_error_code_for_test() const {
-  return worker_setup_error_code_;
+  const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+  const auto it = host_test_states().find(this);
+  if (it == host_test_states().end()) {
+    return 0;
+  }
+  return it->second.worker_setup_error_code;
 }
 #endif
 

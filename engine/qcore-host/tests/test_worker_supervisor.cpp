@@ -1092,12 +1092,10 @@ TEST(WorkerSupervisor, ManifestConditional_PresentManifestVerifiedAndGuardCommit
 // release builds (CMake also refuses the option in release
 // configurations, so this is false in every release artifact).
 TEST(WorkerSupervisor, Order52_UnsignedOverrideCompiledOutInRelease) {
-#if defined(NDEBUG)
-  EXPECT_FALSE(worker_supervisor::kAllowUnsignedWorkerCompiled);
+#if defined(QASSIMZ_ALLOW_UNSIGNED_WORKER)
+  EXPECT_TRUE(worker_supervisor::kAllowUnsignedWorkerCompiled);
 #else
-  std::cout << "Order52 allow_unsigned_compiled="
-            << worker_supervisor::kAllowUnsignedWorkerCompiled
-            << " (debug build; release assertion inactive)\n";
+  EXPECT_FALSE(worker_supervisor::kAllowUnsignedWorkerCompiled);
 #endif
 }
 

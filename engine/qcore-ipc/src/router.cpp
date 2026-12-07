@@ -90,6 +90,8 @@ qcore::result<envelope> router::dispatch(const envelope& request) {
     ~depth_guard() noexcept { --depth; }
     depth_guard(const depth_guard&) = delete;
     depth_guard& operator=(const depth_guard&) = delete;
+    depth_guard(depth_guard&&) = delete;
+    depth_guard& operator=(depth_guard&&) = delete;
   } guard(dispatch_depth_);
 
   const auto validator = validators_.find(request.type);

@@ -111,7 +111,11 @@ qcore::result<std::vector<wchar_t>> build_env_block(
       }
     }
     seen_names.push_back(name_value);
-    std::wstring entry = name_value + L"=" + value_wide;
+    std::wstring entry;
+    entry.reserve(name_value.size() + 1U + value_wide.size());
+    entry.append(name_value);
+    entry.push_back(L'=');
+    entry.append(value_wide);
     const qcore::scope_exit wipe_entry([&entry]() noexcept {
       if (!entry.empty()) {
         qcore::security::secure_zero(entry.data(),

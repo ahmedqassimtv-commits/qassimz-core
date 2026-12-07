@@ -506,7 +506,7 @@ TEST_F(IpcTransportTest, F10_WriteFailureAfterDrainCountsDroppedBytes) {
 
   const std::uint64_t dropped_before =
       host_channel->dropped_outbound_bytes();
-  host_transport->fail_writes_for_test();
+  fail_writes_for_test(*host_transport);
   const auto sent = host_channel->send_event("demo.echo", payload);
   ASSERT_TRUE(sent.has_value()) << sent.error().to_string();
   ASSERT_TRUE(host_channel->has_outbound());

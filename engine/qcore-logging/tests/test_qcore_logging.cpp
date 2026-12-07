@@ -483,4 +483,39 @@ TEST(Logging, DroppedCountIsZeroWithoutFilePressure) {
   EXPECT_EQ(log.dropped_count(), 0u);
 }
 
+TEST(Logging, RotatesFilesInNonAsciiArabicDirectory) {
+  TempDir dir;
+  const std::filesystem::path arabic_dir =
+      dir.path() / std::filesystem::path(std::u8string(u8"سجل_التطبيق"));
+  std::error_code ec;
+  ASSERT_TRUE(std::filesystem::create_directories(arabic_dir, ec));
+  ASSERT_FALSE(ec);
+
+  const std::filesystem::path log_path = arabic_dir / "app.log";
+  logger_options options = base_options();
+  options.file_path = log_path;
+  options.max_file_bytes = 128;
+  options.max_rotated_files = 2;
+
+  {
+    logger log(options);
+    for (int i = 0; i < 12; ++i) {
+      log.info("rotation payload line " + std::to_string(i) +
+                   " with enough text to exceed the small rotation limit",
+               "test");
+    }
+    EXPECT_TRUE(log.flush().has_value());
+    EXPECT_FALSE(log.file_error().has_value())
+        << log.file_error().value_or("");
+  }
+
+  std::filesystem::path rotated1 = log_path;
+  rotated1 += ".1";
+  std::filesystem::path rotated2 = log_path;
+  rotated2 += ".2";
+  EXPECT_TRUE(std::filesystem::exists(log_path, ec));
+  EXPECT_TRUE(std::filesystem::exists(rotated1, ec));
+  EXPECT_TRUE(std::filesystem::exists(rotated2, ec));
+}
+
 }  // namespace

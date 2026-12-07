@@ -285,7 +285,6 @@ int run_smoke(int argc, wchar_t** argv) {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
-  static_cast<void>(::SetConsoleOutputCP(CP_UTF8));
   try {
     return run_smoke(argc, argv);
   } catch (const std::exception& ex) {

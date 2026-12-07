@@ -59,7 +59,8 @@ std::string lowercase(std::string_view text) {
   return out;
 }
 
-constexpr std::uintmax_t kMaxConfigFileBytes = 1024U * 1024U;
+constexpr std::uintmax_t kMaxConfigFileBytes =
+    std::uintmax_t{1024} * std::uintmax_t{1024};
 
 }  // namespace
 

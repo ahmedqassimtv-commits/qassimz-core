@@ -124,9 +124,9 @@ logger::~logger() {
         writer_thread_.join();
       }
     } catch (...) {
-      // Joining failed inside a noexcept destructor; terminating avoids
-      // a guaranteed use-after-free on `this` in a detached writer thread.
-      std::terminate();
+      // Never detach writer_thread_ while it holds `this`: leaving it
+      // joinable if join() itself fails avoids a use-after-free.
+      (void)0;
     }
   }
 }
@@ -465,9 +465,17 @@ void logger::writer_loop() {
     try {
       write_line_to_file(line);
     } catch (const std::exception& ex) {
-      record_file_error(std::string("log writer failed: ") + ex.what());
+      try {
+        record_file_error(std::string("log writer failed: ") + ex.what());
+      } catch (...) {
+        (void)0;
+      }
     } catch (...) {
-      record_file_error("log writer failed with unknown error");
+      try {
+        record_file_error("log writer failed with unknown error");
+      } catch (...) {
+        (void)0;
+      }
     }
     {
       const std::lock_guard<std::mutex> lock(queue_mutex_);

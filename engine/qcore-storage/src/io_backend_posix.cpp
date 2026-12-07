@@ -74,11 +74,25 @@ class posix_backend final : public io_backend {
 
   qcore::result<qcore::security::unique_file_handle> open_append(
       const std::filesystem::path& path) override {
-    const int fd =
-        ::open(path.c_str(), O_CREAT | O_APPEND | O_WRONLY | O_CLOEXEC, 0600);
+    const int fd = ::open(
+        path.c_str(), O_CREAT | O_APPEND | O_WRONLY | O_NOFOLLOW | O_CLOEXEC,
+        0600);
     if (fd < 0) {
       return qcore::result<qcore::security::unique_file_handle>::err(
-          posix_error("open append file", errno));
+          open_error("open append file", errno));
+    }
+    struct stat st {};
+    if (::fstat(fd, &st) != 0) {
+      const int err = errno;
+      (void)::close(fd);
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          posix_error("fstat append file", err));
+    }
+    if (!S_ISREG(st.st_mode)) {
+      (void)::close(fd);
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          qcore::error{qcore::errors::kInvalidArgument,
+                       "append target is not a regular file", kCategory});
     }
     return qcore::result<qcore::security::unique_file_handle>::ok(
         qcore::security::unique_file_handle(encode_fd(fd)));
@@ -86,10 +100,24 @@ class posix_backend final : public io_backend {
 
   qcore::result<qcore::security::unique_file_handle> open_read_write(
       const std::filesystem::path& path) override {
-    const int fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    const int fd =
+        ::open(path.c_str(), O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {
       return qcore::result<qcore::security::unique_file_handle>::err(
-          posix_error("open read/write file", errno));
+          open_error("open read/write file", errno));
+    }
+    struct stat st {};
+    if (::fstat(fd, &st) != 0) {
+      const int err = errno;
+      (void)::close(fd);
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          posix_error("fstat read/write file", err));
+    }
+    if (!S_ISREG(st.st_mode)) {
+      (void)::close(fd);
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          qcore::error{qcore::errors::kInvalidArgument,
+                       "read/write target is not a regular file", kCategory});
     }
     return qcore::result<qcore::security::unique_file_handle>::ok(
         qcore::security::unique_file_handle(encode_fd(fd)));
@@ -227,10 +255,32 @@ class posix_backend final : public io_backend {
 
   qcore::result<std::vector<std::uint8_t>> read_all(
       const std::filesystem::path& path) override {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    constexpr std::size_t kMaxReadAllBytes =
+        std::size_t{64} * std::size_t{1024} * std::size_t{1024};
+    const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) {
       return qcore::result<std::vector<std::uint8_t>>::err(
-          posix_error("open file for read", errno));
+          open_error("open file for read", errno));
+    }
+    struct stat st {};
+    if (::fstat(fd, &st) != 0) {
+      const int stat_errno = errno;
+      ::close(fd);
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          posix_error("fstat file for read", stat_errno));
+    }
+    if (!S_ISREG(st.st_mode)) {
+      ::close(fd);
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          qcore::error{qcore::errors::kInvalidArgument,
+                       "read target is not a regular file", kCategory});
+    }
+    if (st.st_size < 0 ||
+        static_cast<std::uint64_t>(st.st_size) > kMaxReadAllBytes) {
+      ::close(fd);
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          qcore::error{errors::kStorageIoFailed,
+                       "file exceeds maximum read_all size", kCategory});
     }
     std::vector<std::uint8_t> out;
     std::array<std::uint8_t, std::size_t{64} * 1024> chunk{};
@@ -248,8 +298,14 @@ class posix_backend final : public io_backend {
       if (got == 0) {
         break;
       }
-      out.insert(out.end(), chunk.begin(),
-                 chunk.begin() + static_cast<std::size_t>(got));
+      const auto got_bytes = static_cast<std::size_t>(got);
+      if (got_bytes > kMaxReadAllBytes - out.size()) {
+        ::close(fd);
+        return qcore::result<std::vector<std::uint8_t>>::err(
+            qcore::error{errors::kStorageIoFailed,
+                         "file exceeds maximum read_all size", kCategory});
+      }
+      out.insert(out.end(), chunk.begin(), chunk.begin() + got);
     }
     ::close(fd);
     return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
