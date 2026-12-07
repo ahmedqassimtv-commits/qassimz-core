@@ -381,7 +381,7 @@ qcore::result<void> verify_single_file_no_reparse(
 #if defined(_WIN32)
   qcore::security::open_file_options open_opts;
   open_opts.access = qcore::security::file_access::read;
-  open_opts.share = qcore::security::file_share::read;
+  open_opts.share = qcore::security::file_share::read_write;
   auto opened = qcore::security::open_file_no_reparse(path, open_opts);
   if (!opened.has_value()) {
     if (opened.error().code ==
