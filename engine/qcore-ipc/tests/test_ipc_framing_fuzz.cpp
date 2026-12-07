@@ -217,7 +217,12 @@ TEST(FramingFuzz, SplitFeedIsDeterministic) {
 void RunA44StructuredGeneratorCoverage() {
   struct FuzzCoverage {
     std::array<std::size_t, 22> length_hits{};
-    std::array<std::size_t, 21> header_byte_hits{};
+    // Fixed wire header is 26 bytes (frame_len[0..3], magic[4..7], ver[8],
+    // kind[9], flags[10], reserved[11], correlation_id[12..19],
+    // type_len[20..21], payload_len[23..26] on a 1-byte-type frame where
+    // byte 22 is the 1-byte type). Sweeping [0..26] mutates all 26 fixed
+    // header bytes plus the type byte.
+    std::array<std::size_t, 27> header_byte_hits{};
     std::size_t bad_magic_hits = 0;
     std::size_t unsupported_version_hits = 0;
     std::size_t frame_too_large_hits = 0;
@@ -292,7 +297,7 @@ void RunA44StructuredGeneratorCoverage() {
   FuzzCoverage cov;
 
   const std::vector<std::uint8_t> base_frame =
-      make_valid_frame(7, "worker.ping", {'o', 'k'});
+      make_valid_frame(7, "x", {'o', 'k'});
   ASSERT_GE(base_frame.size(), cov.header_byte_hits.size());
 
   // 1) Exhaustively cover every length in [0, 21] with both truncated valid
