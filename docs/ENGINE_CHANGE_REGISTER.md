@@ -664,7 +664,7 @@
 | `kDefaultAllowedHost` | `app.qassimz.local` | `qcore-host/include/qcore/host/security.hpp:36` | REG-003 |
 | `kMinimumRuntimeVersion` | 94.0.992.31 | `security.hpp:182` | REG-014 |
 | أكواد الخروج | 0 نظيف، 1 فشل بدء، 2 فشل إنهاء، 3 Runtime مفقود، 4 فشل المتصفح | `host.hpp:49-53` | REG-004 |
-| قيد payload | لا arrays في أي payload (البارسر يرفضها) | `qcore-json/src/json.cpp:201`، `CI_GUARDRAILS §13` | REG-041 |
+| قيد payload | لا arrays في أي payload (البارسر يرفضها) | `qcore-json/src/json.cpp:214`، `CI_GUARDRAILS §13` | REG-041 |
 
 ### 3.2 IPC
 
@@ -807,4 +807,4 @@
 6. **أعداد الاختبارات في §3.7 تتغير مع كل PR يضيف اختبارًا.** هي صحيحة عند `78d7b8c` فقط.
 7. **القيم في §3 مقروءة من الشجرة، لا من الوثائق.** لو تعارضت وثيقة مع header، الـ header هو الصحيح، ويُصحَّح السجل.
 8. **ما لا يغطيه هذا السجل:** سلوك `.github/actions/**` بالتفصيل، ومحتوى مستندات الأبحاث الستة (REG-035)، وتاريخ ما قبل أول كوميت (`5b24385`).
-9. **إحالة سطر قديمة في وثيقة BULK-01:** الوثيقة تستشهد بـ `engine/qcore-json/src/json.cpp:183` كموضع رفض الـ arrays، والرفض الفعلي في `json.cpp:201`. المرجع في `CI_GUARDRAILS §13` صحيح في المعنى وخاطئ في رقم السطر. يُصحَّح عند أول PR يلمس الوثيقة.
+9. **إحالة سطر صُحِّحت (2026-12-07):** كانت الوثيقة تستشهد بـ `engine/qcore-json/src/json.cpp:183` ثم `:201` كموضع رفض الـ arrays، والرفض الفعلي في `json.cpp:214` (`return bad_json("arrays are not supported")`). صُحِّحت المواضع الأربعة: `CI_GUARDRAILS §13`، و`QCORE_BULK_TRANSFER_DESIGN §4`، وجدول §3.1 هنا.
