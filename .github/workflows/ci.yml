@@ -483,6 +483,17 @@ jobs:
         run: |
           $objs = @(Get-ChildItem out/build/windows-msvc-analyze -Recurse -Filter '*.obj')
           Write-Output "analyze coverage: $($objs.Count) objects compiled with /analyze in the single build"
+          # Strict floor: 113 objects measured on run #273 for this tree;
+          # the floor sits just below that so a collapse in analyzed
+          # coverage (e.g. the analyze build silently producing nothing)
+          # fails loudly instead of passing with a printed count.
+          $minimum = 110
+          if ($objs.Count -lt $minimum) {
+            Write-Output "::error::analyzed object count $($objs.Count) is below the expected minimum $minimum"
+            "## Analyzed-objects gate`n`nAnalyzed objects: $($objs.Count) (minimum $minimum) - FAIL" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 1
+          }
+          "## Analyzed-objects gate`n`nAnalyzed objects: $($objs.Count) (minimum $minimum) - ok" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Test (analyzed build)
         # KEPT by design: this is the only job that runs the test suite
         # against the /analyze-built binaries, and it runs exactly
