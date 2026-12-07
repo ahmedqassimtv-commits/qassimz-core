@@ -682,22 +682,21 @@ jobs:
       VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite"
     steps:
       - name: Check out
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: recursive
+          submodules: true
       - name: Set up MSVC environment
-        uses: ilammy/msvc-dev-cmd@6a374c15ba6159a8e91839c73d6be45b3847f6e7 # v1.13.0
-        with:
-          arch: x64
+        uses: ./.github/actions/setup-msvc
       - name: Restore vcpkg executable
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: vcpkg-exe-cache
         with:
           path: third_party/vcpkg/vcpkg.exe
           key: vcpkg-exe-${{ runner.os }}-ba33ef1a
       - name: Bootstrap vcpkg
-        if: steps.vcpkg-exe-cache.outputs.cache-hit != 'true'
-        run: .\third_party\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
       - name: Restore vcpkg binary cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
