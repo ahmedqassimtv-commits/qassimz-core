@@ -306,6 +306,104 @@ qcore::result<void> harden_dll_loading(dll_search_scope scope) {
   return qcore::result<void>::ok();
 }
 
+// Re-applies the protected DACL to every pre-existing child of the data
+// directory (direct and nested). Setting the DACL on the directory alone
+// leaves explicit ACEs on existing children untouched, so a child created
+// before the directory was secured would keep weaker access. Any reparse
+// point among the children is refused: following it could redirect the
+// DACL change (or later data access) outside the secured tree.
+qcore::result<void> apply_dacl_to_existing_children(
+    const std::filesystem::path& dir, PACL acl) {
+  std::wstring pattern = dir.wstring();
+  if (pattern.empty() || pattern.back() != L'\\') {
+    pattern += L'\\';
+  }
+  pattern += L'*';
+  WIN32_FIND_DATAW find_data{};
+  HANDLE find_handle = ::FindFirstFileW(pattern.c_str(), &find_data);
+  if (find_handle == INVALID_HANDLE_VALUE) {
+    const DWORD error = ::GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND) {
+      return qcore::result<void>::ok();
+    }
+    return qcore::result<void>::err(win32_error(
+        errors::kSecurityDaclFailed,
+        "enumerating data directory children failed", error));
+  }
+  std::vector<std::filesystem::path> children;
+  qcore::result<void> outcome = qcore::result<void>::ok();
+  do {
+    const std::wstring name = find_data.cFileName;
+    if (name == L"." || name == L"..") {
+      continue;
+    }
+    if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+      outcome = qcore::result<void>::err(security_error(
+          errors::kSecurityReparsePointRejected,
+          "data directory contains a reparse point; refusing to "
+          "secure it"));
+      break;
+    }
+    children.push_back(dir / std::filesystem::path(name));
+  } while (::FindNextFileW(find_handle, &find_data) != FALSE);
+  if (outcome.has_value()) {
+    const DWORD error = ::GetLastError();
+    if (error != ERROR_NO_MORE_FILES) {
+      outcome = qcore::result<void>::err(win32_error(
+          errors::kSecurityDaclFailed,
+          "enumerating data directory children failed", error));
+    }
+  }
+  ::FindClose(find_handle);
+  if (!outcome.has_value()) {
+    return outcome;
+  }
+  for (const auto& child : children) {
+    HANDLE raw = ::CreateFileW(
+        child.c_str(), WRITE_DAC | READ_CONTROL,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (raw == INVALID_HANDLE_VALUE) {
+      return qcore::result<void>::err(win32_error(
+          errors::kSecurityDaclFailed,
+          "opening data directory child failed", ::GetLastError()));
+    }
+    unique_file_handle handle(raw);
+    FILE_BASIC_INFO info{};
+    if (::GetFileInformationByHandleEx(handle.native_handle(), FileBasicInfo,
+                                       &info, sizeof(info)) == FALSE) {
+      return qcore::result<void>::err(win32_error(
+          errors::kIoError,
+          "GetFileInformationByHandleEx failed on data directory child",
+          ::GetLastError()));
+    }
+    if ((info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+      return qcore::result<void>::err(security_error(
+          errors::kSecurityReparsePointRejected,
+          "data directory child is a reparse point; refusing to "
+          "secure it"));
+    }
+    const DWORD status = ::SetSecurityInfo(
+        handle.native_handle(), SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        nullptr, nullptr, acl, nullptr);
+    if (status != ERROR_SUCCESS) {
+      return qcore::result<void>::err(win32_error(
+          errors::kSecurityDaclFailed,
+          "applying DACL to data directory child failed", status));
+    }
+    if ((info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+      qcore::result<void> nested =
+          apply_dacl_to_existing_children(child, acl);
+      if (!nested.has_value()) {
+        return nested;
+      }
+    }
+  }
+  return qcore::result<void>::ok();
+}
+
 qcore::result<void> secure_data_directory(
     const std::filesystem::path& directory) {
   if (directory.empty()) {
@@ -540,6 +638,11 @@ qcore::result<void> secure_data_directory(
         code, "SetSecurityInfo failed on data directory", sec_status));
   }
 
+  qcore::result<void> children_result =
+      apply_dacl_to_existing_children(absolute, acl_guard.acl);
+  if (!children_result.has_value()) {
+    return children_result;
+  }
   return qcore::result<void>::ok();
 }
 

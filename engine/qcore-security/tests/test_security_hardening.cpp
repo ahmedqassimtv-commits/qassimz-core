@@ -403,6 +403,66 @@ TEST(SecurityHardeningTest, SecureDataDirectoryReSecuresExistingWeakDacl) {
   assert_dacl_is_protected_current_user_only(dir);
 }
 
+TEST(SecurityHardeningTest, SecureDataDirectoryReappliesDaclToChildren) {
+  temp_test_dir scratch(L"qcore-data-dir-children-");
+  const auto dir = scratch.path / "data";
+  const auto subdir = dir / "nested";
+  ASSERT_TRUE(std::filesystem::create_directories(subdir));
+  const auto child_file = subdir / "secret.txt";
+  {
+    std::ofstream out(child_file);
+    ASSERT_TRUE(out.is_open());
+    out << "secret";
+  }
+  const auto grant_everyone_read = [](const std::filesystem::path& path) {
+    sid_guard everyone_sid;
+    ASSERT_TRUE(
+        sid_guard::create_well_known(WinWorldSid, everyone_sid).has_value());
+    PSECURITY_DESCRIPTOR old_sd = nullptr;
+    PACL old_dacl = nullptr;
+    ASSERT_EQ(::GetNamedSecurityInfoW(
+                  path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                  nullptr, nullptr, &old_dacl, nullptr, &old_sd),
+              ERROR_SUCCESS);
+    local_free_guard sd_guard(old_sd);
+    EXPLICIT_ACCESS_W ea{};
+    ea.grfAccessPermissions = FILE_GENERIC_READ;
+    ea.grfAccessMode = GRANT_ACCESS;
+    ea.grfInheritance = NO_INHERITANCE;
+    ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    ea.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+    ea.Trustee.ptstrName = static_cast<LPWSTR>(everyone_sid.get());
+    PACL merged = nullptr;
+    ASSERT_EQ(::SetEntriesInAclW(1, &ea, old_dacl, &merged), ERROR_SUCCESS);
+    local_free_guard merged_guard(merged);
+    ASSERT_EQ(::SetNamedSecurityInfoW(
+                  const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
+                  DACL_SECURITY_INFORMATION, nullptr, nullptr, merged,
+                  nullptr),
+              ERROR_SUCCESS);
+  };
+  grant_everyone_read(subdir);
+  grant_everyone_read(child_file);
+  ASSERT_TRUE(secure_data_directory(dir).has_value());
+  assert_dacl_is_protected_current_user_only(dir);
+  assert_dacl_is_protected_current_user_only(subdir);
+  assert_dacl_is_protected_current_user_only(child_file);
+}
+
+TEST(SecurityHardeningTest, SecureDataDirectoryRefusesReparseChild) {
+  temp_test_dir scratch(L"qcore-data-dir-reparse-child-");
+  const auto dir = scratch.path / "data";
+  const auto outside = scratch.path / "outside";
+  ASSERT_TRUE(std::filesystem::create_directories(dir));
+  ASSERT_TRUE(std::filesystem::create_directories(outside));
+  const auto junction = dir / "link";
+  ASSERT_TRUE(create_ntfs_junction(junction, outside));
+  const auto secured = secure_data_directory(dir);
+  ASSERT_FALSE(secured.has_value());
+  EXPECT_EQ(secured.error().code,
+            qcore::security::errors::kSecurityReparsePointRejected);
+}
+
 TEST(SecurityHardeningTest, SecureDataDirectoryArabicPathWorksEndToEnd) {
   temp_test_dir scratch(L"arabic");
   const std::filesystem::path arabic_root =
