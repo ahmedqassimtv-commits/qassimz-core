@@ -5,12 +5,12 @@
 
 namespace qcore {
 
-// Engine version components (0.2.1 — v0.2.1 close: urgent + cleanup waves).
+// Engine version components (0.3.0 — Phase 05/06 release).
 int version_major();
 int version_minor();
 int version_patch();
 
-// "0.2.1" — built from the components above.
+// "0.3.0" — built from the components above.
 std::string version_string();
 
 // "QASSIMZ Core".
