@@ -213,7 +213,7 @@ if(QASSIMZ_BUILD_TESTS)
   # following the qcore-storage-lock-holder pattern: the test launches
   # it through the QCORE_ACTIVATION_HOLDER_PATH compile definition.
   add_executable(qcore-host-activation-holder tests/activation_holder.cpp)
-  qcore_apply_hardening(qcore-host-activation-holder)
+  qassimz_configure_test_target(qcore-host-activation-holder)
   target_link_libraries(qcore-host-activation-holder PRIVATE
     qcore-host
   )
