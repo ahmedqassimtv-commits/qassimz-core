@@ -139,7 +139,9 @@ jobs:
         if: matrix.run-tests
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
-        run: python .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
+        run: |
+          python .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
+          python .github/scripts/check_junit_counts.py --build-dir out/build/${{ matrix.preset }} out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
       # D-29: CFG/CET alone is not the hardening set — the check
       # also pins /DEPENDENTLOADFLAG per binary and covers
       # qcore-crash-test, which the old inline step never looked at.
@@ -283,7 +285,9 @@ jobs:
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
-        run: python3 .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
+        run: |
+          python3 .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
+          python3 .github/scripts/check_junit_counts.py --build-dir out/build/${{ matrix.preset }} out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
 
   # Static analysis (Order 39): full clang-tidy is sharded into 6
   # parallel jobs over compile_commands.json (index % 6 == shard,
@@ -502,7 +506,9 @@ jobs:
       - name: GTEST_SKIP gate (analyzed build)
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
-        run: python .github/scripts/check_gtest_skips.py out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
+        run: |
+          python .github/scripts/check_gtest_skips.py out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
+          python .github/scripts/check_junit_counts.py --build-dir out/build/windows-msvc-analyze out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
 
   crash-test:
     # Phase 2: deliberate-crash proof. A plain release build (NO ASan —
