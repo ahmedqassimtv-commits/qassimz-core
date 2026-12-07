@@ -98,6 +98,13 @@ function(qassimz_configure_test_target target)
   # are visible only under QASSIMZ_TESTING, defined for test targets
   # alone so the shipped library surface never carries them (PR D).
   target_compile_definitions(${target} PRIVATE QASSIMZ_TESTING)
+  # C6326 is a false positive from GoogleTest's GTEST_AMBIGUOUS_ELSE_BLOCKER_,
+  # which expands to "switch (0) case 0: default:" in every EXPECT_*/ASSERT_*
+  # (gtest/internal/gtest-port.h:711), and /analyze:external- cannot suppress
+  # it because the expansion happens inside the test .cpp.
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /wd6326)
+  endif()
 endfunction()
 
 # Hardens OS import-table DLL search order on Windows executables (Phase 05

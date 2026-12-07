@@ -522,3 +522,10 @@ supported")` عند `engine/qcore-json/src/json.cpp:201`،
 - **الإعفاء الوحيد:** PR كل مساراته تحت `engine/` واقعة تحت `engine/<module>/tests/` أو هي `engine/<module>/tests/CMakeLists.txt`. مفيش إعفاء تاني.
 - **مكان الإنفاذ:** الـ workflow `.github/workflows/engine-register.yml`، الجوب `engine-register`، السكربت `.github/scripts/check_engine_register.py`. البوابة الحمرا بتمنع الدمج، والبوابة ميكانيكية مش عادة مراجعة.
 - **ليه workflow مستقل مش جوب جوّه ci.yml:** لأن `pull_request.paths-ignore` في ci.yml بيغطي `docs/**` و`**/*.md`، فـ PR توثيقي بس مش بيبدأ أي رن أصلًا؛ بوابة جوّه ci.yml ممكن تغيب بالظبط لما PR توثيقي يلمس السجل. الـ workflow المستقل ملوش فلاتر مسارات وبيشتغل على كل PR لـ main.
+
+## 15. Known third-party false positive: MSVC C6326 from GoogleTest (2026-12-07)
+
+- **What fires:** MSVC `/analyze` warning C6326 on `EXPECT_*`/`ASSERT_*` in test code.
+- **Where it comes from:** GoogleTest's `GTEST_AMBIGUOUS_ELSE_BLOCKER_`, which expands to `switch (0) case 0: default:` in every `EXPECT_*`/`ASSERT_*` (`gtest/internal/gtest-port.h:711`).
+- **Why it cannot be suppressed at the source:** `/analyze:external-` cannot suppress it because the expansion happens inside the test `.cpp`, not in an external header.
+- **Suppression scope:** the C6326 suppression is limited to test targets only, applied via `qassimz_configure_test_target` in `cmake/QassimzCompiler.cmake`. It is not applied to libraries, not set globally, not in `CMakePresets.json`, and not per-file; no per-file pragma suppression is used.
