@@ -538,6 +538,13 @@ int wmain(int argc, wchar_t* argv[]) {
 #endif
         const auto flushed = transport->pump();
         if (!flushed.has_value()) {
+          if (flushed.error().code == qcore::ipc::errors::kIpcNotConnected) {
+            std::fprintf(stderr,
+                         "qassimz-ipc-worker: peer disconnected during "
+                         "shutdown drain: %s\n",
+                         flushed.error().to_string().c_str());
+            return 4;
+          }
           std::fprintf(stderr, "qassimz-ipc-worker: drain pump failed: %s\n",
                        flushed.error().to_string().c_str());
           return 2;
