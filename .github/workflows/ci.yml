@@ -273,6 +273,9 @@ jobs:
           ${{ github.workspace }}/.llvm-22.1.8/bin/clang-tidy --version
           cmake --preset linux-gcc-debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
           python3 .github/scripts/tidy_nonwindows.py --build-dir out/build/linux-gcc-debug --clang-tidy ${{ github.workspace }}/.llvm-22.1.8/bin/clang-tidy
+      - name: Suppression ratchet gate
+        if: matrix.preset == 'linux-gcc-debug'
+        run: python3 .github/scripts/check_suppressions.py
       - name: Timeout gate (D-17)
         run: python3 .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
