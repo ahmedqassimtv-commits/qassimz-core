@@ -45,7 +45,7 @@ image_document make_layered_psd_doc(color_mode mode, bit_depth depth) {
   bg.width = 4;
   bg.height = 4;
   bg.channel_count = ch;
-  bg.pixels.assign(4U * 4U * ch * sb, 0x55U);
+  bg.pixels.assign(std::size_t{4} * 4U * ch * sb, 0x55U);
   bg.mask = layer_mask{0, 0, 4, 4, 255, true, false,
                        std::vector<std::uint8_t>(16U * sb, 0xCCU)};
   bg.effects.push_back(layer_effect{"lfx2", true, {1, 2, 3, 4}});
@@ -110,7 +110,7 @@ TEST(ImagePsd, RoundTripPhasesAToCEditAndPreserveUnrepresentedBlocks) {
   EXPECT_EQ(base2->blend, blend_mode::multiply);
   EXPECT_FALSE(base2->visible);
   ASSERT_TRUE(base2->mask.has_value());
-  EXPECT_EQ(base2->mask->pixels.size(), 16U);
+  if (base2->mask.has_value()) { EXPECT_EQ(base2->mask->pixels.size(), 16U); }
   ASSERT_EQ(base2->effects.size(), 1U);
   EXPECT_EQ(base2->effects[0].kind, "lfx2");
   ASSERT_EQ(base2->preserved_blocks.size(), 1U);
@@ -122,13 +122,13 @@ TEST(ImagePsd, RoundTripPhasesAToCEditAndPreserveUnrepresentedBlocks) {
   ASSERT_NE(txt2, nullptr);
   EXPECT_EQ(txt2->kind, layer_kind::text);
   ASSERT_TRUE(txt2->text.has_value());
-  EXPECT_EQ(txt2->text->text, "QASSIMZ");
+  if (txt2->text.has_value()) { EXPECT_EQ(txt2->text->text, "QASSIMZ"); }
 
   const auto* adj2 = reopened.value().find_layer_by_name("Curves");
   ASSERT_NE(adj2, nullptr);
   EXPECT_EQ(adj2->kind, layer_kind::adjustment);
   ASSERT_TRUE(adj2->adjustment.has_value());
-  EXPECT_EQ(adj2->adjustment->kind, "curv");
+  if (adj2->adjustment.has_value()) { EXPECT_EQ(adj2->adjustment->kind, "curv"); }
   EXPECT_EQ(reopened.value().icc_profile, doc.icc_profile);
   EXPECT_EQ(reopened.value().preserved_blocks.size(), 2U);
 }

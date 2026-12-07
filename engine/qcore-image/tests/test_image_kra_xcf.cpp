@@ -40,7 +40,7 @@ TEST(ImageKraXcf, KritaRoundTripEditAndPreserveExtraEntry) {
   paint.width = 4;
   paint.height = 4;
   paint.channel_count = 4;
-  paint.pixels.assign(4U * 4U * 4U, 0x99U);
+  paint.pixels.assign(std::size_t{4} * 4U * 4U, 0x99U);
   grp.children.push_back(paint);
   doc.layers.push_back(grp);
   doc.add_preserved_block(
@@ -81,7 +81,7 @@ TEST(ImageKraXcf, XcfRoundTripEditAndPreserveUnknownProperties) {
   l1.width = 4;
   l1.height = 4;
   l1.channel_count = 4;
-  l1.pixels.assign(4U * 4U * 4U, 0x22U);
+  l1.pixels.assign(std::size_t{4} * 4U * 4U, 0x22U);
 
   layer l2;
   l2.kind = layer_kind::raster;
@@ -91,7 +91,7 @@ TEST(ImageKraXcf, XcfRoundTripEditAndPreserveUnknownProperties) {
   l2.width = 4;
   l2.height = 4;
   l2.channel_count = 4;
-  l2.pixels.assign(4U * 4U * 4U, 0x88U);
+  l2.pixels.assign(std::size_t{4} * 4U * 4U, 0x88U);
   l2.preserved_blocks.push_back(
       preserved_block{"21", "xcf_layer_prop", {1, 2, 3, 4}});
 

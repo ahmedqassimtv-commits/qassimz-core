@@ -35,7 +35,7 @@ TEST(ImageDocument, HoldsAllLayerKindsAndPreservationSlots) {
   bg.width = 4;
   bg.height = 4;
   bg.channel_count = 4;
-  bg.pixels.assign(4U * 4U * 4U, 0x80U);
+  bg.pixels.assign(std::size_t{4} * 4U * 4U, 0x80U);
   bg.mask = layer_mask{0, 0, 4, 4, 255, true, false,
                        std::vector<std::uint8_t>(16U, 0xFFU)};
   bg.effects.push_back(layer_effect{"dsdw", true, {1, 2, 3}});
@@ -67,8 +67,12 @@ TEST(ImageDocument, HoldsAllLayerKindsAndPreservationSlots) {
 
   EXPECT_TRUE(qcore::image::validate_document(doc).has_value());
   EXPECT_EQ(doc.total_layer_count(), 4U);
-  ASSERT_NE(doc.find_layer_by_name("Title"), nullptr);
-  EXPECT_EQ(doc.find_layer_by_name("Title")->text->text, "Hello");
+  const auto* title = doc.find_layer_by_name("Title");
+  ASSERT_NE(title, nullptr);
+  ASSERT_TRUE(title->text.has_value());
+  if (title->text.has_value()) {
+    EXPECT_EQ(title->text->text, "Hello");
+  }
   ASSERT_EQ(doc.preserved_blocks.size(), 1U);
   EXPECT_EQ(doc.preserved_blocks[0].tag, "SoLd");
   EXPECT_EQ(doc.preserved_blocks[0].bytes, (std::vector<std::uint8_t>{9, 8, 7, 6}));

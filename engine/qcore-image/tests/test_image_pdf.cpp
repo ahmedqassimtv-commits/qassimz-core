@@ -94,7 +94,7 @@ TEST(ImagePdf, ImportsEditableTextContentFromPageStream) {
   ASSERT_NE(txt, nullptr);
   EXPECT_EQ(txt->kind, layer_kind::text);
   ASSERT_TRUE(txt->text.has_value());
-  EXPECT_EQ(txt->text->text, "Hello PDF");
+  if (txt->text.has_value()) { EXPECT_EQ(txt->text->text, "Hello PDF"); }
 }
 
 }  // namespace

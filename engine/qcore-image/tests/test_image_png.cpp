@@ -82,7 +82,7 @@ TEST(ImagePng, RoundTrip16BitWithAlpha) {
   l.width = 2;
   l.height = 2;
   l.channel_count = 4;
-  l.pixels.resize(2U * 2U * 4U * 2U);
+  l.pixels.resize(std::size_t{2} * 2U * 4U * 2U);
   for (std::size_t i = 0; i < l.pixels.size(); ++i) {
     l.pixels[i] = static_cast<std::uint8_t>((i * 37U + 11U) & 0xFFU);
   }
@@ -98,7 +98,7 @@ TEST(ImagePng, RoundTrip16BitWithAlpha) {
 
 TEST(ImagePng, DecodesAdam7InterlacedPng) {
   // Build a valid 4x4 RGBA Adam7 interlaced PNG with distinct pixels.
-  std::vector<std::uint8_t> expected(4U * 4U * 4U);
+  std::vector<std::uint8_t> expected(std::size_t{4} * 4U * 4U);
   for (std::uint32_t y = 0; y < 4U; ++y) {
     for (std::uint32_t x = 0; x < 4U; ++x) {
       const std::size_t idx = (static_cast<std::size_t>(y) * 4U + x) * 4U;

@@ -53,18 +53,23 @@ std::string xml_escape(std::string_view in) {
   return out;
 }
 
-std::string extract_attr(std::string_view tag, std::string_view attr) {
-  const std::string needle = std::string(attr) + "=\"";
-  const std::size_t pos = tag.find(needle);
+struct xml_attr_query {
+  std::string_view tag;
+  std::string_view attr;
+};
+
+std::string extract_attr(xml_attr_query q) {
+  const std::string needle = std::string(q.attr) + "=\"";
+  const std::size_t pos = q.tag.find(needle);
   if (pos == std::string_view::npos) {
     return {};
   }
   const std::size_t start = pos + needle.size();
-  const std::size_t end = tag.find('"', start);
+  const std::size_t end = q.tag.find('"', start);
   if (end == std::string_view::npos) {
     return {};
   }
-  return std::string(tag.substr(start, end - start));
+  return std::string(q.tag.substr(start, end - start));
 }
 
 std::string blend_to_kra(blend_mode m) {
@@ -209,19 +214,19 @@ qcore::result<image_document> decode_kra(std::span<const std::uint8_t> bytes) {
     pos = gt + 1U;
 
     if (tag.rfind("IMAGE", 0U) == 0U) {
-      const auto w = extract_attr(tag, "width");
-      const auto h = extract_attr(tag, "height");
+      const auto w = extract_attr({tag, "width"});
+      const auto h = extract_attr({tag, "height"});
       if (!w.empty()) doc.width = static_cast<std::uint32_t>(std::stoul(w));
       if (!h.empty()) doc.height = static_cast<std::uint32_t>(std::stoul(h));
     } else if (tag.rfind("layer ", 0U) == 0U) {
-      const auto ntype = extract_attr(tag, "nodetype");
+      const auto ntype = extract_attr({tag, "nodetype"});
       if (ntype == "grouplayer") {
         layer grp;
         grp.id = next_id++;
         grp.kind = layer_kind::group;
-        grp.name = extract_attr(tag, "name");
-        grp.visible = (extract_attr(tag, "visible") != "0");
-        const auto op = extract_attr(tag, "opacity");
+        grp.name = extract_attr({tag, "name"});
+        grp.visible = (extract_attr({tag, "visible"}) != "0");
+        const auto op = extract_attr({tag, "opacity"});
         if (!op.empty()) {
           grp.opacity = static_cast<std::uint8_t>(std::stoul(op));
         }
@@ -230,18 +235,18 @@ qcore::result<image_document> decode_kra(std::span<const std::uint8_t> bytes) {
         layer l;
         l.id = next_id++;
         l.kind = layer_kind::raster;
-        l.name = extract_attr(tag, "name");
-        l.visible = (extract_attr(tag, "visible") != "0");
-        const auto op = extract_attr(tag, "opacity");
+        l.name = extract_attr({tag, "name"});
+        l.visible = (extract_attr({tag, "visible"}) != "0");
+        const auto op = extract_attr({tag, "opacity"});
         if (!op.empty()) {
           l.opacity = static_cast<std::uint8_t>(std::stoul(op));
         }
-        const auto xs = extract_attr(tag, "x");
-        const auto ys = extract_attr(tag, "y");
+        const auto xs = extract_attr({tag, "x"});
+        const auto ys = extract_attr({tag, "y"});
         if (!xs.empty()) l.x = std::stoi(xs);
         if (!ys.empty()) l.y = std::stoi(ys);
-        l.blend = kra_to_blend(extract_attr(tag, "compositeop"));
-        const auto fname = extract_attr(tag, "filename");
+        l.blend = kra_to_blend(extract_attr({tag, "compositeop"}));
+        const auto fname = extract_attr({tag, "filename"});
         const std::string zpath = "document/layers/" + fname + ".png";
         const auto pit = by_name.find(zpath);
         if (pit != by_name.end()) {

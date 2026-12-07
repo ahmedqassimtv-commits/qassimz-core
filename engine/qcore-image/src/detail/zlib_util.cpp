@@ -82,7 +82,7 @@ qcore::result<std::vector<std::uint8_t>> inflate_with_options(
         errors::kCompressionError, "zlib inflateInit2 failed", "image"));
   }
   std::vector<std::uint8_t> out;
-  std::array<std::uint8_t, 16384> chunk_buf{};
+  std::vector<std::uint8_t> chunk_buf(16384U);
   std::size_t in_offset = 0;
   int rc = Z_OK;
   while (rc != Z_STREAM_END) {

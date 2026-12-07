@@ -44,15 +44,15 @@ TEST(ImageSvg, RendersShapesPathsGradientsAndClipPathWithinTolerance) {
   EXPECT_GT(px[0], 230U);
   EXPECT_LT(px[2], 30U);
   // Pixel (3, 3) inside translated green rect & inside clipPath (x < 8): pure green.
-  const std::size_t p33 = (3U * 16U + 3U) * 4U;
+  const std::size_t p33 = (std::size_t{3} * 16U + 3U) * 4U;
   EXPECT_EQ(px[p33 + 0U], 0U);
   EXPECT_EQ(px[p33 + 1U], 255U);
   EXPECT_EQ(px[p33 + 2U], 0U);
   // Pixel (10, 3) clipped out by clipPath (x >= 8): gradient, NOT green.
-  const std::size_t p10_3 = (3U * 16U + 10U) * 4U;
+  const std::size_t p10_3 = (std::size_t{3} * 16U + 10U) * 4U;
   EXPECT_EQ(px[p10_3 + 1U], 0U);
   // Pixel (12, 12) inside white path polygon: pure white.
-  const std::size_t p12 = (12U * 16U + 12U) * 4U;
+  const std::size_t p12 = (std::size_t{12} * 16U + 12U) * 4U;
   EXPECT_EQ(px[p12 + 0U], 255U);
   EXPECT_EQ(px[p12 + 1U], 255U);
   EXPECT_EQ(px[p12 + 2U], 255U);

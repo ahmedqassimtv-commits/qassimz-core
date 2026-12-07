@@ -108,32 +108,39 @@ std::size_t tiff_type_size(std::uint16_t type) {
   }
 }
 
+struct tiff_array_desc {
+  std::uint16_t type = 0;
+  std::uint32_t count = 0;
+  std::uint32_t val_or_off = 0;
+  bool le = true;
+};
+
 std::vector<std::uint32_t> read_u32_array(std::span<const std::uint8_t> bytes,
-                                          std::uint16_t type,
-                                          std::uint32_t count,
-                                          std::uint32_t val_or_off,
-                                          bool le) {
+                                          tiff_array_desc d) {
   std::vector<std::uint32_t> out;
-  const std::size_t esz = tiff_type_size(type);
-  if (count == 1U && esz <= 4U) {
-    if (type == 3U) {
-      out.push_back(le ? (val_or_off & 0xFFFFU) : ((val_or_off >> 16U) & 0xFFFFU));
+  const std::size_t esz = tiff_type_size(d.type);
+  if (d.count == 1U && esz <= 4U) {
+    if (d.type == 3U) {
+      out.push_back(d.le ? (d.val_or_off & 0xFFFFU)
+                         : ((d.val_or_off >> 16U) & 0xFFFFU));
     } else {
-      out.push_back(val_or_off);
+      out.push_back(d.val_or_off);
     }
     return out;
   }
-  const std::size_t total = static_cast<std::size_t>(count) * esz;
-  if (static_cast<std::size_t>(val_or_off) + total > bytes.size()) {
+  const std::size_t total = static_cast<std::size_t>(d.count) * esz;
+  if (static_cast<std::size_t>(d.val_or_off) + total > bytes.size()) {
     return out;
   }
-  out.reserve(count);
-  for (std::uint32_t i = 0; i < count; ++i) {
-    const std::uint8_t* p = bytes.data() + val_or_off + i * esz;
-    if (type == 3U) {
-      out.push_back(rd16(p, le));
-    } else if (type == 4U) {
-      out.push_back(rd32(p, le));
+  out.reserve(d.count);
+  for (std::uint32_t i = 0; i < d.count; ++i) {
+    const std::uint8_t* p =
+        bytes.data() + static_cast<std::size_t>(d.val_or_off) +
+        static_cast<std::size_t>(i) * esz;
+    if (d.type == 3U) {
+      out.push_back(rd16(p, d.le));
+    } else if (d.type == 4U) {
+      out.push_back(rd32(p, d.le));
     } else {
       out.push_back(p[0]);
     }
@@ -206,7 +213,8 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
     const std::uint32_t count = rd32(bytes.data() + epos + 4U, le);
     const std::uint32_t val_off = rd32(bytes.data() + epos + 8U, le);
 
-    const auto vals = read_u32_array(bytes, type, count, val_off, le);
+    const auto vals =
+        read_u32_array(bytes, tiff_array_desc{type, count, val_off, le});
     const auto raw_tag_bytes = [&]() -> std::vector<std::uint8_t> {
       const std::size_t n = static_cast<std::size_t>(count) * tiff_type_size(type);
       if (n <= 4U) {
@@ -384,7 +392,9 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
             const std::size_t src_off =
                 static_cast<std::size_t>(py) * tile_w * bpp;
             const std::size_t dst_off =
-                (static_cast<std::size_t>(dy) * width + tx * tile_w) * bpp;
+                (static_cast<std::size_t>(dy) * width +
+                 static_cast<std::size_t>(tx) * tile_w) *
+                bpp;
             if (src_off + copy_w * bpp <= tdata.size()) {
               std::memcpy(pixels.data() + dst_off, tdata.data() + src_off,
                           copy_w * bpp);
@@ -498,7 +508,8 @@ qcore::result<std::vector<std::uint8_t>> encode_tiff(
               std::min<std::uint32_t>(tsz, doc.width - tx * tsz);
           std::memcpy(tile.data() + static_cast<std::size_t>(py) * tsz * bpp,
                       flat.data() +
-                          (static_cast<std::size_t>(dy) * doc.width + tx * tsz) *
+                          (static_cast<std::size_t>(dy) * doc.width +
+                           static_cast<std::size_t>(tx) * tsz) *
                               bpp,
                       cw * bpp);
         }

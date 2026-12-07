@@ -161,13 +161,6 @@ struct bit_reader {
       if (b == 0xFFU) {
         if (pos < data.size() && data[pos] == 0x00U) {
           ++pos;  // byte stuffing
-        } else if (pos < data.size() && data[pos] >= 0xD0U &&
-                   data[pos] <= 0xD7U) {
-          // Unexpected RST inside entropy; rewind so caller sees it.
-          --pos;
-          bit_buf <<= 8U;
-          bit_count += 8;
-          continue;
         } else {
           --pos;
           bit_buf <<= 8U;
@@ -201,9 +194,11 @@ struct bit_reader {
       code = (code << 1) | read_bits(1);
       if (tbl.max_code[static_cast<std::size_t>(len)] >= 0 &&
           code <= tbl.max_code[static_cast<std::size_t>(len)]) {
-        const std::size_t idx = static_cast<std::size_t>(
-            tbl.val_offset[static_cast<std::size_t>(len)] +
-            (code - tbl.min_code[static_cast<std::size_t>(len)]));
+        const std::size_t idx =
+            static_cast<std::size_t>(
+                tbl.val_offset[static_cast<std::size_t>(len)]) +
+            static_cast<std::size_t>(
+                code - tbl.min_code[static_cast<std::size_t>(len)]);
         if (idx < tbl.symbols.size()) {
           return tbl.symbols[idx];
         }
@@ -290,21 +285,21 @@ void idct_8x8(const std::array<std::int16_t, 64>& zz,
     for (int x = 0; x < 8; ++x) {
       double sum = 0.0;
       for (int u = 0; u < 8; ++u) {
-        sum += deq[static_cast<std::size_t>(y * 8 + u)] *
+        sum += deq[static_cast<std::size_t>(y) * 8U + static_cast<std::size_t>(u)] *
                cos_t[static_cast<std::size_t>(u)][static_cast<std::size_t>(x)];
       }
-      tmp[static_cast<std::size_t>(y * 8 + x)] = sum * 0.5;
+      tmp[static_cast<std::size_t>(y) * 8U + static_cast<std::size_t>(x)] = sum * 0.5;
     }
   }
   for (int x = 0; x < 8; ++x) {
     for (int y = 0; y < 8; ++y) {
       double sum = 0.0;
       for (int v = 0; v < 8; ++v) {
-        sum += tmp[static_cast<std::size_t>(v * 8 + x)] *
+        sum += tmp[static_cast<std::size_t>(v) * 8U + static_cast<std::size_t>(x)] *
                cos_t[static_cast<std::size_t>(v)][static_cast<std::size_t>(y)];
       }
       const int sample = static_cast<int>(std::lround(sum * 0.5 + 128.0));
-      out_block[static_cast<std::size_t>(y * 8 + x)] = clamp_u8(sample);
+      out_block[static_cast<std::size_t>(y) * 8U + static_cast<std::size_t>(x)] = clamp_u8(sample);
     }
   }
 }
@@ -318,20 +313,20 @@ void fdct_8x8(const std::array<double, 64>& in_block,
     for (int u = 0; u < 8; ++u) {
       double sum = 0.0;
       for (int x = 0; x < 8; ++x) {
-        sum += in_block[static_cast<std::size_t>(y * 8 + x)] *
+        sum += in_block[static_cast<std::size_t>(y) * 8U + static_cast<std::size_t>(x)] *
                cos_t[static_cast<std::size_t>(u)][static_cast<std::size_t>(x)];
       }
-      tmp[static_cast<std::size_t>(y * 8 + u)] = sum * 0.5;
+      tmp[static_cast<std::size_t>(y) * 8U + static_cast<std::size_t>(u)] = sum * 0.5;
     }
   }
   for (int v = 0; v < 8; ++v) {
     for (int u = 0; u < 8; ++u) {
       double sum = 0.0;
       for (int y = 0; y < 8; ++y) {
-        sum += tmp[static_cast<std::size_t>(y * 8 + u)] *
+        sum += tmp[static_cast<std::size_t>(y) * 8U + static_cast<std::size_t>(u)] *
                cos_t[static_cast<std::size_t>(v)][static_cast<std::size_t>(y)];
       }
-      const std::size_t nat = static_cast<std::size_t>(v * 8 + u);
+      const std::size_t nat = static_cast<std::size_t>(v) * 8U + static_cast<std::size_t>(u);
       const double q = static_cast<double>(qt[nat]);
       const int quantized = static_cast<int>(std::lround((sum * 0.5) / q));
       // Find zigzag index for nat.
@@ -654,8 +649,8 @@ qcore::result<image_document> decode_jpeg(std::span<const std::uint8_t> bytes) {
       std::size_t off = 0;
       while (off < seg.size()) {
         const std::uint8_t pq_tq = seg[off++];
-        const int pq = (pq_tq >> 4U) & 0x0FU;
-        const int tq = pq_tq & 0x0FU;
+        const int pq = static_cast<int>((pq_tq >> 4U) & 0x0FU);
+        const int tq = static_cast<int>(pq_tq & 0x0FU);
         if (tq >= 4 || (pq != 0 && pq != 1)) {
           return qcore::result<image_document>::err(
               qcore::make_error(errors::kBadFormat, "invalid DQT header", "image"));
@@ -683,8 +678,8 @@ qcore::result<image_document> decode_jpeg(std::span<const std::uint8_t> bytes) {
       std::size_t off = 0;
       while (off + 17U <= seg.size()) {
         const std::uint8_t tc_th = seg[off++];
-        const int tc = (tc_th >> 4U) & 0x0FU;
-        const int th = tc_th & 0x0FU;
+        const int tc = static_cast<int>((tc_th >> 4U) & 0x0FU);
+        const int th = static_cast<int>(tc_th & 0x0FU);
         if (tc > 1 || th >= 4) {
           return qcore::result<image_document>::err(
               qcore::make_error(errors::kBadFormat, "invalid DHT header", "image"));
@@ -735,8 +730,8 @@ qcore::result<image_document> decode_jpeg(std::span<const std::uint8_t> bytes) {
       for (std::size_t i = 0; i < ncomp; ++i) {
         component_info ci;
         ci.id = seg[6U + i * 3U];
-        ci.h_samp = (seg[7U + i * 3U] >> 4U) & 0x0FU;
-        ci.v_samp = seg[7U + i * 3U] & 0x0FU;
+        ci.h_samp = static_cast<int>((seg[7U + i * 3U] >> 4U) & 0x0FU);
+        ci.v_samp = static_cast<int>(seg[7U + i * 3U] & 0x0FU);
         ci.quant_id = seg[8U + i * 3U];
         if (ci.h_samp < 1 || ci.h_samp > 4 || ci.v_samp < 1 || ci.v_samp > 4 ||
             ci.quant_id >= 4) {
@@ -798,8 +793,8 @@ qcore::result<image_document> decode_jpeg(std::span<const std::uint8_t> bytes) {
         bool found = false;
         for (std::size_t ci = 0; ci < comps.size(); ++ci) {
           if (comps[ci].id == cid) {
-            comps[ci].dc_tbl = (td_ta >> 4U) & 0x0FU;
-            comps[ci].ac_tbl = td_ta & 0x0FU;
+            comps[ci].dc_tbl = static_cast<int>((td_ta >> 4U) & 0x0FU);
+            comps[ci].ac_tbl = static_cast<int>(td_ta & 0x0FU);
             scan_comps.push_back(ci);
             found = true;
             break;
@@ -812,8 +807,8 @@ qcore::result<image_document> decode_jpeg(std::span<const std::uint8_t> bytes) {
       }
       const int ss = seg[1U + ns * 2U];
       const int se = seg[2U + ns * 2U];
-      const int ah = (seg[3U + ns * 2U] >> 4U) & 0x0FU;
-      const int al = seg[3U + ns * 2U] & 0x0FU;
+      const int ah = static_cast<int>((seg[3U + ns * 2U] >> 4U) & 0x0FU);
+      const int al = static_cast<int>(seg[3U + ns * 2U] & 0x0FU);
 
       bit_reader br{bytes, pos, 0U, 0, false};
       for (auto& ci : comps) {
@@ -846,7 +841,7 @@ qcore::result<image_document> decode_jpeg(std::span<const std::uint8_t> bytes) {
                       br, dc_tables[static_cast<std::size_t>(ci.dc_tbl)],
                       ac_tables[static_cast<std::size_t>(ci.ac_tbl)],
                       ci.dc_pred,
-                      ci.coeffs[static_cast<std::size_t>(by * ci.blocks_w + bx)]);
+                      ci.coeffs[static_cast<std::size_t>(by) * static_cast<std::size_t>(ci.blocks_w) + static_cast<std::size_t>(bx)]);
                 }
               }
             }
@@ -872,7 +867,7 @@ qcore::result<image_document> decode_jpeg(std::span<const std::uint8_t> bytes) {
                     const int bx = mx * ci.h_samp + hx;
                     const int by = my * ci.v_samp + vy;
                     auto& zz =
-                        ci.coeffs[static_cast<std::size_t>(by * ci.blocks_w + bx)];
+                        ci.coeffs[static_cast<std::size_t>(by) * static_cast<std::size_t>(ci.blocks_w) + static_cast<std::size_t>(bx)];
                     if (ah == 0) {
                       const int s = br.decode_huff(
                           dc_tables[static_cast<std::size_t>(ci.dc_tbl)]);
@@ -905,7 +900,7 @@ qcore::result<image_document> decode_jpeg(std::span<const std::uint8_t> bytes) {
                 eobrun = 0;
               }
               auto& zz =
-                  ci.coeffs[static_cast<std::size_t>(by * ci.blocks_w + bx)];
+                  ci.coeffs[static_cast<std::size_t>(by) * static_cast<std::size_t>(ci.blocks_w) + static_cast<std::size_t>(bx)];
               if (ah == 0) {
                 decode_progressive_ac_first(
                     br, ac_tables[static_cast<std::size_t>(ci.ac_tbl)], sp,
@@ -960,13 +955,12 @@ qcore::result<image_document> decode_jpeg(std::span<const std::uint8_t> bytes) {
     std::array<std::uint8_t, 64> blk{};
     for (int by = 0; by < ci.blocks_h; ++by) {
       for (int bx = 0; bx < ci.blocks_w; ++bx) {
-        idct_8x8(ci.coeffs[static_cast<std::size_t>(by * ci.blocks_w + bx)],
+        idct_8x8(ci.coeffs[static_cast<std::size_t>(by) * static_cast<std::size_t>(ci.blocks_w) + static_cast<std::size_t>(bx)],
                  quant[static_cast<std::size_t>(ci.quant_id)], blk);
         for (int py = 0; py < 8; ++py) {
           for (int px = 0; px < 8; ++px) {
-            planes[c][static_cast<std::size_t>((by * 8 + py) * pw + bx * 8 +
-                                               px)] =
-                blk[static_cast<std::size_t>(py * 8 + px)];
+            planes[c][(static_cast<std::size_t>(by) * 8U + static_cast<std::size_t>(py)) * static_cast<std::size_t>(pw) + static_cast<std::size_t>(bx) * 8U + static_cast<std::size_t>(px)] =
+                blk[static_cast<std::size_t>(py) * 8U + static_cast<std::size_t>(px)];
           }
         }
       }
@@ -985,7 +979,7 @@ qcore::result<image_document> decode_jpeg(std::span<const std::uint8_t> bytes) {
         const int sx = (static_cast<int>(x) * ci.h_samp) / max_h;
         const int sy = (static_cast<int>(y) * ci.v_samp) / max_v;
         const int pw = ci.blocks_w * 8;
-        return planes[c][static_cast<std::size_t>(sy * pw + sx)];
+        return planes[c][static_cast<std::size_t>(sy) * static_cast<std::size_t>(pw) + static_cast<std::size_t>(sx)];
       };
       const std::size_t dst =
           (static_cast<std::size_t>(y) * width + x) * out_ch;
@@ -1230,7 +1224,7 @@ qcore::result<std::vector<std::uint8_t>> encode_jpeg(
               get_rgb(mx * mcu_w + hx * 8 + px, my * mcu_h + vy * 8 + py, r, g,
                       b);
               const double yy = 0.299 * r + 0.587 * g + 0.114 * b;
-              blk[static_cast<std::size_t>(py * 8 + px)] = yy - 128.0;
+              blk[static_cast<std::size_t>(py) * 8U + static_cast<std::size_t>(px)] = yy - 128.0;
             }
           }
           std::array<std::int16_t, 64> zz{};
@@ -1257,8 +1251,8 @@ qcore::result<std::vector<std::uint8_t>> encode_jpeg(
               }
             }
             const double denom = static_cast<double>(y_samp * y_samp);
-            cb_blk[static_cast<std::size_t>(py * 8 + px)] = cb_sum / denom;
-            cr_blk[static_cast<std::size_t>(py * 8 + px)] = cr_sum / denom;
+            cb_blk[static_cast<std::size_t>(py) * 8U + static_cast<std::size_t>(px)] = cb_sum / denom;
+            cr_blk[static_cast<std::size_t>(py) * 8U + static_cast<std::size_t>(px)] = cr_sum / denom;
           }
         }
         std::array<std::int16_t, 64> zz_cb{};

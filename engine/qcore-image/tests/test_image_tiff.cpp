@@ -34,7 +34,7 @@ TEST(ImageTiff, RoundTripLayeredPhotoshopTiffAndEditLayer) {
   a.width = 4;
   a.height = 4;
   a.channel_count = 4;
-  a.pixels.assign(4U * 4U * 4U, 0x30U);
+  a.pixels.assign(std::size_t{4} * 4U * 4U, 0x30U);
 
   layer b;
   b.kind = layer_kind::raster;
@@ -44,7 +44,7 @@ TEST(ImageTiff, RoundTripLayeredPhotoshopTiffAndEditLayer) {
   b.width = 4;
   b.height = 4;
   b.channel_count = 4;
-  b.pixels.assign(4U * 4U * 4U, 0xA0U);
+  b.pixels.assign(std::size_t{4} * 4U * 4U, 0xA0U);
   b.preserved_blocks.push_back(
       preserved_block{"SoLd", "psd_layer_block", {1, 2, 3, 4}});
 
@@ -92,7 +92,7 @@ TEST(ImageTiff, RoundTripBaselineStrippedAndTiledWithDeflate) {
   bg.width = 6;
   bg.height = 5;
   bg.channel_count = 3;
-  bg.pixels.resize(6U * 5U * 3U);
+  bg.pixels.resize(std::size_t{6} * 5U * 3U);
   for (std::size_t i = 0; i < bg.pixels.size(); ++i) {
     bg.pixels[i] = static_cast<std::uint8_t>((i * 19U) & 0xFFU);
   }

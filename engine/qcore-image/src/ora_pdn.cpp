@@ -55,18 +55,23 @@ std::string xml_escape(std::string_view in) {
   return out;
 }
 
-std::string extract_attr(std::string_view tag, std::string_view attr) {
-  const std::string needle = std::string(attr) + "=\"";
-  const std::size_t pos = tag.find(needle);
+struct xml_attr_query {
+  std::string_view tag;
+  std::string_view attr;
+};
+
+std::string extract_attr(xml_attr_query q) {
+  const std::string needle = std::string(q.attr) + "=\"";
+  const std::size_t pos = q.tag.find(needle);
   if (pos == std::string_view::npos) {
     return {};
   }
   const std::size_t start = pos + needle.size();
-  const std::size_t end = tag.find('"', start);
+  const std::size_t end = q.tag.find('"', start);
   if (end == std::string_view::npos) {
     return {};
   }
-  return std::string(tag.substr(start, end - start));
+  return std::string(q.tag.substr(start, end - start));
 }
 
 std::string blend_to_ora(blend_mode m) {
@@ -208,8 +213,8 @@ qcore::result<image_document> decode_ora(std::span<const std::uint8_t> bytes) {
     pos = gt + 1U;
 
     if (tag.rfind("image", 0U) == 0U) {
-      const auto w = extract_attr(tag, "w");
-      const auto h = extract_attr(tag, "h");
+      const auto w = extract_attr({tag, "w"});
+      const auto h = extract_attr({tag, "h"});
       if (!w.empty()) doc.width = static_cast<std::uint32_t>(std::stoul(w));
       if (!h.empty()) doc.height = static_cast<std::uint32_t>(std::stoul(h));
     } else if (tag.rfind("stack", 0U) == 0U && tag.back() != '/') {
@@ -219,9 +224,9 @@ qcore::result<image_document> decode_ora(std::span<const std::uint8_t> bytes) {
         layer grp;
         grp.id = next_id++;
         grp.kind = layer_kind::group;
-        grp.name = extract_attr(tag, "name");
-        grp.visible = (extract_attr(tag, "visibility") != "hidden");
-        const auto op = extract_attr(tag, "opacity");
+        grp.name = extract_attr({tag, "name"});
+        grp.visible = (extract_attr({tag, "visibility"}) != "hidden");
+        const auto op = extract_attr({tag, "opacity"});
         if (!op.empty()) {
           grp.opacity = static_cast<std::uint8_t>(
               std::clamp(std::lround(std::stod(op) * 255.0), 0L, 255L));
@@ -243,20 +248,20 @@ qcore::result<image_document> decode_ora(std::span<const std::uint8_t> bytes) {
       layer l;
       l.id = next_id++;
       l.kind = layer_kind::raster;
-      l.name = extract_attr(tag, "name");
-      l.visible = (extract_attr(tag, "visibility") != "hidden");
-      const auto op = extract_attr(tag, "opacity");
+      l.name = extract_attr({tag, "name"});
+      l.visible = (extract_attr({tag, "visibility"}) != "hidden");
+      const auto op = extract_attr({tag, "opacity"});
       if (!op.empty()) {
         l.opacity = static_cast<std::uint8_t>(
             std::clamp(std::lround(std::stod(op) * 255.0), 0L, 255L));
       }
-      const auto x_str = extract_attr(tag, "x");
-      const auto y_str = extract_attr(tag, "y");
+      const auto x_str = extract_attr({tag, "x"});
+      const auto y_str = extract_attr({tag, "y"});
       if (!x_str.empty()) l.x = std::stoi(x_str);
       if (!y_str.empty()) l.y = std::stoi(y_str);
-      l.blend = ora_to_blend(extract_attr(tag, "composite-op"));
+      l.blend = ora_to_blend(extract_attr({tag, "composite-op"}));
 
-      const auto src = extract_attr(tag, "src");
+      const auto src = extract_attr({tag, "src"});
       const auto pit = by_name.find(src);
       if (pit != by_name.end()) {
         consumed.insert(src);
@@ -342,8 +347,8 @@ qcore::result<image_document> decode_pdn(std::span<const std::uint8_t> bytes) {
   doc.mode = color_mode::rgb;
   doc.depth = bit_depth::bits8;
   doc.source_format = format_id::pdn;
-  const auto w_str = extract_attr(header_xml, "width");
-  const auto h_str = extract_attr(header_xml, "height");
+  const auto w_str = extract_attr({header_xml, "width"});
+  const auto h_str = extract_attr({header_xml, "height"});
   if (!w_str.empty()) doc.width = static_cast<std::uint32_t>(std::stoul(w_str));
   if (!h_str.empty()) doc.height = static_cast<std::uint32_t>(std::stoul(h_str));
 

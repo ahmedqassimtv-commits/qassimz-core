@@ -254,8 +254,8 @@ qcore::result<std::vector<std::uint8_t>> decode_channel_data(
     std::size_t rle_off = table_size;
     for (std::uint32_t y = 0; y < spec.height; ++y) {
       const std::size_t row_len =
-          spec.is_psb ? rd_be32(payload.data() + y * 4U)
-                      : rd_be16(payload.data() + y * 2U);
+          spec.is_psb ? rd_be32(payload.data() + static_cast<std::size_t>(y) * 4U)
+                      : rd_be16(payload.data() + static_cast<std::size_t>(y) * 2U);
       if (rle_off + row_len > payload.size()) {
         return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
             errors::kBadFormat, "truncated RLE scanline", "image"));
@@ -291,11 +291,12 @@ qcore::result<std::vector<std::uint8_t>> decode_channel_data(
           }
         } else if (spec.sample_bytes == 2U) {
           for (std::uint32_t x = 1U; x < spec.width; ++x) {
-            const std::uint16_t prev = rd_be16(row + (x - 1U) * 2U);
-            const std::uint16_t cur = rd_be16(row + x * 2U);
+            const std::size_t sx = static_cast<std::size_t>(x);
+            const std::uint16_t prev = rd_be16(row + (sx - 1U) * 2U);
+            const std::uint16_t cur = rd_be16(row + sx * 2U);
             const auto sum = static_cast<std::uint16_t>(prev + cur);
-            row[x * 2U] = static_cast<std::uint8_t>((sum >> 8U) & 0xFFU);
-            row[x * 2U + 1U] = static_cast<std::uint8_t>(sum & 0xFFU);
+            row[sx * 2U] = static_cast<std::uint8_t>((sum >> 8U) & 0xFFU);
+            row[sx * 2U + 1U] = static_cast<std::uint8_t>(sum & 0xFFU);
           }
         }
       }
@@ -341,7 +342,7 @@ std::string read_unicode_string(std::span<const std::uint8_t> data) {
   const std::uint32_t count = rd_be32(data.data());
   std::string out;
   out.reserve(count);
-  for (std::uint32_t i = 0; i < count && 4U + i * 2U + 2U <= data.size(); ++i) {
+  for (std::size_t i = 0; i < count && 4U + i * 2U + 2U <= data.size(); ++i) {
     const std::uint16_t u16 = rd_be16(data.data() + 4U + i * 2U);
     if (u16 == 0U) {
       break;

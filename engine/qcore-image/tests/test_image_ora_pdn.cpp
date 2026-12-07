@@ -35,7 +35,7 @@ TEST(ImageOraPdn, OpenRasterRoundTripEditAndPreserveExtraEntry) {
   bg.width = 4;
   bg.height = 4;
   bg.channel_count = 4;
-  bg.pixels.assign(4U * 4U * 4U, 0x70U);
+  bg.pixels.assign(std::size_t{4} * 4U * 4U, 0x70U);
 
   layer grp;
   grp.kind = layer_kind::group;
@@ -48,7 +48,7 @@ TEST(ImageOraPdn, OpenRasterRoundTripEditAndPreserveExtraEntry) {
   fg.width = 4;
   fg.height = 4;
   fg.channel_count = 4;
-  fg.pixels.assign(4U * 4U * 4U, 0x20U);
+  fg.pixels.assign(std::size_t{4} * 4U * 4U, 0x20U);
   grp.children.push_back(fg);
 
   doc.layers.push_back(bg);
@@ -92,7 +92,7 @@ TEST(ImageOraPdn, PaintNetRoundTripEditAndPreserveMetadata) {
   l1.width = 3;
   l1.height = 3;
   l1.channel_count = 4;
-  l1.pixels.assign(3U * 3U * 4U, 0x44U);
+  l1.pixels.assign(std::size_t{3} * 3U * 4U, 0x44U);
 
   layer l2;
   l2.kind = layer_kind::raster;
@@ -102,7 +102,7 @@ TEST(ImageOraPdn, PaintNetRoundTripEditAndPreserveMetadata) {
   l2.width = 3;
   l2.height = 3;
   l2.channel_count = 4;
-  l2.pixels.assign(3U * 3U * 4U, 0xEEU);
+  l2.pixels.assign(std::size_t{3} * 3U * 4U, 0xEEU);
 
   doc.layers.push_back(l1);
   doc.layers.push_back(l2);
