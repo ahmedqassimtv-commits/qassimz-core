@@ -21,7 +21,7 @@
 | `doc_type` | Reverse-DNS string (`a-z`, `0-9`, `.`, 3–6 segments, <= 96 chars). |
 | `doc_id` | UUID string created once and never regenerated across save, save-as, copy, or move (Rule 112). |
 | `doc_rev` | Non-negative integer incremented on each save / save-as. |
-| `app_min_version` | Three-part semantic version string (`MAJOR.MINOR.PATCH`). Enforced as a separate gate (`qdt_app_too_old`, Rule 101). |
+| `app_min_version` | Strict three-part semantic version string (`MAJOR.MINOR.PATCH`). Enforced as a separate gate against the caller-supplied `app_version` (`qdt_app_too_old`, Rule 101). Caller `app_version` accepts full SemVer (`MAJOR.MINOR.PATCH[-prerelease][+build]`); comparison is performed on the three numeric parts only (pre-release and build metadata are ignored for the gate, while malformed `app_version` strings fail closed with `qdt_bad_manifest`). |
 | `created_utc` | Strict ISO-8601 UTC string ending in `Z`. |
 | `modified_utc` | Strict ISO-8601 UTC string ending in `Z`. |
 | `created_by_app` | Non-empty string identifying the creating application. |

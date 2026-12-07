@@ -40,6 +40,11 @@ REQUIRED_V1_FIELDS = frozenset(
 
 _DOC_TYPE_RE = re.compile(r"^[a-z0-9]+(\.[a-z0-9]+){2,5}$")
 _SEMVER3_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+_APP_VERSION_RE = re.compile(
+    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z"
+)
 _ISO_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$")
 
 
@@ -51,6 +56,16 @@ def parse_semver3(version: str) -> Optional[Tuple[int, int, int]]:
     if not isinstance(version, str):
         return None
     m = _SEMVER3_RE.match(version)
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def parse_app_version(version: str) -> Optional[Tuple[int, int, int]]:
+    """Parse full SemVer (MAJOR.MINOR.PATCH[-prerelease][+build]) and return the numeric triple."""
+    if not isinstance(version, str):
+        return None
+    m = _APP_VERSION_RE.match(version)
     if not m:
         return None
     return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
@@ -182,11 +197,11 @@ def parse_manifest_json(
             f"app_min_version must be a three-part version string: {app_min_version!r}",
         )
     if app_version is not None:
-        parsed_app = parse_semver3(app_version)
+        parsed_app = parse_app_version(app_version)
         if parsed_app is None:
             return QdtResult.failure(
                 QDT_BAD_MANIFEST,
-                f"running app_version must be a three-part version string: {app_version!r}",
+                f"running app_version must be a valid SemVer string: {app_version!r}",
             )
         if parsed_app < parsed_min:
             return QdtResult.failure(

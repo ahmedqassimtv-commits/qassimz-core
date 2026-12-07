@@ -86,9 +86,26 @@ class TestErrorsAndManifest(unittest.TestCase):
         assert res.error is not None
         self.assertEqual(res.error.code, QDT_APP_TOO_OLD)
 
+        raw_030 = json.dumps(make_valid_manifest_dict(app_min_version="0.3.0")).encode("utf-8")
+        res_low = parse_manifest_json(raw_030, app_version="0.2.9")
+        self.assertFalse(res_low.ok)
+        assert res_low.error is not None
+        self.assertEqual(res_low.error.code, QDT_APP_TOO_OLD)
+
+    def test_app_version_accepts_full_semver_and_compares_numeric_triple_only(self):
+        raw = json.dumps(make_valid_manifest_dict(app_min_version="0.3.0")).encode("utf-8")
+        for valid_app_ver in (
+            "0.3.0-rc.1",
+            "0.3.0-dev",
+            "1.0.0+abc123",
+            "1.2.3-beta.4+build.7",
+        ):
+            res = parse_manifest_json(raw, app_version=valid_app_ver)
+            self.assertTrue(res.ok, f"{valid_app_ver}: {res.error}")
+
     def test_invalid_app_version_fails_with_bad_manifest(self):
         raw = json.dumps(make_valid_manifest_dict()).encode("utf-8")
-        for bad_version in ("not-a-version", "0.3"):
+        for bad_version in ("not-a-version", "0.3", "0.3.0-rc..1", "0.3.0+"):
             res = parse_manifest_json(raw, app_version=bad_version)
             self.assertFalse(res.ok, bad_version)
             assert res.error is not None
