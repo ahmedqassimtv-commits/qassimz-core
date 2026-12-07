@@ -433,73 +433,9 @@ jobs:
           & .github/scripts/tidy_coverage.ps1 -CountsDir tidy-counts -ShardCount 6
 
   static-analysis-analyze:
-    name: static-analysis (MSVC /analyze shard ${{ matrix.shard }})
-    runs-on: windows-2025
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1]
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: true
-      - name: Set up MSVC environment
-        uses: ./.github/actions/setup-msvc
-      - name: Restore vcpkg executable
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: third_party/vcpkg/vcpkg.exe
-          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
-      - name: Bootstrap vcpkg
-        run: |
-          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
-            & third_party/vcpkg/bootstrap-vcpkg.bat
-          }
-      - name: Tool versions
-        run: |
-          cmake --version
-          ninja --version
-          & "third_party/vcpkg/vcpkg.exe" --version
-      - name: Restore vcpkg binary cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ github.workspace }}/.vcpkg-binary-cache
-          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
-          restore-keys: |
-            vcpkg-${{ runner.os }}-ba33ef1a-
-      - name: Configure with /analyze
-        run: |
-          cmake --version
-          cmake --preset windows-msvc-analyze
-      - name: Build /analyze objects (shard ${{ matrix.shard }})
-        id: shard
-        shell: pwsh
-        env:
-          ANALYZE_SHARD: ${{ matrix.shard }}
-        run: |
-          & .github/scripts/analyze_shard.ps1 -Shard ([int]$env:ANALYZE_SHARD) -ShardCount 2 -BuildDir out/build/windows-msvc-analyze
-      - name: Upload shard objects
-        shell: pwsh
-        env:
-          COUNTS_PATH: ${{ steps.shard.outputs.counts-path }}
-        run: |
-          Copy-Item -LiteralPath $env:COUNTS_PATH -Destination out/build/windows-msvc-analyze/ -Force
-      - name: Upload shard objects artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: analyze-shard-${{ matrix.shard }}
-          path: |
-            out/build/windows-msvc-analyze/**/*.obj
-            out/build/windows-msvc-analyze/analyze-shard-*-counts.txt
-          if-no-files-found: error
-
-  static-analysis-analyze-link:
     name: static-analysis (MSVC /analyze)
     runs-on: windows-2025
-    timeout-minutes: 20
-    needs: static-analysis-analyze
+    timeout-minutes: 25
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -533,36 +469,17 @@ jobs:
         run: |
           cmake --version
           cmake --preset windows-msvc-analyze
-      - name: Download shard objects
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download ${{ github.run_id }} -p 'analyze-shard-*' -D analyze-shards
-          Get-ChildItem analyze-shards -Recurse -Filter '*.obj' | ForEach-Object {
-            $rel = $_.FullName.Substring((Resolve-Path analyze-shards).Path.Length + 1)
-            $dest = Join-Path 'out/build/windows-msvc-analyze' ($rel -replace '^analyze-shard-\d+[\\/]out[\\/]build[\\/]windows-msvc-analyze[\\/]', '')
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
-            Copy-Item -LiteralPath $_.FullName -Destination $dest -Force
-            (Get-Item -LiteralPath $dest).LastWriteTime = (Get-Date).AddHours(2)
-          }
-          $counts = @(Get-ChildItem analyze-shards -Recurse -Filter 'analyze-shard-*-counts.txt')
-          if ($counts.Count -ne 2) { throw "expected 2 analyze shard counts files, found $($counts.Count)" }
-          $sum = 0; $total = 0
-          foreach ($c in $counts) {
-            foreach ($line in Get-Content -LiteralPath $c.FullName) {
-              $kv = $line -split '=', 2
-              if ($kv[0] -eq 'analyzed') { $sum += [int]$kv[1] }
-              if ($kv[0] -eq 'total') { $total = [int]$kv[1] }
-            }
-          }
-          if ($sum -ne $total) { throw "analyze shards built $sum objects but the build has $total" }
-          Write-Output "analyze coverage OK: $sum/$total objects across 2 shards"
-      - name: Link analyzed build
-        # Ninja links from the downloaded shard objects and recompiles
-        # anything it considers dirty, so correctness never depends on
-        # object reuse; /analyze has already run on every TU in the
-        # shard jobs.
+      - name: Build with /analyze
+        # Single /analyze job: configure, build, test and gate run
+        # once in this job. Every TU is /analyze-compiled in this
+        # build; there is no shard object handoff and no second
+        # build. The timeout stays generous (25) so a slow runner
+        # does not false-fail the gate.
         run: cmake --build --preset windows-msvc-analyze
+      - name: Count analyzed objects
+        run: |
+          $objs = @(Get-ChildItem out/build/windows-msvc-analyze -Recurse -Filter '*.obj')
+          Write-Output "analyze coverage: $($objs.Count) objects compiled with /analyze in the single build"
       - name: Test (analyzed build)
         # KEPT by design: this is the only job that runs the test suite
         # against the /analyze-built binaries, and it runs exactly

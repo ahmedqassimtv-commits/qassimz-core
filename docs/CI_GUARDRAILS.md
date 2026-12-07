@@ -366,6 +366,7 @@ checks، لأن PR توثيقيًا عندها سيعلق بلا نتائج فح
   و`/analyze`، وهي الإعدادات التي تُشحن فعليًا؛ ASan إعداد تشخيصي.
 - **بوابة `GTEST_SKIP` (CI-03):** كل خطوة اختبار تُصدر تقرير JUnit XML
   (`--output-junit`)، وخطوة بوابة تشغّل
+- MSVC /analyze runs as a single job (`static-analysis (MSVC /analyze)`): it configures `windows-msvc-analyze`, builds it once so every TU is /analyze-compiled, runs the full ctest for that preset with `--output-junit junit-windows-msvc-analyze.xml`, and applies the count gate above. There is no shard object handoff and no second build.
   `.github/scripts/check_gtest_skips.py` ضده. قائمة السماح
   `ALLOWED_GTEST_SKIPS` في `ci.yml` **فارغة افتراضيًا — صفر تخطيات
   مسموحة**. أي استثناء مستقبلي يُسجَّل بالاسم الكامل (`Suite.Test`)
