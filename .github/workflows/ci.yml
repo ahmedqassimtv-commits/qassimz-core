@@ -476,7 +476,7 @@ jobs:
       - name: Configure with /analyze
         run: |
           cmake --version
-          cmake --preset windows-msvc-analyze
+          cmake --preset windows-msvc-analyze -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
       - name: Build with /analyze
         # Single /analyze job: configure, build, test and gate run
         # once in this job. Every TU is /analyze-compiled in this
@@ -486,7 +486,28 @@ jobs:
         run: cmake --build --preset windows-msvc-analyze
       - name: Count analyzed objects
         run: |
-          $objs = @(Get-ChildItem out/build/windows-msvc-analyze -Recurse -Filter '*.obj')
+          $buildDir = "out/build/windows-msvc-analyze"
+          $cachePath = Join-Path $buildDir "CMakeCache.txt"
+          $ccPath = Join-Path $buildDir "compile_commands.json"
+          if (-not (Test-Path $cachePath)) {
+            Write-Output "::error::CMakeCache.txt missing in $buildDir"
+            exit 1
+          }
+          if (-not (Select-String -Path $cachePath -Pattern '^QASSIMZ_ENABLE_MSVC_ANALYZE:BOOL=ON\s*$' -Quiet)) {
+            Write-Output "::error::QASSIMZ_ENABLE_MSVC_ANALYZE is not ON in $cachePath"
+            "## Analyzed-objects gate`n`nQASSIMZ_ENABLE_MSVC_ANALYZE=ON missing in CMakeCache.txt - FAIL" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 1
+          }
+          if (-not (Test-Path $ccPath)) {
+            Write-Output "::error::compile_commands.json missing in $buildDir"
+            exit 1
+          }
+          if (-not (Select-String -Path $ccPath -SimpleMatch '/analyze' -Quiet)) {
+            Write-Output "::error::/analyze flag missing from $ccPath"
+            "## Analyzed-objects gate`n`n/analyze flag missing in compile_commands.json - FAIL" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 1
+          }
+          $objs = @(Get-ChildItem $buildDir -Recurse -Filter '*.obj')
           Write-Output "analyze coverage: $($objs.Count) objects compiled with /analyze in the single build"
           # Strict floor: 113 objects measured on run #273 for this tree;
           # the floor sits just below that so a collapse in analyzed
