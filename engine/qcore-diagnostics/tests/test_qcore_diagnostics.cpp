@@ -638,4 +638,40 @@ TEST(CrashHandler, ArabicDumpDirectoryErrorDoesNotThrow) {
 }
 #endif
 
+TEST(FixedCrashWriter, RawAddressOnlyFramesFormatForOfflineSymbolization) {
+  // L-16: when the crash filter cannot acquire g_dbghelp_lock, each
+  // fixed_frame carries only its raw address (empty function/file,
+  // line == 0), paired with the top-level module_base for offline
+  // symbolization.
+  std::array<qcore::diagnostics::detail::fixed_frame, 2> frames{};
+  frames[0].address = 0x00007FF600001234ULL;
+  frames[1].address = 0x00007FF600005678ULL;
+
+  qcore::diagnostics::detail::fixed_crash_data data{};
+  data.version = "1.0.0";
+  data.git_commit = "abc1234";
+  data.build_type = "Release";
+  data.compiler = "MSVC";
+  data.exception_code_value = 0xC0000005U;
+  data.exception_address = 0x00007FF600001234ULL;
+  data.module_base = 0x00007FF600000000ULL;
+  data.frames = std::span<const qcore::diagnostics::detail::fixed_frame>(
+      frames.data(), frames.size());
+
+  std::array<char, 4096> buffer{};
+  const std::size_t len =
+      qcore::diagnostics::detail::format_crash_report_fixed(buffer, data);
+  ASSERT_GT(len, 0U);
+  const std::string json(buffer.data(), len);
+  EXPECT_NE(json.find("\"module_base\": \"0x00007FF600000000\""),
+            std::string::npos);
+  EXPECT_NE(json.find("\"address\": \"0x00007FF600001234\""),
+            std::string::npos);
+  EXPECT_NE(json.find("\"address\": \"0x00007FF600005678\""),
+            std::string::npos);
+  EXPECT_NE(json.find("\"function\": \"\""), std::string::npos);
+  EXPECT_NE(json.find("\"file\": \"\""), std::string::npos);
+  EXPECT_NE(json.find("\"line\": 0"), std::string::npos);
+}
+
 }  // namespace

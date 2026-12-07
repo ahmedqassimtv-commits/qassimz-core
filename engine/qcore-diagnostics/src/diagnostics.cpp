@@ -248,8 +248,9 @@ bool compose_crash_path(const crash_handler_options& options,
 // crash filter only try-acquires it, because blocking there could
 // deadlock the crash path (the thread holding DbgHelp may be the one
 // that crashed, or may never run again). When the try-acquire fails,
-// frames keep their raw address and module base for offline
-// symbolization instead of resolving symbols inline.
+// each fixed_frame keeps only its raw address (leaving function/file
+// empty and line == 0), paired with the top-level fixed_crash_data
+// module_base for offline symbolization instead of resolving inline.
 SRWLOCK g_dbghelp_lock = SRWLOCK_INIT;
 
 struct dbghelp_lock_guard {
