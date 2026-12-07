@@ -234,14 +234,14 @@ TEST_F(CacheTest, InvalidKeyRejected) {
 
 TEST_F(CacheTest, RoutedReadsPreserveIndexDaysAndReportMissingBackingFile) {
   {
-    auto c1 = open_cache(cache_options{10, 100});
+    auto c1 = open_cache(cache_options{112, 100});
     ASSERT_TRUE(c1.put("older", bytes_of("aaaa")).has_value());
-    auto c2 = open_cache(cache_options{10, 110});
+    auto c2 = open_cache(cache_options{112, 110});
     ASSERT_TRUE(c2.put("newer", bytes_of("bbbb")).has_value());
   }
   // Reopen reads index.json and .bin entries through detail::io_backend:
   // persisted access days from index.json must still drive LRU eviction.
-  auto reopened = open_cache(cache_options{10, 120});
+  auto reopened = open_cache(cache_options{112, 120});
   ASSERT_TRUE(reopened.put("third", bytes_of("cccc")).has_value());
   EXPECT_FALSE(reopened.get("older").has_value());
   auto newer = reopened.get("newer");
