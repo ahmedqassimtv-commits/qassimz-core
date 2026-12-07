@@ -163,8 +163,8 @@ class teardown_watchdog {
 // returned. Used by the watchdog's production action so a hung log
 // or flush (e.g. the stuck UI thread holding the logger mutex) can
 // never delay process termination past the bound.
-inline bool run_bounded(std::function<void()> fn,
-                        std::chrono::milliseconds deadline) {
+[[nodiscard]] inline bool run_bounded(std::function<void()> fn,
+                                      std::chrono::milliseconds deadline) {
   struct completion {
     std::mutex mutex;
     std::condition_variable cv;

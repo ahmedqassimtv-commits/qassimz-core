@@ -273,7 +273,7 @@ host::~host() {
           if (clean_shutdown_done->load(std::memory_order_acquire)) {
             return;
           }
-          detail::run_bounded(
+          const bool logged = detail::run_bounded(
               [step] {
                 log_host(qcore::logging::level::fatal,
                          "teardown watchdog fired in host destructor; "
@@ -284,6 +284,13 @@ host::~host() {
                 (void)flushed;
               },
               std::chrono::milliseconds(2000));
+          if (!logged) {
+            std::fprintf(stderr,
+                         "qcore-host: teardown watchdog bounded log/flush "
+                         "failed or timed out in destructor (step=%s)\n",
+                         step != nullptr ? step : "<unknown>");
+            std::fflush(stderr);
+          }
           if (clean_shutdown_done->load(std::memory_order_acquire)) {
             return;
           }
@@ -1507,7 +1514,7 @@ int host::run() {
           if (clean_shutdown_done->load(std::memory_order_acquire)) {
             return;
           }
-          detail::run_bounded(
+          const bool logged = detail::run_bounded(
               [step] {
                 log_host(qcore::logging::level::fatal,
                          "teardown watchdog fired after the message "
@@ -1518,6 +1525,13 @@ int host::run() {
                 (void)flushed;
               },
               std::chrono::milliseconds(2000));
+          if (!logged) {
+            std::fprintf(stderr,
+                         "qcore-host: teardown watchdog bounded log/flush "
+                         "failed or timed out after loop (step=%s)\n",
+                         step != nullptr ? step : "<unknown>");
+            std::fflush(stderr);
+          }
           if (clean_shutdown_done->load(std::memory_order_acquire)) {
             return;
           }
@@ -1770,7 +1784,7 @@ qcore::result<void> host::perform_shutdown() {
         // The log + flush are bounded: the stuck UI thread may hold
         // the logger mutex, and a hung flush must never delay
         // termination. run_bounded gives them 2s on a helper thread.
-        detail::run_bounded(
+        const bool logged = detail::run_bounded(
             [step] {
               log_host(qcore::logging::level::fatal,
                        "teardown watchdog fired: teardown did not finish "
@@ -1781,6 +1795,13 @@ qcore::result<void> host::perform_shutdown() {
               (void)flushed;  // best effort: termination follows
             },
             std::chrono::milliseconds(2000));
+        if (!logged) {
+          std::fprintf(stderr,
+                       "qcore-host: teardown watchdog bounded log/flush "
+                       "failed or timed out during shutdown (step=%s)\n",
+                       step != nullptr ? step : "<unknown>");
+          std::fflush(stderr);
+        }
         // If clean shutdown finished while the bounded log/flush ran,
         // abort hard termination so a clean exit is never killed.
         if (clean_shutdown_done->load(std::memory_order_acquire)) {
