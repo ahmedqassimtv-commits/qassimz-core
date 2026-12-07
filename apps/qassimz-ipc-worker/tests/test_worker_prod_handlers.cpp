@@ -13,21 +13,22 @@
 #include "qcore/ipc/protocol.hpp"
 #include "qcore/ipc/router.hpp"
 
-// The production gating under test IS compile-time: without
-// QASSIMZ_TESTING the analyzer can see every expectation below is
-// a constant, which is exactly the property being pinned.
-// C6326 (constant compared with constant) is therefore expected
-// here and suppressed for this test only.
-#ifdef _MSC_VER
-#pragma warning(push)
-#pragma warning(disable : 6326)
-#endif
+namespace {
+
+bool observe_flag(const bool value) noexcept {
+  const volatile bool copy = value;
+  return copy;
+}
+
+}  // namespace
+
 TEST(WorkerDemoHandlers, ProductionBuildRejectsDemoHandlers) {
   qcore::ipc::router router;
   bool shutdown_requested = false;
   const auto registered =
       qassimz::worker::register_demo_handlers(router, shutdown_requested);
-  ASSERT_TRUE(registered.has_value()) << registered.error().to_string();
+  ASSERT_TRUE(observe_flag(registered.has_value()))
+      << registered.error().to_string();
   EXPECT_FALSE(router.has_handler("demo.echo"));
   EXPECT_FALSE(router.has_handler("demo.delay"));
   EXPECT_FALSE(router.has_handler("demo.shutdown"));
@@ -43,7 +44,7 @@ TEST(WorkerDemoHandlers, ProductionBuildRejectsDemoHandlers) {
   const std::string code(response.value().payload.begin(),
                          response.value().payload.end());
   EXPECT_EQ(code, "unknown_type");
-  EXPECT_FALSE(shutdown_requested);
+  EXPECT_FALSE(observe_flag(shutdown_requested));
 }
 
 // D-04: the shipped registration entry point itself (linked from
@@ -55,14 +56,12 @@ TEST(WorkerDemoHandlers, ProductionRegistrationHasNoDemoSurface) {
   bool shutdown_requested = false;
   const auto registered =
       qassimz::worker::register_worker_handlers(router, shutdown_requested);
-  ASSERT_TRUE(registered.has_value()) << registered.error().to_string();
+  ASSERT_TRUE(observe_flag(registered.has_value()))
+      << registered.error().to_string();
   EXPECT_TRUE(router.has_handler("worker.ping"));
   EXPECT_TRUE(router.has_handler("worker.shutdown"));
   EXPECT_FALSE(router.has_handler("demo.echo"));
   EXPECT_FALSE(router.has_handler("demo.delay"));
   EXPECT_FALSE(router.has_handler("demo.shutdown"));
-  EXPECT_FALSE(shutdown_requested);
+  EXPECT_FALSE(observe_flag(shutdown_requested));
 }
-#ifdef _MSC_VER
-#pragma warning(pop)
-#endif

@@ -90,21 +90,14 @@ function(qassimz_configure_target target)
   endif()
 endfunction()
 
-# Same settings as qassimz_configure_target, plus the test-only suppression
-# below. Test assertions compare expected constants by design, so MSVC
-# /analyze flags every one of them with C6326 ("Potential comparison of a
-# constant with another constant", 383 sites across the four test files,
-# run #12) — a false positive for test code. Suppressed for test targets
-# only; library code keeps the warning.
+# Same settings as qassimz_configure_target, plus the QASSIMZ_TESTING
+# definition for test targets.
 function(qassimz_configure_test_target target)
   qassimz_configure_target(${target})
   # Test-only seams in public headers (e.g. channel::set_next_id_for_test)
   # are visible only under QASSIMZ_TESTING, defined for test targets
   # alone so the shipped library surface never carries them (PR D).
   target_compile_definitions(${target} PRIVATE QASSIMZ_TESTING)
-  if(MSVC)
-    target_compile_options(${target} PRIVATE /wd6326)
-  endif()
 endfunction()
 
 # Hardens OS import-table DLL search order on Windows executables (Phase 05

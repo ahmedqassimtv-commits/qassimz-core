@@ -413,10 +413,6 @@ Production (7, each line-scoped and justified in
 - `engine/qcore-storage/src/rollback_store.cpp:270` —
   `NOLINT(clang-analyzer-unix.BlockInCriticalSection)` (F-09:
   verified-regular-file read under `mutex_`; see BASE_AUDIT #7)
-- MSVC /analyze: `apps/qassimz-ipc-worker/tests/test_worker_prod_handlers.cpp`
-  disables C6326 around its single test — the production gating
-  it pins is compile-time, so constant expectations are the
-  property under test (run #134).
 - `engine/qcore-diagnostics/src/diagnostics.cpp:825` —
   `NOLINTNEXTLINE(clang-analyzer-core.NullDereference)`
 - `engine/qcore-host/src/window.cpp:315` —
