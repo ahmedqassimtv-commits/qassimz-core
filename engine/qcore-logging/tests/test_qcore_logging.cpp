@@ -405,6 +405,23 @@ TEST(Logging, GlobalInstanceIsASingleton) {
   EXPECT_TRUE(found);
 }
 
+TEST(Logging, FileErrorClearsAfterSuccessfulReopen) {
+  TempDir dir;
+  const auto subdir = dir.path() / "missing";
+  logger_options options = base_options();
+  options.file_path = subdir / "app.log";
+  logger log(options);
+  log.info("before-recovery", "test");
+  ASSERT_TRUE(log.flush().has_value());
+  ASSERT_TRUE(log.file_error().has_value());
+  std::filesystem::create_directories(subdir);
+  log.info("recovered-after-transient-failure", "test");
+  ASSERT_TRUE(log.flush().has_value());
+  EXPECT_FALSE(log.file_error().has_value());
+  EXPECT_TRUE(file_contains(options.file_path,
+                            "recovered-after-transient-failure"));
+}
+
 TEST(Logging, FileOpenFailureDoesNotBreakLogging) {
   TempDir dir;
   logger_options options = base_options();

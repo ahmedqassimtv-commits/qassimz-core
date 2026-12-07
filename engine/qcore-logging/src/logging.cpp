@@ -574,6 +574,7 @@ void logger::write_line_to_file(const std::string& line) {
     return;
   }
   current_file_bytes_ += line.size() + 1;
+  clear_file_error();
 }
 
 void logger::rotate_file() {
@@ -587,6 +588,7 @@ void logger::rotate_file() {
                         "' after rotation");
       return;
     }
+    clear_file_error();
     current_file_bytes_ = 0;
     return;
   }
@@ -634,6 +636,7 @@ void logger::rotate_file() {
                       "' after rotation");
     return;
   }
+  clear_file_error();
   current_file_bytes_ = 0;
 }
 
@@ -655,6 +658,7 @@ void logger::open_file() {
   } else {
     current_file_bytes_ = 0;
   }
+  clear_file_error();
 }
 
 void logger::record_file_error(const std::string& message) {
@@ -662,6 +666,11 @@ void logger::record_file_error(const std::string& message) {
   if (!file_error_.has_value()) {
     file_error_ = message;
   }
+}
+
+void logger::clear_file_error() {
+  const std::lock_guard<std::mutex> lock(file_error_mutex_);
+  file_error_.reset();
 }
 
 }  // namespace qcore::logging

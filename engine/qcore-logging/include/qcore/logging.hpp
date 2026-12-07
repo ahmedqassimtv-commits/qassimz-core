@@ -178,6 +178,7 @@ class logger {
   void rotate_file();
   void open_file();
   void record_file_error(const std::string& message);
+  void clear_file_error();
 
   logger_options options_;
   std::atomic<level> min_level_;
