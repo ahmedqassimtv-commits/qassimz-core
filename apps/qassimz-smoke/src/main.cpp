@@ -28,11 +28,13 @@
 
 #include <chrono>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
 
+#include "qcore/path_text.hpp"
 #include "qcore/security/dpapi.hpp"
 #include "qcore/storage/atomic_file.hpp"
 
@@ -98,7 +100,7 @@ std::string current_user_name() {
   if (GetUserNameW(buffer, &size) == FALSE) {
     return "unknown";
   }
-  return std::filesystem::path(buffer).string();
+  return qcore::path_to_utf8(std::filesystem::path(buffer));
 }
 
 // --protect-file <path>: writes a DPAPI envelope of the test value
@@ -121,12 +123,13 @@ int protect_file_mode(const std::filesystem::path& path) {
                 error_text(stored.error()).c_str());
     return 1;
   }
+  const std::string path_utf8 = qcore::path_to_utf8(path);
   std::printf("[PASS] envelope written: %s (%zu bytes)\n",
-              path.string().c_str(), envelope.value().size());
+              path_utf8.c_str(), envelope.value().size());
   std::printf(
       "next: sign in as the second standard user and run\n"
       "  qassimz-smoke --unprotect-file \"%s\"\n",
-      path.string().c_str());
+      path_utf8.c_str());
   return 0;
 }
 
@@ -141,7 +144,7 @@ int unprotect_file_mode(const std::filesystem::path& path) {
   const std::vector<std::uint8_t> loaded = read_all(path);
   if (loaded.empty()) {
     std::printf("[FAIL] cannot read envelope file: %s\n",
-                path.string().c_str());
+                qcore::path_to_utf8(path).c_str());
     return 1;
   }
   const auto opened = qcore::security::dpapi_unprotect(loaded);
@@ -166,9 +169,7 @@ int unprotect_file_mode(const std::filesystem::path& path) {
   return match ? 0 : 1;
 }
 
-}  // namespace
-
-int wmain(int argc, wchar_t** argv) {
+int run_smoke(int argc, wchar_t** argv) {
   if (argc == 3 && std::wstring(argv[1]) == L"--protect-file") {
     return protect_file_mode(std::filesystem::path(argv[2]));
   }
@@ -200,7 +201,7 @@ int wmain(int argc, wchar_t** argv) {
     std::printf("[FAIL] create work dir — %s\n", ec.message().c_str());
     return 1;
   }
-  std::printf("work dir: %s\n", dir.string().c_str());
+  std::printf("work dir: %s\n", qcore::path_to_utf8(dir).c_str());
 
   // Step 1: 20 consecutive atomic settings writes (Defender lock
   // retry path). Each write is read back and compared.
@@ -279,4 +280,19 @@ int wmain(int argc, wchar_t** argv) {
   std::printf("SMOKE %s (%d failure(s))\n",
               g_failures == 0 ? "PASS" : "FAIL", g_failures);
   return g_failures == 0 ? 0 : 1;
+}
+
+}  // namespace
+
+int wmain(int argc, wchar_t** argv) {
+  static_cast<void>(::SetConsoleOutputCP(CP_UTF8));
+  try {
+    return run_smoke(argc, argv);
+  } catch (const std::exception& ex) {
+    std::printf("[FAIL] unhandled exception — %s\n", ex.what());
+    return 1;
+  } catch (...) {
+    std::printf("[FAIL] unhandled unknown exception\n");
+    return 1;
+  }
 }

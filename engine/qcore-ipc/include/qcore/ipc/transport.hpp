@@ -157,6 +157,9 @@ class named_pipe_transport {
   void close() noexcept;
 
   bool is_connected() const noexcept;
+  // True while an overlapped write is in flight or undelivered bytes remain
+  // in the transport's write buffer.
+  bool has_pending_write() const noexcept;
   // PID of the connected peer (0 when unknown / not connected).
   std::uint32_t peer_pid() const noexcept;
 

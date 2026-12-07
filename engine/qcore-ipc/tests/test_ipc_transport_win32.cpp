@@ -1685,8 +1685,6 @@ TEST_F(IpcTransportTest, ProcessArgsEscapingAndEnvValidation) {
 
 }  // namespace
 
-#endif  // _WIN32
-
 // D-11: PID 0 is not a pin. The setters reject it, connect() stays
 // rejected on both roles, and construction with a 0 pin fails.
 TEST_F(IpcTransportTest, ZeroPidRejected) {
@@ -1865,3 +1863,5 @@ TEST_F(IpcTransportTest, TeardownFiresNoCallbacksAndCloseIsIdempotent) {
   client_transport->close();
   EXPECT_EQ(client_channel->state(), channel_state::closed);
 }
+
+#endif  // _WIN32

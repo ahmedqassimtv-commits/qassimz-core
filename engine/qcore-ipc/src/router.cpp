@@ -38,7 +38,7 @@ qcore::result<void> router::register_handler(const std::string& type,
   // IPC-13: registration is a setup-time act. A handler that tries
   // to register (reentrantly, from inside dispatch) is rejected
   // instead of mutating the table mid-dispatch.
-  if (dispatching_) {
+  if (dispatch_depth_ > 0) {
     return qcore::result<void>::err(ipc_error(
         qcore::errors::kInvalidArgument,
         "handler registration during dispatch is not allowed"));
@@ -81,6 +81,17 @@ qcore::result<envelope> router::dispatch(const envelope& request) {
     return qcore::result<envelope>::ok(
         error_response(request, kCodeUnknownType));
   }
+  // IPC-13: registration during dispatch (validator or handler, including
+  // nested re-entrant dispatch) is rejected — keep depth incremented across
+  // the entire dispatch scope via RAII.
+  struct depth_guard {
+    std::size_t& depth;
+    explicit depth_guard(std::size_t& d) noexcept : depth(d) { ++depth; }
+    ~depth_guard() noexcept { --depth; }
+    depth_guard(const depth_guard&) = delete;
+    depth_guard& operator=(const depth_guard&) = delete;
+  } guard(dispatch_depth_);
+
   const auto validator = validators_.find(request.type);
   if (validator != validators_.end()) {
     bool valid = false;
@@ -113,9 +124,6 @@ qcore::result<envelope> router::dispatch(const envelope& request) {
   qcore::result<std::vector<std::uint8_t>> outcome =
       qcore::result<std::vector<std::uint8_t>>::err(
           ipc_error(errors::kIpcHandlerFailed, "handler threw"));
-  // IPC-13: registration during dispatch is rejected (see
-  // register_handler) — mark the dispatch window.
-  dispatching_ = true;
   try {
     outcome = found->second(request.payload);
   } catch (const std::exception&) {
@@ -147,7 +155,6 @@ qcore::result<envelope> router::dispatch(const envelope& request) {
     outcome = qcore::result<std::vector<std::uint8_t>>::err(
         ipc_error(errors::kIpcHandlerFailed, "handler threw"));
   }
-  dispatching_ = false;
   if (!outcome.has_value()) {
     detail::log_best_effort_noexcept([this, &request] {
       if (logger_ == nullptr) {

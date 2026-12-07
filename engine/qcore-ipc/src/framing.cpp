@@ -197,23 +197,23 @@ qcore::result<std::vector<envelope>> frame_decoder::feed(
       return fail(ipc_error(
           errors::kIpcFrameTooLarge, "frame exceeds max_frame_bytes"));
     }
-    // A frame shorter than the fixed envelope can never become valid,
-    // so it is decided from the prefix alone — no waiting for body
-    // bytes that cannot save it. If enough body bytes are already
-    // buffered to check the magic and they are wrong, the failure is
-    // bad magic (trailing garbage); otherwise the frame is too short.
+    // A frame shorter than the fixed envelope can never become valid.
+    // If frame_len >= kIpcMagic.size(), wait until the magic bytes are
+    // buffered so whole-feed and byte-by-byte split-feed produce the exact
+    // same error code (kIpcBadMagic vs kIpcBadEnvelope).
     if (frame_len < kEnvelopeFixedBytes) {
-      // Pull in just enough to judge the magic when available.
-      if (buffered() < kLengthPrefixBytes + kIpcMagic.size()) {
-        append_up_to(kLengthPrefixBytes + kIpcMagic.size() - buffered());
-      }
-      const bool bad_magic =
-          frame_len >= kIpcMagic.size() &&
-          buffered() >= kLengthPrefixBytes + kIpcMagic.size() &&
-          std::memcmp(buffer_.data() + offset + kLengthPrefixBytes,
-                      kIpcMagic.data(), kIpcMagic.size()) != 0;
-      if (bad_magic) {
-        return fail(ipc_error(errors::kIpcBadMagic, "bad frame magic"));
+      if (frame_len >= kIpcMagic.size()) {
+        const std::size_t need = kLengthPrefixBytes + kIpcMagic.size();
+        if (buffered() < need) {
+          append_up_to(need - buffered());
+          if (buffered() < need) {
+            break;  // wait for the remaining magic bytes for determinism
+          }
+        }
+        if (std::memcmp(buffer_.data() + offset + kLengthPrefixBytes,
+                        kIpcMagic.data(), kIpcMagic.size()) != 0) {
+          return fail(ipc_error(errors::kIpcBadMagic, "bad frame magic"));
+        }
       }
       return fail(ipc_error(errors::kIpcBadEnvelope,
                             "frame shorter than the fixed envelope"));
@@ -292,9 +292,13 @@ qcore::result<std::vector<envelope>> frame_decoder::feed(
                            frame + payload_offset + payload_len);
     decoded.push_back(std::move(message));
     offset += frame_total;
+    if (offset == buffer_.size()) {
+      buffer_.clear();
+      offset = 0;
+    }
   }
 
-  // Single compaction: drop the consumed prefix once.
+  // Single compaction: drop any remaining consumed prefix once.
   if (offset > 0) {
     buffer_.erase(buffer_.begin(),
                   buffer_.begin() + static_cast<std::ptrdiff_t>(offset));

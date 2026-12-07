@@ -22,6 +22,8 @@
 #include "detail/win32_util.hpp"
 #include "qcore/error.hpp"
 #include "qcore/ipc/protocol.hpp"
+#include "qcore/resource.hpp"
+#include "qcore/security/secret_buffer.hpp"
 
 namespace qcore::ipc {
 namespace {
@@ -59,6 +61,13 @@ qcore::result<std::vector<wchar_t>> build_env_block(
   }
   std::vector<std::wstring> entries = parse_env_block(parent);
   ::FreeEnvironmentStringsW(parent);
+  const qcore::scope_exit wipe_entries([&entries]() noexcept {
+    for (std::wstring& e : entries) {
+      if (!e.empty()) {
+        qcore::security::secure_zero(e.data(), e.size() * sizeof(wchar_t));
+      }
+    }
+  });
   std::vector<std::wstring> seen_names;
   for (const auto& [name, value] : extra) {
     // IPC-15: validate the child's environment entries before they
@@ -81,10 +90,17 @@ qcore::result<std::vector<wchar_t>> build_env_block(
     if (!name_wide.has_value()) {
       return qcore::result<std::vector<wchar_t>>::err(name_wide.error());
     }
-    auto value_wide = detail::utf8_to_wide(value);
-    if (!value_wide.has_value()) {
-      return qcore::result<std::vector<wchar_t>>::err(value_wide.error());
+    auto value_wide_res = detail::utf8_to_wide(value);
+    if (!value_wide_res.has_value()) {
+      return qcore::result<std::vector<wchar_t>>::err(value_wide_res.error());
     }
+    std::wstring value_wide = std::move(value_wide_res).take_value();
+    const qcore::scope_exit wipe_value([&value_wide]() noexcept {
+      if (!value_wide.empty()) {
+        qcore::security::secure_zero(value_wide.data(),
+                                     value_wide.size() * sizeof(wchar_t));
+      }
+    });
     const std::wstring& name_value = name_wide.value();
     for (const std::wstring& seen : seen_names) {
       if (seen.size() == name_value.size() &&
@@ -95,13 +111,23 @@ qcore::result<std::vector<wchar_t>> build_env_block(
       }
     }
     seen_names.push_back(name_value);
-    std::wstring entry = name_value + L"=" + value_wide.value();
+    std::wstring entry = name_value + L"=" + value_wide;
+    const qcore::scope_exit wipe_entry([&entry]() noexcept {
+      if (!entry.empty()) {
+        qcore::security::secure_zero(entry.data(),
+                                     entry.size() * sizeof(wchar_t));
+      }
+    });
     bool replaced = false;
     for (auto& existing : entries) {
       const std::size_t equals = existing.find(L'=');
       if (equals != std::wstring::npos && equals > 0U &&
           name_value.size() == equals &&
           ::_wcsnicmp(existing.c_str(), name_value.c_str(), equals) == 0) {
+        if (!existing.empty()) {
+          qcore::security::secure_zero(existing.data(),
+                                       existing.size() * sizeof(wchar_t));
+        }
         existing = entry;
         replaced = true;
         break;
@@ -170,6 +196,10 @@ job_object::~job_object() { close(); }
 
 qcore::result<void> job_object::assign_process_handle(
     void* native_process_handle) {
+  if (impl_->job == nullptr) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "job object is closed"));
+  }
   if (native_process_handle == nullptr ||
       native_process_handle == INVALID_HANDLE_VALUE) {
     return qcore::result<void>::err(ipc_error(
@@ -198,6 +228,10 @@ qcore::result<void> job_object::assign(std::uint32_t pid) {
 }
 
 qcore::result<std::uint32_t> job_object::limit_flags() const {
+  if (impl_->job == nullptr) {
+    return qcore::result<std::uint32_t>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "job object is closed"));
+  }
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
   DWORD returned = 0;
   if (::QueryInformationJobObject(impl_->job,
@@ -211,6 +245,10 @@ qcore::result<std::uint32_t> job_object::limit_flags() const {
 }
 
 qcore::result<std::uint32_t> job_object::active_process_count() const {
+  if (impl_->job == nullptr) {
+    return qcore::result<std::uint32_t>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "job object is closed"));
+  }
   JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
   DWORD returned = 0;
   if (::QueryInformationJobObject(impl_->job,
@@ -272,6 +310,12 @@ qcore::result<std::unique_ptr<child_process>> child_process::launch(
   // local that stays alive until the call returns. NEVER cast the
   // const away.
   std::vector<wchar_t> env_block = std::move(env).take_value();
+  const qcore::scope_exit wipe_env_block([&env_block]() noexcept {
+    if (!env_block.empty()) {
+      qcore::security::secure_zero(env_block.data(),
+                                   env_block.size() * sizeof(wchar_t));
+    }
+  });
   // IPC-15: the exe path and each arguments_list entry are quoted
   // with CommandLineToArgvW rules; the legacy raw `arguments` tail
   // is appended verbatim only when no list is given.

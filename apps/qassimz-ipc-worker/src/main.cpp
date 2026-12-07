@@ -556,7 +556,7 @@ int wmain(int argc, wchar_t* argv[]) {
         if (channel->state() == qcore::ipc::channel_state::closed) {
           return 0;
         }
-        if (channel->has_outbound()) {
+        if (channel->has_outbound() || transport->has_pending_write()) {
           drained = 0;
         } else if (++drained >= 2) {
           return 0;
