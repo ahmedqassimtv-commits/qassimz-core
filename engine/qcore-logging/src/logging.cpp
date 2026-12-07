@@ -458,7 +458,7 @@ std::string logger::scrub_literals(std::string text,
 void logger::enqueue_for_file(std::string line) {
   {
     const std::lock_guard<std::mutex> lock(queue_mutex_);
-    if (queue_.size() >= kMaxQueueRecords) {
+    if (stopping_ || queue_.size() >= kMaxQueueRecords) {
       dropped_count_.fetch_add(1);
       return;
     }
