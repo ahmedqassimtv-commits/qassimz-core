@@ -445,11 +445,13 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
     data.git_commit = std::string_view(g_commit_text.data());
     data.build_type = std::string_view(g_build_type_text.data());
     data.compiler = std::string_view(g_compiler_text.data());
-    data.exception_code_value = exception_record->ExceptionCode;
-    data.exception_address =
-        reinterpret_cast<std::uint64_t>(exception_record->ExceptionAddress);
-    data.module_base =
-        module_base_for_address(exception_record->ExceptionAddress);
+    if (exception_record != nullptr) {
+      data.exception_code_value = exception_record->ExceptionCode;
+      data.exception_address =
+          reinterpret_cast<std::uint64_t>(exception_record->ExceptionAddress);
+      data.module_base =
+          module_base_for_address(exception_record->ExceptionAddress);
+    }
     data.dump_written = dump_written;
     data.dump_error = dump_error;
     data.pid = static_cast<std::uint32_t>(GetCurrentProcessId());
@@ -717,6 +719,15 @@ qcore::result<void> wer_crash_backend::install(
         qcore::errors::kInvalidArgument,
         "dump_directory must not be empty", "diagnostics"));
   }
+  if (options.dump_prefix.empty() || options.dump_prefix == "." ||
+      options.dump_prefix == ".." ||
+      options.dump_prefix.find_first_of("/\\:") != std::string::npos) {
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kInvalidArgument,
+        "dump_prefix must be a non-empty file name prefix without path "
+        "separators",
+        "diagnostics"));
+  }
   std::error_code ec;
   std::filesystem::create_directories(options.dump_directory, ec);
   if (ec) {
@@ -760,6 +771,10 @@ qcore::result<void> wer_crash_backend::install(
   render_static_text(g_compiler_text,
                      std::string(qcore::compiler_name()) + " " +
                          std::string(qcore::compiler_version()));
+  // Ensure the process-wide logger singleton is constructed before any
+  // crash can invoke the filter (constructing it inside the filter would
+  // allocate and lock on a possibly corrupted heap).
+  static_cast<void>(qcore::logging::logger::instance());
   // Symbol initialization at install time: the crash path must not run
   // call_once or SymInitialize (both lock and allocate).
   std::call_once(g_symbol_init_flag, [] { init_symbols(); });

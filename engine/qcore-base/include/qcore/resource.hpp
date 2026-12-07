@@ -50,7 +50,7 @@ class scope_exit {
   template <typename U>
     requires(!std::is_same_v<std::decay_t<U>, scope_exit>)
   explicit scope_exit(U&& f) noexcept(
-      std::is_nothrow_move_constructible_v<Callable>)
+      std::is_nothrow_constructible_v<Callable, U>)
       : func_(std::forward<U>(f)), active_(true) {}
 
   ~scope_exit() noexcept {

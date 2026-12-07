@@ -75,8 +75,8 @@ class result {  // NOLINT(bugprone-exception-escape) -- MSVC STL false positive,
   // Move the held value out by value (rvalue-qualified only). ADDITIVE —
   // see the file header note. Prefer this at factory call sites:
   // `owned = std::move(result).take_value();` — the result object itself
-  // is then discarded. A take_value() call on an error result asserts in
-  // debug builds, exactly like value() does.
+  // is then discarded. A take_value() call on an error result aborts via
+  // QCORE_VERIFY in every build, exactly like value() does.
   T take_value() && {
     QCORE_VERIFY(storage_.index() == 0);
     return std::move(std::get<0>(storage_));
@@ -106,6 +106,7 @@ class result {  // NOLINT(bugprone-exception-escape) -- MSVC STL false positive,
     if (storage_.index() == 0) {
       return std::invoke(std::forward<F>(f), std::get<0>(storage_));
     }
+    QCORE_VERIFY(storage_.index() == 1);
     return ReturnType::err(std::get<1>(storage_));
   }
 
@@ -124,6 +125,7 @@ class result {  // NOLINT(bugprone-exception-escape) -- MSVC STL false positive,
             std::invoke(std::forward<F>(f), std::get<0>(storage_)));
       }
     }
+    QCORE_VERIFY(storage_.index() == 1);
     if constexpr (std::is_void_v<U>) {
       return result<void, E>::err(std::get<1>(storage_));
     } else {
@@ -139,6 +141,7 @@ class result {  // NOLINT(bugprone-exception-escape) -- MSVC STL false positive,
     if (storage_.index() == 0) {
       return ReturnType::ok(std::get<0>(storage_));
     }
+    QCORE_VERIFY(storage_.index() == 1);
     return std::invoke(std::forward<F>(f), std::get<1>(storage_));
   }
 
@@ -182,6 +185,7 @@ class result<void, E> {
     if (storage_.index() == 0) {
       return std::invoke(std::forward<F>(f));
     }
+    QCORE_VERIFY(storage_.index() == 1);
     return ReturnType::err(std::get<1>(storage_));
   }
 
@@ -196,6 +200,7 @@ class result<void, E> {
         return result<U, E>::ok(std::invoke(std::forward<F>(f)));
       }
     }
+    QCORE_VERIFY(storage_.index() == 1);
     if constexpr (std::is_void_v<U>) {
       return result<void, E>::err(std::get<1>(storage_));
     } else {
@@ -209,6 +214,7 @@ class result<void, E> {
     if (storage_.index() == 0) {
       return ReturnType::ok();
     }
+    QCORE_VERIFY(storage_.index() == 1);
     return std::invoke(std::forward<F>(f), std::get<1>(storage_));
   }
 
