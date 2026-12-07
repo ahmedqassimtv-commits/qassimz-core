@@ -35,6 +35,8 @@ SOURCE_SUFFIXES = {".cpp", ".hpp", ".h", ".cxx", ".cc", ".inl"}
 # Patterns matched against the full line (directives live in comments).
 COMMENT_PATTERNS = {
     "nolint": re.compile(r"//\s*NOLINT(NEXTLINE|BEGIN|END)?\s*\("),
+    "nolint_bare": re.compile(
+        r"//\s*NOLINT(NEXTLINE|BEGIN|END)?(?!\s*\()(?:\s|$)"),
     "pragma_warning_disable": re.compile(
         r"#\s*pragma\s+warning\s*\(\s*disable"),
 }
