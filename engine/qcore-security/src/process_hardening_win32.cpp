@@ -374,7 +374,7 @@ qcore::result<void> apply_dacl_to_existing_children(
     if (::GetFileInformationByHandleEx(handle.native_handle(), FileBasicInfo,
                                        &info, sizeof(info)) == FALSE) {
       return qcore::result<void>::err(win32_error(
-          errors::kIoError,
+          qcore::errors::kIoError,
           "GetFileInformationByHandleEx failed on data directory child",
           ::GetLastError()));
     }

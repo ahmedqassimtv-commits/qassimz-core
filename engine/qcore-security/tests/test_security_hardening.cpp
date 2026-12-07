@@ -415,31 +415,38 @@ TEST(SecurityHardeningTest, SecureDataDirectoryReappliesDaclToChildren) {
     out << "secret";
   }
   const auto grant_everyone_read = [](const std::filesystem::path& path) {
+    SID_IDENTIFIER_AUTHORITY world_authority = SECURITY_WORLD_SID_AUTHORITY;
     sid_guard everyone_sid;
-    ASSERT_TRUE(
-        sid_guard::create_well_known(WinWorldSid, everyone_sid).has_value());
+    ASSERT_NE(::AllocateAndInitializeSid(&world_authority, 1,
+                                         SECURITY_WORLD_RID, 0, 0, 0, 0, 0, 0,
+                                         0, &everyone_sid.sid),
+              FALSE);
     PSECURITY_DESCRIPTOR old_sd = nullptr;
     PACL old_dacl = nullptr;
     ASSERT_EQ(::GetNamedSecurityInfoW(
                   path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
                   nullptr, nullptr, &old_dacl, nullptr, &old_sd),
-              ERROR_SUCCESS);
-    local_free_guard sd_guard(old_sd);
+              static_cast<DWORD>(ERROR_SUCCESS));
+    local_free_guard sd_guard;
+    sd_guard.ptr = old_sd;
     EXPLICIT_ACCESS_W ea{};
     ea.grfAccessPermissions = FILE_GENERIC_READ;
     ea.grfAccessMode = GRANT_ACCESS;
     ea.grfInheritance = NO_INHERITANCE;
     ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
     ea.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
-    ea.Trustee.ptstrName = static_cast<LPWSTR>(everyone_sid.get());
+    ea.Trustee.ptstrName = static_cast<LPWSTR>(everyone_sid.sid);
     PACL merged = nullptr;
-    ASSERT_EQ(::SetEntriesInAclW(1, &ea, old_dacl, &merged), ERROR_SUCCESS);
-    local_free_guard merged_guard(merged);
+    ASSERT_EQ(::SetEntriesInAclW(1, &ea, old_dacl, &merged),
+              static_cast<DWORD>(ERROR_SUCCESS));
+    local_free_guard merged_guard;
+    merged_guard.ptr = merged;
+    std::wstring writable_path = path.wstring();
     ASSERT_EQ(::SetNamedSecurityInfoW(
-                  const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
+                  writable_path.data(), SE_FILE_OBJECT,
                   DACL_SECURITY_INFORMATION, nullptr, nullptr, merged,
                   nullptr),
-              ERROR_SUCCESS);
+              static_cast<DWORD>(ERROR_SUCCESS));
   };
   grant_everyone_read(subdir);
   grant_everyone_read(child_file);
@@ -455,7 +462,7 @@ TEST(SecurityHardeningTest, SecureDataDirectoryUncAncestorPath) {
   // bare prefix instead of trying to open the server as a directory,
   // then fail cleanly when the share itself cannot be opened.
   const std::filesystem::path unc_path =
-      L"\\127.0.0.1\qcore-nonexistent-share\data";
+      L"\\\\127.0.0.1\\qcore-nonexistent-share\\data";
   const auto secured = secure_data_directory(unc_path);
   ASSERT_FALSE(secured.has_value());
   EXPECT_TRUE(secured.error().code == qcore::errors::kIoError ||
