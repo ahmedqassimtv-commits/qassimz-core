@@ -676,10 +676,8 @@ jobs:
 
   unsigned-worker-debug:
     name: unsigned-worker override (windows-msvc-debug)
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 25
-    env:
-      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
