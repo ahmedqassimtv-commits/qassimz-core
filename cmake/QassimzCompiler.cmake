@@ -90,21 +90,32 @@ function(qassimz_configure_target target)
   endif()
 endfunction()
 
-# Same settings as qassimz_configure_target, plus the test-only suppression
-# below. Test assertions compare expected constants by design, so MSVC
-# /analyze flags every one of them with C6326 ("Potential comparison of a
-# constant with another constant", 383 sites across the four test files,
-# run #12) — a false positive for test code. Suppressed for test targets
-# only; library code keeps the warning.
+# Same settings as qassimz_configure_target, plus the QASSIMZ_TESTING
+# definition for test targets.
+# GoogleTest's GTEST_AMBIGUOUS_ELSE_BLOCKER_ expands to
+# "switch (0) case 0: default:" in every EXPECT_*/ASSERT_* assertion
+# (gtest/internal/gtest-port.h:711). MSVC /analyze reports that expansion as
+# warning C6326 (potential comparison of a constant with another constant),
+# and /analyze:external- cannot suppress it because the expansion happens
+# inside the test .cpp, not in an external header. This is the single place
+# the suppression is defined: qassimz_configure_test_target calls it for every
+# test target, and test targets that must not receive QASSIMZ_TESTING call it
+# directly. Scope: test targets only; never libraries, never globally, never
+# in CMakePresets.json, never per file. See docs/CI_GUARDRAILS.md section 15.
+function(qassimz_suppress_gtest_c6326 target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /wd6326)
+  endif()
+endfunction()
+
 function(qassimz_configure_test_target target)
   qassimz_configure_target(${target})
   # Test-only seams in public headers (e.g. channel::set_next_id_for_test)
   # are visible only under QASSIMZ_TESTING, defined for test targets
   # alone so the shipped library surface never carries them (PR D).
   target_compile_definitions(${target} PRIVATE QASSIMZ_TESTING)
-  if(MSVC)
-    target_compile_options(${target} PRIVATE /wd6326)
-  endif()
+  # GoogleTest's C6326 false positive under /analyze: defined once, in the helper.
+  qassimz_suppress_gtest_c6326(${target})
 endfunction()
 
 # Hardens OS import-table DLL search order on Windows executables (Phase 05

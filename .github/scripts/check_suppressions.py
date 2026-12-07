@@ -105,6 +105,7 @@ def write_baseline(path: Path, found: list[dict]) -> None:
         "counts": counts,
         "allowed": allowed,
     }
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n")
 
 
@@ -113,17 +114,48 @@ def main(argv: list[str]) -> int:
     root = Path(args[0]).resolve() if args else Path.cwd()
     baseline_path = root / ".github" / "scripts" / BASELINE_NAME
     found = find_suppressions(root)
+    counts = {name: 0 for name in ALL_PATTERNS}
+    for item in found:
+        counts[item["pattern"]] += 1
+    measured_total = sum(counts.values())
+
     if "--update-baseline" in argv:
+        if baseline_path.exists():
+            current = load_baseline(baseline_path)
+            current_counts = current.get("counts", {})
+            current_total = sum(
+                current_counts.get(name, 0) for name in ALL_PATTERNS)
+            refused = False
+            for name, new_count in counts.items():
+                old_limit = current_counts.get(name, 0)
+                if new_count > old_limit:
+                    print(
+                        f"::error::refusing --update-baseline: {name} would "
+                        f"rise from {old_limit} to {new_count}; the "
+                        f"suppression baseline is shrink-only (must be "
+                        f"lowered, never raised)"
+                    )
+                    refused = True
+            if measured_total > current_total:
+                print(
+                    f"::error::refusing --update-baseline: total suppressions "
+                    f"would rise from {current_total} to {measured_total}; "
+                    f"the suppression baseline is shrink-only"
+                )
+                refused = True
+            if refused:
+                return 1
         write_baseline(baseline_path, found)
         print(f"check_suppressions: baseline written to {baseline_path}")
         return 0
+
     if not baseline_path.exists():
         print(f"::error::suppression baseline missing: {baseline_path}")
         return 1
     baseline = load_baseline(baseline_path)
-    counts = {name: 0 for name in ALL_PATTERNS}
-    for item in found:
-        counts[item["pattern"]] += 1
+    baseline_counts = baseline.get("counts", {})
+    baseline_total = sum(
+        baseline_counts.get(name, 0) for name in ALL_PATTERNS)
     allowed_keys = {(e["file"], e["pattern"], e["text"])
                     for e in baseline.get("allowed", [])}
     failures = []
@@ -134,12 +166,31 @@ def main(argv: list[str]) -> int:
             print(f"::error file={item['file']},line={item['line']}::"
                   f"new suppression ({item['pattern']}): {item['text']}")
     for name, count in counts.items():
-        limit = baseline.get("counts", {}).get(name, 0)
+        limit = baseline_counts.get(name, 0)
         if count > limit:
             print(f"::error::suppression count for {name} is {count}, "
                   f"above the baseline {limit}")
             failures.append({"file": "", "line": 0, "pattern": name,
                              "text": f"count {count} > baseline {limit}"})
+        elif limit > count:
+            print(f"::error::suppression baseline for {name} is {limit}, "
+                  f"above measured count {count}; the baseline must be "
+                  f"lowered (run check_suppressions.py --update-baseline), "
+                  f"never raised")
+            failures.append({"file": "", "line": 0, "pattern": name,
+                             "text": f"baseline {limit} > measured {count}"})
+    if measured_total > baseline_total:
+        print(f"::error::total suppression count is {measured_total}, "
+              f"above baseline total {baseline_total}")
+        failures.append({"file": "", "line": 0, "pattern": "total",
+                         "text": f"total {measured_total} > baseline {baseline_total}"})
+    elif baseline_total > measured_total:
+        print(f"::error::total suppression baseline is {baseline_total}, "
+              f"above measured total {measured_total}; the baseline must be "
+              f"lowered (run check_suppressions.py --update-baseline), "
+              f"never raised")
+        failures.append({"file": "", "line": 0, "pattern": "total",
+                         "text": f"baseline total {baseline_total} > measured {measured_total}"})
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as fh:
@@ -147,11 +198,11 @@ def main(argv: list[str]) -> int:
             fh.write("| Pattern | Measured | Baseline | Status |\n")
             fh.write("|---|---:|---:|---|\n")
             for name in ALL_PATTERNS:
-                limit = baseline.get("counts", {}).get(name, 0)
-                status = "FAIL" if counts[name] > limit else "ok"
+                limit = baseline_counts.get(name, 0)
+                status = "FAIL" if counts[name] != limit else "ok"
                 fh.write(f"| {name} | {counts[name]} | {limit} | {status} |\n")
             if failures:
-                fh.write("\nNew suppressions:\n\n")
+                fh.write("\nSuppression ratchet problems:\n\n")
                 for item in failures:
                     fh.write(f"- {item['file']}:{item['line']} "
                              f"({item['pattern']}): {item['text']}\n")

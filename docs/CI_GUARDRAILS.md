@@ -413,10 +413,6 @@ Production (7, each line-scoped and justified in
 - `engine/qcore-storage/src/rollback_store.cpp:270` —
   `NOLINT(clang-analyzer-unix.BlockInCriticalSection)` (F-09:
   verified-regular-file read under `mutex_`; see BASE_AUDIT #7)
-- MSVC /analyze: `apps/qassimz-ipc-worker/tests/test_worker_prod_handlers.cpp`
-  disables C6326 around its single test — the production gating
-  it pins is compile-time, so constant expectations are the
-  property under test (run #134).
 - `engine/qcore-diagnostics/src/diagnostics.cpp:825` —
   `NOLINTNEXTLINE(clang-analyzer-core.NullDereference)`
 - `engine/qcore-host/src/window.cpp:315` —
@@ -438,6 +434,16 @@ Tests (3, intentional moved-from-state probes):
 There is no "zero NOLINT" claim anywhere in the docs: the
 policy is zero *unjustified* suppressions, with the inventory
 above as the complete list.
+
+The suppression baseline (`.github/scripts/suppressions_baseline.json`)
+is **shrink-only**: `check_suppressions.py` refuses both a stale
+baseline above the measured count and any `--update-baseline` run
+that would raise a per-pattern count or the total. On a personal
+repository, GitHub only enforces `CODEOWNERS` when an approving
+review is required and a solo owner cannot approve his own PR, so
+the script enforces monotonicity directly. By contrast,
+`.github/scripts/expected_counts.json` tracks real tests and may
+rise whenever a PR adds tests.
 
 ## 11. Linux job (CI-02)
 
@@ -495,7 +501,7 @@ x86_64 وSHA-256
 
 قيد محرك موثّق (لا كود في هذا القيد): بارسر JSON عندنا يرفض
 الـ arrays رفضًا قاطعًا — `bad_json("arrays are not
-supported")` عند `engine/qcore-json/src/json.cpp:183`،
+supported")` عند `engine/qcore-json/src/json.cpp:201`،
 والـ bridge يشترط أن يكون `payload` كائنًا
 (`engine/qcore-host/include/qcore/host/bridge.hpp:15`).
 الأنواع المدعومة: objects/strings/numbers/booleans/null
@@ -506,3 +512,20 @@ supported")` عند `engine/qcore-json/src/json.cpp:183`،
 كائنات متداخلة بمعرّفات — في كل payload يمر بالـ bridge أو
 بأي مستهلك لـ qcore-json. من يحتاج قائمة حقيقية يحتاج تغيير
 بارسر مقصودًا بأمر مستقل، لا التفافًا صامتًا.
+
+## 14. سجل تغييرات المحرك (ENGINE_CHANGE_REGISTER)
+
+- **القاعدة:** أي PR يلمس مسارًا تحت `engine/` لازم يضيف قيد `REG-xxx` جديدًا في `docs/ENGINE_CHANGE_REGISTER.md` في نفس الـ PR.
+- **محتوى القيد:** الحقول الثمانية اللي السجل بيعرّفها في قسمه §0: التاريخ، الـ PR وكوميت الدمج، ما تغيّر، لماذا، الملفات، الثوابت والقيم، كيف تراجع، وكيف تضبط.
+- **تخصيص المعرّف:** خد الرقم الحر التالي بعد أعلى `REG-xxx` موجود، ممنوع إعادة استخدام معرّف أو إعادة ترقيمه أبدًا، وضيف القيد في فهرس §1 من السجل وفي §2.
+- **القيم الحيّة:** لو التغيير بيحط أو بيعدّل قيمة مدرجة في §3 من السجل، حدّث الصف ده في نفس الـ PR.
+- **الإعفاء الوحيد:** PR كل مساراته تحت `engine/` واقعة تحت `engine/<module>/tests/` أو هي `engine/<module>/tests/CMakeLists.txt`. مفيش إعفاء تاني.
+- **مكان الإنفاذ:** الـ workflow `.github/workflows/engine-register.yml`، الجوب `engine-register`، السكربت `.github/scripts/check_engine_register.py`. البوابة الحمرا بتمنع الدمج، والبوابة ميكانيكية مش عادة مراجعة.
+- **ليه workflow مستقل مش جوب جوّه ci.yml:** لأن `pull_request.paths-ignore` في ci.yml بيغطي `docs/**` و`**/*.md`، فـ PR توثيقي بس مش بيبدأ أي رن أصلًا؛ بوابة جوّه ci.yml ممكن تغيب بالظبط لما PR توثيقي يلمس السجل. الـ workflow المستقل ملوش فلاتر مسارات وبيشتغل على كل PR لـ main.
+
+## 15. Known third-party false positive: MSVC C6326 from GoogleTest (2026-12-07)
+
+- **What fires:** MSVC `/analyze` warning C6326 on `EXPECT_*`/`ASSERT_*` in test code.
+- **Where it comes from:** GoogleTest's `GTEST_AMBIGUOUS_ELSE_BLOCKER_`, which expands to `switch (0) case 0: default:` in every `EXPECT_*`/`ASSERT_*` (`gtest/internal/gtest-port.h:711`).
+- **Why it cannot be suppressed at the source:** `/analyze:external-` cannot suppress it because the expansion happens inside the test `.cpp`, not in an external header.
+- **Suppression scope:** the C6326 suppression is limited to test targets only, applied through the helper `qassimz_suppress_gtest_c6326` in `cmake/QassimzCompiler.cmake`: by `qassimz_configure_test_target` for every test target, and directly to `qassimz-ipc-worker-prod-tests` in `apps/qassimz-ipc-worker/tests/CMakeLists.txt` because that target must not receive `QASSIMZ_TESTING`. It is not applied to libraries, not set globally, not in `CMakePresets.json`, and not per-file; no per-file pragma suppression is used.

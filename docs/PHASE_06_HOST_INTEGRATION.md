@@ -486,12 +486,14 @@ after restart while the installed version still verifies.
   deferred to the updater phase. Authenticode revocation
   checking here is the existing Phase 05 D2 policy, not #33.
 
-## Step 4 — Phase 05 close-out test gaps (complete, with 4.1, 4.2 and 4.4 declared as gaps)
+## Step 4 — Phase 05 close-out test gaps (complete; 4.1, 4.2 and 4.4 closed on hosted CI; GAP-02 open)
 
 Phase 05 §9 recorded coverage gaps as open instead of claiming
-them. Step 4 closes the ones CI can actually execute and
-declares the rest — never a silent skip, never a weakened
-assertion. Items use the 4.1–4.6 numbering everywhere.
+them. Step 4 closes 4.1, 4.2, 4.3, 4.4 and 4.5 on hosted CI —
+never a silent skip, never a weakened assertion — while keeping
+GAP-02 (the real Microsoft Defender on-access lock on
+`MoveFileExW`) explicitly open because it requires the owner's PC
+(Issue #26). Items use the 4.1–4.6 numbering everywhere.
 
 | Item | Status | Evidence / un-defer condition |
 |---|---|---|
@@ -500,7 +502,7 @@ assertion. Items use the 4.1–4.6 numbering everywhere.
 | 4.3 Delay-load DLL + subfolder case | done | Subfolder case was already pinned by `security-appdir-dll-load-subdir-negative` (GAP-01). Delay-load: `security-appdir-dll-load-delayload` loads `qcore_probe_delayload.dll` by bare name — delay-loaded USER32 import bound on first use, forwarded export resolved to `KERNEL32.GetTickCount64`; `security-appdir-dll-load-delayload-negative` proves a CWD-only copy still fails with `ERROR_MOD_NOT_FOUND`. |
 | 4.4 Real `sleep_ms` timing | done | Two wall-clock tests on the production backend (`test_storage_sleep_timing.cpp`): `ProductionBackendSleepWaitsAtLeastTheRequest` (5 x 100 ms, every sample >= request - 2 ms, median <= 3x as a sanity ceiling only) and `AtomicReplaceRetrySleepsRealTimeUnderARealLock` (a holder refusing FILE_SHARE_DELETE forces real replace retries; elapsed >= first_backoff_ms). Lower bounds only: precision/accuracy claims stay out, and the real Defender lock stays GAP-02. Windows-only, so Linux counts do not move. |
 | 4.5 Two-process lock test | done | 4.5a: `detail::store_file_lock::acquire(path, backend)` seam (detail namespace only, no public header change); `LockRetrySequenceThroughFakeBackend` (4 attempts, sleeps {5,5,5}) and `LockRetryExhaustionNamesAlreadyRunning` (100 attempts, 99×5 ms, `kStorageAlreadyRunning`). 4.5b: `RollbackStoreTest.RollbackLockExcludesSecondProcess` (runs once, through gtest discovery) — a real holder process (`qcore-storage-lock-holder`, holds until stdin EOF, 60 s safety bound) holds the rollback lock; the test process exhausts the retry budget against it and acquires after the holder exits; the holder is stopped on every path. |
-| 4.6 Mark what CI cannot run | done | This section, the Phase 05 §9 corrections (subfolder covered, special imports covered by 4.3b, `sleep_ms` kept open with its un-defer condition), and the PR body table. `QASSIMZ_STANDARD_USER_TESTS` is OFF by default so the declared gaps' tests are compiled but not registered in a normal run — never a skipped test. |
+| 4.6 Mark what CI cannot run | done | This section, the Phase 05 §9 updates (4.1, 4.2, 4.3b and 4.4 closed on hosted CI; GAP-02 kept open for the owner's PC / Issue #26), and the PR body table. `QASSIMZ_STANDARD_USER_TESTS` is OFF by default so the standard-user suites are compiled and run only by the dedicated non-elevated CI step — never a skipped test. |
 
 ### Judgment calls
 

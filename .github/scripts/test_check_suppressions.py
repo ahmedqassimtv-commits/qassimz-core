@@ -71,6 +71,73 @@ class CheckSuppressionsTest(unittest.TestCase):
             rc = check_suppressions.main(["check_suppressions.py", str(root)])
             self.assertEqual(rc, 0)
 
+    def test_update_baseline_refuses_rising_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_repo(
+                root,
+                {"src/foo.cpp": "int x = 1;  // NOLINT(bugprone-foo)\n"},
+            )
+            self._write_zero_baseline(root)
+            baseline_file = (
+                root / ".github" / "scripts" / "suppressions_baseline.json"
+            )
+            before = baseline_file.read_text(encoding="utf-8")
+            rc = check_suppressions.main(
+                ["check_suppressions.py", "--update-baseline", str(root)]
+            )
+            self.assertEqual(rc, 1)
+            self.assertEqual(baseline_file.read_text(encoding="utf-8"), before)
+
+    def test_update_baseline_allows_falling_count_and_gate_refuses_stale_high(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_repo(
+                root,
+                {"src/foo.cpp": "int x = 1;  // NOLINT(bugprone-foo)\n"},
+            )
+            rc = check_suppressions.main(
+                ["check_suppressions.py", "--update-baseline", str(root)]
+            )
+            self.assertEqual(rc, 0)
+            # Remove the suppression: gate must refuse stale higher baseline.
+            (root / "src/foo.cpp").write_text("int x = 1;\n", encoding="utf-8")
+            rc_stale = check_suppressions.main(
+                ["check_suppressions.py", str(root)]
+            )
+            self.assertEqual(rc_stale, 1)
+            # Lowering via --update-baseline succeeds and gate then passes.
+            rc_lower = check_suppressions.main(
+                ["check_suppressions.py", "--update-baseline", str(root)]
+            )
+            self.assertEqual(rc_lower, 0)
+            rc_ok = check_suppressions.main(
+                ["check_suppressions.py", str(root)]
+            )
+            self.assertEqual(rc_ok, 0)
+
+    def test_update_baseline_allows_unchanged_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_repo(
+                root,
+                {"src/foo.cpp": "int x = 1;  // NOLINT(bugprone-foo)\n"},
+            )
+            rc_init = check_suppressions.main(
+                ["check_suppressions.py", "--update-baseline", str(root)]
+            )
+            self.assertEqual(rc_init, 0)
+            rc_same = check_suppressions.main(
+                ["check_suppressions.py", "--update-baseline", str(root)]
+            )
+            self.assertEqual(rc_same, 0)
+            rc_check = check_suppressions.main(
+                ["check_suppressions.py", str(root)]
+            )
+            self.assertEqual(rc_check, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,7 +3,7 @@
   "counts": {
     "nolint": 11,
     "nolint_bare": 1,
-    "pragma_warning_disable": 3,
+    "pragma_warning_disable": 2,
     "ca_suppress": 0,
     "gtest_skip": 0,
     "disabled_test": 0,
@@ -14,11 +14,6 @@
       "file": "apps/qassimz-host/src/crash_notice.cpp",
       "pattern": "nolint",
       "text": "const std::filesystem::path& dump_directory,  // NOLINT(bugprone-easily-swappable-parameters) -- signature fixed by the Shell crash-dialog order; call sites name both roots"
-    },
-    {
-      "file": "apps/qassimz-ipc-worker/tests/test_worker_prod_handlers.cpp",
-      "pattern": "pragma_warning_disable",
-      "text": "#pragma warning(disable : 6326)"
     },
     {
       "file": "engine/qcore-base/include/qcore/config.hpp",
