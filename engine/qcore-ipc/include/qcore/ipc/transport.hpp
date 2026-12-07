@@ -157,25 +157,27 @@ class named_pipe_transport {
   void close() noexcept;
 
   bool is_connected() const noexcept;
+  // True while an overlapped write is in flight or undelivered bytes remain
+  // in the transport's write buffer.
+  bool has_pending_write() const noexcept;
   // PID of the connected peer (0 when unknown / not connected).
   std::uint32_t peer_pid() const noexcept;
 
-  // F-10 test seam: makes the next and subsequent writes fail as a
-  // broken pipe AFTER issue_write drained the channel queue, so a
-  // test can prove drained-but-undelivered bytes reach the
-  // channel's dropped-outbound accounting. Declared
-  // unconditionally (like every other method of this class, whose
-  // only implementation TU is transport_win32.cpp): qcore-ipc
-  // library TUs never carry QASSIMZ_TESTING (auth.cpp guard), so a
-  // guarded declaration would leave the always-compiled definition
-  // unmatched. Production code must not call this.
-  void fail_writes_for_test() noexcept;
-
  private:
   named_pipe_transport() = default;
+  friend void fail_writes_for_test(named_pipe_transport& transport) noexcept;
 
   struct impl;
   std::unique_ptr<impl> impl_;
 };
+
+#ifdef QASSIMZ_TESTING
+// F-10 test seam: makes the next and subsequent writes fail as a
+// broken pipe AFTER issue_write drained the channel queue, so a
+// test can prove drained-but-undelivered bytes reach the
+// channel's dropped-outbound accounting. Guarded under QASSIMZ_TESTING
+// so shipped headers never expose it (same pattern as auth.hpp).
+void fail_writes_for_test(named_pipe_transport& transport) noexcept;
+#endif
 
 }  // namespace qcore::ipc

@@ -94,6 +94,11 @@ class fake_io_backend final : public detail::io_backend {
     return real().open_read_write(path);
   }
 
+  qcore::result<qcore::security::unique_file_handle> open_lock_file(
+      const std::filesystem::path& path) override {
+    return real().open_lock_file(path);
+  }
+
   qcore::result<void> try_lock(
       const qcore::security::unique_file_handle& handle) override {
     ++lock_attempts;

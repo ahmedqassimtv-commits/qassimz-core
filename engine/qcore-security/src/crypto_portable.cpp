@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "qcore/security/secret_buffer.hpp"
+
 namespace qcore::security {
 namespace {
 
@@ -82,6 +84,7 @@ void compress_block(std::array<std::uint32_t, 8>& state,
   state[5] += f;
   state[6] += g;
   state[7] += h;
+  secure_zero(w.data(), w.size() * sizeof(std::uint32_t));
 }
 
 }  // namespace
@@ -123,6 +126,8 @@ qcore::result<sha256_digest> sha256(std::span<const std::uint8_t> data) {
     digest[i * 4U + 2U] = static_cast<std::uint8_t>((state[i] >> 8U) & 0xFFU);
     digest[i * 4U + 3U] = static_cast<std::uint8_t>(state[i] & 0xFFU);
   }
+  secure_zero(tail.data(), tail.size());
+  secure_zero(state.data(), state.size() * sizeof(std::uint32_t));
   return qcore::result<sha256_digest>::ok(digest);
 }
 

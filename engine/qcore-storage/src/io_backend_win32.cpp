@@ -76,14 +76,31 @@ class win32_backend final : public io_backend {
   qcore::result<qcore::security::unique_file_handle> open_append(
       const std::filesystem::path& path) override {
     const HANDLE file = ::CreateFileW(
-        path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        path.c_str(), FILE_APPEND_DATA | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
       return qcore::result<qcore::security::unique_file_handle>::err(
           win32_error("CreateFileW append", ::GetLastError()));
     }
+    qcore::security::unique_file_handle handle(file);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (::GetFileInformationByHandle(file, &info) == FALSE) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          win32_error("GetFileInformationByHandle append", ::GetLastError()));
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          qcore::error{qcore::security::errors::kSecurityReparsePointRejected,
+                       "append target is a reparse point", kCategory});
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0U) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          qcore::error{qcore::errors::kInvalidArgument,
+                       "append target is a directory", kCategory});
+    }
     return qcore::result<qcore::security::unique_file_handle>::ok(
-        qcore::security::unique_file_handle(file));
+        std::move(handle));
   }
 
   qcore::result<qcore::security::unique_file_handle> open_read_write(
@@ -91,13 +108,30 @@ class win32_backend final : public io_backend {
     const HANDLE file = ::CreateFileW(
         path.c_str(), GENERIC_READ | GENERIC_WRITE,
         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-        FILE_ATTRIBUTE_NORMAL, nullptr);
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
       return qcore::result<qcore::security::unique_file_handle>::err(
           win32_error("CreateFileW read/write", ::GetLastError()));
     }
+    qcore::security::unique_file_handle handle(file);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (::GetFileInformationByHandle(file, &info) == FALSE) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          win32_error("GetFileInformationByHandle read/write",
+                      ::GetLastError()));
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          qcore::error{qcore::security::errors::kSecurityReparsePointRejected,
+                       "read/write target is a reparse point", kCategory});
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0U) {
+      return qcore::result<qcore::security::unique_file_handle>::err(
+          qcore::error{qcore::errors::kInvalidArgument,
+                       "read/write target is a directory", kCategory});
+    }
     return qcore::result<qcore::security::unique_file_handle>::ok(
-        qcore::security::unique_file_handle(file));
+        std::move(handle));
   }
 
   qcore::result<qcore::security::unique_file_handle> open_lock_file(
@@ -272,13 +306,43 @@ class win32_backend final : public io_backend {
 
   qcore::result<std::vector<std::uint8_t>> read_all(
       const std::filesystem::path& path) override {
+    constexpr std::size_t kMaxReadAllBytes =
+        std::size_t{64} * std::size_t{1024} * std::size_t{1024};
     const HANDLE file = ::CreateFileW(
         path.c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
       return qcore::result<std::vector<std::uint8_t>>::err(
           win32_error("CreateFileW read", ::GetLastError()));
+    }
+    qcore::security::unique_file_handle handle(file);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (::GetFileInformationByHandle(file, &info) == FALSE) {
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          win32_error("GetFileInformationByHandle read", ::GetLastError()));
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          qcore::error{qcore::security::errors::kSecurityReparsePointRejected,
+                       "read target is a reparse point", kCategory});
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0U) {
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          qcore::error{qcore::errors::kInvalidArgument,
+                       "read target is a directory", kCategory});
+    }
+    LARGE_INTEGER file_size{};
+    if (::GetFileSizeEx(file, &file_size) == FALSE) {
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          win32_error("GetFileSizeEx read", ::GetLastError()));
+    }
+    if (file_size.QuadPart < 0 ||
+        static_cast<std::uint64_t>(file_size.QuadPart) > kMaxReadAllBytes) {
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          qcore::error{errors::kStorageIoFailed,
+                       "file exceeds maximum read_all size", kCategory});
     }
     std::vector<std::uint8_t> out;
     // Heap buffer: a 64 KiB stack array trips MSVC /analyze
@@ -290,19 +354,21 @@ class win32_backend final : public io_backend {
       if (::ReadFile(file, chunk.data(),
                      static_cast<DWORD>(chunk.size()), &got,
                      nullptr) == FALSE) {
-        const DWORD read_error = ::GetLastError();
-        ::CloseHandle(file);
         return qcore::result<std::vector<std::uint8_t>>::err(
-            win32_error("ReadFile", read_error));
+            win32_error("ReadFile", ::GetLastError()));
       }
       if (got == 0) {
         break;
       }
-      const std::span<const std::uint8_t> piece(
-          chunk.data(), static_cast<std::size_t>(got));
+      const auto got_bytes = static_cast<std::size_t>(got);
+      if (got_bytes > kMaxReadAllBytes - out.size()) {
+        return qcore::result<std::vector<std::uint8_t>>::err(
+            qcore::error{errors::kStorageIoFailed,
+                         "file exceeds maximum read_all size", kCategory});
+      }
+      const std::span<const std::uint8_t> piece(chunk.data(), got_bytes);
       out.insert(out.end(), piece.begin(), piece.end());
     }
-    ::CloseHandle(file);
     return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
   }
 

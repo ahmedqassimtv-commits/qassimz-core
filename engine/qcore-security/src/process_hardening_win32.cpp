@@ -110,7 +110,7 @@ DWORD map_file_access(file_access access) noexcept {
     case file_access::read:
       return GENERIC_READ;
     case file_access::write:
-      return GENERIC_WRITE;
+      return GENERIC_WRITE | FILE_READ_ATTRIBUTES;
     case file_access::read_write:
       return GENERIC_READ | GENERIC_WRITE;
   }
@@ -207,6 +207,12 @@ qcore::result<void> verify_ancestors_no_reparse(
     prefix /= part;
     if (prefix == absolute_path) {
       break;  // final component: the caller's own open checks it
+    }
+    // Skip bare drive-letter ("C:") or UNC server ("\\server") prefixes
+    // before the root directory separator is appended: CreateFileW on "C:"
+    // opens the drive's current working directory instead of "C:\".
+    if (!prefix.has_root_directory()) {
+      continue;
     }
     auto opened = open_ancestor_no_reparse(prefix);
     if (!opened.has_value()) {
@@ -701,6 +707,12 @@ qcore::result<std::filesystem::path> lexical_absolute(
     return qcore::result<std::filesystem::path>::err(security_error(
         qcore::errors::kIoError,
         "failed to absolutize path: " + ec.message()));
+  }
+  // Strip trailing separators ("C:\dir\sub\" -> "C:\dir\sub") while
+  // preserving root paths ("C:\") so ancestor walks treat "sub" as the
+  // final component rather than an ancestor of an empty filename.
+  while (!absolute.has_filename() && absolute != absolute.root_path()) {
+    absolute = absolute.parent_path();
   }
   return qcore::result<std::filesystem::path>::ok(std::move(absolute));
 }

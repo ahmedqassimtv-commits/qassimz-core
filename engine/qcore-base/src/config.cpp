@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <charconv>
-#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -51,11 +50,17 @@ std::string lowercase(std::string_view text) {
   std::string out;
   out.reserve(text.size());
   for (const char c : text) {
-    out.push_back(
-        static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    if ((c >= 'A') && (c <= 'Z')) {
+      out.push_back(static_cast<char>(c - 'A' + 'a'));
+    } else {
+      out.push_back(c);
+    }
   }
   return out;
 }
+
+constexpr std::uintmax_t kMaxConfigFileBytes =
+    std::uintmax_t{1024} * std::uintmax_t{1024};
 
 }  // namespace
 
@@ -65,15 +70,27 @@ std::string lowercase(std::string_view text) {
 config::config() {}
 
 result<config> config::load_file(const std::filesystem::path& path) {
-  std::ifstream file(path);
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(path, ec) || ec) {
+    return result<config>::err(make_error(
+        errors::kIoError,
+        "cannot open config file: '" + path_to_utf8(path) + "'", "io"));
+  }
+  const std::uintmax_t size = std::filesystem::file_size(path, ec);
+  if (ec || size > kMaxConfigFileBytes) {
+    return result<config>::err(make_error(
+        errors::kIoError,
+        "config file exceeds size limit: '" + path_to_utf8(path) + "'", "io"));
+  }
+  std::ifstream file(path, std::ios::binary);
   if (!file.is_open()) {
     return result<config>::err(make_error(
-        errors::kIoError, "cannot open config file: '" + path_to_utf8(path) + "'",
-        "io"));
+        errors::kIoError,
+        "cannot open config file: '" + path_to_utf8(path) + "'", "io"));
   }
   std::ostringstream contents;
   contents << file.rdbuf();
-  if (file.bad()) {
+  if (file.bad() || (file.fail() && !file.eof()) || contents.fail()) {
     return result<config>::err(make_error(
         errors::kIoError,
         "failed while reading config file: '" + path_to_utf8(path) + "'", "io"));
@@ -259,17 +276,36 @@ result<void> config::load_environment(std::string_view prefix) {
   };
 
 #ifdef _WIN32
-  char* const block = ::GetEnvironmentStringsA();
+  wchar_t* const block = ::GetEnvironmentStringsW();
   if (block == nullptr) {
     return result<void>::err(make_error(errors::kIoError,
                                          "failed to read the environment block",
                                          "config"));
   }
   const scope_exit free_block([block]() noexcept {
-    static_cast<void>(::FreeEnvironmentStringsA(block));
+    static_cast<void>(::FreeEnvironmentStringsW(block));
   });
-  for (char* entry = block; *entry != '\0'; entry += std::strlen(entry) + 1) {
-    const result<void> applied = apply(std::string_view(entry));
+  for (wchar_t* entry = block; *entry != L'\0';) {
+    const std::wstring_view wide_entry(entry);
+    entry += wide_entry.size() + 1;
+    if (wide_entry.empty()) {
+      continue;
+    }
+    const int needed = ::WideCharToMultiByte(
+        CP_UTF8, WC_ERR_INVALID_CHARS, wide_entry.data(),
+        static_cast<int>(wide_entry.size()), nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) {
+      continue;
+    }
+    std::string utf8_entry(static_cast<std::size_t>(needed), '\0');
+    const int written = ::WideCharToMultiByte(
+        CP_UTF8, WC_ERR_INVALID_CHARS, wide_entry.data(),
+        static_cast<int>(wide_entry.size()), utf8_entry.data(), needed, nullptr,
+        nullptr);
+    if (written <= 0) {
+      continue;
+    }
+    const result<void> applied = apply(utf8_entry);
     if (!applied.has_value()) {
       return applied;
     }

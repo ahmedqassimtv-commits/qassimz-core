@@ -393,6 +393,11 @@ bool is_revocation_key_configured() noexcept {
 
 qcore::result<void> verify_pinned_payload(const signed_payload_request& request,
                                           const rollback_guard& guard) {
+  if (request.payload_type == "revocation") {
+    return qcore::result<void>::err(sig_error(
+        qcore::errors::kInvalidArgument,
+        "revocation payloads must be verified with verify_revocation_payload"));
+  }
   // No configured-check pre-gate: verify_signature_with_keys
   // distinguishes "never configured" (kSecurityNotConfigured) from
   // "configured but every key revoked" (kSecurityKeyRevoked).
@@ -405,6 +410,11 @@ qcore::result<void> verify_pinned_payload(const signed_payload_request& request,
 qcore::result<void> verify_and_commit_pinned_payload(
     const signed_payload_request& request, rollback_guard& guard,
     const std::function<qcore::result<void>()>& apply_fn) {
+  if (request.payload_type == "revocation") {
+    return qcore::result<void>::err(sig_error(
+        qcore::errors::kInvalidArgument,
+        "revocation payloads must be verified with verify_revocation_payload"));
+  }
   return detail::verify_and_commit_with_keys(
       request,
       detail::key_lists{kProductionPinnedPublicKeys, kRevokedPublicKeys},

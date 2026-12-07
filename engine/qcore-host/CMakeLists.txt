@@ -92,11 +92,10 @@ endif()
 qassimz_configure_target(qcore-host)
 
 # Test seams (D-05/D-08/D-09) are declared in host.hpp and defined
-# in host.cpp under QASSIMZ_TESTING, and the seam members change
-# the class layout — so in test builds the library itself must
-# carry the define, or declaration, definition and layout are
-# compiled under different conditions (run #188 link failure).
-# Production builds (tests off) never see the seams.
+# in host.cpp under QASSIMZ_TESTING, with their state in a host.cpp
+# side table so class host keeps an identical data layout in both
+# test and production builds (A-01). Keep QASSIMZ_TESTING PRIVATE so
+# shipped executables linking qcore-host never see test-only symbols.
 if(QASSIMZ_BUILD_TESTS)
   target_compile_definitions(qcore-host PRIVATE QASSIMZ_TESTING)
 endif()
@@ -109,7 +108,7 @@ add_dependencies(qcore-host qassimz-worker-digest)
 target_include_directories(qcore-host PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_compile_definitions(qcore-host PRIVATE QASSIMZ_HAVE_WORKER_DIGEST=1)
 if(QASSIMZ_ALLOW_UNSIGNED_WORKER)
-  target_compile_definitions(qcore-host PRIVATE QASSIMZ_ALLOW_UNSIGNED_WORKER=1)
+  target_compile_definitions(qcore-host PUBLIC QASSIMZ_ALLOW_UNSIGNED_WORKER=1)
 endif()
 
 # --- Tests ------------------------------------------------------------------

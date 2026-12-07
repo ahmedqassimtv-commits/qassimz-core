@@ -17,6 +17,7 @@
 #include <locale.h>
 #endif
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -36,9 +37,21 @@ bool is_digit(char c) { return c >= '0' && c <= '9'; }
 double strtod_c_locale(const char* text, char** end) {
 #if defined(_WIN32)
   static const _locale_t c_locale = _create_locale(LC_ALL, "C");
+  if (c_locale == nullptr) {
+    if (end != nullptr) {
+      *end = const_cast<char*>(text);
+    }
+    return 0.0;
+  }
   return _strtod_l(text, end, c_locale);
 #else
   static const locale_t c_locale = newlocale(LC_ALL_MASK, "C", nullptr);
+  if (c_locale == static_cast<locale_t>(0)) {
+    if (end != nullptr) {
+      *end = const_cast<char*>(text);
+    }
+    return 0.0;
+  }
   return strtod_l(text, end, c_locale);
 #endif
 }
@@ -233,6 +246,7 @@ class parser {
       ++pos_;
       return qcore::result<qcore::json::value>::ok(qcore::json::value::object(std::move(members)));
     }
+    std::unordered_set<std::string> seen_keys;
     while (true) {
       skip_whitespace();
       if (pos_ >= text_.size()) {
@@ -245,10 +259,8 @@ class parser {
       if (!key.has_value()) {
         return qcore::result<value>::err(key.error());
       }
-      for (const auto& member : members) {
-        if (member.first == key.value()) {
-          return bad_json("duplicate key '" + key.value() + "'");
-        }
+      if (!seen_keys.insert(key.value()).second) {
+        return bad_json("duplicate key '" + key.value() + "'");
       }
       skip_whitespace();
       if (pos_ >= text_.size() || text_[pos_] != ':') {

@@ -272,6 +272,7 @@ void channel::on_transport_disconnected() noexcept {
       // Reconnect disabled: a disconnect is terminal.
       state_ = channel_state::closed;
       drop_outbound("disconnect-terminal");
+      wipe_session_token(session_token_);
       return;
     }
     // Flapping protection (Step 2 fix batch): the reconnect budget is
@@ -641,6 +642,11 @@ void channel::tick() noexcept {
         invoke_response(id, qcore::result<envelope>::err(ipc_error(
                                 errors::kIpcTimeout, "request timed out")));
       }
+      // A timeout callback may have closed or disconnected the channel;
+      // do not queue heartbeats or count misses on a dead channel.
+      if (state_ != channel_state::connected) {
+        return;
+      }
       // 2. Heartbeat send when due.
       if (now >= next_heartbeat_send_) {
         envelope heartbeat;
@@ -714,6 +720,7 @@ void channel::close() noexcept {
     state_ = channel_state::closed;
     fail_pending(ipc_error(errors::kIpcNotConnected, "channel closed"));
     drop_outbound("closed");
+    wipe_session_token(session_token_);
   } catch (...) {
     detail::log_best_effort_noexcept([this] {
       if (logger_ != nullptr) {
@@ -859,6 +866,9 @@ void channel::account_dropped_outbound(std::size_t bytes,
 
 void channel::drop_outbound(const char* why) noexcept {
   account_dropped_outbound(outbound_.size(), why);
+  if (!outbound_.empty()) {
+    qcore::security::secure_zero(outbound_.data(), outbound_.size());
+  }
   outbound_.clear();
 }
 

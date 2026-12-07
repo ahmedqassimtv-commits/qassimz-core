@@ -209,26 +209,6 @@ struct writer {
     append(std::string_view(ordered, count));
   }
 
-  void append_hex64(std::uint64_t value) noexcept {
-    char text[19] = "0x";
-    constexpr char kHex[] = "0123456789ABCDEF";
-    for (int i = 0; i < 16; ++i) {
-      text[2 + i] = kHex[(value >> (60 - 4 * i)) & 0xFU];
-    }
-    text[18] = '\0';
-    append(std::string_view(text, 18));
-  }
-
-  void append_hex32(std::uint32_t value) noexcept {
-    char text[11] = "0x";
-    constexpr char kHex[] = "0123456789ABCDEF";
-    for (int i = 0; i < 8; ++i) {
-      text[2 + i] = kHex[(value >> (28 - 4 * i)) & 0xFU];
-    }
-    text[10] = '\0';
-    append(std::string_view(text, 10));
-  }
-
   void append_bool(bool value) noexcept {
     append(value ? "true" : "false");
   }

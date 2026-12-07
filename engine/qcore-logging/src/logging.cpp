@@ -3,12 +3,13 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
-#include <cstring>
 #include <chrono>
+#include <cstring>
 #include <ctime>
 #include <iostream>
 #include <utility>
+
+#include "qcore/path_text.hpp"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -47,10 +48,13 @@ std::string_view level_name_upper(level value) {
   }
 }
 
-// file_path with a ".N" rotation suffix appended.
+// file_path with a ".N" rotation suffix appended in native path encoding
+// (avoids ANSI path::string() throws on non-ASCII Windows user profiles).
 std::filesystem::path rotated_path(const std::filesystem::path& base,
                                    std::size_t index) {
-  return std::filesystem::path(base.string() + "." + std::to_string(index));
+  std::filesystem::path out = base;
+  out += "." + std::to_string(index);
+  return out;
 }
 
 // Options the global instance is built with. Written by
@@ -110,13 +114,19 @@ logger::~logger() {
       writer_thread_.join();
     }
   } catch (...) {
-    {
-      const std::lock_guard<std::mutex> lock(queue_mutex_);
-      stopping_ = true;
-    }
-    queue_cv_.notify_one();
-    if (writer_thread_.joinable()) {
-      writer_thread_.detach();
+    try {
+      {
+        const std::lock_guard<std::mutex> lock(queue_mutex_);
+        stopping_ = true;
+      }
+      queue_cv_.notify_one();
+      if (writer_thread_.joinable()) {
+        writer_thread_.join();
+      }
+    } catch (...) {
+      // Never detach writer_thread_ while it holds `this`: leaving it
+      // joinable if join() itself fails avoids a use-after-free.
+      (void)0;
     }
   }
 }
@@ -400,8 +410,9 @@ bool logger::key_is_sensitive(std::string_view key) {
   std::string lowered;
   lowered.reserve(key.size());
   for (const char c : key) {
-    lowered.push_back(
-        static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    const char lower =
+        (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+    lowered.push_back(lower);
   }
   for (const std::string_view needle : kNeedles) {
     if (lowered.find(needle) != std::string::npos) {
@@ -451,7 +462,21 @@ void logger::writer_loop() {
       line = std::move(queue_.front());
       queue_.pop_front();
     }
-    write_line_to_file(line);
+    try {
+      write_line_to_file(line);
+    } catch (const std::exception& ex) {
+      try {
+        record_file_error(std::string("log writer failed: ") + ex.what());
+      } catch (...) {
+        (void)0;
+      }
+    } catch (...) {
+      try {
+        record_file_error("log writer failed with unknown error");
+      } catch (...) {
+        (void)0;
+      }
+    }
     {
       const std::lock_guard<std::mutex> lock(queue_mutex_);
       if (pending_writes_ > 0) {
@@ -483,7 +508,7 @@ void logger::write_line_to_file(const std::string& line) {
   file_.flush();
   if (file_.fail()) {
     record_file_error("failed to write to log file '" +
-                      options_.file_path.string() + "'");
+                      qcore::path_to_utf8(options_.file_path) + "'");
     file_.close();
     current_file_bytes_ = 0;
     return;
@@ -498,7 +523,8 @@ void logger::rotate_file() {
     file_.open(options_.file_path, std::ios::out | std::ios::trunc);
     if (!file_.is_open()) {
       record_file_error("failed to reopen log file '" +
-                        options_.file_path.string() + "' after rotation");
+                        qcore::path_to_utf8(options_.file_path) +
+                        "' after rotation");
       return;
     }
     current_file_bytes_ = 0;
@@ -512,6 +538,10 @@ void logger::rotate_file() {
     const std::filesystem::path from = rotated_path(options_.file_path, i);
     if (i == options_.max_rotated_files) {
       std::filesystem::remove(from, ec);
+      if (ec && ec != std::errc::no_such_file_or_directory) {
+        record_file_error("failed to remove oldest rotated log file '" +
+                          qcore::path_to_utf8(from) + "': " + ec.message());
+      }
       ec.clear();
       continue;
     }
@@ -520,8 +550,9 @@ void logger::rotate_file() {
       ec.clear();
       std::filesystem::rename(from, to, ec);
       if (ec) {
-        record_file_error("failed to rotate log file '" + from.string() +
-                          "' -> '" + to.string() + "': " + ec.message());
+        record_file_error("failed to rotate log file '" +
+                          qcore::path_to_utf8(from) + "' -> '" +
+                          qcore::path_to_utf8(to) + "': " + ec.message());
         ec.clear();
       }
     } else {
@@ -532,13 +563,15 @@ void logger::rotate_file() {
                           rotated_path(options_.file_path, 1), ec);
   if (ec) {
     record_file_error("failed to rotate log file '" +
-                      options_.file_path.string() + "': " + ec.message());
+                      qcore::path_to_utf8(options_.file_path) +
+                      "': " + ec.message());
     ec.clear();
   }
   file_.open(options_.file_path, std::ios::out | std::ios::trunc);
   if (!file_.is_open()) {
     record_file_error("failed to reopen log file '" +
-                      options_.file_path.string() + "' after rotation");
+                      qcore::path_to_utf8(options_.file_path) +
+                      "' after rotation");
     return;
   }
   current_file_bytes_ = 0;
@@ -554,7 +587,7 @@ void logger::open_file() {
   file_.open(options_.file_path, std::ios::out | std::ios::app);
   if (!file_.is_open()) {
     record_file_error("failed to open log file '" +
-                      options_.file_path.string() + "'");
+                      qcore::path_to_utf8(options_.file_path) + "'");
     return;
   }
   if (!ec) {

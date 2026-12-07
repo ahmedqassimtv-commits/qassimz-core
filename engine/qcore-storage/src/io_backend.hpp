@@ -46,9 +46,7 @@ class io_backend {
   // Opens/creates a lock file without following symlinks or NTFS reparse
   // points (STO-08). Rejects reparse points with kSecurityReparsePointRejected.
   virtual qcore::result<qcore::security::unique_file_handle> open_lock_file(
-      const std::filesystem::path& path) {
-    return open_read_write(path);
-  }
+      const std::filesystem::path& path) = 0;
   // Takes an exclusive advisory lock on the open file without blocking.
   // Contention reports kStorageAlreadyRunning.
   virtual qcore::result<void> try_lock(

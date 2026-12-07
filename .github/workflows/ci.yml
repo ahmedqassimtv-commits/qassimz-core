@@ -118,7 +118,11 @@ jobs:
       - name: Build (${{ matrix.preset }})
         run: cmake --build --preset ${{ matrix.preset }}
       - name: UI output matches source (D-16)
-        run: python .github/scripts/sync_ui.py check apps/qassimz-host/ui out/build/${{ matrix.preset }}/bin/ui
+        run: |
+          python .github/scripts/sync_ui.py check apps/qassimz-host/ui out/build/${{ matrix.preset }}/bin/ui
+          python .github/scripts/sync_ui.py check apps/qassimz-host/ui out/build/${{ matrix.preset }}/apps/qassimz-host/ui
+      - name: Test seams gate (D-43)
+        run: python .github/scripts/check_test_seams.py
       - name: UI events render (D-06)
         run: node .github/scripts/check_ui_events.js
       - name: Crash dialog renders (D-06)
@@ -126,6 +130,7 @@ jobs:
       - name: Timeout gates (D-17)
         run: |
           python .github/scripts/check_timeouts.py ci .github/workflows/ci.yml
+          python .github/scripts/check_timeouts.py ci .github/workflows/tidy-next.yml
           python .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
         if: matrix.run-tests
@@ -668,3 +673,39 @@ jobs:
             crash-dumps/
             out/build/windows-msvc-release/engine/qcore-diagnostics/qcore-crash-test.pdb
           if-no-files-found: error
+
+  unsigned-worker-debug:
+    name: unsigned-worker override (windows-msvc-debug)
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Set up MSVC environment
+        uses: ./.github/actions/setup-msvc
+      - name: Restore vcpkg executable
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Configure (windows-msvc-debug + QASSIMZ_ALLOW_UNSIGNED_WORKER=ON)
+        run: cmake --preset windows-msvc-debug -DQASSIMZ_ALLOW_UNSIGNED_WORKER=ON
+      - name: Build qcore-host-tests
+        run: cmake --build --preset windows-msvc-debug --target qcore-host-tests
+      - name: Verify Order52 unsigned-override true branch (A-02)
+        run: .\out\build\windows-msvc-debug\bin\qcore-host-tests.exe --gtest_filter=WorkerSupervisor.Order52_UnsignedOverrideCompiledOutInRelease
+

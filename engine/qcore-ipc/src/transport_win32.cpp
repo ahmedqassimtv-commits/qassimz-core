@@ -157,6 +157,7 @@ struct named_pipe_transport::impl {
   // WriteFile, after issue_write already drained the channel queue.
   bool fail_writes_for_test = false;
   bool connected = false;
+  bool closed = false;
   std::uint32_t peer_pid = 0;
 
   qcore::result<void> connect_server();
@@ -183,10 +184,16 @@ named_pipe_transport::create(pipe_transport_options options, channel* channel,
     return qcore::result<std::unique_ptr<named_pipe_transport>>::err(
         ipc_error(qcore::errors::kInvalidArgument, "channel must not be null"));
   }
-  if (options.pipe_name.empty()) {
+  constexpr std::string_view kLocalPipePrefix = R"(\\.\pipe\)";
+  if (options.pipe_name.size() <= kLocalPipePrefix.size() ||
+      std::string_view(options.pipe_name).substr(0, kLocalPipePrefix.size()) !=
+          kLocalPipePrefix ||
+      options.pipe_name.find('\\', kLocalPipePrefix.size()) !=
+          std::string::npos ||
+      options.pipe_name.find('/') != std::string::npos) {
     return qcore::result<std::unique_ptr<named_pipe_transport>>::err(
         ipc_error(qcore::errors::kInvalidArgument,
-                  "pipe_name must not be empty"));
+                  "pipe_name must be a local \\\\.\\pipe\\<name> path"));
   }
   if (options.connect_timeout.count() < 0 || options.pump_timeout.count() < 0) {
     return qcore::result<std::unique_ptr<named_pipe_transport>>::err(
@@ -244,6 +251,11 @@ named_pipe_transport::~named_pipe_transport() {
 }
 
 qcore::result<void> named_pipe_transport::connect() {
+  if (impl_->closed || impl_->read_event == nullptr ||
+      impl_->write_event == nullptr || impl_->connect_event == nullptr) {
+    return qcore::result<void>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "transport is closed"));
+  }
   if (impl_->connected) {
     return qcore::result<void>::err(ipc_error(
         qcore::errors::kInvalidArgument, "transport already connected"));
@@ -778,13 +790,12 @@ void named_pipe_transport::impl::disconnect_pipe() noexcept {
     }
     // Forced completions (deadline expiry above) are reaped now
     // that the instance is disconnected / the handle is closed;
-    // GetOverlappedResult on a closed handle simply fails, which
-    // is fine — the completion was delivered by the close.
-    if (!read_reaped) {
+    // only query GetOverlappedResult while the pipe handle is still valid.
+    if (!read_reaped && pipe != INVALID_HANDLE_VALUE) {
       DWORD bytes = 0;
       static_cast<void>(::GetOverlappedResult(pipe, &read_ov, &bytes, FALSE));
     }
-    if (!write_reaped) {
+    if (!write_reaped && pipe != INVALID_HANDLE_VALUE) {
       DWORD bytes = 0;
       if (::GetOverlappedResult(pipe, &write_ov, &bytes, FALSE) == TRUE) {
         const std::size_t remaining = write_buffer.size() - write_offset;
@@ -831,6 +842,7 @@ void named_pipe_transport::impl::on_pipe_broken() noexcept {
 }
 
 void named_pipe_transport::impl::release_handles() noexcept {
+  closed = true;
   disconnect_pipe();
   if (pipe != INVALID_HANDLE_VALUE) {
     ::CloseHandle(pipe);
@@ -840,10 +852,12 @@ void named_pipe_transport::impl::release_handles() noexcept {
     ::CloseHandle(read_event);
     read_event = nullptr;
   }
+  read_ov.hEvent = nullptr;
   if (write_event != nullptr) {
     ::CloseHandle(write_event);
     write_event = nullptr;
   }
+  write_ov.hEvent = nullptr;
   if (connect_event != nullptr) {
     ::CloseHandle(connect_event);
     connect_event = nullptr;
@@ -854,8 +868,8 @@ void named_pipe_transport::disconnect() noexcept {
   impl_->on_pipe_broken();
 }
 
-void named_pipe_transport::fail_writes_for_test() noexcept {
-  impl_->fail_writes_for_test = true;
+void fail_writes_for_test(named_pipe_transport& transport) noexcept {
+  transport.impl_->fail_writes_for_test = true;
 }
 
 void named_pipe_transport::close() noexcept {
@@ -871,6 +885,11 @@ void named_pipe_transport::close() noexcept {
 
 bool named_pipe_transport::is_connected() const noexcept {
   return impl_->connected;
+}
+
+bool named_pipe_transport::has_pending_write() const noexcept {
+  return impl_->write_pending ||
+         impl_->write_offset < impl_->write_buffer.size();
 }
 
 std::uint32_t named_pipe_transport::peer_pid() const noexcept {

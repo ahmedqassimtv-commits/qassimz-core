@@ -163,7 +163,12 @@ inline bool run_bounded(std::function<void()> fn,
   std::thread helper;
   try {
     helper = std::thread([state, fn = std::move(fn)] {
-      fn();
+      try {
+        fn();
+      } catch (...) {
+        // Bounded helper must never terminate on an escaped exception.
+        (void)0;
+      }
       {
         std::lock_guard lock(state->mutex);
         state->done = true;

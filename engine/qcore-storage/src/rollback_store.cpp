@@ -229,7 +229,7 @@ qcore::result<read_store_result> read_store_file_bounded_no_reparse(
   }
   return qcore::result<read_store_result>::ok(read_store_result{true, std::move(envelope)});
 #else
-  const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+  const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
   if (fd < 0) {
     const int err = errno;
     if (err == ENOENT) {
@@ -497,9 +497,7 @@ qcore::result<void> persistent_rollback_guard::reload_and_merge_locked() {
       it->second = disk_version;
     }
   }
-  if (disk_state.last_revocation_check > last_revocation_check_) {
-    last_revocation_check_ = disk_state.last_revocation_check;
-  }
+  last_revocation_check_ = disk_state.last_revocation_check;
   return qcore::result<void>::ok();
 }
 

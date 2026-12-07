@@ -121,7 +121,7 @@ TEST(JsonDeathTest, AsNumberOnStringAborts) {
 // F-17 (Order 49 Batch 5): number parsing must not depend on the
 // C locale's decimal separator. Under a comma-decimal locale the
 // old std::strtod conversion parsed "1.5" as 1 and failed the
-// full-consumption check; std::from_chars always uses '.'.
+// full-consumption check; the C-locale strtod wrapper always uses '.'.
 // The test installs a comma-decimal locale when the platform
 // offers one (Windows CI: de-DE; glibc images vary) and asserts
 // the parse there; where no comma locale exists it still pins the

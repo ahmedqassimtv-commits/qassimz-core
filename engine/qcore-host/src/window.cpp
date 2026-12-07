@@ -1097,11 +1097,13 @@ qcore::result<void> window::set_fullscreen(bool fullscreen) {
     }
 
     // Borderless: drop the overlapped frame, then cover the monitor.
-    // (The window is never shown here — no SWP_SHOWWINDOW: the host
-    // alone decides when the window becomes visible.)
+    // Preserve WS_VISIBLE so an already-visible window does not flicker/hide
+    // and a hidden window stays hidden (the host alone decides when it shows).
+    const LONG_PTR visible_bit =
+        GetWindowLongPtrW(hwnd, GWL_STYLE) & static_cast<LONG_PTR>(WS_VISIBLE);
     SetLastError(0);
     if (SetWindowLongPtrW(hwnd, GWL_STYLE,
-                          static_cast<LONG_PTR>(WS_POPUP)) == 0) {
+                          static_cast<LONG_PTR>(WS_POPUP) | visible_bit) == 0) {
       const DWORD code = GetLastError();
       if (code != 0) {
         return qcore::result<void>::err(
@@ -1118,7 +1120,8 @@ qcore::result<void> window::set_fullscreen(bool fullscreen) {
       // Best-effort rollback: restore the overlapped style and placement.
       const WINDOWPLACEMENT rollback = to_window_placement(saved);
       static_cast<void>(SetWindowLongPtrW(
-          hwnd, GWL_STYLE, static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW)));
+          hwnd, GWL_STYLE,
+          static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW) | visible_bit));
       static_cast<void>(SetWindowPlacement(hwnd, &rollback));
       static_cast<void>(SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
@@ -1134,11 +1137,14 @@ qcore::result<void> window::set_fullscreen(bool fullscreen) {
     return qcore::result<void>::ok();
   }
 
-  // Leaving fullscreen: restore the overlapped style, then the saved
-  // placement (size, position, and maximized/minimized state).
+  // Leaving fullscreen: restore the overlapped style (preserving WS_VISIBLE),
+  // then the saved placement (size, position, and maximized/minimized state).
+  const LONG_PTR visible_bit =
+      GetWindowLongPtrW(hwnd, GWL_STYLE) & static_cast<LONG_PTR>(WS_VISIBLE);
   SetLastError(0);
-  if (SetWindowLongPtrW(hwnd, GWL_STYLE,
-                        static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW)) == 0) {
+  if (SetWindowLongPtrW(
+          hwnd, GWL_STYLE,
+          static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW) | visible_bit) == 0) {
     const DWORD code = GetLastError();
     if (code != 0) {
       return qcore::result<void>::err(win32_error(

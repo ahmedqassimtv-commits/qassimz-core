@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -106,7 +107,11 @@ qcore::result<pipe_client_identity> inspect_pipe_client(
     revert_guard& operator=(const revert_guard&) = delete;
     revert_guard(revert_guard&&) = delete;
     revert_guard& operator=(revert_guard&&) = delete;
-    ~revert_guard() noexcept { static_cast<void>(::RevertToSelf()); }
+    ~revert_guard() noexcept {
+      if (::RevertToSelf() == FALSE) {
+        std::terminate();
+      }
+    }
   } revert;
 
   HANDLE raw_client_token = nullptr;
@@ -129,10 +134,10 @@ qcore::result<pipe_client_identity> inspect_pipe_client(
   // client changed under inspection, the SID just read cannot be
   // trusted to belong to the PID decide_pipe_client will check.
   DWORD client_pid_after = 0;
-  if (::GetNamedPipeClientProcessId(pipe, &client_pid_after) == FALSE ||
-      client_pid_after != client_pid) {
+  const BOOL pid_ok = ::GetNamedPipeClientProcessId(pipe, &client_pid_after);
+  if (pid_ok == FALSE || client_pid_after != client_pid) {
     identity.unreadable_reason = token_unreadable_reason::pid_changed;
-    identity.token_win32_error = ::GetLastError();
+    identity.token_win32_error = pid_ok == FALSE ? ::GetLastError() : 0U;
     return qcore::result<pipe_client_identity>::ok(identity);
   }
 

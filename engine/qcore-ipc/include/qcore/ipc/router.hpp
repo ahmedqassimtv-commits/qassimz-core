@@ -122,7 +122,7 @@ class router {
   // construct a std::string (run #37 fix — bugprone-exception-escape
   // in has_handler, MSVC STL allocates on std::string construction).
   std::map<std::string, handler, std::less<>> handlers_;
-  bool dispatching_ = false;  // IPC-13: registration guard
+  std::size_t dispatch_depth_ = 0;  // IPC-13: re-entrant registration guard
   std::map<std::string, payload_validator, std::less<>> validators_;
   std::map<std::string, std::vector<event_callback>, std::less<>>
       subscribers_;

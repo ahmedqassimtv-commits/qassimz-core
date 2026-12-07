@@ -71,8 +71,9 @@ inline constexpr int kExitBrowserFailure = 4;
 // the two paths cannot drift apart. Inline in the header so the
 // mapping is unit-testable without the Win32 host TU.
 inline int exit_code_for_startup_error(const qcore::error& error) {
-  if (error.code == kErrorWebView2RuntimeMissing ||
-      error.code == kErrorWebView2RuntimeTooOld) {
+  if (error.category == "host.webview" &&
+      (error.code == kErrorWebView2RuntimeMissing ||
+       error.code == kErrorWebView2RuntimeTooOld)) {
     return kExitRuntimeMissing;
   }
   return kExitStartupFailure;
@@ -419,9 +420,7 @@ class host {
   // message loop (UI thread) and records the bridge reply the
   // host posts for it.
   void simulate_web_message_for_test(std::string raw);
-  const std::string& last_bridge_reply_for_test() const {
-    return last_bridge_reply_for_test_;
-  }
+  std::string last_bridge_reply_for_test() const;
   // Test seam (D-09): notes a degradation exactly like the
   // internal producers do.
   void note_degradation_for_test(std::string reason) {
@@ -513,11 +512,6 @@ class host {
   // the callback may show a modal box whose nested loop would
   // otherwise dispatch the teardown under its own stack.
   bool degradation_delivery_active_ = false;
-#ifdef QASSIMZ_TESTING
-  std::string pending_test_message_;
-  std::string last_bridge_reply_for_test_;
-  std::function<void()> pending_test_action_;
-#endif
   // Last emitted worker snapshot key (UI thread only): the timer
   // poll emits host.worker_status only when this changes.
   std::string last_worker_event_key_;
@@ -546,9 +540,6 @@ class host {
   // request_shutdown() may read it from any thread. Zero until create()
   // captures it; the host is not published before then.
   std::atomic<std::uint32_t> owner_thread_id_{0};
-#ifdef QASSIMZ_TESTING
-  int worker_setup_error_code_ = 0;
-#endif
   lifecycle lifecycle_;
   // Worker-failure notification latch (UI thread only): true once
   // the current failure episode has been queued for delivery;

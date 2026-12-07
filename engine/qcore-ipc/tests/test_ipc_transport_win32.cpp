@@ -506,7 +506,7 @@ TEST_F(IpcTransportTest, F10_WriteFailureAfterDrainCountsDroppedBytes) {
 
   const std::uint64_t dropped_before =
       host_channel->dropped_outbound_bytes();
-  host_transport->fail_writes_for_test();
+  fail_writes_for_test(*host_transport);
   const auto sent = host_channel->send_event("demo.echo", payload);
   ASSERT_TRUE(sent.has_value()) << sent.error().to_string();
   ASSERT_TRUE(host_channel->has_outbound());
@@ -1685,8 +1685,6 @@ TEST_F(IpcTransportTest, ProcessArgsEscapingAndEnvValidation) {
 
 }  // namespace
 
-#endif  // _WIN32
-
 // D-11: PID 0 is not a pin. The setters reject it, connect() stays
 // rejected on both roles, and construction with a 0 pin fails.
 TEST_F(IpcTransportTest, ZeroPidRejected) {
@@ -1865,3 +1863,5 @@ TEST_F(IpcTransportTest, TeardownFiresNoCallbacksAndCloseIsIdempotent) {
   client_transport->close();
   EXPECT_EQ(client_channel->state(), channel_state::closed);
 }
+
+#endif  // _WIN32

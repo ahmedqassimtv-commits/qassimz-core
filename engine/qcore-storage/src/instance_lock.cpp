@@ -29,8 +29,13 @@ instance_lock& instance_lock::operator=(instance_lock&& other) noexcept {
 
 void instance_lock::release() noexcept {
   if (handle_) {
-    (void)detail::default_io_backend().unlock(handle_);
-    (void)detail::default_io_backend().close(handle_);
+    try {
+      (void)detail::default_io_backend().unlock(handle_);
+      (void)detail::default_io_backend().close(handle_);
+    } catch (...) {
+      // Best-effort release in noexcept destructor/move.
+      (void)0;
+    }
   }
 }
 

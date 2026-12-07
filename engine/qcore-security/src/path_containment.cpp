@@ -19,6 +19,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
+#include <algorithm>
 #endif
 
 namespace qcore::security {
@@ -30,7 +32,8 @@ using string_type = std::filesystem::path::string_type;
 
 std::filesystem::path strip_win32_extended_prefix(
     const std::filesystem::path& input) {
-  const std::wstring& raw = input.native();
+  std::wstring raw = input.native();
+  std::replace(raw.begin(), raw.end(), L'/', L'\\');
   constexpr std::wstring_view kUncPrefix = L"\\\\?\\UNC\\";
   constexpr std::wstring_view kExtendedPrefix = L"\\\\?\\";
   constexpr std::wstring_view kDevicePrefix = L"\\\\.\\";
@@ -54,7 +57,7 @@ std::filesystem::path strip_win32_extended_prefix(
     // instead of normalizing it into an accepted drive path.
     return std::filesystem::path{};
   }
-  return input;
+  return std::filesystem::path(std::move(raw));
 }
 
 bool components_equal(const string_type& a, const string_type& b) {

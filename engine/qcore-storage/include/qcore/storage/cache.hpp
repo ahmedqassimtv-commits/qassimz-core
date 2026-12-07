@@ -75,7 +75,7 @@ class cache {
   cache(std::filesystem::path directory, cache_options options);
 
   std::int64_t today() const;
-  std::filesystem::path entry_path(const std::string& key) const;
+  qcore::result<std::filesystem::path> entry_path(const std::string& key) const;
   qcore::result<void> save_index();
   qcore::result<void> evict_to_quota(const std::string& protected_key);
 

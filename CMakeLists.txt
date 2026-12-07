@@ -32,12 +32,14 @@ option(QASSIMZ_ALLOW_UNSIGNED_WORKER
 # Order 52: the unsigned-worker override must be impossible in a
 # release artifact. The release presets force it OFF (default);
 # configuring it ON in a release configuration fails the build.
-if(QASSIMZ_ALLOW_UNSIGNED_WORKER AND
-   CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
-  message(FATAL_ERROR
-    "QASSIMZ_ALLOW_UNSIGNED_WORKER is a development override and "
-    "must never be ON in a release configuration "
-    "(CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE})")
+if(QASSIMZ_ALLOW_UNSIGNED_WORKER)
+  string(TOUPPER "${CMAKE_BUILD_TYPE}" _qassimz_build_type_upper)
+  if(CMAKE_CONFIGURATION_TYPES OR NOT _qassimz_build_type_upper STREQUAL "DEBUG")
+    message(FATAL_ERROR
+      "QASSIMZ_ALLOW_UNSIGNED_WORKER is a development override and "
+      "must only be ON in a single-config Debug build "
+      "(CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE})")
+  endif()
 endif()
 
 # --- Shared compiler helpers (warnings, /analyze, ASan, clang-tidy) ---------
