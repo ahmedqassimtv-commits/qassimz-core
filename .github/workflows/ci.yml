@@ -31,9 +31,13 @@ on:
       - 'LICENSE'
   pull_request:
     branches: [main]
+    # Docs are deliberately NOT ignored on pull_request. The branch
+    # protection rule on main requires the CI job names with strict
+    # up-to-date checks and forbids bypassing them, so a docs-only PR
+    # whose CI never runs sits pending forever and cannot merge.
+    # push keeps the docs ignore: a docs merge to main still skips the
+    # full matrix.
     paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
       - 'LICENSE'
   workflow_dispatch:
 
@@ -667,4 +671,3 @@ jobs:
         run: cmake --build --preset windows-msvc-debug --target qcore-host-tests
       - name: Verify Order52 unsigned-override true branch (A-02)
         run: .\out\build\windows-msvc-debug\bin\qcore-host-tests.exe --gtest_filter=WorkerSupervisor.Order52_UnsignedOverrideCompiledOutInRelease
-
