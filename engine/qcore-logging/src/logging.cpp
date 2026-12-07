@@ -535,6 +535,7 @@ bool logger::key_is_sensitive(std::string_view key) {
     const std::string& token = tokens[i];
     if (token == "auth" || token == "authorization" ||
         token == "authentication" || token == "authenticate" ||
+        token == "oauth" || token == "xauth" || token == "authcode" ||
         token == "apikey") {
       return true;
     }

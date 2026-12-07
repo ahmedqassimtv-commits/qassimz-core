@@ -315,6 +315,9 @@ TEST(Logging, AuthRedactionUsesTokenBoundaries) {
             {"auth_token", "secret-authtoken-2"},
             {"x-auth", "secret-xauth-3"},
             {"authorization", "secret-authorization-4"},
+            {"oauth", "secret-oauth-7"},
+            {"xauth", "secret-xauth-8"},
+            {"authcode", "secret-authcode-9"},
             {"author", "visible-author-5"},
             {"authority", "visible-authority-6"}});
   ASSERT_TRUE(log.flush().has_value());
@@ -323,6 +326,9 @@ TEST(Logging, AuthRedactionUsesTokenBoundaries) {
   EXPECT_EQ(content.find("secret-authtoken-2"), std::string::npos);
   EXPECT_EQ(content.find("secret-xauth-3"), std::string::npos);
   EXPECT_EQ(content.find("secret-authorization-4"), std::string::npos);
+  EXPECT_EQ(content.find("secret-oauth-7"), std::string::npos);
+  EXPECT_EQ(content.find("secret-xauth-8"), std::string::npos);
+  EXPECT_EQ(content.find("secret-authcode-9"), std::string::npos);
   EXPECT_NE(content.find("visible-author-5"), std::string::npos);
   EXPECT_NE(content.find("visible-authority-6"), std::string::npos);
 }
