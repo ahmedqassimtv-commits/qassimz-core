@@ -323,7 +323,7 @@ qcore::result<void> apply_dacl_to_existing_children(
   HANDLE find_handle = ::FindFirstFileW(pattern.c_str(), &find_data);
   if (find_handle == INVALID_HANDLE_VALUE) {
     const DWORD error = ::GetLastError();
-    if (error == ERROR_FILE_NOT_FOUND) {
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
       return qcore::result<void>::ok();
     }
     return qcore::result<void>::err(win32_error(
@@ -365,9 +365,16 @@ qcore::result<void> apply_dacl_to_existing_children(
         OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (raw == INVALID_HANDLE_VALUE) {
+      const DWORD open_error = ::GetLastError();
+      if (open_error == ERROR_FILE_NOT_FOUND ||
+          open_error == ERROR_PATH_NOT_FOUND) {
+        // Transient child removed between FindNextFileW and CreateFileW
+        // (e.g., WebView2 temp/lock file). Nothing remains to secure.
+        continue;
+      }
       return qcore::result<void>::err(win32_error(
           errors::kSecurityDaclFailed,
-          "opening data directory child failed", ::GetLastError()));
+          "opening data directory child failed", open_error));
     }
     unique_file_handle handle(raw);
     FILE_BASIC_INFO info{};
