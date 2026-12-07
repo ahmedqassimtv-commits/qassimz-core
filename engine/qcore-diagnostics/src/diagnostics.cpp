@@ -254,6 +254,8 @@ struct dbghelp_lock_guard {
   ~dbghelp_lock_guard() { ::ReleaseSRWLockExclusive(&g_dbghelp_lock); }
   dbghelp_lock_guard(const dbghelp_lock_guard&) = delete;
   dbghelp_lock_guard& operator=(const dbghelp_lock_guard&) = delete;
+  dbghelp_lock_guard(dbghelp_lock_guard&&) = delete;
+  dbghelp_lock_guard& operator=(dbghelp_lock_guard&&) = delete;
 };
 
 void init_symbols() {
@@ -507,10 +509,9 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
       if (can_symbolize) {
         resolve_frame_fixed(process, g_addresses[i], g_frames[i]);
       } else {
-        g_frames[i] = fixed_frame{};
-        g_frames[i].address =
-            reinterpret_cast<std::uintptr_t>(g_addresses[i]);
-        g_frames[i].module_base = module_base_for_address(g_addresses[i]);
+        g_frames[i] = detail::fixed_frame{};
+        g_frames[i].address = static_cast<std::uint64_t>(
+            reinterpret_cast<std::uintptr_t>(g_addresses[i]));
       }
     }
     if (can_symbolize) {

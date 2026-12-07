@@ -477,9 +477,10 @@ TEST(Config, LoadFileAcceptsFileAtExactlySizeCap) {
     ASSERT_TRUE(out.is_open());
     std::string content = "port = 1234\n";
     content += '#';
-    content.append(1024 * 1024 - content.size() - 1, 'a');
+    content.append((std::size_t{1024} * std::size_t{1024}) - content.size() - 1,
+                   'a');
     content += '\n';
-    ASSERT_EQ(content.size(), 1024U * 1024U);
+    ASSERT_EQ(content.size(), std::size_t{1024} * std::size_t{1024});
     out << content;
   }
   const auto loaded = qcore::config::load_file(path);
@@ -781,6 +782,9 @@ TEST(UniqueResource, MoveNoexceptReflectsResourceTraits) {
   struct ThrowingMove {
     int value = 0;
     ThrowingMove() = default;
+    ~ThrowingMove() = default;
+    ThrowingMove(const ThrowingMove&) = delete;
+    ThrowingMove& operator=(const ThrowingMove&) = delete;
     explicit ThrowingMove(int v) : value(v) {}
     ThrowingMove(ThrowingMove&& other) noexcept(false)
         : value(other.value) {}
