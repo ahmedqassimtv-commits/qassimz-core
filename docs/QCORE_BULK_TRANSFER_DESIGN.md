@@ -190,7 +190,7 @@ request type على الـ host ولا إرسال أي event.
    `bulk.progress` بالضبط (قائمة أحداث من عنصر واحد في
    `worker_event_allowlist`)؛ أي نوع حدث آخر يُرفض.
 4. **الـ payload كائن JSON فقط** (لا arrays — بارسر الـ bridge
-   يرفضها أصلًا، `engine/qcore-json/src/json.cpp:201`).
+   يرفضها أصلًا، `engine/qcore-json/src/json.cpp:214`).
    المخطط الدقيق (ORDER 53) — ستة حقول بالضبط، لا حقول
    اختيارية غير مذكورة هنا:
    - `transfer_id`: سلسلة يولّدها الـ host، حد أقصى 64 حرفًا،
