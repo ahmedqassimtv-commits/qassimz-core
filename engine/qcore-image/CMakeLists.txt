@@ -1,0 +1,42 @@
+# engine/qcore-image — layered engine document model and image format codecs
+# (ORDER 56). Pure C++20; pinned zlib is the single permitted dependency.
+add_library(qcore-image STATIC
+  src/document.cpp
+)
+
+target_include_directories(qcore-image PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+
+qassimz_configure_target(qcore-image)
+
+target_link_libraries(qcore-image PUBLIC
+  qcore-base
+)
+
+# --- Tests ------------------------------------------------------------------
+if(QASSIMZ_BUILD_TESTS)
+  find_package(GTest CONFIG REQUIRED)
+
+  add_executable(qcore-image-tests
+    tests/test_image_document.cpp
+  )
+  target_link_libraries(qcore-image-tests PRIVATE
+    qcore-image
+    GTest::gtest
+    GTest::gtest_main
+  )
+  qassimz_configure_test_target(qcore-image-tests)
+
+  include(GoogleTest)
+  gtest_discover_tests(qcore-image-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT} PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
+
+  if(MSVC)
+    add_test(NAME qcore-image-tests-pdb-file-exists
+      COMMAND ${CMAKE_COMMAND}
+        "-DFILES=$<TARGET_PDB_FILE:qcore-image-tests>"
+        -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
+    set_tests_properties(qcore-image-tests-pdb-file-exists PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
+  endif()
+endif()
