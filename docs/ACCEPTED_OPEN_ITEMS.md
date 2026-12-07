@@ -29,8 +29,8 @@ pass and that record exists. The second-user DPAPI check from the same
 plan (step 4) already passed on 2026-12-05 and is not part of GAP-02.
 
 Tracking note: Issue #26 is closed (it was closed after the DPAPI check),
-but GAP-02 is still open. Open a new issue for GAP-02 and link it here
-when the owner schedules the run.
+but GAP-02 is still open. It is tracked in Issue #72, together with the
+updater-phase deferrals below.
 
 ## Deferred to the updater phase
 
