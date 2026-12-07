@@ -11,6 +11,7 @@ add_library(qcore-image STATIC
   src/ora_pdn.cpp
   src/png.cpp
   src/psd.cpp
+  src/svg.cpp
   src/tiff.cpp
 )
 
@@ -39,6 +40,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_image_ora_pdn.cpp
     tests/test_image_png.cpp
     tests/test_image_psd.cpp
+    tests/test_image_svg.cpp
     tests/test_image_tiff.cpp
   )
   target_link_libraries(qcore-image-tests PRIVATE
