@@ -204,10 +204,25 @@ void logger::log(level severity, std::string message, std::string source,
       // A fatal record must reach the file before log() returns instead
       // of waiting in the async queue: drain queued records first (so
       // the fatal line is not dropped behind a full queue), enqueue the
-      // fatal line, then drain again.
-      (void)flush();
-      enqueue_for_file(std::move(line));
-      (void)flush();
+      // fatal line, then drain again. If the pre-drain fails (e.g.
+      // writer thread timed out), count the drop and report the drain
+      // failure on the line rather than pretending it reached disk.
+      const qcore::result<void> pre_drain = flush();
+      if (!pre_drain.has_value()) {
+        dropped_count_.fetch_add(1, std::memory_order_relaxed);
+        record_file_error("fatal log pre-drain failed: " +
+                          pre_drain.error().message);
+        line += " [fatal_drain_failed: " + pre_drain.error().message + "]";
+        std::cerr << line << '\n';
+        std::cerr.flush();
+      } else {
+        enqueue_for_file(std::move(line));
+        const qcore::result<void> post_drain = flush();
+        if (!post_drain.has_value()) {
+          record_file_error("fatal log post-drain failed: " +
+                            post_drain.error().message);
+        }
+      }
     } else {
       enqueue_for_file(std::move(line));
     }
