@@ -117,9 +117,14 @@ class TestEntryNamesAndTable(unittest.TestCase):
         assert res.value is not None
         self.assertFalse(res.value.has_unknown_role)
 
-        # Reject BOM and CRLF.
+        # Reject BOM, CRLF, and non-ASCII Unicode superscript digits (never raise ValueError).
         self.assertFalse(parse_entries_tsv(b"\xef\xbb\xbf" + good).ok)
         self.assertFalse(parse_entries_tsv(good.replace(b"\n", b"\r\n")).ok)
+        unicode_digit = f"name\trole\tmedia_type\tsha256\tbyte_size\ncontent/a.txt\tprimary\ttext/plain\t{digest}\t²\n".encode("utf-8")
+        ud_res = parse_entries_tsv(unicode_digit)
+        self.assertFalse(ud_res.ok)
+        assert ud_res.error is not None
+        self.assertEqual(ud_res.error.code, QDT_BAD_MANIFEST)
 
         # Unknown role parses and sets has_unknown_role=True.
         unk = f"name\trole\tmedia_type\tsha256\tbyte_size\ncontent/a.txt\tfuture_role\ttext/plain\t{digest}\t3\n".encode("utf-8")

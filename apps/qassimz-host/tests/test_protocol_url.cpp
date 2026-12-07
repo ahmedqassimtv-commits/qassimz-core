@@ -103,11 +103,13 @@ TEST(ProtocolUrl, RejectsDeviceUncAndControlCharPaths) {
   ASSERT_FALSE(unc.has_value());
   EXPECT_EQ(unc.error().code, qcore::host::kActivationBadPath);
 
-  // Control characters (%00 and %0A)
+  // Control characters (%00 and %0A) and invalid UTF-8 (%FF%FE)
   EXPECT_FALSE(
       parse_protocol_url("qassimz://open?path=C%3A%5Cdoc%00.qdt").has_value());
   EXPECT_FALSE(
       parse_protocol_url("qassimz://open?path=C%3A%5Cdoc%0A.qdt").has_value());
+  EXPECT_FALSE(
+      parse_protocol_url("qassimz://open?path=C%3A%5C%FF%FE.qdt").has_value());
 }
 
 TEST(ProtocolUrl, DocTypeGrammarBounds) {
@@ -130,9 +132,10 @@ TEST(ProtocolUrl, DocTypeGrammarBounds) {
 }
 
 TEST(ProtocolUrl, OpenPolicyKnownRootAndSessionMemory) {
-  const std::filesystem::path known_root = std::filesystem::path("C:/QassimzDocs");
+  const std::filesystem::path known_root = std::filesystem::path("C:/QassimzDocs/");
   protocol_open_policy policy({known_root});
 
+  EXPECT_TRUE(policy.is_in_known_root(std::filesystem::path("C:/QassimzDocs")));
   EXPECT_TRUE(policy.is_in_known_root(known_root / "sub" / "file.qdt"));
   EXPECT_FALSE(policy.is_in_known_root(std::filesystem::path("C:/Other/file.qdt")));
 

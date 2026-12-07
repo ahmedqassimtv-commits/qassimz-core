@@ -172,7 +172,7 @@ def parse_entries_tsv(raw: bytes) -> QdtResult[EntryTable]:
             return QdtResult.failure(
                 QDT_BAD_MANIFEST, f"entries.tsv line {idx} has invalid sha256: {sha256!r}"
             )
-        if not size_text.isdigit():
+        if not (size_text.isascii() and size_text.isdigit()):
             return QdtResult.failure(
                 QDT_BAD_MANIFEST, f"entries.tsv line {idx} has non-decimal byte_size: {size_text!r}"
             )

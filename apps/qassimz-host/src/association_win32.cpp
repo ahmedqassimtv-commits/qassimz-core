@@ -177,8 +177,11 @@ qcore::result<uninstall_manifest> read_uninstall_manifest(
 #ifdef _WIN32
 qcore::result<uninstall_manifest> register_per_user_associations(
     const association_options& options) {
-  if (options.classes_root_subkey.empty() ||
-      options.classes_root_subkey.rfind("Software\\Classes", 0) != 0) {
+  const bool valid_root =
+      options.classes_root_subkey == "Software\\Classes" ||
+      options.classes_root_subkey.rfind("Software\\Classes\\", 0) == 0;
+  if (!valid_root ||
+      options.classes_root_subkey.find("..") != std::string::npos) {
     return qcore::result<uninstall_manifest>::err(qcore::make_error(
         qcore::errors::kInvalidArgument,
         "association root must be under HKCU\\Software\\Classes", kLogSource));

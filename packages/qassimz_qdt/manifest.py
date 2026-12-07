@@ -183,7 +183,12 @@ def parse_manifest_json(
         )
     if app_version is not None:
         parsed_app = parse_semver3(app_version)
-        if parsed_app is not None and parsed_app < parsed_min:
+        if parsed_app is None:
+            return QdtResult.failure(
+                QDT_BAD_MANIFEST,
+                f"running app_version must be a three-part version string: {app_version!r}",
+            )
+        if parsed_app < parsed_min:
             return QdtResult.failure(
                 QDT_APP_TOO_OLD,
                 f"document requires app version {app_min_version}, but running app is {app_version}",

@@ -72,6 +72,60 @@ constexpr std::string_view kSchemePrefix = "qassimz://";
       out.push_back(ch);
     }
   }
+  // Verify the percent-decoded bytes form valid UTF-8 (no stray surrogates,
+  // overlong sequences, or truncated multi-byte code points).
+  std::size_t idx = 0;
+  while (idx < out.size()) {
+    const auto b0 = static_cast<unsigned char>(out[idx]);
+    std::size_t extra = 0;
+    std::uint32_t cp = 0;
+    if (b0 <= 0x7FU) {
+      ++idx;
+      continue;
+    }
+    if (b0 >= 0xC2U && b0 <= 0xDFU) {
+      extra = 1;
+      cp = b0 & 0x1FU;
+    } else if (b0 >= 0xE0U && b0 <= 0xEFU) {
+      extra = 2;
+      cp = b0 & 0x0FU;
+    } else if (b0 >= 0xF0U && b0 <= 0xF4U) {
+      extra = 3;
+      cp = b0 & 0x07U;
+    } else {
+      return qcore::result<std::string>::err(qcore::make_error(
+          qcore::host::kActivationBadPath,
+          "protocol URL contains invalid UTF-8 bytes after decoding",
+          kLogSource));
+    }
+    if (idx + extra >= out.size()) {
+      return qcore::result<std::string>::err(qcore::make_error(
+          qcore::host::kActivationBadPath,
+          "protocol URL contains truncated UTF-8 sequence after decoding",
+          kLogSource));
+    }
+    for (std::size_t k = 1; k <= extra; ++k) {
+      const auto bk = static_cast<unsigned char>(out[idx + k]);
+      if ((bk & 0xC0U) != 0x80U) {
+        return qcore::result<std::string>::err(qcore::make_error(
+            qcore::host::kActivationBadPath,
+            "protocol URL contains malformed UTF-8 continuation byte",
+            kLogSource));
+      }
+      cp = (cp << 6U) | (bk & 0x3FU);
+    }
+    const bool overlong =
+        (extra == 2 && cp < 0x800U) || (extra == 3 && cp < 0x10000U);
+    const bool surrogate = (cp >= 0xD800U && cp <= 0xDFFFU);
+    const bool too_high = (cp > 0x10FFFFU);
+    if (overlong || surrogate || too_high) {
+      return qcore::result<std::string>::err(qcore::make_error(
+          qcore::host::kActivationBadPath,
+          "protocol URL contains illegal UTF-8 code point after decoding",
+          kLogSource));
+    }
+    idx += 1 + extra;
+  }
   return qcore::result<std::string>::ok(std::move(out));
 }
 
@@ -258,14 +312,17 @@ bool protocol_open_policy::is_in_known_root(
     auto root_it = norm_root.begin();
     auto path_it = normalized.begin();
     bool prefix_match = true;
-    for (; root_it != norm_root.end(); ++root_it, ++path_it) {
+    while (root_it != norm_root.end()) {
       if (root_it->empty()) {
+        ++root_it;
         continue;
       }
       if (path_it == normalized.end() || *root_it != *path_it) {
         prefix_match = false;
         break;
       }
+      ++root_it;
+      ++path_it;
     }
     if (prefix_match) {
       return true;
