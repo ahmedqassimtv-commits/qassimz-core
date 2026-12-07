@@ -573,8 +573,12 @@ void logger::rotate_file() {
       continue;
     }
     const std::filesystem::path to = rotated_path(options_.file_path, i + 1);
-    if (std::filesystem::exists(from, ec)) {
+    const bool from_exists = std::filesystem::exists(from, ec);
+    if (ec) {
+      record_file_error("failed to stat rotated log file '" +
+                        qcore::path_to_utf8(from) + "': " + ec.message());
       ec.clear();
+    } else if (from_exists) {
       std::filesystem::rename(from, to, ec);
       if (ec) {
         record_file_error("failed to rotate log file '" +
@@ -582,8 +586,6 @@ void logger::rotate_file() {
                           qcore::path_to_utf8(to) + "': " + ec.message());
         ec.clear();
       }
-    } else {
-      ec.clear();
     }
   }
   std::filesystem::rename(options_.file_path,
@@ -609,19 +611,30 @@ void logger::open_file() {
     return;
   }
   std::error_code ec;
-  const std::uintmax_t existing =
-      std::filesystem::file_size(options_.file_path, ec);
+  const bool existed = std::filesystem::exists(options_.file_path, ec);
+  if (ec) {
+    record_file_error("failed to stat log file '" +
+                      qcore::path_to_utf8(options_.file_path) +
+                      "': " + ec.message());
+    return;
+  }
+  std::uintmax_t existing = 0;
+  if (existed) {
+    existing = std::filesystem::file_size(options_.file_path, ec);
+    if (ec) {
+      record_file_error("failed to read size of log file '" +
+                        qcore::path_to_utf8(options_.file_path) +
+                        "': " + ec.message());
+      return;
+    }
+  }
   file_.open(options_.file_path, std::ios::out | std::ios::app);
   if (!file_.is_open()) {
     record_file_error("failed to open log file '" +
                       qcore::path_to_utf8(options_.file_path) + "'");
     return;
   }
-  if (!ec) {
-    current_file_bytes_ = static_cast<std::size_t>(existing);
-  } else {
-    current_file_bytes_ = 0;
-  }
+  current_file_bytes_ = static_cast<std::size_t>(existing);
 }
 
 void logger::record_file_error(const std::string& message) {
