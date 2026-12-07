@@ -77,6 +77,7 @@
 | REG-052 | 2026-12-07 | PR #77 | `feat/activation-record` | ORDER 54 Stage 1 PR 1: activation record in qcore-host (validation, atomic write, consume, sweep, dedupe, bounded delivery), host error codes 1003-1010, portable + Win32 tests; no app handoff, no protocol or registry work |
 | REG-053 | 2026-12-07 | PR #80 (`14dda26`) | `feat/single-instance-handoff` | ORDER 54 Stage 1 PR 2: app-side command-line parser (Stage 1C) and single-instance handoff (Stage 1B) in `apps/qassimz-host`, startup sweep + read-only no-reparse open, portable + Win32 two-process handoff tests; instance lock unchanged |
 | REG-054 | 2026-12-07 | PR #81 | `feat/activation-ui-bridge` | ORDER 54 Stage 1 PR 3: pending-activation state in `qcore-host`, dedicated activation poll timer (`kActivationTimerId = 2`, 200 ms) + teardown, `host.document_open` event + `host.get_pending_document`/`host.ack_document_open` handlers, UI listener + `check_document_open.js` |
+| REG-055 | 2026-12-08 | `feat/layered-image-port` | `engine/qcore-image` | ORDER 56: layered engine document model, pinned `zlib` 1.4, PNG, from-scratch JPEG, PSD/PSB (Phases A–C), Photoshop-layered TIFF, ORA/PDN, KRA/XCF, bounded SVG renderer, PDF structural import & minimal export, and magic-byte identification/preservation for EPS/AI/INDD/RAW |
 
 ---
 
@@ -687,6 +688,16 @@
 - **Verification**: Linux build + 539 tests green locally (`linux-gcc-debug`, +6 portable tests in `test_host_activation.cpp`), `clang-tidy` clean, all three Node UI checks (`check_ui_events.js`, `check_crash_dialog.js`, `check_document_open.js`) green, and all Python gate scripts (`check_suppressions.py`, `check_junit_counts.py`, `check_engine_register.py`, `check_gtest_skips.py`, `check_test_seams.py`, `check_timeouts.py`) green; Win32 timer, bridge emit, two-process handoff, and reload-persistence tests (+4 Win32 tests) verified on Windows CI.
 - **Revert**: revert this PR's commit(s); no on-disk schema or bridge protocol version changed.
 - **Notes**: no new third-party dependency, no new suppressions, no new CI job; manual reload check on owner's machine recorded as owed.
+
+### REG-055 · Layered engine document model and image format port (ORDER 56)
+
+- **Date**: 2026-12-08.
+- **PR/commit**: branch `feat/layered-image-port`, based on `main` `fba1fd050868bb0d16ecea7240cf641e34ee258b`.
+- **What changed**: Added `engine/qcore-image` (`qcore-image` static library and `qcore-image-tests` portable test binary) with layered `image_document` model (`document.{hpp,cpp}`), pinned `zlib` `1.4` (`vcpkg.json`, Zlib licence), PNG 8/16-bit + Adam7 codec (`png.{hpp,cpp}`), from-scratch JPEG baseline/progressive decoder and baseline encoder with verbatim Exif/ICC and byte-identical unmodified save (`jpeg.{hpp,cpp}`), PSD/PSB layered read/write across 8/16/32-bit RGB/Grayscale/CMYK/Lab Phases A–C (`psd.{hpp,cpp}`), baseline & Photoshop-layered TIFF tag `37724` (`tiff.{hpp,cpp}`), OpenRaster & Paint.NET (`ora_pdn.{hpp,cpp}`), Krita & GIMP XCF (`kra_xcf.{hpp,cpp}`), bounded read-only SVG importer/renderer (`svg.{hpp,cpp}`), PDF structural importer & minimal export writer (`pdf.{hpp,cpp}`), and bounded magic-byte identifier & preserve-only handler for EPS/AI/INDD/Camera RAW (`identify.{hpp,cpp}`). Shipped `LICENSE-APACHE`, `NOTICE`, and `ATTRIBUTION.md` for Apache-2.0 elected ports from pinned commit `45b6c8d9c2b6ed4ca9e5b832de90c2a93ebbd94a`.
+- **Why**: ORDER 56 (owner direction 2026-12-08) — deliver the engine document model, raster codecs, and ported image format readers/writers in one run.
+- **Files**: `vcpkg.json`, `CMakeLists.txt`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, `engine/qcore-image/**`, `.github/scripts/expected_counts.json`, `docs/ENGINE_CHANGE_REGISTER.md`, `docs/ENGINE_API.md`.
+- **Verification**: Linux GCC Debug build + 585/585 tests (+27 portable image tests across 10 suites), Python QDT suite 25/25, and all 6 local gate scripts green.
+- **Revert**: revert this PR's merge commit; `engine/qcore-image` is additive and does not modify existing engine libraries.
 
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
 
