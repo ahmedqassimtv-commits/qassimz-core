@@ -240,6 +240,22 @@ bool compose_crash_path(const crash_handler_options& options,
 // Points SymInitialize at the executable's directory so the matching PDB
 // is used for symbol resolution. Runs once per process (at install time
 // when the handler is installed; lazily for standalone stack captures).
+// DbgHelp is not thread-safe: every Sym* call in this file runs under
+// g_dbghelp_lock. The normal capture path takes it exclusively; the
+// crash filter only try-acquires it, because blocking there could
+// deadlock the crash path (the thread holding DbgHelp may be the one
+// that crashed, or may never run again). When the try-acquire fails,
+// frames keep their raw address and module base for offline
+// symbolization instead of resolving symbols inline.
+SRWLOCK g_dbghelp_lock = SRWLOCK_INIT;
+
+struct dbghelp_lock_guard {
+  dbghelp_lock_guard() { ::AcquireSRWLockExclusive(&g_dbghelp_lock); }
+  ~dbghelp_lock_guard() { ::ReleaseSRWLockExclusive(&g_dbghelp_lock); }
+  dbghelp_lock_guard(const dbghelp_lock_guard&) = delete;
+  dbghelp_lock_guard& operator=(const dbghelp_lock_guard&) = delete;
+};
+
 void init_symbols() {
   std::array<wchar_t, MAX_PATH> exe_path{};
   const DWORD length = GetModuleFileNameW(
@@ -296,6 +312,7 @@ std::vector<stack_frame> capture_stack_trace_impl(std::size_t max_frames) {
   const USHORT captured = CaptureStackBackTrace(
       0, static_cast<DWORD>(to_capture), addresses.data(), nullptr);
   frames.reserve(captured);
+  dbghelp_lock_guard dbghelp_lock;
   for (USHORT i = 0; i < captured; ++i) {
     stack_frame frame;
     frame.address =
@@ -484,8 +501,20 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
     const USHORT captured = CaptureStackBackTrace(
         0, static_cast<DWORD>(g_addresses.size()), g_addresses.data(),
         nullptr);
+    const bool can_symbolize =
+        ::TryAcquireSRWLockExclusive(&g_dbghelp_lock) != FALSE;
     for (USHORT i = 0; i < captured; ++i) {
-      resolve_frame_fixed(process, g_addresses[i], g_frames[i]);
+      if (can_symbolize) {
+        resolve_frame_fixed(process, g_addresses[i], g_frames[i]);
+      } else {
+        g_frames[i] = fixed_frame{};
+        g_frames[i].address =
+            reinterpret_cast<std::uintptr_t>(g_addresses[i]);
+        g_frames[i].module_base = module_base_for_address(g_addresses[i]);
+      }
+    }
+    if (can_symbolize) {
+      ::ReleaseSRWLockExclusive(&g_dbghelp_lock);
     }
     data.frames = std::span<const detail::fixed_frame>(g_frames.data(),
                                                        captured);
