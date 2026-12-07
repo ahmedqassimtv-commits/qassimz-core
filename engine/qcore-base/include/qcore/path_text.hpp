@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace qcore {
 
@@ -17,6 +18,17 @@ inline std::string path_to_utf8(const std::filesystem::path& path) {
   const std::u8string utf8 = path.u8string();
   return std::string(reinterpret_cast<const char*>(utf8.data()),
                      utf8.size());
+}
+
+// Constructs a native std::filesystem::path from UTF-8 text without going
+// through the process ANSI code page on Windows (A-35).
+inline std::filesystem::path path_from_utf8(std::string_view utf8) {
+  std::u8string u8;
+  u8.reserve(utf8.size());
+  for (const char ch : utf8) {
+    u8.push_back(static_cast<char8_t>(static_cast<unsigned char>(ch)));
+  }
+  return std::filesystem::path(u8);
 }
 
 }  // namespace qcore
