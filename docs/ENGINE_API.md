@@ -18,6 +18,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-storage` | `qcore/storage/` `atomic_file.hpp`, `cache.hpp`, `database.hpp`, `errors.hpp`, `instance_lock.hpp`, `recovery_journal.hpp`, `rollback_store.hpp`, `settings_store.hpp` | `qcore::storage` |
 | `qcore-ipc` | `qcore/ipc/` `auth.hpp`, `channel.hpp`, `framing.hpp`, `process.hpp`, `protocol.hpp`, `router.hpp`, `transport.hpp` | `qcore::ipc` |
 | `qcore-host` | `qcore/host/` `bridge.hpp`, `diagnostics.hpp`, `host.hpp`, `lifecycle.hpp`, `recovery.hpp`, `security.hpp`, `storage_runtime.hpp`, `webview.hpp`, `window.hpp`, `worker_supervisor.hpp` | `qcore::host` |
+| `qcore-image` | `qcore/image/` `colour.hpp`, `errors.hpp`, `pixel.hpp` | `qcore::image` |
 
 Dependency direction: base <- logging <- diagnostics; base <- json; base <- security <- storage; base/logging/security <- ipc; everything <- host.
 
@@ -54,12 +55,15 @@ Codes are plain ints. Match on `category` and `code` together, because ranges ov
 | 1001, 1002 | WebView2 runtime missing / too old | `qcore/host/webview.hpp` (`kErrorWebView2RuntimeMissing`, `kErrorWebView2RuntimeTooOld`) | `host.webview` |
 | 2001-2020 | security | `qcore/security/errors.hpp` (`qcore::security::errors`) | `qcore.security` |
 | 3000-3013 | storage | `qcore/storage/errors.hpp` (`qcore::storage::errors`) | `qcore.storage`; storage bring-up in the host uses `qcore.host.storage` |
+| 4000-4099 | image | `qcore/image/errors.hpp` (`qcore::image::errors`) | `qcore.image` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
 Security (2001-2020): `kSecurityDllHardeningFailed` 2001, `kSecurityDaclFailed` 2002, `kSecurityReparsePointRejected` 2003, `kSecurityPathOutsideRoot` 2004, `kSecurityAccessDenied` 2005, `kSecurityPeerPidMismatch` 2006, `kSecurityPeerTokenUnreadable` 2007, `kSecurityPeerSidMismatch` 2008, `kSecurityNotConfigured` 2009, `kSecurityCryptoFailed` 2010, `kSecurityDpapiFailed` 2011, `kSecurityEnvelopeInvalid` 2012, `kSecurityCredentialFailed` 2013, `kSecuritySignatureInvalid` 2014, `kSecurityRollbackRejected` 2015, `kSecurityAuthenticodeInvalid` 2016, `kSecurityThumbprintMismatch` 2017, `kSecurityRevocationStale` 2018, `kSecurityKeyRevoked` 2019, `kSecurityWorkerIntegrityMismatch` 2020.
 
 Storage (3000-3013): `kStorageIoFailed`, `kStorageDiskFull`, `kStorageSharingViolation`, `kStorageAlreadyRunning`, `kStorageJournalCorrupt`, `kStorageSettingsInvalid`, `kStorageSchemaTooNew`, `kStorageNotFound`, `kStorageCorrupt`, `kStorageAccessDenied`, `kStorageDatabaseError`, `kStorageMigrationFailed`, `kStorageBackupFailed`, `kStorageCorruptionDetected` (3000 up to 3013 in that order).
+
+Image (4000-4011 assigned of 4000-4099): `kImageInvalidDimensions` 4000, `kImageBufferSizeMismatch` 4001, `kImageProfileTruncated` 4002, `kImageProfileBadSignature` 4003, `kImageProfileSizeMismatch` 4004, `kImageProfileTagOutOfBounds` 4005, `kImageProfileUnsupportedVersion` 4006, `kImageProfileMissingTag` 4007, `kImageProfileTooLarge` 4008, `kImageProfileUnsupported` 4009, `kImageProfileInvalidTagData` 4010, `kImageAllocationFailed` 4011. Each malformed ICC profile class carries its own code (ORDER 55 rule 37c), so a truncated file reads differently from a lying one in a support log.
 
 Two specifics worth knowing: a DPAPI envelope written by another Windows user fails with `kSecurityAccessDenied` (2005), while a corrupt or tampered envelope is `kSecurityDpapiFailed` (2011). The host exit codes are named constants in `host.hpp`: `kExitClean` 0, `kExitStartupFailure` 1, `kExitTeardownFailure` 2, `kExitRuntimeMissing` 3, `kExitBrowserFailure` 4; use `exit_code_for_startup_error(error)` to map a `host::create` failure.
 

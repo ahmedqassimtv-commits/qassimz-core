@@ -99,6 +99,9 @@ add_subdirectory(engine/qcore-diagnostics)
 add_subdirectory(engine/qcore-ipc)
 add_subdirectory(engine/qcore-json)
 add_subdirectory(engine/qcore-storage)
+# ORDER 55 Part 2: the image pipeline module. Portable, so it builds
+# on every platform; its Win32 backends arrive in later PRs.
+add_subdirectory(engine/qcore-image)
 
 # Phase 3 host (Windows only): the native application host library + the
 # qassimz-host executable. Other platforms skip them (Win32 + WebView2).
