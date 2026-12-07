@@ -1,8 +1,10 @@
-# engine/qcore-image — layered engine document model and image format codecs
-# (ORDER 56). Pure C++20; pinned zlib is the single permitted dependency.
+# engine/qcore-image — pixel formats, colour management, portable ICC reader
+# (ORDER 55 Part 2, PR 1) + layered document model and image format codecs
+# (ORDER 56). Portable C++20; pinned zlib is the single permitted dependency.
 find_package(ZLIB REQUIRED)
 
 add_library(qcore-image STATIC
+  src/colour.cpp
   src/detail/zip_util.cpp
   src/detail/zlib_util.cpp
   src/document.cpp
@@ -11,6 +13,7 @@ add_library(qcore-image STATIC
   src/kra_xcf.cpp
   src/ora_pdn.cpp
   src/pdf.cpp
+  src/pixel.cpp
   src/png.cpp
   src/psd.cpp
   src/svg.cpp
@@ -26,6 +29,7 @@ qassimz_configure_target(qcore-image)
 
 target_link_libraries(qcore-image PUBLIC
   qcore-base
+  qcore-logging
 )
 target_link_libraries(qcore-image PRIVATE
   ZLIB::ZLIB
@@ -36,12 +40,16 @@ if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
 
   add_executable(qcore-image-tests
+    tests/fuzz_icc_profile.cpp
+    tests/test_image_colour.cpp
     tests/test_image_document.cpp
+    tests/test_image_icc.cpp
     tests/test_image_identify.cpp
     tests/test_image_jpeg.cpp
     tests/test_image_kra_xcf.cpp
     tests/test_image_ora_pdn.cpp
     tests/test_image_pdf.cpp
+    tests/test_image_pixel.cpp
     tests/test_image_png.cpp
     tests/test_image_psd.cpp
     tests/test_image_svg.cpp
