@@ -70,6 +70,7 @@
 
 #include "demo_handlers.hpp"
 #include "production_handlers.hpp"
+#include "token_load.hpp"
 
 namespace {
 
@@ -308,30 +309,24 @@ int wmain(int argc, wchar_t* argv[]) {
 
   // Session token (required): 64 hex chars in the environment.
   auto token_text_result = read_env_utf8(kTokenEnv);
+  // APP-02: remove the token from the process environment immediately
+  // (child processes and crash dumps must not inherit it), even if
+  // parsing fails below.
+  scrub_env_var(kTokenEnv);
   if (!token_text_result.has_value()) {
     std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
                  token_text_result.error().to_string().c_str());
     return 1;
   }
   std::string token_text = std::move(token_text_result).take_value();
-  auto token_bytes_result = qcore::ipc::detail::hex_decode(token_text);
-  if (!token_bytes_result.has_value()) {
-    qcore::security::secure_zero(token_text.data(), token_text.size());
-    std::fprintf(stderr, "qassimz-ipc-worker: %s is not valid hex\n",
-                 kTokenEnv);
+  // F-19: parse_session_token_hex wipes token_text on every path.
+  auto token_result = qassimz::worker::parse_session_token_hex(token_text);
+  if (!token_result.has_value()) {
+    std::fprintf(stderr, "qassimz-ipc-worker: %s: %s\n", kTokenEnv,
+                 token_result.error().message.c_str());
     return 1;
   }
-  std::vector<std::uint8_t> token_bytes =
-      std::move(token_bytes_result).take_value();
-  if (token_bytes.size() != qcore::ipc::kSessionTokenBytes) {
-    std::fprintf(stderr, "qassimz-ipc-worker: %s must be %u hex chars\n",
-                 kTokenEnv,
-                 static_cast<unsigned int>(
-                     2U * qcore::ipc::kSessionTokenBytes));
-    return 1;
-  }
-  qcore::ipc::session_token token{};
-  std::copy(token_bytes.begin(), token_bytes.end(), token.begin());
+  qcore::ipc::session_token token = std::move(token_result).take_value();
 #ifdef QASSIMZ_TESTING
   if (test_mode == "bad-token") {
     // Present a flipped token: the host must reject the handshake
@@ -340,12 +335,6 @@ int wmain(int argc, wchar_t* argv[]) {
         static_cast<unsigned>(token[0]) ^ 0xFFU);
   }
 #endif
-  // APP-02: remove the token from the process environment (child
-  // processes and crash dumps must not inherit it) and zeroize the
-  // startup copies; the token source keeps the single live copy.
-  scrub_env_var(kTokenEnv);
-  qcore::security::secure_zero(token_text.data(), token_text.size());
-  qcore::security::secure_zero(token_bytes.data(), token_bytes.size());
   auto tokens = std::make_shared<fixed_token_source>(token);
   qcore::security::secure_zero(token.data(), token.size());
 

@@ -19,6 +19,15 @@ namespace {
 using qcore::storage::cache;
 using qcore::storage::cache_options;
 
+// Fixed on-disk header size: magic(4) + ver(1) + key_len(2) +
+// payload_len(8) + sha256(32).
+constexpr std::uint64_t kEntryFixedHeader = 4 + 1 + 2 + 8 + 32;
+
+std::uint64_t entry_bytes(const std::string& key, const std::string& payload) {
+  return kEntryFixedHeader + static_cast<std::uint64_t>(key.size()) +
+         static_cast<std::uint64_t>(payload.size());
+}
+
 std::span<const std::uint8_t> bytes_of(const std::string& text) {
   return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
 }
@@ -61,7 +70,7 @@ TEST_F(CacheTest, PutGetRoundTrip) {
   ASSERT_TRUE(got.has_value());
   EXPECT_EQ(as_string(got.value()), "payload-one");
   EXPECT_EQ(c.entry_count(), 1U);
-  EXPECT_EQ(c.total_bytes(), 11U);
+  EXPECT_EQ(c.total_bytes(), entry_bytes("key-1", "payload-one"));
 }
 
 TEST_F(CacheTest, MissReportsNotFound) {
@@ -76,25 +85,50 @@ TEST_F(CacheTest, OverwriteReplacesAndReaccounts) {
   ASSERT_TRUE(c.put("k", bytes_of("12345")).has_value());
   ASSERT_TRUE(c.put("k", bytes_of("xy")).has_value());
   EXPECT_EQ(c.entry_count(), 1U);
-  EXPECT_EQ(c.total_bytes(), 2U);
+  EXPECT_EQ(c.total_bytes(), entry_bytes("k", "xy"));
   auto got = c.get("k");
   ASSERT_TRUE(got.has_value());
   EXPECT_EQ(as_string(got.value()), "xy");
 }
 
 TEST_F(CacheTest, EntryLargerThanQuotaRejected) {
-  auto c = open_cache(cache_options{4, 100});
+  auto c = open_cache(cache_options{entry_bytes("big", "1234"), 100});
   auto result = c.put("big", bytes_of("12345"));
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().code, qcore::storage::errors::kStorageDiskFull);
 }
 
+TEST_F(CacheTest, F22_QuotaChargesHeaderKeyAndPayload) {
+  // F-22: quota must charge header + key + payload, not payload alone.
+  const std::uint64_t quota = kEntryFixedHeader + 10U;
+  auto c = open_cache(cache_options{quota, 100});
+
+  // 1-byte payload with a 20-byte key exceeds quota (47 + 20 + 1 > 57).
+  auto too_big = c.put(std::string(20, 'k'), bytes_of("x"));
+  ASSERT_FALSE(too_big.has_value());
+  EXPECT_EQ(too_big.error().code, qcore::storage::errors::kStorageDiskFull);
+  EXPECT_EQ(c.entry_count(), 0U);
+  EXPECT_EQ(c.total_bytes(), 0U);
+
+  // 5-byte key + 5-byte payload fits exact quota (47 + 5 + 5 == 57).
+  ASSERT_TRUE(c.put("12345", bytes_of("abcde")).has_value());
+  EXPECT_EQ(c.entry_count(), 1U);
+  EXPECT_EQ(c.total_bytes(), quota);
+
+  // Reopen must preserve the full accounted on-disk size.
+  auto reopened = open_cache(cache_options{quota, 101});
+  EXPECT_EQ(reopened.entry_count(), 1U);
+  EXPECT_EQ(reopened.total_bytes(), quota);
+}
+
 TEST_F(CacheTest, LruEvictionByDay) {
-  auto c = open_cache(cache_options{10, 100});
+  // Each 3-byte key + 4-byte payload = 54B; quota 120B fits 2, evicts 1 on 3rd.
+  const std::uint64_t quota = 120;
+  auto c = open_cache(cache_options{quota, 100});
   ASSERT_TRUE(c.put("old", bytes_of("aaaa")).has_value());    // day 100
-  auto c2 = open_cache(cache_options{10, 101});
+  auto c2 = open_cache(cache_options{quota, 101});
   ASSERT_TRUE(c2.put("mid", bytes_of("bbbb")).has_value());   // day 101
-  auto c3 = open_cache(cache_options{10, 102});
+  auto c3 = open_cache(cache_options{quota, 102});
   ASSERT_TRUE(c3.put("new", bytes_of("cccc")).has_value());   // day 102, evicts "old"
   EXPECT_EQ(c3.entry_count(), 2U);
   EXPECT_FALSE(c3.get("old").has_value());
@@ -103,10 +137,12 @@ TEST_F(CacheTest, LruEvictionByDay) {
 }
 
 TEST_F(CacheTest, GetRefreshesAccessDay) {
-  auto c = open_cache(cache_options{10, 100});
+  // Each 1-byte key + 4-byte payload = 52B; quota 120B fits 2, evicts 1 on 3rd.
+  const std::uint64_t quota = 120;
+  auto c = open_cache(cache_options{quota, 100});
   ASSERT_TRUE(c.put("a", bytes_of("aaaa")).has_value());
   ASSERT_TRUE(c.put("b", bytes_of("bbbb")).has_value());
-  auto c2 = open_cache(cache_options{10, 105});
+  auto c2 = open_cache(cache_options{quota, 105});
   ASSERT_TRUE(c2.get("a").has_value());  // a refreshed to day 105
   ASSERT_TRUE(c2.put("c", bytes_of("cccc")).has_value());  // evicts b (day 100)
   EXPECT_TRUE(c2.get("a").has_value());
@@ -137,7 +173,9 @@ TEST_F(CacheTest, CacheSizeOverflowAndEvictionAccounting) {
     out.write(reinterpret_cast<const char*>(bad.data()),
               static_cast<std::streamsize>(bad.size()));
   }
-  auto reopened = open_cache(cache_options{10, 100});
+  // Quota 70B fits either "real" (56B) or "second" (59B), not both (115B).
+  const std::uint64_t quota = 70;
+  auto reopened = open_cache(cache_options{quota, 100});
   EXPECT_EQ(reopened.entry_count(), 0U);
   EXPECT_EQ(reopened.total_bytes(), 0U);
   EXPECT_FALSE(std::filesystem::exists(dir_ / "crafted.bin"));
@@ -151,15 +189,15 @@ TEST_F(CacheTest, CacheSizeOverflowAndEvictionAccounting) {
       break;
     }
   }
-  auto checked = open_cache(cache_options{10, 101});
+  auto checked = open_cache(cache_options{quota, 101});
   EXPECT_EQ(checked.entry_count(), 1U);
-  EXPECT_EQ(checked.total_bytes(), 5U);
+  EXPECT_EQ(checked.total_bytes(), entry_bytes("real", "12345"));
   EXPECT_FALSE(std::filesystem::exists(dir_ / "spoofed-duplicate.bin"));
 
   // (3) Eviction accounting stays exact after overwrite + eviction.
   ASSERT_TRUE(checked.put("second", bytes_of("abcdef")).has_value());  // evicts "real"
   EXPECT_EQ(checked.entry_count(), 1U);
-  EXPECT_EQ(checked.total_bytes(), 6U);
+  EXPECT_EQ(checked.total_bytes(), entry_bytes("second", "abcdef"));
 }
 
 TEST_F(CacheTest, CorruptEntryErasedAndReported) {
@@ -233,15 +271,17 @@ TEST_F(CacheTest, InvalidKeyRejected) {
 }
 
 TEST_F(CacheTest, RoutedReadsPreserveIndexDaysAndReportMissingBackingFile) {
+  // Each 5-byte key + 4-byte payload = 56B; quota 120B fits 2, evicts 1 on 3rd.
+  const std::uint64_t quota = 120;
   {
-    auto c1 = open_cache(cache_options{10, 100});
+    auto c1 = open_cache(cache_options{quota, 100});
     ASSERT_TRUE(c1.put("older", bytes_of("aaaa")).has_value());
-    auto c2 = open_cache(cache_options{10, 110});
+    auto c2 = open_cache(cache_options{quota, 110});
     ASSERT_TRUE(c2.put("newer", bytes_of("bbbb")).has_value());
   }
   // Reopen reads index.json and .bin entries through detail::io_backend:
   // persisted access days from index.json must still drive LRU eviction.
-  auto reopened = open_cache(cache_options{10, 120});
+  auto reopened = open_cache(cache_options{quota, 120});
   ASSERT_TRUE(reopened.put("third", bytes_of("cccc")).has_value());
   EXPECT_FALSE(reopened.get("older").has_value());
   auto newer = reopened.get("newer");

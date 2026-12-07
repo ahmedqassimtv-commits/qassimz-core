@@ -8,12 +8,15 @@
 find_package(GTest CONFIG REQUIRED)
 add_executable(qassimz-ipc-worker-tests
   test_worker_demo_handlers.cpp
+  test_worker_token_load.cpp
+  ../src/token_load.cpp
   $<$<BOOL:${WIN32}>:test_worker_process_win32.cpp>
 )
 target_include_directories(qassimz-ipc-worker-tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_libraries(qassimz-ipc-worker-tests PRIVATE
   qcore-ipc
+  qcore-security
   GTest::gtest
   GTest::gtest_main
 )
@@ -39,7 +42,8 @@ add_executable(qassimz-ipc-worker-prod-tests
 # so the prod test links shipped registration code on Linux too.
 if(NOT TARGET qassimz-ipc-worker-prod-objects)
   add_library(qassimz-ipc-worker-prod-objects OBJECT
-    ${CMAKE_CURRENT_SOURCE_DIR}/../src/registration.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/registration.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/token_load.cpp)
   target_link_libraries(qassimz-ipc-worker-prod-objects PUBLIC
     qcore-ipc
     qcore-security

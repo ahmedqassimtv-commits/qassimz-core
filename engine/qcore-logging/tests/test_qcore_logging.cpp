@@ -518,4 +518,23 @@ TEST(Logging, RotatesFilesInNonAsciiArabicDirectory) {
   EXPECT_TRUE(std::filesystem::exists(rotated2, ec));
 }
 
+TEST(Logging, CopyRecentBreadcrumbsIfConstructedMatchesGlobalInstance) {
+  std::array<qcore::logging::breadcrumb_snapshot, 8> empty_check{};
+  EXPECT_EQ(logger::copy_recent_breadcrumbs_if_constructed({}), 0u);
+
+  logger::instance().info("f18-if-constructed-marker", "f18-test");
+  const std::size_t copied =
+      logger::copy_recent_breadcrumbs_if_constructed(empty_check);
+  ASSERT_GT(copied, 0u);
+  bool found = false;
+  for (std::size_t i = 0; i < copied; ++i) {
+    if (std::string_view(empty_check[i].message) ==
+        "f18-if-constructed-marker") {
+      found = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(found);
+}
+
 }  // namespace

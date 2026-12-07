@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
+#include <string_view>
 #include <system_error>
 
 #include "io_backend.hpp"
@@ -26,6 +28,23 @@ qcore::error cache_error(int code, const std::string& message) {
 // payload_len u64 LE | sha256(payload) 32B | payload.
 constexpr std::size_t kEntryFixedHeader = 4 + 1 + 2 + 8 + 32;
 constexpr std::size_t kMaxKeyBytes = 512;
+
+// F-22: quota accounting charges full on-disk entry size (fixed header +
+// key + payload) so small payloads with long keys cannot exceed quota.
+std::optional<std::uint64_t> accounted_entry_size(std::string_view key,
+                                                  std::size_t payload_bytes) {
+  if (key.empty() || key.size() > kMaxKeyBytes) {
+    return std::nullopt;
+  }
+  const std::uint64_t overhead =
+      static_cast<std::uint64_t>(kEntryFixedHeader) +
+      static_cast<std::uint64_t>(key.size());
+  const auto payload = static_cast<std::uint64_t>(payload_bytes);
+  if (payload > std::numeric_limits<std::uint64_t>::max() - overhead) {
+    return std::nullopt;
+  }
+  return overhead + payload;
+}
 
 void append_u16(std::vector<std::uint8_t>& out, std::uint16_t v) {
   out.push_back(static_cast<std::uint8_t>(v & 0xFFU));
@@ -251,17 +270,20 @@ qcore::result<cache> cache::open(const std::filesystem::path& directory,
         break;
       }
     }
-    const std::uint64_t payload_bytes =
-        static_cast<std::uint64_t>(entry.value().payload.size());
+    const auto entry_bytes =
+        accounted_entry_size(entry.value().key, entry.value().payload.size());
+    if (!entry_bytes.has_value()) {
+      return qcore::result<cache>::err(cache_error(
+          errors::kStorageCorrupt, "cache entry size overflow"));
+    }
+    const std::uint64_t accounted = entry_bytes.value();
     if (opened.total_bytes_ >
-        std::numeric_limits<std::uint64_t>::max() - payload_bytes) {
+        std::numeric_limits<std::uint64_t>::max() - accounted) {
       return qcore::result<cache>::err(cache_error(
           errors::kStorageCorrupt, "cache total size overflow"));
     }
-    opened.total_bytes_ += payload_bytes;
-    opened.entries_.emplace_back(
-        entry.value().key,
-        entry_info{entry.value().payload.size(), day});
+    opened.total_bytes_ += accounted;
+    opened.entries_.emplace_back(entry.value().key, entry_info{accounted, day});
   }
   if (ec) {
     return qcore::result<cache>::err(cache_error(
@@ -339,7 +361,13 @@ qcore::result<void> cache::put(const std::string& key,
     return qcore::result<void>::err(
         cache_error(qcore::errors::kInvalidArgument, "invalid cache key"));
   }
-  if (data.size() > options_.quota_bytes) {
+  const auto entry_bytes = accounted_entry_size(key, data.size());
+  if (!entry_bytes.has_value()) {
+    return qcore::result<void>::err(cache_error(
+        qcore::errors::kInvalidArgument, "cache entry size overflow"));
+  }
+  const std::uint64_t accounted = entry_bytes.value();
+  if (accounted > options_.quota_bytes) {
     return qcore::result<void>::err(cache_error(
         errors::kStorageDiskFull, "cache entry exceeds quota"));
   }
@@ -373,23 +401,21 @@ qcore::result<void> cache::put(const std::string& key,
   bool replaced = false;
   for (auto& entry : entries_) {
     if (entry.first == key) {
-      const std::uint64_t old_bytes =
-          static_cast<std::uint64_t>(entry.second.size);
+      const std::uint64_t old_bytes = entry.second.size;
       total_bytes_ =
           total_bytes_ >= old_bytes ? total_bytes_ - old_bytes : 0U;
-      entry.second = entry_info{data.size(), today()};
+      entry.second = entry_info{accounted, today()};
       replaced = true;
       break;
     }
   }
   if (!replaced) {
-    entries_.emplace_back(key, entry_info{data.size(), today()});
+    entries_.emplace_back(key, entry_info{accounted, today()});
   }
-  const std::uint64_t new_bytes = static_cast<std::uint64_t>(data.size());
-  if (total_bytes_ > std::numeric_limits<std::uint64_t>::max() - new_bytes) {
+  if (total_bytes_ > std::numeric_limits<std::uint64_t>::max() - accounted) {
     total_bytes_ = std::numeric_limits<std::uint64_t>::max();
   } else {
-    total_bytes_ += new_bytes;
+    total_bytes_ += accounted;
   }
   auto evicted = evict_to_quota(key);
   if (!evicted.has_value()) {

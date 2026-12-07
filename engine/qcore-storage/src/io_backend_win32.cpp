@@ -64,7 +64,7 @@ class win32_backend final : public io_backend {
       const std::filesystem::path& path) override {
     const HANDLE file = ::CreateFileW(
         path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-        FILE_ATTRIBUTE_NORMAL, nullptr);
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
       return qcore::result<qcore::security::unique_file_handle>::err(
           win32_error("CreateFileW temp", ::GetLastError()));
