@@ -56,6 +56,9 @@
 
 #include <windows.h>
 
+#include <cstdio>
+#include <exception>
+
 #include "detail/win32_util.hpp"
 #include "registration.hpp"
 #include "qcore/error.hpp"
@@ -267,8 +270,8 @@ int run_raw_test_mode(const std::string& pipe_name, raw_test_mode mode) {
 // or /ENTRY setting exists in cmake/QassimzCompiler.cmake, so none
 // is needed here (unlike CommandLineToArgvW, this needs no new
 // library dependency either — no shell32.lib, no LocalFree).
-int wmain(int argc, wchar_t* argv[]) {
-  // First statement of wmain: harden subsequent dynamic LoadLibrary calls
+static int run_worker(int argc, wchar_t* argv[]) {
+  // First statement of run_worker: harden subsequent dynamic LoadLibrary calls
   // (pre-entry import-table loads are restricted by /DEPENDENTLOADFLAG:0x800;
   // no side-by-side DLLs ship beside qassimz-ipc-worker.exe).
   const qcore::result<void> dll_hardened =
@@ -574,5 +577,24 @@ int wmain(int argc, wchar_t* argv[]) {
       // on): pace the loop so it does not spin the CPU.
       ::Sleep(10);
     }
+  }
+}
+
+// Exception boundary for the whole worker: transport/channel receive and
+// pump paths (complete_read -> on_bytes_received -> router dispatch) can
+// throw (allocation failure, handler bugs). Without this boundary such
+// an exception escapes wmain and the process dies via std::terminate
+// with no diagnostic; catch, log, and exit 2 instead.
+int wmain(int argc, wchar_t* argv[]) {
+  try {
+    return run_worker(argc, argv);
+  } catch (const std::exception& ex) {
+    std::fprintf(stderr, "qassimz-ipc-worker: unhandled exception: %s\n",
+                 ex.what());
+    return 2;
+  } catch (...) {
+    std::fprintf(stderr,
+                 "qassimz-ipc-worker: unhandled non-standard exception\n");
+    return 2;
   }
 }
