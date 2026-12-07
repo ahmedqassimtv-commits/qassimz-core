@@ -219,6 +219,29 @@ TEST(Logging, FatalRecordIsOnDiskWhenLogReturns) {
   EXPECT_TRUE(file_contains(options.file_path, "[FATAL]"));
 }
 
+TEST(Logging, ControlBytesAreEscapedAsHex) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "ctl.log";
+  logger log(options);
+  std::string message = "ctl";
+  message.push_back('\x01');
+  message.push_back('\x07');
+  message.push_back('\x1B');
+  message.push_back('\x7F');
+  message.push_back('\t');
+  message += "end";
+  log.info(message, "test");
+  ASSERT_TRUE(log.flush().has_value());
+  const std::string content = read_file(options.file_path);
+  EXPECT_NE(content.find("ctl\\x01\\x07\\x1B\\x7F\\x09end"),
+            std::string::npos);
+  EXPECT_EQ(content.find('\x01'), std::string::npos);
+  EXPECT_EQ(content.find('\x1B'), std::string::npos);
+  EXPECT_EQ(content.find('\x7F'), std::string::npos);
+  EXPECT_EQ(content.find('\t'), std::string::npos);
+}
+
 TEST(Logging, LogInjectionNewlineEscaped) {
   TempDir dir;
   logger_options options = base_options();

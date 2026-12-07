@@ -362,7 +362,8 @@ std::optional<std::string> logger::file_error() const {
 
 // LOG-01: one record is one physical line in every sink. CR and LF
 // in caller-controlled text (message, source, field key/value) are
-// escaped as the two-character sequences \\r and \\n, and backslash
+// escaped as the two-character sequences \\r and \\n, other C0
+// controls and DEL as \\xHH, and backslash
 // itself is doubled so the escaping stays unambiguous. format_line
 // is the single choke point: console, debugger, file, and the ring
 // buffer all consume its output.
@@ -381,6 +382,15 @@ std::string escape_line_breaks(std::string_view text) {
       out += "\\r";
     } else if (c == '\n') {
       out += "\\n";
+    } else if (static_cast<unsigned char>(c) < 0x20 ||
+               static_cast<unsigned char>(c) == 0x7F) {
+      // Remaining C0 controls and DEL would corrupt terminals and log
+      // parsers (ANSI escapes, bells, NULs); render them as \xHH.
+      constexpr char kHex[] = "0123456789ABCDEF";
+      const auto byte = static_cast<unsigned char>(c);
+      out += "\\x";
+      out += kHex[(byte >> 4) & 0xF];
+      out += kHex[byte & 0xF];
     } else {
       out += c;
     }
