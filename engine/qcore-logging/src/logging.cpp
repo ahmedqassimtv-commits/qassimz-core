@@ -68,6 +68,12 @@ logger_options& global_options_storage() {
 // Tracks whether logger::instance() is currently live so the crash handler
 // can read breadcrumbs without triggering static-local construction (F-18).
 std::atomic<const logger*> g_global_instance{nullptr};
+// Reader fence for crash-path breadcrumb copies: readers register in
+// g_global_readers and re-validate g_global_alive before touching the
+// global logger; ~logger() closes the fence and waits for registered
+// readers to drain before member destruction can begin.
+std::atomic<bool> g_global_alive{false};
+std::atomic<std::size_t> g_global_readers{0};
 
 }  // namespace
 
@@ -99,7 +105,11 @@ logger::logger(logger_options options)
 
 logger::~logger() {
   if (g_global_instance.load(std::memory_order_acquire) == this) {
-    g_global_instance.store(nullptr, std::memory_order_release);
+    g_global_alive.store(false, std::memory_order_seq_cst);
+    g_global_instance.store(nullptr, std::memory_order_seq_cst);
+    while (g_global_readers.load(std::memory_order_seq_cst) > 0) {
+      std::this_thread::yield();
+    }
   }
   // A destructor must never let an exception escape
   // (bugprone-exception-escape): flush() and join() can throw, so the whole
@@ -236,6 +246,7 @@ void logger::fatal(std::string message, std::string source,
 
 logger& logger::instance() {
   static logger global{global_options_storage()};
+  g_global_alive.store(true, std::memory_order_release);
   g_global_instance.store(&global, std::memory_order_release);
   return global;
 }
@@ -264,12 +275,20 @@ void copy_bounded(char (&dest)[N], std::string_view value) noexcept {
 
 std::size_t logger::copy_recent_breadcrumbs_if_constructed(
     std::span<breadcrumb_snapshot> out) noexcept {
-  const logger* instance_ptr =
+  const logger* const instance_ptr =
       g_global_instance.load(std::memory_order_acquire);
   if (instance_ptr == nullptr) {
     return 0;
   }
-  return instance_ptr->copy_recent_breadcrumbs(out);
+  g_global_readers.fetch_add(1, std::memory_order_seq_cst);
+  if (!g_global_alive.load(std::memory_order_seq_cst) ||
+      g_global_instance.load(std::memory_order_acquire) != instance_ptr) {
+    g_global_readers.fetch_sub(1, std::memory_order_seq_cst);
+    return 0;
+  }
+  const std::size_t copied = instance_ptr->copy_recent_breadcrumbs(out);
+  g_global_readers.fetch_sub(1, std::memory_order_seq_cst);
+  return copied;
 }
 
 std::size_t logger::copy_recent_breadcrumbs(
