@@ -19,6 +19,7 @@
 #include <optional>
 #include <string>
 
+#include "command_line.hpp"
 #include "qcore/host/activation.hpp"
 #include "qcore/result.hpp"
 
@@ -37,6 +38,13 @@ using deliver_activation_fn = std::function<qcore::result<void>(
 [[nodiscard]] already_running_outcome handle_already_running(
     const std::filesystem::path& activation_root,
     const std::optional<std::string>& document_path,
+    int startup_failure_exit_code,
+    std::chrono::milliseconds wait = qcore::host::kActivationDefaultWait,
+    const deliver_activation_fn& deliver = {});
+
+[[nodiscard]] already_running_outcome handle_already_running_launch(
+    const std::filesystem::path& activation_root,
+    const std::optional<launch_request>& launch,
     int startup_failure_exit_code,
     std::chrono::milliseconds wait = qcore::host::kActivationDefaultWait,
     const deliver_activation_fn& deliver = {});

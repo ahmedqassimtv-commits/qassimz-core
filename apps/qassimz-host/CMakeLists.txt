@@ -3,8 +3,11 @@
 # WebView2Loader.dll deployment copy. The real main() lands in Step 4.
 add_executable(qassimz-host WIN32
   src/main.cpp
+  src/association_win32.cpp
   src/command_line.cpp
   src/crash_notice.cpp
+  src/document_router.cpp
+  src/protocol_url.cpp
   src/single_instance_handoff.cpp
   qassimz-host.manifest
   qassimz-host.rc
@@ -15,6 +18,8 @@ target_link_libraries(qassimz-host PRIVATE
   qcore-security
   qcore-storage
   # D-15: SHGetKnownFolderPath for the one data root (host_paths).
+  # ORDER 54 PR 4: advapi32 for per-user HKCU registry association.
+  advapi32
   shell32
 )
 
