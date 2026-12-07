@@ -190,7 +190,8 @@ named_pipe_transport::create(pipe_transport_options options, channel* channel,
           kLocalPipePrefix ||
       options.pipe_name.find('\\', kLocalPipePrefix.size()) !=
           std::string::npos ||
-      options.pipe_name.find('/') != std::string::npos) {
+      options.pipe_name.find('/') != std::string::npos ||
+      options.pipe_name.find('\0') != std::string::npos) {
     return qcore::result<std::unique_ptr<named_pipe_transport>>::err(
         ipc_error(qcore::errors::kInvalidArgument,
                   "pipe_name must be a local \\\\.\\pipe\\<name> path"));
