@@ -1099,10 +1099,9 @@ bool wait_for_state(const Predicate& predicate, int seconds) {
 
 TEST(ActivationHostWin32, TimerCreatedAndKilledWithNoTickAfterTeardown) {
   temp_root root;
-  const std::filesystem::path activation_dir = root.path() / "activation";
-  const std::filesystem::path webview_dir = root.path() / "webview";
-
   struct shared_state {
+    std::filesystem::path activation_dir;
+    std::filesystem::path webview_dir;
     std::atomic<qcore::host::host*> published{nullptr};
     std::atomic<bool> create_failed{false};
     std::atomic<int> exit_code{-1};
@@ -1110,11 +1109,13 @@ TEST(ActivationHostWin32, TimerCreatedAndKilledWithNoTickAfterTeardown) {
     std::unique_ptr<qcore::host::host> retired;
   };
   auto shared = std::make_shared<shared_state>();
-  std::thread runner([shared, activation_dir, webview_dir] {
+  shared->activation_dir = root.path() / "activation";
+  shared->webview_dir = root.path() / "webview";
+  std::thread runner([shared] {
     qcore::host::host_options options;
     options.app_id = "QASSIMZ.TestHost";
-    options.webview.user_data_folder = webview_dir;
-    options.activation_root = activation_dir;
+    options.webview.user_data_folder = shared->webview_dir;
+    options.activation_root = shared->activation_dir;
     auto created = qcore::host::host::create(options);
     if (!created.has_value()) {
       shared->create_failed.store(true, std::memory_order_release);
@@ -1183,10 +1184,9 @@ TEST(ActivationHostWin32, TimerCreatedAndKilledWithNoTickAfterTeardown) {
 
 TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
   temp_root root;
-  const std::filesystem::path activation_dir = root.path() / "activation";
-  const std::filesystem::path webview_dir = root.path() / "webview";
-
   struct shared_state {
+    std::filesystem::path activation_dir;
+    std::filesystem::path webview_dir;
     std::atomic<qcore::host::host*> published{nullptr};
     std::atomic<bool> create_failed{false};
     std::atomic<int> exit_code{-1};
@@ -1194,11 +1194,13 @@ TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
     std::unique_ptr<qcore::host::host> retired;
   };
   auto shared = std::make_shared<shared_state>();
-  std::thread runner([shared, activation_dir, webview_dir] {
+  shared->activation_dir = root.path() / "activation";
+  shared->webview_dir = root.path() / "webview";
+  std::thread runner([shared] {
     qcore::host::host_options options;
     options.app_id = "QASSIMZ.TestHost";
-    options.webview.user_data_folder = webview_dir;
-    options.activation_root = activation_dir;
+    options.webview.user_data_folder = shared->webview_dir;
+    options.activation_root = shared->activation_dir;
     auto created = qcore::host::host::create(options);
     if (!created.has_value()) {
       shared->create_failed.store(true, std::memory_order_release);
@@ -1232,8 +1234,8 @@ TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
                  30)) {
     failure = "host never reached running";
   } else {
-    const auto delivered =
-        deliver_activation(activation_dir, deliverable_request(), 10000ms);
+    const auto delivered = deliver_activation(
+        shared->activation_dir, deliverable_request(), 10000ms);
     if (!delivered.has_value()) {
       failure = "deliver_activation failed: " + delivered.error().to_string();
     } else if (!wait_for_state(
@@ -1271,7 +1273,7 @@ TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
   ASSERT_NE(env.find("v"), nullptr);
   ASSERT_NE(env.find("type"), nullptr);
   ASSERT_NE(env.find("payload"), nullptr);
-  EXPECT_EQ(env.find("v")->as_integer(), 1);
+  EXPECT_EQ(env.find("v")->as_number(), 1.0);
   EXPECT_EQ(env.find("type")->as_string(), "host.document_open");
   const qcore::json::value& payload = *env.find("payload");
   ASSERT_TRUE(payload.is_object());
@@ -1292,11 +1294,11 @@ TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
 
 TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
   temp_root root;
-  const std::filesystem::path activation_dir = root.path() / "activation";
-  const std::filesystem::path webview_dir = root.path() / "webview";
   const std::filesystem::path doc_path = root.path() / "handoff-doc.qdt";
 
   struct shared_state {
+    std::filesystem::path activation_dir;
+    std::filesystem::path webview_dir;
     std::atomic<qcore::host::host*> published{nullptr};
     std::atomic<bool> create_failed{false};
     std::atomic<bool> on_activation_fired{false};
@@ -1305,11 +1307,13 @@ TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
     std::unique_ptr<qcore::host::host> retired;
   };
   auto shared = std::make_shared<shared_state>();
-  std::thread runner([shared, activation_dir, webview_dir] {
+  shared->activation_dir = root.path() / "activation";
+  shared->webview_dir = root.path() / "webview";
+  std::thread runner([shared] {
     qcore::host::host_options options;
     options.app_id = "QASSIMZ.TestHost";
-    options.webview.user_data_folder = webview_dir;
-    options.activation_root = activation_dir;
+    options.webview.user_data_folder = shared->webview_dir;
+    options.activation_root = shared->activation_dir;
     options.on_activation = [shared](const activation_request& /*req*/) {
       shared->on_activation_fired.store(true, std::memory_order_release);
     };
@@ -1349,7 +1353,7 @@ TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
   } else {
     const std::string command_line =
         std::string{"\""} + QCORE_ACTIVATION_HOLDER_PATH + "\" --deliver \"" +
-        activation_dir.string() + "\" \"" + doc_path.string() + "\"";
+        shared->activation_dir.string() + "\" \"" + doc_path.string() + "\"";
     const auto wide_command = qcore::host::detail::utf8_to_wide(command_line);
     if (!wide_command.has_value()) {
       failure = "utf8_to_wide failed for probe command line";
@@ -1416,10 +1420,9 @@ TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
 
 TEST(ActivationHostWin32, PendingDocumentSurvivesReloadUntilAck) {
   temp_root root;
-  const std::filesystem::path activation_dir = root.path() / "activation";
-  const std::filesystem::path webview_dir = root.path() / "webview";
-
   struct shared_state {
+    std::filesystem::path activation_dir;
+    std::filesystem::path webview_dir;
     std::atomic<qcore::host::host*> published{nullptr};
     std::atomic<bool> create_failed{false};
     std::atomic<bool> configured{false};
@@ -1428,11 +1431,13 @@ TEST(ActivationHostWin32, PendingDocumentSurvivesReloadUntilAck) {
     std::unique_ptr<qcore::host::host> retired;
   };
   auto shared = std::make_shared<shared_state>();
-  std::thread runner([shared, activation_dir, webview_dir] {
+  shared->activation_dir = root.path() / "activation";
+  shared->webview_dir = root.path() / "webview";
+  std::thread runner([shared] {
     qcore::host::host_options options;
     options.app_id = "QASSIMZ.TestHost";
-    options.webview.user_data_folder = webview_dir;
-    options.activation_root = activation_dir;
+    options.webview.user_data_folder = shared->webview_dir;
+    options.activation_root = shared->activation_dir;
     auto created = qcore::host::host::create(options);
     if (!created.has_value()) {
       shared->create_failed.store(true, std::memory_order_release);
