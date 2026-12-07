@@ -17,6 +17,7 @@
 // on Linux and on the Windows CI runner.
 #include "gtest/gtest.h"
 
+#include <array>
 #include <cstdint>
 #include <random>
 #include <string>
@@ -202,6 +203,200 @@ TEST(FramingFuzz, SplitFeedIsDeterministic) {
       }
     }
   }
+}
+
+// A-44: structured framing fuzz generator with explicit coverage accounting:
+//  1) every frame length in [0, 21] (truncated valid frames + random bytes),
+//  2) systematic single-byte mutations across every header byte offset,
+//  3) multi-frame streams with a corrupted trailing frame,
+//  4) coverage table proving every length, header byte, error class, and
+//     corrupt-tail stream was actually exercised.
+TEST(FramingFuzz, A44_StructuredGeneratorCoverage) {
+  struct FuzzCoverage {
+    std::array<std::size_t, 22> length_hits{};
+    // Fixed wire header is 26 bytes (frame_len[0..3], magic[4..7], ver[8],
+    // kind[9], flags[10], reserved[11], correlation_id[12..19],
+    // type_len[20..21], payload_len[23..26] on a 1-byte-type frame where
+    // byte 22 is the 1-byte type). Sweeping [0..26] mutates all 26 fixed
+    // header bytes plus the type byte.
+    std::array<std::size_t, 27> header_byte_hits{};
+    std::size_t bad_magic_hits = 0;
+    std::size_t unsupported_version_hits = 0;
+    std::size_t frame_too_large_hits = 0;
+    std::size_t bad_envelope_hits = 0;
+    std::size_t multi_frame_corrupt_tail_hits = 0;
+  };
+
+  auto record_error = [](FuzzCoverage& cov, int code) {
+    EXPECT_TRUE(IsDecoderError(code)) << "unexpected error code " << code;
+    if (code == errors::kIpcBadMagic) {
+      ++cov.bad_magic_hits;
+    } else if (code == errors::kIpcUnsupportedVersion) {
+      ++cov.unsupported_version_hits;
+    } else if (code == errors::kIpcFrameTooLarge) {
+      ++cov.frame_too_large_hits;
+    } else if (code == errors::kIpcBadEnvelope) {
+      ++cov.bad_envelope_hits;
+    }
+  };
+
+  auto feed_short_and_record = [&](const std::vector<std::uint8_t>& input,
+                                   FuzzCoverage& cov) {
+    frame_decoder dec;
+    const auto res = dec.feed(input);
+    if (!res.has_value()) {
+      record_error(cov, res.error().code);
+    } else {
+      CheckDecoded(res.value());
+    }
+    if (input.size() < cov.length_hits.size()) {
+      ++cov.length_hits[input.size()];
+    }
+  };
+
+  auto feed_mutated_header_and_record =
+      [&](const std::vector<std::uint8_t>& original,
+          const std::vector<std::uint8_t>& mutated, FuzzCoverage& cov) {
+        ASSERT_EQ(mutated.size(), original.size());
+        std::size_t diff_count = 0;
+        std::size_t diff_pos = original.size();
+        for (std::size_t i = 0; i < original.size(); ++i) {
+          if (mutated[i] != original[i]) {
+            ++diff_count;
+            diff_pos = i;
+          }
+        }
+        frame_decoder dec;
+        const auto res = dec.feed(mutated);
+        if (!res.has_value()) {
+          record_error(cov, res.error().code);
+        } else {
+          CheckDecoded(res.value());
+        }
+        if (diff_count == 1U && diff_pos < cov.header_byte_hits.size()) {
+          ++cov.header_byte_hits[diff_pos];
+        }
+      };
+
+  auto make_valid_frame = [](std::uint64_t corr_id, std::string type,
+                             std::vector<std::uint8_t> payload) {
+    envelope msg;
+    msg.kind = message_kind::request;
+    msg.correlation_id = corr_id;
+    msg.type = std::move(type);
+    msg.payload = std::move(payload);
+    auto encoded = encode_frame(msg);
+    EXPECT_TRUE(encoded.has_value());
+    return std::move(encoded).take_value();
+  };
+
+  std::mt19937_64 rng = MakeFuzzRng();
+  FuzzCoverage cov;
+
+  const std::vector<std::uint8_t> base_frame =
+      make_valid_frame(7, "x", {'o', 'k'});
+  ASSERT_GE(base_frame.size(), cov.header_byte_hits.size());
+
+  // 1) Exhaustively cover every length in [0, 21] with both truncated valid
+  // frames and random byte sequences.
+  for (std::size_t len = 0; len <= 21U; ++len) {
+    const std::vector<std::uint8_t> truncated(
+        base_frame.begin(),
+        base_frame.begin() + static_cast<std::ptrdiff_t>(len));
+    feed_short_and_record(truncated, cov);
+
+    const std::vector<std::uint8_t> rand_short = RandomBytes(rng, len);
+    feed_short_and_record(rand_short, cov);
+  }
+
+  // 2) Systematically mutate every header byte offset with multiple bit
+  // patterns; coverage is recorded only for the byte offset that actually
+  // differed in the fed buffer.
+  constexpr std::array<std::uint8_t, 4> kXorPatterns = {0x01U, 0x0FU, 0x80U,
+                                                        0xFFU};
+  for (std::size_t pos = 0; pos < cov.header_byte_hits.size(); ++pos) {
+    for (const std::uint8_t mask : kXorPatterns) {
+      std::vector<std::uint8_t> mutated = base_frame;
+      mutated[pos] = static_cast<std::uint8_t>(mutated[pos] ^ mask);
+      feed_mutated_header_and_record(base_frame, mutated, cov);
+    }
+  }
+
+  // 3) Multi-frame streams with corrupted trailing frames (bad magic,
+  // unsupported version, oversized length, truncated tail).
+  for (std::size_t prefix_count = 1; prefix_count <= 4; ++prefix_count) {
+    for (int tail_mode = 0; tail_mode < 4; ++tail_mode) {
+      std::vector<std::uint8_t> stream;
+      for (std::size_t k = 0; k < prefix_count; ++k) {
+        const auto f = make_valid_frame(
+            static_cast<std::uint64_t>(k + 1), "worker.ping",
+            {static_cast<std::uint8_t>('a' + k)});
+        stream.insert(stream.end(), f.begin(), f.end());
+      }
+      std::vector<std::uint8_t> tail = base_frame;
+      if (tail_mode == 0) {
+        tail[4] ^= 0xFFU;  // bad magic (bytes 4..7)
+      } else if (tail_mode == 1) {
+        tail[8] = 99U;  // unsupported version (byte 8)
+      } else if (tail_mode == 2) {
+        // Oversized frame length prefix (bytes 0..3).
+        tail[0] = 0xFFU;
+        tail[1] = 0xFFU;
+        tail[2] = 0xFFU;
+        tail[3] = 0x7FU;
+      } else {
+        // Invalid message kind (byte 9 = 0).
+        tail[9] = 0U;
+      }
+      const std::size_t prefix_bytes = stream.size();
+      stream.insert(stream.end(), tail.begin(), tail.end());
+
+      frame_decoder dec;
+      std::vector<envelope> decoded;
+      bool tail_rejected = false;
+      std::size_t offset = 0;
+      while (offset < prefix_bytes) {
+        const std::size_t remaining = prefix_bytes - offset;
+        const std::size_t step =
+            std::min(remaining, 1U + static_cast<std::size_t>(rng() % 11U));
+        const auto res = dec.feed(stream.data() + offset, step);
+        offset += step;
+        ASSERT_TRUE(res.has_value()) << res.error().to_string();
+        CheckDecoded(res.value());
+        decoded.insert(decoded.end(), res.value().begin(), res.value().end());
+      }
+      EXPECT_EQ(decoded.size(), prefix_count);
+      while (offset < stream.size()) {
+        const std::size_t remaining = stream.size() - offset;
+        const std::size_t step =
+            std::min(remaining, 1U + static_cast<std::size_t>(rng() % 11U));
+        const auto res = dec.feed(stream.data() + offset, step);
+        offset += step;
+        if (!res.has_value()) {
+          record_error(cov, res.error().code);
+          tail_rejected = true;
+          break;
+        }
+        CheckDecoded(res.value());
+      }
+      EXPECT_TRUE(tail_rejected);
+      ++cov.multi_frame_corrupt_tail_hits;
+    }
+  }
+
+  // 4) Prove coverage via the coverage table.
+  for (std::size_t len = 0; len < cov.length_hits.size(); ++len) {
+    EXPECT_GE(cov.length_hits[len], 2U) << "uncovered length " << len;
+  }
+  for (std::size_t pos = 0; pos < cov.header_byte_hits.size(); ++pos) {
+    EXPECT_GE(cov.header_byte_hits[pos], kXorPatterns.size())
+        << "uncovered header byte " << pos;
+  }
+  EXPECT_GT(cov.bad_magic_hits, 0U);
+  EXPECT_GT(cov.unsupported_version_hits, 0U);
+  EXPECT_GT(cov.frame_too_large_hits, 0U);
+  EXPECT_GT(cov.bad_envelope_hits, 0U);
+  EXPECT_EQ(cov.multi_frame_corrupt_tail_hits, 16U);
 }
 
 }  // namespace

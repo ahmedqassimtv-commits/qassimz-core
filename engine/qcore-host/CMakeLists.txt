@@ -108,7 +108,7 @@ add_dependencies(qcore-host qassimz-worker-digest)
 target_include_directories(qcore-host PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_compile_definitions(qcore-host PRIVATE QASSIMZ_HAVE_WORKER_DIGEST=1)
 if(QASSIMZ_ALLOW_UNSIGNED_WORKER)
-  target_compile_definitions(qcore-host PUBLIC QASSIMZ_ALLOW_UNSIGNED_WORKER=1)
+  target_compile_definitions(qcore-host PRIVATE QASSIMZ_ALLOW_UNSIGNED_WORKER=1)
 endif()
 
 # --- Tests ------------------------------------------------------------------
@@ -153,6 +153,11 @@ if(QASSIMZ_BUILD_TESTS)
     GTest::gtest
     GTest::gtest_main
   )
+  if(QASSIMZ_ALLOW_UNSIGNED_WORKER)
+    target_compile_definitions(qcore-host-tests PRIVATE QASSIMZ_EXPECT_UNSIGNED_WORKER=1)
+  else()
+    target_compile_definitions(qcore-host-tests PRIVATE QASSIMZ_EXPECT_UNSIGNED_WORKER=0)
+  endif()
   if(WIN32)
     # Ed25519 test vectors via signature_test_seam.hpp. The
     # unofficial-sodium target comes from the root

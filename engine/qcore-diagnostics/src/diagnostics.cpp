@@ -220,8 +220,9 @@ constexpr std::size_t kMaxCrashPathChars = 1024;
 std::array<wchar_t, kMaxCrashPathChars> g_dump_path{};
 std::array<wchar_t, kMaxCrashPathChars> g_report_path{};
 
-// Composes <dump_directory>\<prefix>-<pid><extension> as a wide path
-// into `out`. Returns false when the composed path does not fit.
+// Composes <dump_directory>\<prefix>-<pid><extension> as a wide UTF-16 path
+// into `out` without passing through the ANSI code page (A-35). Returns false
+// when the composed path does not fit.
 bool compose_crash_path(const crash_handler_options& options,
                         const char* extension,
                         std::array<wchar_t, kMaxCrashPathChars>& out) {
@@ -229,7 +230,9 @@ bool compose_crash_path(const crash_handler_options& options,
   file_name += "-";
   file_name += std::to_string(GetCurrentProcessId());
   file_name += extension;
-  const std::wstring wide = (options.dump_directory / file_name).wstring();
+  const std::filesystem::path composed =
+      options.dump_directory / qcore::path_from_utf8(file_name);
+  const std::wstring& wide = composed.native();
   if (wide.size() >= out.size()) {
     return false;
   }
@@ -490,10 +493,12 @@ LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* exception_pointers) {
     data.frames = std::span<const detail::fixed_frame>(g_frames.data(),
                                                        captured);
 
+    bool breadcrumbs_available = false;
     const std::size_t crumb_count =
         qcore::logging::logger::copy_recent_breadcrumbs_if_constructed(
-            std::span<qcore::logging::breadcrumb_snapshot>(g_breadcrumbs));
-    data.breadcrumbs_available = crumb_count > 0;
+            std::span<qcore::logging::breadcrumb_snapshot>(g_breadcrumbs),
+            &breadcrumbs_available);
+    data.breadcrumbs_available = breadcrumbs_available;
     data.breadcrumbs =
         std::span<const qcore::logging::breadcrumb_snapshot>(
             g_breadcrumbs.data(), crumb_count);

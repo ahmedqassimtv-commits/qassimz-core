@@ -20,6 +20,8 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -109,9 +111,10 @@ class teardown_watchdog {
   // promptly: the thread wakes on the notification, never on the
   // deadline. Idempotent.
   void finish() {
+    state_->done.store(true, std::memory_order_release);
     {
-      // Store under the mutex so the watchdog thread's re-check
-      // (also under the mutex) observes a consistent done value:
+      // Also synchronize under the mutex so the watchdog thread's
+      // re-check (under the mutex) observes a consistent done value:
       // either finish() wins and the thread never fires, or the
       // thread already committed to firing and join() below waits
       // for it.
@@ -126,6 +129,14 @@ class teardown_watchdog {
 
   [[nodiscard]] bool fired() const {
     return state_->fired.load(std::memory_order_acquire);
+  }
+
+  // Returns a thread-safe cancellation token that becomes true as soon as
+  // finish() is called, allowing timeout actions to abort before hard
+  // termination if clean shutdown completed in the meantime.
+  [[nodiscard]] std::shared_ptr<const std::atomic<bool>> done_token()
+      const noexcept {
+    return std::shared_ptr<const std::atomic<bool>>(state_, &state_->done);
   }
 
  private:
@@ -152,25 +163,34 @@ class teardown_watchdog {
 // returned. Used by the watchdog's production action so a hung log
 // or flush (e.g. the stuck UI thread holding the logger mutex) can
 // never delay process termination past the bound.
-inline bool run_bounded(std::function<void()> fn,
-                        std::chrono::milliseconds deadline) {
+[[nodiscard]] inline bool run_bounded(std::function<void()> fn,
+                                      std::chrono::milliseconds deadline) {
   struct completion {
     std::mutex mutex;
     std::condition_variable cv;
     bool done = false;
+    bool threw = false;
   };
   auto state = std::make_shared<completion>();
   std::thread helper;
   try {
     helper = std::thread([state, fn = std::move(fn)] {
+      bool escaped = false;
       try {
         fn();
+      } catch (const std::exception& ex) {
+        escaped = true;
+        std::fprintf(stderr, "teardown_watchdog: bounded helper threw: %s\n",
+                     ex.what());
       } catch (...) {
-        // Bounded helper must never terminate on an escaped exception.
-        (void)0;
+        escaped = true;
+        std::fprintf(
+            stderr,
+            "teardown_watchdog: bounded helper threw unknown exception\n");
       }
       {
         std::lock_guard lock(state->mutex);
+        state->threw = escaped;
         state->done = true;
       }
       state->cv.notify_all();
@@ -182,17 +202,19 @@ inline bool run_bounded(std::function<void()> fn,
     return false;
   }
   bool completed = false;
+  bool threw = false;
   {
     std::unique_lock lock(state->mutex);
     completed = state->cv.wait_for(lock, deadline,
                                    [&state] { return state->done; });
+    threw = state->threw;
   }
   if (completed) {
     helper.join();
   } else {
     helper.detach();
   }
-  return completed;
+  return completed && !threw;
 }
 
 }  // namespace qcore::host::detail

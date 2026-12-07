@@ -7,27 +7,13 @@
 // unique_resource requires a noexcept-invocable deleter (both enforced
 // with static_assert).
 //
-// unique_handle is Windows-only (#ifdef _WIN32): a unique_resource<HANDLE,
-// handle_deleter>. Both NULL and INVALID_HANDLE_VALUE are accepted as
-// empty input; the stored empty value is always the canonical
-// INVALID_HANDLE_VALUE (see resource_empty<HANDLE> below), so an empty
-// handle reads as !handle and get() == INVALID_HANDLE_VALUE. On other
-// platforms the alias and the deleter do not exist and this header
-// still compiles.
+// Windows HANDLE specialization (qcore::unique_handle) lives in
+// qcore/win32_handle.hpp so this header stays purely portable C++20 without
+// pulling in <windows.h> (A-24).
 #pragma once
 
 #include <type_traits>
 #include <utility>
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 namespace qcore {
 
@@ -222,42 +208,5 @@ class unique_resource {
   Deleter deleter_;
   bool owns_;
 };
-
-#ifdef _WIN32
-
-// Deleter for Windows handles: closes with CloseHandle, never throws.
-struct handle_deleter {
-  void operator()(HANDLE handle) const noexcept {
-    if ((handle != nullptr) && (handle != INVALID_HANDLE_VALUE)) {
-      static_cast<void>(::CloseHandle(handle));
-    }
-  }
-};
-
-template <>
-struct resource_empty<HANDLE> {
-  static HANDLE value() noexcept { return INVALID_HANDLE_VALUE; }
-};
-
-// HANDLE is empty for BOTH NULL and INVALID_HANDLE_VALUE: many Win32
-// APIs return NULL on failure (CreateEventW, CreateJobObjectW) while
-// others return INVALID_HANDLE_VALUE (CreateFileW). Both spellings are
-// accepted as empty input and both read as !handle; the stored empty
-// value is always INVALID_HANDLE_VALUE (resource_empty<HANDLE> above),
-// so get() on an empty handle returns INVALID_HANDLE_VALUE — test
-// emptiness with operator bool, never get() == nullptr.
-template <>
-struct resource_is_empty<HANDLE> {
-  static bool check(HANDLE value) noexcept {
-    return value == nullptr || value == INVALID_HANDLE_VALUE;
-  }
-};
-
-// RAII owner of a Windows HANDLE. Empty input: NULL or
-// INVALID_HANDLE_VALUE (both read as !handle); stored empty value:
-// INVALID_HANDLE_VALUE (see resource_is_empty<HANDLE> above).
-using unique_handle = unique_resource<HANDLE, handle_deleter>;
-
-#endif  // _WIN32
 
 }  // namespace qcore

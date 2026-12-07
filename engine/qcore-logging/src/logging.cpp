@@ -237,25 +237,34 @@ void copy_bounded(char (&dest)[N], std::string_view value) noexcept {
 }  // namespace
 
 std::size_t logger::copy_recent_breadcrumbs_if_constructed(
-    std::span<breadcrumb_snapshot> out) noexcept {
+    std::span<breadcrumb_snapshot> out, bool* out_available) noexcept {
   const logger* instance_ptr =
       g_global_instance.load(std::memory_order_acquire);
   if (instance_ptr == nullptr) {
+    if (out_available != nullptr) {
+      *out_available = false;
+    }
     return 0;
   }
-  return instance_ptr->copy_recent_breadcrumbs(out);
+  return instance_ptr->copy_recent_breadcrumbs(out, out_available);
 }
 
 std::size_t logger::copy_recent_breadcrumbs(
-    std::span<breadcrumb_snapshot> out) const noexcept {
-  if (out.empty()) {
-    return 0;
-  }
+    std::span<breadcrumb_snapshot> out, bool* out_available) const noexcept {
   // try_to_lock: the crash handler must never block on a lock another
   // thread may hold forever (the process is dying). Contention means
-  // "breadcrumbs unavailable", reported as 0.
+  // "breadcrumbs unavailable", reported via *out_available = false.
   const std::unique_lock<std::mutex> lock(ring_mutex_, std::try_to_lock);
-  if (!lock.owns_lock() || ring_.empty()) {
+  if (!lock.owns_lock()) {
+    if (out_available != nullptr) {
+      *out_available = false;
+    }
+    return 0;
+  }
+  if (out_available != nullptr) {
+    *out_available = true;
+  }
+  if (out.empty() || ring_.empty()) {
     return 0;
   }
   const std::size_t count = std::min(out.size(), ring_.size());
@@ -458,7 +467,7 @@ std::string logger::scrub_literals(std::string text,
 void logger::enqueue_for_file(std::string line) {
   {
     const std::lock_guard<std::mutex> lock(queue_mutex_);
-    if (queue_.size() >= kMaxQueueRecords) {
+    if (stopping_ || queue_.size() >= kMaxQueueRecords) {
       dropped_count_.fetch_add(1);
       return;
     }
@@ -564,8 +573,12 @@ void logger::rotate_file() {
       continue;
     }
     const std::filesystem::path to = rotated_path(options_.file_path, i + 1);
-    if (std::filesystem::exists(from, ec)) {
+    const bool from_exists = std::filesystem::exists(from, ec);
+    if (ec) {
+      record_file_error("failed to stat rotated log file '" +
+                        qcore::path_to_utf8(from) + "': " + ec.message());
       ec.clear();
+    } else if (from_exists) {
       std::filesystem::rename(from, to, ec);
       if (ec) {
         record_file_error("failed to rotate log file '" +
@@ -573,8 +586,6 @@ void logger::rotate_file() {
                           qcore::path_to_utf8(to) + "': " + ec.message());
         ec.clear();
       }
-    } else {
-      ec.clear();
     }
   }
   std::filesystem::rename(options_.file_path,
@@ -600,19 +611,30 @@ void logger::open_file() {
     return;
   }
   std::error_code ec;
-  const std::uintmax_t existing =
-      std::filesystem::file_size(options_.file_path, ec);
+  const bool existed = std::filesystem::exists(options_.file_path, ec);
+  if (ec) {
+    record_file_error("failed to stat log file '" +
+                      qcore::path_to_utf8(options_.file_path) +
+                      "': " + ec.message());
+    return;
+  }
+  std::uintmax_t existing = 0;
+  if (existed) {
+    existing = std::filesystem::file_size(options_.file_path, ec);
+    if (ec) {
+      record_file_error("failed to read size of log file '" +
+                        qcore::path_to_utf8(options_.file_path) +
+                        "': " + ec.message());
+      return;
+    }
+  }
   file_.open(options_.file_path, std::ios::out | std::ios::app);
   if (!file_.is_open()) {
     record_file_error("failed to open log file '" +
                       qcore::path_to_utf8(options_.file_path) + "'");
     return;
   }
-  if (!ec) {
-    current_file_bytes_ = static_cast<std::size_t>(existing);
-  } else {
-    current_file_bytes_ = 0;
-  }
+  current_file_bytes_ = static_cast<std::size_t>(existing);
 }
 
 void logger::record_file_error(const std::string& message) {

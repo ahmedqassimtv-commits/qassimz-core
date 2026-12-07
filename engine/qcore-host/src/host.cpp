@@ -266,9 +266,14 @@ host::~host() {
     // D-10: the stop runs under the teardown watchdog like every
     // other teardown step, so a hang here cannot freeze the
     // process without a deadline.
+    auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
     detail::teardown_watchdog watchdog(
-        options_.teardown_watchdog_deadline, [](const char* step) {
-          detail::run_bounded(
+        options_.teardown_watchdog_deadline,
+        [clean_shutdown_done](const char* step) {
+          if (clean_shutdown_done->load(std::memory_order_acquire)) {
+            return;
+          }
+          const bool logged = detail::run_bounded(
               [step] {
                 log_host(qcore::logging::level::fatal,
                          "teardown watchdog fired in host destructor; "
@@ -279,6 +284,16 @@ host::~host() {
                 (void)flushed;
               },
               std::chrono::milliseconds(2000));
+          if (!logged) {
+            std::fprintf(stderr,
+                         "qcore-host: teardown watchdog bounded log/flush "
+                         "failed or timed out in destructor (step=%s)\n",
+                         step != nullptr ? step : "<unknown>");
+            std::fflush(stderr);
+          }
+          if (clean_shutdown_done->load(std::memory_order_acquire)) {
+            return;
+          }
           TerminateProcess(GetCurrentProcess(),
                            static_cast<UINT>(kExitTeardownFailure));
         });
@@ -299,6 +314,8 @@ host::~host() {
                  "worker stop in host destructor threw");
       });
     }
+    clean_shutdown_done->store(true, std::memory_order_release);
+    watchdog.finish();
   }
   // The webview owns asynchronous WebView2 startup. Close it
   // explicitly while the window is still alive, so the
@@ -1490,9 +1507,14 @@ int host::run() {
   // storage teardown below. D-10: covered by the teardown
   // watchdog like the ordered path's steps.
   if (worker_ != nullptr) {
+    auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
     detail::teardown_watchdog watchdog(
-        options_.teardown_watchdog_deadline, [](const char* step) {
-          detail::run_bounded(
+        options_.teardown_watchdog_deadline,
+        [clean_shutdown_done](const char* step) {
+          if (clean_shutdown_done->load(std::memory_order_acquire)) {
+            return;
+          }
+          const bool logged = detail::run_bounded(
               [step] {
                 log_host(qcore::logging::level::fatal,
                          "teardown watchdog fired after the message "
@@ -1503,6 +1525,16 @@ int host::run() {
                 (void)flushed;
               },
               std::chrono::milliseconds(2000));
+          if (!logged) {
+            std::fprintf(stderr,
+                         "qcore-host: teardown watchdog bounded log/flush "
+                         "failed or timed out after loop (step=%s)\n",
+                         step != nullptr ? step : "<unknown>");
+            std::fflush(stderr);
+          }
+          if (clean_shutdown_done->load(std::memory_order_acquire)) {
+            return;
+          }
           TerminateProcess(GetCurrentProcess(),
                            static_cast<UINT>(kExitTeardownFailure));
         });
@@ -1514,6 +1546,8 @@ int host::run() {
                "worker stop after message loop failed",
                {{"error", worker_stopped.error().message}});
     }
+    clean_shutdown_done->store(true, std::memory_order_release);
+    watchdog.finish();
   }
 
   // HOST-08: destroy the webview (COM objects) BEFORE releasing
@@ -1740,13 +1774,17 @@ qcore::result<void> host::perform_shutdown() {
   // literals, the deadline) — never an object this teardown destroys.
   // Each step is timed and logged so a hang is diagnosable from the
   // log alone.
+  auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
   detail::teardown_watchdog watchdog(
-      options_.teardown_watchdog_deadline, [](const char* step) {
+      options_.teardown_watchdog_deadline,
+      [clean_shutdown_done](const char* step) {
+        if (clean_shutdown_done->load(std::memory_order_acquire)) {
+          return;
+        }
         // The log + flush are bounded: the stuck UI thread may hold
         // the logger mutex, and a hung flush must never delay
-        // termination. run_bounded gives them 2s on a helper thread;
-        // TerminateProcess follows unconditionally.
-        detail::run_bounded(
+        // termination. run_bounded gives them 2s on a helper thread.
+        const bool logged = detail::run_bounded(
             [step] {
               log_host(qcore::logging::level::fatal,
                        "teardown watchdog fired: teardown did not finish "
@@ -1757,6 +1795,18 @@ qcore::result<void> host::perform_shutdown() {
               (void)flushed;  // best effort: termination follows
             },
             std::chrono::milliseconds(2000));
+        if (!logged) {
+          std::fprintf(stderr,
+                       "qcore-host: teardown watchdog bounded log/flush "
+                       "failed or timed out during shutdown (step=%s)\n",
+                       step != nullptr ? step : "<unknown>");
+          std::fflush(stderr);
+        }
+        // If clean shutdown finished while the bounded log/flush ran,
+        // abort hard termination so a clean exit is never killed.
+        if (clean_shutdown_done->load(std::memory_order_acquire)) {
+          return;
+        }
         TerminateProcess(GetCurrentProcess(),
                          static_cast<UINT>(kExitTeardownFailure));
       });
@@ -1846,6 +1896,7 @@ qcore::result<void> host::perform_shutdown() {
              {{"error", stopped.error().message}});
     exit_code_ = kExitTeardownFailure;
   }
+  clean_shutdown_done->store(true, std::memory_order_release);
   watchdog.finish();
 
   // PostQuitMessage exactly once: the running-state guard above plus the
