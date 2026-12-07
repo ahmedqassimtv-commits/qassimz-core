@@ -285,6 +285,9 @@ jobs:
       - name: Suppression ratchet gate
         if: matrix.preset == 'linux-gcc-debug'
         run: python3 .github/scripts/check_suppressions.py
+      - name: QDT v1 package and corpus tests (ORDER 54 Stage 2)
+        if: matrix.preset == 'linux-gcc-debug'
+        run: python3 -m unittest discover -s packages/qassimz_qdt/tests -v
       - name: Timeout gate (D-17)
         run: python3 .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
