@@ -77,6 +77,7 @@
 | REG-052 | 2026-12-07 | PR #77 | `feat/activation-record` | ORDER 54 Stage 1 PR 1: activation record in qcore-host (validation, atomic write, consume, sweep, dedupe, bounded delivery), host error codes 1003-1010, portable + Win32 tests; no app handoff, no protocol or registry work |
 | REG-053 | 2026-12-07 | PR #80 (`14dda26`) | `feat/single-instance-handoff` | ORDER 54 Stage 1 PR 2: app-side command-line parser (Stage 1C) and single-instance handoff (Stage 1B) in `apps/qassimz-host`, startup sweep + read-only no-reparse open, portable + Win32 two-process handoff tests; instance lock unchanged |
 | REG-054 | 2026-12-07 | PR #81 | `feat/activation-ui-bridge` | ORDER 54 Stage 1 PR 3: pending-activation state in `qcore-host`, dedicated activation poll timer (`kActivationTimerId = 2`, 200 ms) + teardown, `host.document_open` event + `host.get_pending_document`/`host.ack_document_open` handlers, UI listener + `check_document_open.js` |
+| REG-150 | 2026-12-07 | PR (ORDER 55 Part 2 PR 1) | `feat/image-core` | ORDER 55 Part 2 PR 1 (rule 37): new `qcore-image` module core — seven pixel formats with named conversion, canonical 16-bit premultiplied working format, portable ICC profile reader (v2+v4, bounded 4 MiB), six-step XYZ D50 colour transform with bit-exact identity, image error codes 4000-4011; portable tests only, no decoders, no Win32 backend yet |
 
 ---
 
@@ -688,6 +689,18 @@
 - **Revert**: revert this PR's commit(s); no on-disk schema or bridge protocol version changed.
 - **Notes**: no new third-party dependency, no new suppressions, no new CI job; manual reload check on owner's machine recorded as owed.
 
+### REG-150 · Image module core (ORDER 55, Part 2, PR 1)
+
+- **Date**: 2026-12-07.
+- **PR/commit**: branch `feat/image-core`, based on `14dda26` (PR #80 merge commit) with `origin/main` `4de785a` (PR #81 merge) merged before push.
+- **What changed**: new engine module `qcore-image` (namespace `qcore::image`, dependency direction base <- logging <- image). `pixel.hpp` fixes the version-1 format set at exactly seven formats (rgba8/16 unorm premultiplied and straight, rgba32 float premultiplied, gray8/16), the canonical working format `rgba16_unorm_premul` and display format `rgba8_unorm_premul`, an owning tightly packed `pixel_buffer` whose construction validates dimensions and byte count with checked arithmetic before allocating, and one named `convert()` call with fixed semantics: unpremultiply in the source depth, exact 8-to-16 scaling (v * 257), 16-to-8 rounding (never truncation), premultiply in the destination depth, Rec. 709 luma for gray, bit-exact same-format copies, and an opt-in 4x4 Bayer dither for reductions to 8 bits (off by default). `colour.hpp` adds matrix/TRC `colour_profile` values (built-in sRGB plus ICC-built profiles), the portable ICC reader of rule 36a (128-byte header and tag-table validation, 'acsp' signature, declared-size and tag-bounds checks, versions 2 and 4, 4 MiB single-pass bound, raw tag bytes for rXYZ/gXYZ/bXYZ/rTRC/gTRC/bTRC/wtpt/desc/cprt, each malformed class refused with its own code), and `colour_transform`, the six-step pipeline of rule 35 with steps 3-4 composed into one XYZ D50 matrix and every no-op step skipped so the identity case is bit-exact. `profiled_image` carries pixels, profile, and the assumed-sRGB flag in one value whose only pixel access returns the flag beside the pixels. A libFuzzer entry point for the ICC reader is declared and compiled into the portable test binary (rule 37e); the standalone fuzz executable and CI fuzz step are Part 7 work. No decoders, no rasteriser, no Win32/WIC backend, no new dependency: those are Part 2 PRs 2-4.
+- **Why**: ORDER 55 rule 37 — the image ceiling area starts with formats, colour, and the profile reader so the decoder, rasteriser, and backend PRs build on proven ground.
+- **Files**: `engine/qcore-image/include/qcore/image/errors.hpp` (new), `engine/qcore-image/include/qcore/image/pixel.hpp` (new), `engine/qcore-image/include/qcore/image/colour.hpp` (new), `engine/qcore-image/src/pixel.cpp` (new), `engine/qcore-image/src/colour.cpp` (new), `engine/qcore-image/src/detail/pixel_access.hpp` (new), `engine/qcore-image/CMakeLists.txt` (new), `engine/qcore-image/tests/test_image_pixel.cpp` (new), `engine/qcore-image/tests/test_image_icc.cpp` (new), `engine/qcore-image/tests/test_image_colour.cpp` (new), `engine/qcore-image/tests/fuzz_icc_profile.cpp` (new), `engine/qcore-image/tests/icc_profile_builder.hpp` (new), `CMakeLists.txt` (adds the module), `.github/scripts/expected_counts.json`, `docs/ENGINE_API.md` (4000-4099 row, image codes paragraph, library row), `docs/ENGINE_CHANGE_REGISTER.md`.
+- **Constants**: image error codes 4000-4011 (`kImageInvalidDimensions` `errors.hpp:13` through `kImageAllocationFailed` `errors.hpp:31`), category `qcore.image` (`errors.hpp:10`); `kWorkingFormat` = `rgba16_unorm_premul` (`pixel.hpp:82`); `kDisplayFormat` = `rgba8_unorm_premul` (`pixel.hpp:84`); `kIccMaxProfileBytes` = 4194304 (`colour.hpp:180`); `kIccHeaderBytes` = 128 (`colour.hpp:182`).
+- **Verification**: Linux build + 51 new portable tests green locally (GCC, C++20 and C++23 compiles, ASan+UBSan run clean); clang-tidy 22.1.8 (the CI-pinned version) clean on the touched C++ files against a Linux compile database; gate scripts (`check_suppressions.py`, `check_engine_register.py`, `check_test_seams.py`) green locally. No Win32 code path exists in this PR, so there is no Win32 coverage to declare; Windows execution of the portable suite is proven by this PR's Windows CI jobs. Expected counts move from the merged baseline (Linux 539, Windows 932, Windows ASan 930) by the 51 portable tests on every report, plus one MSVC PDB-exists test on the five Windows reports (Linux 590, Windows 984, Windows ASan 982).
+- **Revert**: revert this PR's commits; nothing outside `qcore-image` consumes the new API yet, so no call site breaks.
+- **Notes**: no new third-party dependency and no `vcpkg.json` change; no new suppressions. The error-range table row for 4000-4099 is added to `docs/ENGINE_API.md` in this PR under ORDER 55 rule 20 and the Parallel Run Protocol amendment of 2026-12-07 23:22 EET, which made that file the fifth shared file (append-only, merge `origin/main` first); the row text is also quoted in the PR body. The ORDER 55 research appendix file was not among the attachments received; PR 1's requirements are complete in the order text (rules 32-37), and the appendix remains needed as reference for later PRs.
+
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
 
 القيم كلها من `main` عند `78d7b8c`. عمود "مصدره" يشير إلى القيد الذي أدخله أو غيّره.
@@ -816,6 +829,16 @@
 | shards | tidy ×6، analyze ×1 (أرضية 110 كائنات) | `.github/workflows/ci.yml` | REG-048، REG-050 |
 | مهلة اكتشاف gtest | 30 ثانية | كل مواضع `gtest_discover_tests` | REG-021 |
 | clang-tidy البوابة / التالي | 22.1.8 / 23.1.6 (بالهاش) | `ci.yml`، `tidy-next.yml` | REG-039، REG-041 |
+
+### 3.8 الصورة (qcore-image)
+
+| الثابت | القيمة | الموضع | مصدره |
+|---|---|---|---|
+| أكواد أخطاء الصورة | 4000..4011 | `image/errors.hpp:13` | REG-150 |
+| `kWorkingFormat` | `rgba16_unorm_premul` | `image/pixel.hpp:82` | REG-150 |
+| `kDisplayFormat` | `rgba8_unorm_premul` | `image/pixel.hpp:84` | REG-150 |
+| `kIccMaxProfileBytes` | 4194304 (4 MiB) | `image/colour.hpp:180` | REG-150 |
+| `kIccHeaderBytes` | 128 | `image/colour.hpp:182` | REG-150 |
 
 ---
 
