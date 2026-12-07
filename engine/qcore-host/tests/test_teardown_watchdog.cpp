@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -137,6 +138,12 @@ TEST(RunBounded, ReturnsTrueWhenWorkCompletesInTime) {
       [&ran] { ran.store(true, std::memory_order_release); }, 5s);
   EXPECT_TRUE(completed);
   EXPECT_TRUE(ran.load(std::memory_order_acquire));
+}
+
+TEST(RunBounded, ReturnsFalseWhenWorkThrows) {
+  const bool completed = qcore::host::detail::run_bounded(
+      [] { throw std::runtime_error("bounded helper failure"); }, 5s);
+  EXPECT_FALSE(completed);
 }
 
 }  // namespace

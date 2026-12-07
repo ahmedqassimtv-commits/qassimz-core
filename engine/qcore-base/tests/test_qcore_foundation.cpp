@@ -22,6 +22,9 @@
 #include "qcore/path_text.hpp"
 #include "qcore/error.hpp"
 #include "qcore/resource.hpp"
+#ifdef _WIN32
+#include "qcore/win32_handle.hpp"
+#endif
 #include "qcore/result.hpp"
 
 namespace {

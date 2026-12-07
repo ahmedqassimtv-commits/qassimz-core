@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "detail/utf8.hpp"
+#include "qcore/build_info.hpp"
 #include "qcore/json/json.hpp"
 #include "qcore/security/crypto.hpp"
 #include "qcore/security/errors.hpp"
@@ -1088,14 +1089,24 @@ TEST(WorkerSupervisor, ManifestConditional_PresentManifestVerifiedAndGuardCommit
   std::filesystem::remove_all(staged.dir, ignored);
 }
 
-// Order 52: the unsigned development override is compiled out of
-// release builds (CMake also refuses the option in release
-// configurations, so this is false in every release artifact).
+// Order 52 / A-02 / D6: the unsigned development override is compiled privately
+// into qcore-host and exposed out-of-line via allow_unsigned_worker_compiled().
+// The release policy is read out-of-line via qcore::build_type(): any release
+// build MUST return false unconditionally, independent of CMake options.
 TEST(WorkerSupervisor, Order52_UnsignedOverrideCompiledOutInRelease) {
-#if defined(QASSIMZ_ALLOW_UNSIGNED_WORKER)
-  EXPECT_TRUE(worker_supervisor::kAllowUnsignedWorkerCompiled);
+  const std::string build = qcore::build_type();
+  const bool is_release =
+      (build == "Release" || build == "RelWithDebInfo" ||
+       build == "MinSizeRel");
+  if (is_release) {
+    EXPECT_FALSE(worker_supervisor::allow_unsigned_worker_compiled())
+        << "unsigned worker override must never be compiled in " << build;
+    return;
+  }
+#if QASSIMZ_EXPECT_UNSIGNED_WORKER
+  EXPECT_TRUE(worker_supervisor::allow_unsigned_worker_compiled());
 #else
-  EXPECT_FALSE(worker_supervisor::kAllowUnsignedWorkerCompiled);
+  EXPECT_FALSE(worker_supervisor::allow_unsigned_worker_compiled());
 #endif
 }
 

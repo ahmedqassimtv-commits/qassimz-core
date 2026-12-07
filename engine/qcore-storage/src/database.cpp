@@ -4,6 +4,13 @@
 
 #include <sqlite3.h>
 
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+#include <cerrno>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -18,6 +25,8 @@
 #include "database_internal.hpp"
 #include "io_backend.hpp"
 #include "qcore/logging.hpp"
+#include "qcore/security/errors.hpp"
+#include "qcore/security/process_hardening.hpp"
 #include "qcore/storage/atomic_file.hpp"
 #include "qcore/storage/errors.hpp"
 
@@ -341,13 +350,323 @@ qcore::result<void> transaction::rollback() {
   return result;
 }
 
+namespace {
+
+struct pinned_db_file {
+#if defined(_WIN32)
+  qcore::security::unique_file_handle handle;
+  std::filesystem::path pinned_final_path;
+#else
+  int fd = -1;
+  dev_t dev = 0;
+  ino_t ino = 0;
+#endif
+  std::filesystem::path parent_dir;
+
+  pinned_db_file() = default;
+  ~pinned_db_file() noexcept { reset(); }
+  pinned_db_file(const pinned_db_file&) = delete;
+  pinned_db_file& operator=(const pinned_db_file&) = delete;
+  pinned_db_file(pinned_db_file&& other) noexcept
+      :
+#if defined(_WIN32)
+        handle(std::move(other.handle)),
+        pinned_final_path(std::move(other.pinned_final_path)),
+#else
+        fd(other.fd),
+        dev(other.dev),
+        ino(other.ino),
+#endif
+        parent_dir(std::move(other.parent_dir)) {
+#if !defined(_WIN32)
+    other.fd = -1;
+#endif
+  }
+  pinned_db_file& operator=(pinned_db_file&& other) noexcept {
+    if (this != &other) {
+      reset();
+#if defined(_WIN32)
+      handle = std::move(other.handle);
+      pinned_final_path = std::move(other.pinned_final_path);
+#else
+      fd = other.fd;
+      dev = other.dev;
+      ino = other.ino;
+      other.fd = -1;
+#endif
+      parent_dir = std::move(other.parent_dir);
+    }
+    return *this;
+  }
+
+  void reset() noexcept {
+#if defined(_WIN32)
+    handle.reset();
+    pinned_final_path.clear();
+#else
+    if (fd >= 0) {
+      (void)::close(fd);
+      fd = -1;
+    }
+#endif
+  }
+
+  // Re-verifies the exact file SQLite opened before any PRAGMA or query runs:
+  // refuses symlinks/reparse points, enforces parent containment, and when a
+  // pre-existing file was pinned, confirms SQLite opened the exact same file.
+  qcore::result<void> verify_opened_sqlite(sqlite3* db) const {
+    const char* raw_name = sqlite3_db_filename(db, "main");
+    if (raw_name == nullptr || raw_name[0] == '\0') {
+      return qcore::result<void>::err(qcore::make_error(
+          errors::kStorageIoFailed, "sqlite opened unnamed database",
+          kCategory));
+    }
+    const std::u8string u8(reinterpret_cast<const char8_t*>(raw_name));
+    const std::filesystem::path opened_path(u8);
+#if defined(_WIN32)
+    qcore::security::open_file_options open_opts;
+    open_opts.access = qcore::security::file_access::read;
+    open_opts.share = qcore::security::file_share::read_write;
+    auto check_handle =
+        qcore::security::open_file_no_reparse(opened_path, open_opts);
+    if (!check_handle.has_value()) {
+      return qcore::result<void>::err(check_handle.error());
+    }
+    if (!parent_dir.empty()) {
+      auto within =
+          qcore::security::is_handle_within_root(parent_dir, check_handle.value());
+      if (!within.has_value()) {
+        return qcore::result<void>::err(within.error());
+      }
+      if (!within.value()) {
+        return qcore::result<void>::err(qcore::make_error(
+            qcore::security::errors::kSecurityPathOutsideRoot,
+            "opened database escaped parent directory", kCategory));
+      }
+    }
+    if (!pinned_final_path.empty()) {
+      auto actual_final =
+          qcore::security::final_path_of_handle(check_handle.value());
+      if (!actual_final.has_value()) {
+        return qcore::result<void>::err(actual_final.error());
+      }
+      if (actual_final.value() != pinned_final_path) {
+        return qcore::result<void>::err(qcore::make_error(
+            qcore::security::errors::kSecurityReparsePointRejected,
+            "database path changed between verification and open", kCategory));
+      }
+    }
+#else
+    const int check_fd =
+        ::open(opened_path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (check_fd < 0) {
+      if (errno == ELOOP) {
+        return qcore::result<void>::err(qcore::make_error(
+            qcore::security::errors::kSecurityReparsePointRejected,
+            "opened database is a symlink or reparse point", kCategory));
+      }
+      return qcore::result<void>::err(qcore::make_error(
+          errors::kStorageIoFailed,
+          std::string("cannot verify opened database: ") + std::strerror(errno),
+          kCategory));
+    }
+    struct stat st {};
+    const int rc = ::fstat(check_fd, &st);
+    const int err = errno;
+    (void)::close(check_fd);
+    if (rc != 0) {
+      return qcore::result<void>::err(qcore::make_error(
+          errors::kStorageIoFailed,
+          std::string("cannot fstat opened database: ") + std::strerror(err),
+          kCategory));
+    }
+    if (!S_ISREG(st.st_mode)) {
+      return qcore::result<void>::err(qcore::make_error(
+          errors::kStorageIoFailed, "opened database is not a regular file",
+          kCategory));
+    }
+    if (fd >= 0 && (st.st_dev != dev || st.st_ino != ino)) {
+      return qcore::result<void>::err(qcore::make_error(
+          qcore::security::errors::kSecurityReparsePointRejected,
+          "database file identity changed between verification and open",
+          kCategory));
+    }
+#endif
+    return qcore::result<void>::ok();
+  }
+};
+
+qcore::result<pinned_db_file> verify_single_file_no_reparse(
+    const std::filesystem::path& path, const char* label, bool keep_pinned) {
+  pinned_db_file pinned;
+  pinned.parent_dir = path.parent_path();
+  std::error_code ec;
+  const auto status = std::filesystem::symlink_status(path, ec);
+  if (ec) {
+    if (ec == std::errc::no_such_file_or_directory) {
+      return qcore::result<pinned_db_file>::ok(std::move(pinned));
+    }
+    return qcore::result<pinned_db_file>::err(qcore::make_error(
+        errors::kStorageIoFailed,
+        std::string("cannot stat ") + label + ": " + ec.message(), kCategory));
+  }
+  if (!std::filesystem::exists(status)) {
+    return qcore::result<pinned_db_file>::ok(std::move(pinned));
+  }
+  if (std::filesystem::is_symlink(status)) {
+    return qcore::result<pinned_db_file>::err(qcore::make_error(
+        qcore::security::errors::kSecurityReparsePointRejected,
+        std::string(label) + " is a symlink or reparse point", kCategory));
+  }
+  if (!std::filesystem::is_regular_file(status)) {
+    return qcore::result<pinned_db_file>::err(qcore::make_error(
+        errors::kStorageIoFailed, std::string(label) + " is not a regular file",
+        kCategory));
+  }
+
+#if defined(_WIN32)
+  qcore::security::open_file_options open_opts;
+  open_opts.access = qcore::security::file_access::read;
+  open_opts.share = qcore::security::file_share::read_write;
+  auto opened = qcore::security::open_file_no_reparse(path, open_opts);
+  if (!opened.has_value()) {
+    if (opened.error().code ==
+            qcore::security::errors::kSecurityReparsePointRejected ||
+        opened.error().code ==
+            qcore::security::errors::kSecurityPathOutsideRoot) {
+      return qcore::result<pinned_db_file>::err(opened.error());
+    }
+    if (opened.error().code == qcore::errors::kNotFound) {
+      return qcore::result<pinned_db_file>::ok(std::move(pinned));
+    }
+    return qcore::result<pinned_db_file>::err(qcore::make_error(
+        errors::kStorageIoFailed,
+        std::string("cannot verify ") + label + ": " + opened.error().message,
+        kCategory));
+  }
+  qcore::security::unique_file_handle handle = std::move(opened).take_value();
+  if (!pinned.parent_dir.empty()) {
+    auto within =
+        qcore::security::is_handle_within_root(pinned.parent_dir, handle);
+    if (!within.has_value()) {
+      return qcore::result<pinned_db_file>::err(within.error());
+    }
+    if (!within.value()) {
+      return qcore::result<pinned_db_file>::err(qcore::make_error(
+          qcore::security::errors::kSecurityPathOutsideRoot,
+          std::string(label) + " escaped parent directory", kCategory));
+    }
+  }
+  if (keep_pinned) {
+    auto final_p = qcore::security::final_path_of_handle(handle);
+    if (!final_p.has_value()) {
+      return qcore::result<pinned_db_file>::err(final_p.error());
+    }
+    pinned.pinned_final_path = std::move(final_p).take_value();
+    pinned.handle = std::move(handle);
+  }
+#else
+  const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) {
+    if (errno == ELOOP) {
+      return qcore::result<pinned_db_file>::err(qcore::make_error(
+          qcore::security::errors::kSecurityReparsePointRejected,
+          std::string(label) + " is a symlink or reparse point", kCategory));
+    }
+    if (errno == ENOENT) {
+      return qcore::result<pinned_db_file>::ok(std::move(pinned));
+    }
+    return qcore::result<pinned_db_file>::err(qcore::make_error(
+        errors::kStorageIoFailed,
+        std::string("cannot open ") + label + " for verification: " +
+            std::strerror(errno),
+        kCategory));
+  }
+  struct stat st {};
+  const int fstat_rc = ::fstat(fd, &st);
+  const int fstat_err = errno;
+  if (fstat_rc != 0) {
+    (void)::close(fd);
+    return qcore::result<pinned_db_file>::err(qcore::make_error(
+        errors::kStorageIoFailed,
+        std::string("cannot fstat ") + label + ": " + std::strerror(fstat_err),
+        kCategory));
+  }
+  if (!S_ISREG(st.st_mode)) {
+    (void)::close(fd);
+    return qcore::result<pinned_db_file>::err(qcore::make_error(
+        errors::kStorageIoFailed, std::string(label) + " is not a regular file",
+        kCategory));
+  }
+  if (keep_pinned) {
+    pinned.fd = fd;
+    pinned.dev = st.st_dev;
+    pinned.ino = st.st_ino;
+  } else {
+    (void)::close(fd);
+  }
+#endif
+  return qcore::result<pinned_db_file>::ok(std::move(pinned));
+}
+
+qcore::result<pinned_db_file> verify_database_path_no_reparse(
+    const std::filesystem::path& path) {
+  const std::filesystem::path parent = path.parent_path();
+  if (!parent.empty()) {
+    std::error_code parent_ec;
+    const auto parent_status = std::filesystem::symlink_status(parent, parent_ec);
+    if (parent_ec && parent_ec != std::errc::no_such_file_or_directory) {
+      return qcore::result<pinned_db_file>::err(qcore::make_error(
+          errors::kStorageIoFailed,
+          "cannot stat database parent directory: " + parent_ec.message(),
+          kCategory));
+    }
+    if (!parent_ec && std::filesystem::is_symlink(parent_status)) {
+      return qcore::result<pinned_db_file>::err(qcore::make_error(
+          qcore::security::errors::kSecurityReparsePointRejected,
+          "database parent directory is a symlink or reparse point",
+          kCategory));
+    }
+    if (!parent_ec && std::filesystem::exists(parent_status) &&
+        !std::filesystem::is_directory(parent_status)) {
+      return qcore::result<pinned_db_file>::err(qcore::make_error(
+          errors::kStorageIoFailed,
+          "database parent path is not a directory", kCategory));
+    }
+  }
+  auto main_ok = verify_single_file_no_reparse(path, "database file", true);
+  if (!main_ok.has_value()) {
+    return main_ok;
+  }
+  for (const char* suffix : {"-wal", "-shm", "-journal"}) {
+    std::filesystem::path sidecar = path;
+    sidecar += suffix;
+    auto sidecar_ok =
+        verify_single_file_no_reparse(sidecar, "database sidecar", false);
+    if (!sidecar_ok.has_value()) {
+      return qcore::result<pinned_db_file>::err(sidecar_ok.error());
+    }
+  }
+  return main_ok;
+}
+
+}  // namespace
+
 qcore::result<database> database::open(
     const std::filesystem::path& path,
     std::uint32_t max_supported_schema_version) {
+  // D7: hold the verified file handle open across both sqlite3_open_v2 calls
+  // (preventing delete/rename/symlink-swap on Windows and recording dev/ino
+  // on POSIX), and re-verify the exact file SQLite opened before any PRAGMA.
+  auto pinned_res = verify_database_path_no_reparse(path);
+  if (!pinned_res.has_value()) {
+    return qcore::result<database>::err(pinned_res.error());
+  }
+  pinned_db_file pinned = std::move(pinned_res).take_value();
   const std::string utf8_path = path_to_utf8(path);
   bool exists = false;
   std::error_code stat_ec;
-  const auto status = std::filesystem::status(path, stat_ec);
+  const auto status = std::filesystem::symlink_status(path, stat_ec);
   if (stat_ec && stat_ec != std::errc::no_such_file_or_directory) {
     return qcore::result<database>::err(qcore::make_error(
         errors::kStorageIoFailed,
@@ -378,6 +697,11 @@ qcore::result<database> database::open(
       auto error = db_error(probe, map_sqlite_code(rc), "open failed");
       sqlite3_close_v2(probe);
       return qcore::result<database>::err(error);
+    }
+    auto probe_verified = pinned.verify_opened_sqlite(probe);
+    if (!probe_verified.has_value()) {
+      sqlite3_close_v2(probe);
+      return qcore::result<database>::err(probe_verified.error());
     }
     auto version = query_single_int(probe, "PRAGMA user_version",
                                     "read user_version");
@@ -415,6 +739,11 @@ qcore::result<database> database::open(
     return qcore::result<database>::err(
         db_error(impl->db, map_sqlite_code(rc), "open failed"));
   }
+  auto opened_verified = pinned.verify_opened_sqlite(impl->db);
+  if (!opened_verified.has_value()) {
+    return qcore::result<database>::err(opened_verified.error());
+  }
+  pinned.reset();
   sqlite3* db = impl->db;
 
   // Enforce and verify each pragma by reading its returned value.

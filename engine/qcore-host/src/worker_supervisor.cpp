@@ -58,6 +58,7 @@
 #include "qcore/security/authenticode.hpp"
 #include "qcore/security/crypto.hpp"
 #include "qcore/security/errors.hpp"
+#include "qcore/security/process_hardening.hpp"
 #include "qcore/security/secret_buffer.hpp"
 #include "qcore/security/signature.hpp"
 #include "supervision_policy.hpp"
@@ -231,6 +232,72 @@ qcore::result<std::vector<std::uint8_t>> read_file_bounded(
     }
   }
   return qcore::result<std::vector<std::uint8_t>>::ok(std::move(bytes));
+}
+
+// Reads an already-open read-only handle (bounded by max_bytes) so the
+// verified bytes come from the exact pinned file object rather than a
+// second path open.
+qcore::result<std::vector<std::uint8_t>> read_handle_bounded(
+    const qcore::security::unique_file_handle& handle,
+    std::uint64_t max_bytes, const char* display_name) {
+  HANDLE raw = static_cast<HANDLE>(handle.native_handle());
+  LARGE_INTEGER file_size{};
+  if (::GetFileSizeEx(raw, &file_size) == FALSE || file_size.QuadPart < 0) {
+    return qcore::result<std::vector<std::uint8_t>>::err(supervisor_error(
+        qcore::errors::kIoError,
+        std::string("could not query size of ") + display_name));
+  }
+  const auto size = static_cast<std::uint64_t>(file_size.QuadPart);
+  if (size > max_bytes) {
+    return qcore::result<std::vector<std::uint8_t>>::err(supervisor_error(
+        qcore::errors::kInvalidArgument,
+        std::string(display_name) + " exceeds the size limit"));
+  }
+  LARGE_INTEGER zero{};
+  if (::SetFilePointerEx(raw, zero, nullptr, FILE_BEGIN) == FALSE) {
+    return qcore::result<std::vector<std::uint8_t>>::err(supervisor_error(
+        qcore::errors::kIoError,
+        std::string("could not rewind ") + display_name));
+  }
+  std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+  std::size_t offset = 0;
+  while (offset < bytes.size()) {
+    const std::size_t remaining = bytes.size() - offset;
+    const DWORD chunk =
+        static_cast<DWORD>(remaining > 0x40000000U ? 0x40000000U : remaining);
+    DWORD got = 0;
+    if (::ReadFile(raw, bytes.data() + offset, chunk, &got, nullptr) == FALSE) {
+      return qcore::result<std::vector<std::uint8_t>>::err(supervisor_error(
+          qcore::errors::kIoError,
+          std::string("could not read ") + display_name));
+    }
+    if (got == 0) {
+      break;
+    }
+    offset += static_cast<std::size_t>(got);
+  }
+  if (offset != bytes.size()) {
+    return qcore::result<std::vector<std::uint8_t>>::err(supervisor_error(
+        qcore::errors::kIoError,
+        std::string("short read on ") + display_name));
+  }
+  return qcore::result<std::vector<std::uint8_t>>::ok(std::move(bytes));
+}
+
+// Strips the \\?\ drive prefix from GetFinalPathNameByHandleW output when
+// it is a standard drive-letter path (CreateProcessW accepts standard paths
+// reliably), preserving \\?\ for long or non-drive paths.
+std::filesystem::path normalize_launch_path(
+    const std::filesystem::path& final_path) {
+  const std::wstring& native = final_path.native();
+  if (native.size() > 6U && native.rfind(L"\\\\?\\", 0) == 0 &&
+      native[5] == L':' &&
+      ((native[4] >= L'A' && native[4] <= L'Z') ||
+       (native[4] >= L'a' && native[4] <= L'z')) &&
+      native.size() - 4U < MAX_PATH) {
+    return std::filesystem::path(native.substr(4U));
+  }
+  return final_path;
 }
 #endif
 
@@ -582,7 +649,12 @@ struct worker_supervisor::impl {
   // for, at a version the rollback guard accepts). Any failure
   // is terminal for the launch: the worker never spawns. Runs on
   // the pump thread; the exe read is bounded (256 MiB sanity cap).
-  qcore::result<void> verify_worker_before_launch() {
+  struct verified_worker_launch {
+    qcore::security::unique_file_handle pinned_handle;
+    std::filesystem::path launch_path;
+  };
+
+  qcore::result<verified_worker_launch> verify_worker_before_launch() {
 #if defined(QASSIMZ_ALLOW_UNSIGNED_WORKER)
     // Order 52 development override (never in a release build —
     // CMake refuses the option in release configurations): skip
@@ -594,7 +666,8 @@ struct worker_supervisor::impl {
           "development override is compiled in; worker trust "
           "checks are SKIPPED");
     }
-    return qcore::result<void>::ok();
+    return qcore::result<verified_worker_launch>::ok(
+        verified_worker_launch{{}, worker_exe});
 #else
     // D-10: a stop requested during verification must not wait
     // for the whole chain — check between steps and bail out.
@@ -607,16 +680,42 @@ struct worker_supervisor::impl {
       return qcore::result<void>::ok();
     };
     if (const auto bail = stop_bail(); !bail.has_value()) {
-      return bail;
+      return qcore::result<verified_worker_launch>::err(bail.error());
     }
+    // Pin the worker executable with FILE_SHARE_READ only (no write or
+    // delete sharing, no reparse points) and hold the handle open across
+    // verification and child_process::launch so the verified binary cannot
+    // be modified, renamed, or swapped before CreateProcessW maps it.
+    qcore::security::open_file_options pin_opts;
+    pin_opts.access = qcore::security::file_access::read;
+    pin_opts.share = qcore::security::file_share::read;
+    auto pinned = qcore::security::open_file_no_reparse(worker_exe, pin_opts);
+    if (!pinned.has_value()) {
+      if (pinned.error().code == qcore::errors::kNotFound) {
+        return qcore::result<verified_worker_launch>::err(supervisor_error(
+            qcore::errors::kNotFound,
+            "worker executable is missing or unreadable"));
+      }
+      return qcore::result<verified_worker_launch>::err(pinned.error());
+    }
+    qcore::security::unique_file_handle pinned_handle =
+        std::move(pinned).take_value();
+    auto final_path_res =
+        qcore::security::final_path_of_handle(pinned_handle);
+    if (!final_path_res.has_value()) {
+      return qcore::result<verified_worker_launch>::err(
+          final_path_res.error());
+    }
+    const std::filesystem::path verified_path =
+        normalize_launch_path(final_path_res.value());
+
     // The exe bytes feed both the digest pin and the manifest
-    // check; read them once, first. A missing/unreadable worker
-    // file is rejected here.
-    const auto exe_bytes = read_file_bounded(
-        worker_exe, std::uint64_t{256} * 1024U * 1024U,
+    // check; read them directly from the pinned handle once.
+    const auto exe_bytes = read_handle_bounded(
+        pinned_handle, std::uint64_t{256} * 1024U * 1024U,
         "worker executable");
     if (!exe_bytes.has_value()) {
-      return qcore::result<void>::err(exe_bytes.error());
+      return qcore::result<verified_worker_launch>::err(exe_bytes.error());
     }
     std::optional<std::array<std::uint8_t, 32>> pin =
         options.worker_digest_pin;
@@ -630,7 +729,7 @@ struct worker_supervisor::impl {
     if (pin.has_value()) {
       const auto digest = qcore::security::sha256(exe_bytes.value());
       if (!digest.has_value()) {
-        return qcore::result<void>::err(digest.error());
+        return qcore::result<verified_worker_launch>::err(digest.error());
       }
       actual_digest = digest.value();
       digest_match = qcore::security::constant_time_equal(
@@ -645,14 +744,14 @@ struct worker_supervisor::impl {
               qcore::security::errors::kSecurityNotConfigured,
               "worker signer thumbprint is not configured"));
       if (options.authenticode_verifier) {
-        authenticode = options.authenticode_verifier(worker_exe);
+        authenticode = options.authenticode_verifier(verified_path);
       } else if (options.worker_signer_thumbprint.has_value()) {
         qcore::security::authenticode_verify_options verify_options;
         verify_options.pinned_sha256_thumbprint =
             options.worker_signer_thumbprint.value();
         verify_options.revocation_store = options.revocation_store;
         authenticode = qcore::security::verify_authenticode_file(
-            worker_exe, verify_options);
+            verified_path, verify_options);
       }
       if (!authenticode.has_value()) {
         if (pin.has_value() && actual_digest.has_value()) {
@@ -667,7 +766,7 @@ struct worker_supervisor::impl {
                {"actual_sha256",
                 hex_encode(actual_digest.value().data(),
                            actual_digest.value().size())}});
-          return qcore::result<void>::err(supervisor_error(
+          return qcore::result<verified_worker_launch>::err(supervisor_error(
               qcore::security::errors::kSecurityWorkerIntegrityMismatch,
               "worker integrity mismatch: expected sha256 " +
                   hex_encode(pin.value().data(), pin.value().size()) +
@@ -675,15 +774,15 @@ struct worker_supervisor::impl {
                   hex_encode(actual_digest.value().data(),
                              actual_digest.value().size())));
         }
-        return authenticode;
+        return qcore::result<verified_worker_launch>::err(authenticode.error());
       }
       log(qcore::logging::level::info,
           "worker trusted by Authenticode signature");
     }
 
-    const std::filesystem::path dir = worker_exe.parent_path();
+    const std::filesystem::path dir = verified_path.parent_path();
     if (const auto bail = stop_bail(); !bail.has_value()) {
-      return bail;
+      return qcore::result<verified_worker_launch>::err(bail.error());
     }
     // The signed manifest is conditional on the trust source.
     // A digest-pinned build vouches for its own worker bytes, so
@@ -703,22 +802,23 @@ struct worker_supervisor::impl {
       log(qcore::logging::level::info,
           "worker trusted by the build-generated digest pin; no "
           "signed manifest shipped, manifest gate skipped");
-      return qcore::result<void>::ok();
+      return qcore::result<verified_worker_launch>::ok(
+          verified_worker_launch{std::move(pinned_handle), verified_path});
     }
     const auto manifest = read_file_bounded(
         dir / "worker-manifest.json", std::uint64_t{64} * 1024U,
         "worker manifest file (worker-manifest.json)");
     if (!manifest.has_value()) {
-      return qcore::result<void>::err(manifest.error());
+      return qcore::result<verified_worker_launch>::err(manifest.error());
     }
     const auto signature = read_file_bounded(
         dir / "worker-manifest.sig", std::uint64_t{4} * 1024U,
         "worker manifest signature file (worker-manifest.sig)");
     if (!signature.has_value()) {
-      return qcore::result<void>::err(signature.error());
+      return qcore::result<verified_worker_launch>::err(signature.error());
     }
     if (const auto bail = stop_bail(); !bail.has_value()) {
-      return bail;
+      return qcore::result<verified_worker_launch>::err(bail.error());
     }
 
     detail::manifest_verifier_fn verifier = options.manifest_verifier;
@@ -740,11 +840,16 @@ struct worker_supervisor::impl {
             [] { return qcore::result<void>::ok(); });
       };
     }
-    return detail::verify_worker_manifest(
+    const auto manifest_ok = detail::verify_worker_manifest(
         detail::worker_manifest_inputs{manifest.value(),
                                        signature.value(),
                                        exe_bytes.value()},
         verifier);
+    if (!manifest_ok.has_value()) {
+      return qcore::result<verified_worker_launch>::err(manifest_ok.error());
+    }
+    return qcore::result<verified_worker_launch>::ok(
+        verified_worker_launch{std::move(pinned_handle), verified_path});
 #endif
   }
 
@@ -757,12 +862,17 @@ struct worker_supervisor::impl {
     // consumes restart budget. The opt-out (tests with the
     // unsigned test worker) is logged once per cycle, never
     // silent.
+    qcore::security::unique_file_handle pinned_exe_handle;
+    std::filesystem::path launch_exe_path = worker_exe;
     if (options.require_signed_worker) {
-      const qcore::result<void> verified = verify_worker_before_launch();
+      auto verified = verify_worker_before_launch();
       if (!verified.has_value()) {
         record_error(verified.error());
         return {false, true, std::chrono::milliseconds{0}};
       }
+      auto launch_info = std::move(verified).take_value();
+      pinned_exe_handle = std::move(launch_info.pinned_handle);
+      launch_exe_path = std::move(launch_info.launch_path);
     } else if (!signature_skip_logged) {
       signature_skip_logged = true;
       log(qcore::logging::level::warning,
@@ -795,7 +905,7 @@ struct worker_supervisor::impl {
         std::move(token_made).take_value();
     std::string token_hex = hex_encode(token.data(), token.size());
 
-    const auto exe_utf8 = detail::path_to_utf8(worker_exe);
+    const auto exe_utf8 = detail::path_to_utf8(launch_exe_path);
     if (!exe_utf8.has_value()) {
       qcore::security::secure_zero(token.data(), token.size());
       qcore::security::secure_zero(token_hex.data(), token_hex.size());
@@ -824,6 +934,7 @@ struct worker_supervisor::impl {
     }
     auto child_made =
         qcore::ipc::child_process::launch(child_options, job.get());
+    pinned_exe_handle.reset();
     for (auto& entry : child_options.env_extra) {
       qcore::security::secure_zero(entry.second.data(),
                                    entry.second.size());
@@ -1610,6 +1721,14 @@ worker_status worker_supervisor::status() const {
   current.dropped_log_lines =
       impl_->dropped_log_lines.load(std::memory_order_relaxed);
   return current;
+}
+
+bool worker_supervisor::allow_unsigned_worker_compiled() noexcept {
+#if defined(QASSIMZ_ALLOW_UNSIGNED_WORKER)
+  return true;
+#else
+  return false;
+#endif
 }
 
 #ifdef QASSIMZ_TESTING

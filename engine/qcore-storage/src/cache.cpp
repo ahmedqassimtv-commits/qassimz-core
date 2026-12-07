@@ -223,6 +223,27 @@ qcore::result<cache> cache::open(const std::filesystem::path& directory,
     return qcore::result<cache>::err(cache_error(
         errors::kStorageIoFailed, "cannot list cache directory"));
   }
+  auto handle_unusable_file =
+      [&](const std::filesystem::path& bad_path) -> qcore::result<void> {
+    std::error_code rm_ec;
+    if (remove_entry_file(bad_path, rm_ec)) {
+      return qcore::result<void>::ok();
+    }
+    // File could not be removed: account its on-disk bytes in total_bytes_
+    // so the cache quota still bounds real disk usage.
+    std::error_code size_ec;
+    const std::uintmax_t on_disk = std::filesystem::file_size(bad_path, size_ec);
+    if (!size_ec && on_disk > 0) {
+      const auto bytes_u64 = static_cast<std::uint64_t>(on_disk);
+      if (opened.total_bytes_ >
+          std::numeric_limits<std::uint64_t>::max() - bytes_u64) {
+        return qcore::result<void>::err(cache_error(
+            errors::kStorageCorrupt, "cache total size overflow"));
+      }
+      opened.total_bytes_ += bytes_u64;
+    }
+    return qcore::result<void>::ok();
+  };
   const std::filesystem::directory_iterator end;
   for (; !ec && it != end; it.increment(ec)) {
     const std::filesystem::path file_path = it->path();
@@ -231,13 +252,17 @@ qcore::result<cache> cache::open(const std::filesystem::path& directory,
     }
     auto bytes = read_file_bytes(file_path);
     if (!bytes.has_value()) {
+      auto handled = handle_unusable_file(file_path);
+      if (!handled.has_value()) {
+        return qcore::result<cache>::err(handled.error());
+      }
       continue;
     }
     auto entry = parse_entry(bytes.value());
     if (!entry.has_value()) {
-      if (entry.error().code == errors::kStorageCorrupt) {
-        std::error_code rm_ec;
-        (void)std::filesystem::remove(file_path, rm_ec);
+      auto handled = handle_unusable_file(file_path);
+      if (!handled.has_value()) {
+        return qcore::result<cache>::err(handled.error());
       }
       continue;
     }
@@ -249,8 +274,10 @@ qcore::result<cache> cache::open(const std::filesystem::path& directory,
       return qcore::result<cache>::err(expected_path.error());
     }
     if (file_path.filename() != expected_path.value().filename()) {
-      std::error_code rm_ec;
-      (void)std::filesystem::remove(file_path, rm_ec);
+      auto handled = handle_unusable_file(file_path);
+      if (!handled.has_value()) {
+        return qcore::result<cache>::err(handled.error());
+      }
       continue;
     }
     bool duplicate = false;
