@@ -521,7 +521,7 @@ supported")` عند `engine/qcore-json/src/json.cpp:214`،
 - **القيم الحيّة:** لو التغيير بيحط أو بيعدّل قيمة مدرجة في §3 من السجل، حدّث الصف ده في نفس الـ PR.
 - **الإعفاء الوحيد:** PR كل مساراته تحت `engine/` واقعة تحت `engine/<module>/tests/` أو هي `engine/<module>/tests/CMakeLists.txt`. مفيش إعفاء تاني.
 - **مكان الإنفاذ:** الـ workflow `.github/workflows/engine-register.yml`، الجوب `engine-register`، السكربت `.github/scripts/check_engine_register.py`. البوابة الحمرا بتمنع الدمج، والبوابة ميكانيكية مش عادة مراجعة.
-- **ليه workflow مستقل مش جوب جوّه ci.yml:** لأن `pull_request.paths-ignore` في ci.yml بيغطي `docs/**` و`**/*.md`، فـ PR توثيقي بس مش بيبدأ أي رن أصلًا؛ بوابة جوّه ci.yml ممكن تغيب بالظبط لما PR توثيقي يلمس السجل. الـ workflow المستقل ملوش فلاتر مسارات وبيشتغل على كل PR لـ main.
+- **ليه workflow مستقل مش جوب جوّه ci.yml:** (محدَّث 2026-12-07، PR #75) قبل #75 كان `pull_request.paths-ignore` في ci.yml بيغطي `docs/**` و`**/*.md`، فـ PR توثيقي كان ممكن يعدّي من غير أي رن، وبوابة جوّه ci.yml كانت تغيب بالظبط لما PR توثيقي يلمس السجل. من #75 بقى `pull_request` مش بيتجاهل الوثائق، فـ PR توثيقي بيشغّل المصفوفة كاملة — لكن `push` لسه بيتجاهل `docs/**` و`**/*.md` (وده مقصود: دمج توثيقي على main مش بيشغّل مصفوفة كاملة). الـ workflow المستقل فضل مستقل لأنه مش مربوط بالمصفوفة، بيخلص في ثواني، وبيغطي الحالة اللي ci.yml لسه بيتخطاها على `pull_request` وهي PR بيلمس `LICENSE` بس.
 
 ## 15. Known third-party false positive: MSVC C6326 from GoogleTest (2026-12-07)
 
@@ -529,3 +529,11 @@ supported")` عند `engine/qcore-json/src/json.cpp:214`،
 - **Where it comes from:** GoogleTest's `GTEST_AMBIGUOUS_ELSE_BLOCKER_`, which expands to `switch (0) case 0: default:` in every `EXPECT_*`/`ASSERT_*` (`gtest/internal/gtest-port.h:711`).
 - **Why it cannot be suppressed at the source:** `/analyze:external-` cannot suppress it because the expansion happens inside the test `.cpp`, not in an external header.
 - **Suppression scope:** the C6326 suppression is limited to test targets only, applied through the helper `qassimz_suppress_gtest_c6326` in `cmake/QassimzCompiler.cmake`: by `qassimz_configure_test_target` for every test target, and directly to `qassimz-ipc-worker-prod-tests` in `apps/qassimz-ipc-worker/tests/CMakeLists.txt` because that target must not receive `QASSIMZ_TESTING`. Two test-fixture DLLs, `qcore-probe-dll` and `qcore-probe-dll-delayload`, are configured through `qassimz_configure_test_target` and therefore carry it too; they exist only for the security tests. No engine library and no product target carries it: it is not set globally, not in `CMakePresets.json`, and not per-file; no per-file pragma suppression is used.
+
+
+## 16. أمر ثابت: أخطاء متكررة لازم تتجنبها (MUSE_STANDING_RULES)
+
+- **الملف:** `docs/MUSE_STANDING_RULES.md` — سبعة بنود، كل بند فيه الغلطة اللي اتكررت، ودليلها برقم الرن والجوب والكوميت والملف والسطر، والسلوك الصح اللي بيحل مكانها.
+- **الالتزام:** أي شغل على الريبو ده يقرأ الملف ده قبل ما يلمس فرع، والبند المنطبق لازم يبان إثباته في جسم الـ PR نفسه.
+- **العلاقة بالقواعد اللي فوق:** الملف مش بديل عن أي قسم هنا؛ القسم 1 (tidy محلي)، والقسم 3 (مراجعة Win32 قبل الدفع)، والقسم 6 (قائمة ما قبل الدفع) هي البوابات، والملف بيسمّي الأخطاء اللي البوابات دي كانت هتمسكها لو اتشغلت.
+- **بند 2 وحدوده:** منع الكتم مطلق في كودنا. الاستثناء الوحيد المسموح هو كتم C6326 الكاذب من GoogleTest بالشكل الموثّق في القسم 15 (helper واحد `qassimz_suppress_gtest_c6326`)، وأي كتم تاني — pragma في ملف أو `/wd` على هدف — مرفوض.
