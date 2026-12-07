@@ -238,6 +238,44 @@ void RunA44StructuredGeneratorCoverage() {
     }
   };
 
+  auto feed_short_and_record = [&](const std::vector<std::uint8_t>& input,
+                                   FuzzCoverage& cov) {
+    frame_decoder dec;
+    const auto res = dec.feed(input);
+    if (!res.has_value()) {
+      record_error(cov, res.error().code);
+    } else {
+      CheckDecoded(res.value());
+    }
+    if (input.size() < cov.length_hits.size()) {
+      ++cov.length_hits[input.size()];
+    }
+  };
+
+  auto feed_mutated_header_and_record =
+      [&](const std::vector<std::uint8_t>& original,
+          const std::vector<std::uint8_t>& mutated, FuzzCoverage& cov) {
+        ASSERT_EQ(mutated.size(), original.size());
+        std::size_t diff_count = 0;
+        std::size_t diff_pos = original.size();
+        for (std::size_t i = 0; i < original.size(); ++i) {
+          if (mutated[i] != original[i]) {
+            ++diff_count;
+            diff_pos = i;
+          }
+        }
+        frame_decoder dec;
+        const auto res = dec.feed(mutated);
+        if (!res.has_value()) {
+          record_error(cov, res.error().code);
+        } else {
+          CheckDecoded(res.value());
+        }
+        if (diff_count == 1U && diff_pos < cov.header_byte_hits.size()) {
+          ++cov.header_byte_hits[diff_pos];
+        }
+      };
+
   auto make_valid_frame = [](std::uint64_t corr_id, std::string type,
                              std::vector<std::uint8_t> payload) {
     envelope msg;
@@ -255,7 +293,7 @@ void RunA44StructuredGeneratorCoverage() {
 
   const std::vector<std::uint8_t> base_frame =
       make_valid_frame(7, "worker.ping", {'o', 'k'});
-  ASSERT_GE(base_frame.size(), 21U);
+  ASSERT_GE(base_frame.size(), cov.header_byte_hits.size());
 
   // 1) Exhaustively cover every length in [0, 21] with both truncated valid
   // frames and random byte sequences.
@@ -263,43 +301,22 @@ void RunA44StructuredGeneratorCoverage() {
     const std::vector<std::uint8_t> truncated(
         base_frame.begin(),
         base_frame.begin() + static_cast<std::ptrdiff_t>(len));
-    frame_decoder dec_trunc;
-    const auto res_trunc = dec_trunc.feed(truncated);
-    if (!res_trunc.has_value()) {
-      record_error(cov, res_trunc.error().code);
-    } else {
-      CheckDecoded(res_trunc.value());
-    }
-    ++cov.length_hits[len];
+    feed_short_and_record(truncated, cov);
 
     const std::vector<std::uint8_t> rand_short = RandomBytes(rng, len);
-    frame_decoder dec_rand;
-    const auto res_rand = dec_rand.feed(rand_short);
-    if (!res_rand.has_value()) {
-      record_error(cov, res_rand.error().code);
-    } else {
-      CheckDecoded(res_rand.value());
-    }
-    ++cov.length_hits[len];
+    feed_short_and_record(rand_short, cov);
   }
 
-  // 2) Systematically mutate every header byte offset [0, 20] with multiple
-  // bit patterns so magic, version, kind, flags, and length fields are all
-  // driven through their rejection paths.
+  // 2) Systematically mutate every header byte offset with multiple bit
+  // patterns; coverage is recorded only for the byte offset that actually
+  // differed in the fed buffer.
   constexpr std::array<std::uint8_t, 4> kXorPatterns = {0x01U, 0x0FU, 0x80U,
                                                         0xFFU};
   for (std::size_t pos = 0; pos < cov.header_byte_hits.size(); ++pos) {
     for (const std::uint8_t mask : kXorPatterns) {
       std::vector<std::uint8_t> mutated = base_frame;
       mutated[pos] = static_cast<std::uint8_t>(mutated[pos] ^ mask);
-      frame_decoder dec;
-      const auto res = dec.feed(mutated);
-      if (!res.has_value()) {
-        record_error(cov, res.error().code);
-      } else {
-        CheckDecoded(res.value());
-      }
-      ++cov.header_byte_hits[pos];
+      feed_mutated_header_and_record(base_frame, mutated, cov);
     }
   }
 
