@@ -88,7 +88,7 @@ struct local_free_argv {
   explicit local_free_argv(LPWSTR* raw) noexcept : ptr(raw) {}
   ~local_free_argv() noexcept {
     if (ptr != nullptr) {
-      ::LocalFree(ptr);
+      ::LocalFree(static_cast<void*>(ptr));
     }
   }
   local_free_argv(const local_free_argv&) = delete;
