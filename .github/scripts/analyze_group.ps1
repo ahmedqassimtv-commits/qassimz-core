@@ -148,32 +148,45 @@ Write-Output "analyze coverage OK: $($covered.Count)/$($objArr.Count) objects ac
 Write-Output "orphan objects assigned to group 0: $($orphans.Count)"
 foreach ($obj in $orphans) { Write-Output "  orphan: $obj" }
 
-# --- Build this group ----------------------------------------------------------
-$buildTargets = [System.Collections.Generic.List[string]]::new()
-foreach ($exe in $groups[$Group]) { $buildTargets.Add($exe) }
-if ($Group -eq 0) { foreach ($obj in $orphans) { $buildTargets.Add($obj) } }
-if ($buildTargets.Count -eq 0) {
-    Write-Output "analyze group ${Group}: no targets to build."
-} else {
-    $buildArr = $buildTargets.ToArray()
-    [Array]::Sort($buildArr, [System.StringComparer]::Ordinal)
-    Write-Output "analyze group ${Group}: building $($buildArr.Count) targets with ninja -k 0"
-    & ninja -C $BuildDir -k 0 @buildArr
-    if ($LASTEXITCODE -ne 0) { throw "ninja build for analyze group $Group failed with exit code $LASTEXITCODE." }
+# --- Test discovery helpers ----------------------------------------------------
+# ctest --show-only can report an empty command for tests whose target
+# file does not exist yet (unbuilt in this shard), while the generated
+# CTestTestfile.cmake files always carry the full registered command.
+# Matching therefore falls back to those files, and tests that match no
+# exe target at all are assigned deterministically with their build
+# prerequisites built first (never skipped).
+function Get-CtestTests {
+    $showText = & ctest --test-dir $BuildDir --show-only=json-v1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "ctest --show-only=json-v1 failed with exit code $LASTEXITCODE." }
+    $show = $showText | ConvertFrom-Json
+    $list = @($show.tests)
+    if ($list.Count -eq 0) { throw 'ctest reported no tests.' }
+    return $list
 }
 
-# --- Assign every ctest test to exactly one group ------------------------------
-$showText = & ctest --test-dir $BuildDir --show-only=json-v1 | Out-String
-if ($LASTEXITCODE -ne 0) { throw "ctest --show-only=json-v1 failed with exit code $LASTEXITCODE." }
-$show = $showText | ConvertFrom-Json
-$tests = @($show.tests)
-if ($tests.Count -eq 0) { throw 'ctest reported no tests.' }
+function Get-CtestFileCommands {
+    $map = @{}
+    $files = @(Get-ChildItem -LiteralPath $buildDirAbs -Filter 'CTestTestfile.cmake' -Recurse -File -ErrorAction SilentlyContinue)
+    $files += @(Get-ChildItem -LiteralPath $buildDirAbs -Filter '*_tests.cmake' -Recurse -File -ErrorAction SilentlyContinue)
+    foreach ($file in $files) {
+        foreach ($line in (Get-Content -LiteralPath $file.FullName)) {
+            if ($line -notmatch '^\s*add_test\(\s*"?([^"\s\)]+)"?\s+(.*)\)\s*$') { continue }
+            $testName = $Matches[1]
+            $rest = $Matches[2]
+            $tokens = [System.Collections.Generic.List[string]]::new()
+            foreach ($m in [regex]::Matches($rest, '"((?:\\.|[^"\\])*)"|(\S+)')) {
+                if ($m.Groups[1].Success) { $tokens.Add($m.Groups[1].Value.Replace('\"', '"').Replace('\\', '\')) }
+                else { $tokens.Add($m.Groups[2].Value) }
+            }
+            if ($tokens.Count -gt 0) { $map[$testName] = $tokens.ToArray() }
+        }
+    }
+    return $map
+}
 
-function Get-TestExe($Test) {
-    $command = @()
-    if ($Test.PSObject.Properties['command'] -and $null -ne $Test.command) { $command = @($Test.command) }
+function Get-ExeForCommand([string[]]$Command, [string]$TestName) {
     $cmd0 = ''
-    if ($command.Count -gt 0) { $cmd0 = ([string]$command[0] -replace '\\', '/') }
+    if ($Command.Count -gt 0) { $cmd0 = ([string]$Command[0] -replace '\\', '/') }
     if ($cmd0.Length -gt 0) {
         $cmd0Base = Get-TargetBaseName $cmd0
         $best = $null
@@ -186,8 +199,8 @@ function Get-TestExe($Test) {
         }
         if ($null -ne $best) { return $best }
     }
-    if ($command.Count -gt 0) {
-        $joined = (($command | ForEach-Object { [string]$_ }) -join ' ') -replace '\\', '/'
+    if ($Command.Count -gt 0) {
+        $joined = (($Command | ForEach-Object { [string]$_ }) -join ' ') -replace '\\', '/'
         $best = $null
         $bestNeedle = 0
         foreach ($exe in $exeArr) {
@@ -200,9 +213,8 @@ function Get-TestExe($Test) {
         }
         if ($null -ne $best) { return $best }
     }
-    $name = [string]$Test.name
-    if ($name.EndsWith('_NOT_BUILT', [System.StringComparison]::OrdinalIgnoreCase)) {
-        $stem = $name.Substring(0, $name.Length - '_NOT_BUILT'.Length)
+    if ($TestName.EndsWith('_NOT_BUILT', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $stem = $TestName.Substring(0, $TestName.Length - '_NOT_BUILT'.Length)
         foreach ($exe in $exeArr) {
             $base = Get-TargetBaseName $exe
             $exeStem = $base.Substring(0, $base.Length - 4)
@@ -212,23 +224,118 @@ function Get-TestExe($Test) {
     return $null
 }
 
+function Get-TestCommandTokens($Test, $FileCommands) {
+    $tokens = [System.Collections.Generic.List[string]]::new()
+    if ($Test.PSObject.Properties['command'] -and $null -ne $Test.command) {
+        foreach ($c in @($Test.command)) { $tokens.Add([string]$c) }
+    }
+    if ($FileCommands.ContainsKey([string]$Test.name)) {
+        foreach ($c in @($FileCommands[[string]$Test.name])) { $tokens.Add([string]$c) }
+    }
+    return $tokens.ToArray()
+}
+
+function Get-TestExe($Test, $FileCommands) {
+    $jsonCommand = @()
+    if ($Test.PSObject.Properties['command'] -and $null -ne $Test.command) { $jsonCommand = @($Test.command | ForEach-Object { [string]$_ }) }
+    $exe = Get-ExeForCommand $jsonCommand ([string]$Test.name)
+    if ($null -ne $exe) { return $exe }
+    if ($FileCommands.ContainsKey([string]$Test.name)) {
+        return Get-ExeForCommand @($FileCommands[[string]$Test.name]) ([string]$Test.name)
+    }
+    return $null
+}
+
+function Get-TestWorkingDirectory($Test) {
+    if ($Test.PSObject.Properties['properties'] -and $null -ne $Test.properties) {
+        foreach ($prop in @($Test.properties)) {
+            if ([string]$prop.name -eq 'WORKING_DIRECTORY') { return [string]$prop.value }
+        }
+    }
+    return ''
+}
+
+function Get-PrerequisiteTargets([string[]]$Tokens, [string]$WorkingDirectory) {
+    $found = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    foreach ($tok in $Tokens) { $candidates.Add($tok) }
+    if ($WorkingDirectory.Length -gt 0) { $candidates.Add($WorkingDirectory) }
+    foreach ($raw in $candidates) {
+        $value = $raw.Trim().Trim('"')
+        $eq = $value.LastIndexOf('=')
+        if ($eq -ge 0 -and $value.StartsWith('-')) { $value = $value.Substring($eq + 1) }
+        $norm = ConvertTo-NormalizedTarget $value
+        if ($targetSet.Contains($norm)) { [void]$found.Add($norm); continue }
+        $base = Get-TargetBaseName $norm
+        if ($base -match '\.(exe|dll|lib)$') {
+            foreach ($t in $targetSet) {
+                if ((Get-TargetBaseName $t).Equals($base, [System.StringComparison]::OrdinalIgnoreCase)) { [void]$found.Add($t) }
+            }
+        }
+    }
+    return @($found)
+}
+
+function Get-UnmatchedAssignment($Tests, $FileCommands) {
+    $unmatched = [System.Collections.Generic.List[string]]::new()
+    foreach ($test in $Tests) {
+        if ($null -eq (Get-TestExe $test $FileCommands)) { $unmatched.Add([string]$test.name) }
+    }
+    $names = $unmatched.ToArray()
+    [Array]::Sort($names, [System.StringComparer]::Ordinal)
+    $assignment = @{}
+    for ($i = 0; $i -lt $names.Count; $i++) { $assignment[$names[$i]] = $i % $GroupCount }
+    return @{ Names = $names; Assignment = $assignment }
+}
+
+# --- Assign unmatched tests and collect their prerequisites --------------------
+$fileCommands = Get-CtestFileCommands
+$preTests = Get-CtestTests
+$preUnmatched = Get-UnmatchedAssignment $preTests $fileCommands
+Write-Output "analyze group ${Group}: $($preUnmatched.Names.Count) tests match no exe target; assigned deterministically by sorted name index modulo $GroupCount"
+foreach ($name in $preUnmatched.Names) { Write-Output "  unmatched: $name -> group $($preUnmatched.Assignment[$name])" }
+$prereqTargets = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($test in $preTests) {
+    $name = [string]$test.name
+    if (-not $preUnmatched.Assignment.ContainsKey($name)) { continue }
+    $tokens = Get-TestCommandTokens $test $fileCommands
+    $targets = @(Get-PrerequisiteTargets $tokens (Get-TestWorkingDirectory $test))
+    if ($targets.Count -eq 0) { throw "Cannot determine build prerequisites for unmatched test: $name [$($tokens -join ' ')]" }
+    Write-Output "  prerequisites for ${name}: $($targets -join ', ')"
+    if ($preUnmatched.Assignment[$name] -eq $Group) { foreach ($t in $targets) { [void]$prereqTargets.Add($t) } }
+}
+
+# --- Build this group ----------------------------------------------------------
+$buildTargets = [System.Collections.Generic.List[string]]::new()
+foreach ($exe in $groups[$Group]) { $buildTargets.Add($exe) }
+if ($Group -eq 0) { foreach ($obj in $orphans) { $buildTargets.Add($obj) } }
+foreach ($t in $prereqTargets) { if (-not $buildTargets.Contains($t)) { $buildTargets.Add($t) } }
+if ($buildTargets.Count -eq 0) {
+    Write-Output "analyze group ${Group}: no targets to build."
+} else {
+    $buildArr = $buildTargets.ToArray()
+    [Array]::Sort($buildArr, [System.StringComparer]::Ordinal)
+    Write-Output "analyze group ${Group}: building $($buildArr.Count) targets with ninja -k 0"
+    & ninja -C $BuildDir -k 0 @buildArr
+    if ($LASTEXITCODE -ne 0) { throw "ninja build for analyze group $Group failed with exit code $LASTEXITCODE." }
+}
+
+# --- Assign every ctest test to exactly one group ------------------------------
+$fileCommands = Get-CtestFileCommands
+$tests = Get-CtestTests
+$postUnmatched = Get-UnmatchedAssignment $tests $fileCommands
+if (($postUnmatched.Names -join '|') -ne ($preUnmatched.Names -join '|')) {
+    throw "Unmatched test set changed after build: before [$($preUnmatched.Names -join ', ')] after [$($postUnmatched.Names -join ', ')]."
+}
 $assignedNames = [System.Collections.Generic.List[string]]::new()
 $perGroupCounts = @()
 for ($g = 0; $g -lt $GroupCount; $g++) { $perGroupCounts += 0 }
-$unassigned = [System.Collections.Generic.List[string]]::new()
 foreach ($test in $tests) {
-    $exe = Get-TestExe $test
-    if ($null -eq $exe) {
-        $cmdText = ''
-        if ($test.PSObject.Properties['command'] -and $null -ne $test.command) { $cmdText = (@($test.command) -join ' ') }
-        $unassigned.Add("$($test.name) [$cmdText]")
-        continue
-    }
-    $perGroupCounts[$groupOf[$exe]]++
-    if ($groupOf[$exe] -eq $Group) { $assignedNames.Add([string]$test.name) }
-}
-if ($unassigned.Count -gt 0) {
-    throw "Tests matching no exe target (refusing to skip any test): $($unassigned -join '; ')"
+    $exe = Get-TestExe $test $fileCommands
+    if ($null -ne $exe) { $testGroup = $groupOf[$exe] }
+    else { $testGroup = $postUnmatched.Assignment[[string]$test.name] }
+    $perGroupCounts[$testGroup]++
+    if ($testGroup -eq $Group) { $assignedNames.Add([string]$test.name) }
 }
 $assignedCount = $assignedNames.Count
 Write-Output "analyze group ${Group}: assigned $assignedCount of $($tests.Count) tests (per-group assigned: $($perGroupCounts -join ', '))"
