@@ -1,6 +1,6 @@
 {
-  "junit-linux-gcc-asan.xml": 558,
-  "junit-linux-gcc-debug.xml": 558,
+  "junit-linux-gcc-asan.xml": 609,
+  "junit-linux-gcc-debug.xml": 609,
   "junit-windows-msvc-analyze.xml": 956,
   "junit-windows-msvc-asan.xml": 954,
   "junit-windows-msvc-debug.xml": 956,
