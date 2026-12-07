@@ -74,7 +74,7 @@
 | REG-049 | 2026-12-07 | PR #69 (`8e14cec`) | شامل | إغلاق Neon (A-02، A-24 `win32_handle.hpp`، A-33، A-35، A-42، A-44، A-59 + عيوب D1..D7) |
 | REG-050 | 2026-12-07 | PR #70 (`1254b7e`) | شامل/CI | إصلاحات LOW (L-01..L-17) وبوابات كشف الفشل (GATE-1..GATE-6) + CODEOWNERS |
 | REG-051 | 2026-12-07 | PR توثيقي (`docs/engine-closing`) | إصدار | رفع الإصدار 0.2.1 ← 0.3.0 في الملفات الستة، وإغلاق المحرك |
-| REG-052 | 2026-12-07 | this PR (number recorded in the follow-up counts commit) | `feat/activation-record` | ORDER 54 Stage 1 PR 1: activation record in qcore-host (validation, atomic write, consume, sweep, dedupe, bounded delivery), host error codes 1003-1010, portable + Win32 tests; no app handoff, no protocol or registry work |
+| REG-052 | 2026-12-07 | PR #77 | `feat/activation-record` | ORDER 54 Stage 1 PR 1: activation record in qcore-host (validation, atomic write, consume, sweep, dedupe, bounded delivery), host error codes 1003-1010, portable + Win32 tests; no app handoff, no protocol or registry work |
 
 ---
 
@@ -653,7 +653,7 @@
 ### REG-052 · Activation record (ORDER 54, Stage 1, PR 1)
 
 - **Date**: 2026-12-07.
-- **PR/commit**: this PR, branch `feat/activation-record`, based on `cc2692e` (the PR number is recorded in the follow-up counts commit, as with REG-051).
+- **PR/commit**: PR #77, branch `feat/activation-record`, based on `cc2692e`.
 - **What changed**: qcore-host gains the activation record: a second process asks the running host to open a document by dropping one small JSON record (`qact-<nonce>.qrec`) into a caller-supplied activation root. The record carries exactly the v1 fields (schema_version, action, path, doc_type, origin, requesting_pid, requested_utc, nonce). Writing is atomic (temp file through `qcore::storage::write_file_atomic`, then rename), capped at 4 KiB. `take_record` reads, deletes, then validates, so a record is never replayed; a rejected record is deleted too and logged by file name only. `sweep_activation_dir` deletes records older than 60 seconds at startup. Dedupe suppresses a second open of the same path inside 2 seconds. `deliver_activation` writes the record and returns success only when the record file disappears within its bound. No app main handoff, no command-line parsing, no bridge types, no registry or protocol registration: those are PR 2+ of ORDER 54.
 - **Why**: ORDER 54 Stage 1 PR 1. The shell/protocol open path needs a single-writer, replay-proof handoff record before any app-side wiring is built on it.
 - **Files**: `engine/qcore-host/include/qcore/host/activation.hpp` (new), `engine/qcore-host/src/activation.cpp` (new), `engine/qcore-host/CMakeLists.txt` (source + test + holder), `engine/qcore-host/tests/test_host_activation.cpp` (new), `engine/qcore-host/tests/activation_holder.cpp` (new, Win32 two-process holder), `engine/qcore-host/tests/CMakeLists.txt` (new, portable Linux suite), `CMakeLists.txt` (adds the portable suite on non-Windows).
