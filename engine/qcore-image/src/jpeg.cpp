@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -276,11 +277,134 @@ const dct_cos_table& get_cos_table() {
 // passes with 13-bit fixed-point constants; pass 1 descales by 11,
 // pass 2 descales by 18 into libjpeg's post-IDCT range-limit table
 // (value + 128 clamped to [0, 255], with the table's 1024 wrap).
+std::int64_t idct_descale(std::int64_t v, int n)
+{
+  return (v + (std::int64_t{1} << (n - 1))) >> n;
+}
 
+std::uint8_t idct_range_limit(std::int64_t v)
+{
+  const std::int64_t idx = v & 1023;
+  if (idx < 128)
+  {
+    return static_cast<std::uint8_t>(idx + 128);
+  }
+  if (idx < 512)
+  {
+    return 255U;
+  }
+  if (idx < 896)
+  {
+    return 0U;
+  }
+  return static_cast<std::uint8_t>(idx - 896);
+}
+
+// One 8-point ISLOW pass: writes the eight pre-descale outputs.
+void idct_pass(const std::array<std::int64_t, 8> &in, std::array<std::int64_t, 8> &out)
+{
+  const std::int64_t z2 = in[2];
+  const std::int64_t z3 = in[6];
+  const std::int64_t z1 = (z2 + z3) * 4433;
+  const std::int64_t e2 = z1 + z3 * -15137;
+  const std::int64_t e3 = z1 + z2 * 6270;
+  const std::int64_t e0 = (in[0] + in[4]) << 13;
+  const std::int64_t e1 = (in[0] - in[4]) << 13;
+  const std::int64_t t10 = e0 + e3;
+  const std::int64_t t13 = e0 - e3;
+  const std::int64_t t11 = e1 + e2;
+  const std::int64_t t12 = e1 - e2;
+  std::int64_t o0 = in[7];
+  std::int64_t o1 = in[5];
+  std::int64_t o2 = in[3];
+  std::int64_t o3 = in[1];
+  std::int64_t s1 = o0 + o3;
+  std::int64_t s2 = o1 + o2;
+  std::int64_t s3 = o0 + o2;
+  std::int64_t s4 = o1 + o3;
+  const std::int64_t s5 = (s3 + s4) * 9638;
+  o0 *= 2446;
+  o1 *= 16819;
+  o2 *= 25172;
+  o3 *= 12299;
+  s1 *= -7373;
+  s2 *= -20995;
+  s3 *= -16069;
+  s4 *= -3196;
+  s3 += s5;
+  s4 += s5;
+  o0 += s1 + s3;
+  o1 += s2 + s4;
+  o2 += s2 + s3;
+  o3 += s1 + s4;
+  out[0] = t10 + o3;
+  out[7] = t10 - o3;
+  out[1] = t11 + o2;
+  out[6] = t11 - o2;
+  out[2] = t12 + o1;
+  out[5] = t12 - o1;
+  out[3] = t13 + o0;
+  out[4] = t13 - o0;
+}
+
+void idct_8x8(const std::array<std::int16_t, 64> &zz, const std::array<std::uint16_t, 64> &qt, std::array<std::uint8_t, 64> &out_block)
+{
+  std::array<std::int64_t, 64> deq{};
+  for (std::size_t i = 0; i < 64U; ++i)
+  {
+    deq[kZigZag[i]] = static_cast<std::int64_t>(zz[i]) * static_cast<std::int64_t>(qt[kZigZag[i]]);
+  }
+  std::array<std::int64_t, 64> ws{};
+  for (int x = 0; x < 8; ++x)
+  {
+    std::array<std::int64_t, 8> in{};
+    for (int r = 0; r < 8; ++r)
+    {
+      in[static_cast<std::size_t>(r)] = deq[static_cast<std::size_t>(r) * 8U + static_cast<std::size_t>(x)];
+    }
+    std::array<std::int64_t, 8> col{};
+    idct_pass(in, col);
+    for (int r = 0; r < 8; ++r)
+    {
+      ws[static_cast<std::size_t>(r) * 8U + static_cast<std::size_t>(x)] = idct_descale(col[static_cast<std::size_t>(r)], 11);
+    }
+  }
+  for (int y = 0; y < 8; ++y)
+  {
+    std::array<std::int64_t, 8> in{};
+    for (int c = 0; c < 8; ++c)
+    {
+      in[static_cast<std::size_t>(c)] = ws[static_cast<std::size_t>(y) * 8U + static_cast<std::size_t>(c)];
+    }
+    std::array<std::int64_t, 8> row{};
+    idct_pass(in, row);
+    for (int c = 0; c < 8; ++c)
+    {
+      out_block[static_cast<std::size_t>(y) * 8U + static_cast<std::size_t>(c)] = idct_range_limit(idct_descale(row[static_cast<std::size_t>(c)], 18));
+    }
+  }
+  static int dbg_block = 0;
+  if (dbg_block < 5)
+  {
+    std::fprintf(stderr, "BLK %d DEQ", dbg_block);
+    for (int i = 0; i < 64; ++i)
+    {
+      std::fprintf(stderr, " %lld", static_cast<long long>(deq[static_cast<std::size_t>(i)]));
+    }
+    std::fprintf(stderr, "\nOUT");
+    for (int i = 0; i < 64; ++i)
+    {
+      std::fprintf(stderr, " %u", static_cast<unsigned>(out_block[static_cast<std::size_t>(i)]));
+    }
+    std::fprintf(stderr, "\n");
+  }
+  ++dbg_block;
+}
 
 void fdct_8x8(const std::array<double, 64>& in_block,
               const std::array<std::uint16_t, 64>& qt,
-              std::array<std::int16_t, 64>& out_zz) {
+              std::array<std::int16_t, 64>& out_zz)
+{
   const auto& cos_t = get_cos_table().c;
   std::array<double, 64> tmp{};
   for (int y = 0; y < 8; ++y) {
@@ -941,34 +1065,135 @@ qcore::result<image_document> decode_jpeg(std::span<const std::uint8_t> bytes) {
     }
   }
 
-  // Upsample and convert YCbCr -> RGB (or Grayscale).
+  // Upsample each component to full resolution, mirroring the
+  // fancy upsampling of libjpeg (jdsample.c) so decoded pixels
+  // match the reference decoder exactly. Sampling ratios that
+  // are not an exact 2x in either axis fall back to
+  // nearest-neighbour replication.
   const bool is_gray = (comps.size() == 1U);
   const std::uint32_t out_ch = is_gray ? 1U : 3U;
-  std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) *
-                                   static_cast<std::size_t>(height) * out_ch);
-  for (std::uint32_t y = 0; y < height; ++y) {
-    for (std::uint32_t x = 0; x < width; ++x) {
-      const auto sample_comp = [&](std::size_t c) -> std::uint8_t {
-        const auto& ci = comps[c];
-        const int sx = (static_cast<int>(x) * ci.h_samp) / max_h;
-        const int sy = (static_cast<int>(y) * ci.v_samp) / max_v;
-        const int pw = ci.blocks_w * 8;
-        return planes[c][static_cast<std::size_t>(sy) * static_cast<std::size_t>(pw) + static_cast<std::size_t>(sx)];
-      };
-      const std::size_t dst =
-          (static_cast<std::size_t>(y) * width + x) * out_ch;
-      if (is_gray) {
-        pixels[dst] = sample_comp(0U);
-      } else {
-        const double yy = static_cast<double>(sample_comp(0U));
-        const double cb = static_cast<double>(sample_comp(1U)) - 128.0;
-        const double cr = static_cast<double>(sample_comp(2U)) - 128.0;
-        pixels[dst + 0U] =
-            clamp_u8(static_cast<int>(std::lround(yy + 1.402 * cr)));
-        pixels[dst + 1U] = clamp_u8(
-            static_cast<int>(std::lround(yy - 0.344136 * cb - 0.714136 * cr)));
-        pixels[dst + 2U] =
-            clamp_u8(static_cast<int>(std::lround(yy + 1.772 * cb)));
+  std::vector<std::vector<std::uint8_t>> full(comps.size());
+  for (std::size_t c = 0; c < comps.size(); ++c)
+  {
+    const auto &ci = comps[c];
+    const int pw = ci.blocks_w * 8;
+    const int dw = (static_cast<int>(width) * ci.h_samp + max_h - 1) / max_h;
+    const int dh = (static_cast<int>(height) * ci.v_samp + max_v - 1) / max_v;
+    const int eh = (max_h % ci.h_samp == 0) ? max_h / ci.h_samp : 0;
+    const int ev = (max_v % ci.v_samp == 0) ? max_v / ci.v_samp : 0;
+    full[c].assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 128U);
+    const auto at = [&](int sx, int sy) -> int
+    {
+      return planes[c][static_cast<std::size_t>(sy) * static_cast<std::size_t>(pw) + static_cast<std::size_t>(sx)];
+    };
+    const auto put = [&](int ox, int oy, int value)
+    {
+      if (ox < static_cast<int>(width) && oy < static_cast<int>(height))
+      {
+        full[c][static_cast<std::size_t>(oy) * static_cast<std::size_t>(width) + static_cast<std::size_t>(ox)] = static_cast<std::uint8_t>(value);
+      }
+    };
+    if (eh == 2 && ev == 2)
+    {
+      for (int r = 0; r < dh; ++r)
+      {
+        for (int v = 0; v < 2; ++v)
+        {
+          const int rn = (v == 0) ? (r > 0 ? r - 1 : r) : (r + 1 < dh ? r + 1 : r);
+          const auto colsum = [&](int cc) -> int
+          {
+            return at(cc, r) * 3 + at(cc, rn);
+          };
+          const int oy = 2 * r + v;
+          const int cs0 = colsum(0);
+          const int cs1 = colsum(1);
+          put(0, oy, (cs0 * 4 + 8) >> 4);
+          put(1, oy, (cs0 * 3 + cs1 + 7) >> 4);
+          for (int cc = 1; cc + 1 < dw; ++cc)
+          {
+            const int cur = colsum(cc);
+            put(2 * cc, oy, (cur * 3 + colsum(cc - 1) + 8) >> 4);
+            put(2 * cc + 1, oy, (cur * 3 + colsum(cc + 1) + 7) >> 4);
+          }
+          if (dw > 1)
+          {
+            const int last = colsum(dw - 1);
+            put(2 * (dw - 1), oy, (last * 3 + colsum(dw - 2) + 8) >> 4);
+            put(2 * (dw - 1) + 1, oy, (last * 4 + 7) >> 4);
+          }
+        }
+      }
+    }
+    else if (eh == 2 && ev == 1)
+    {
+      for (int r = 0; r < dh; ++r)
+      {
+        put(0, r, at(0, r));
+        put(1, r, (at(0, r) * 3 + at(1, r) + 2) >> 2);
+        for (int cc = 1; cc + 1 < dw; ++cc)
+        {
+          const int invalue = at(cc, r) * 3;
+          put(2 * cc, r, (invalue + at(cc - 1, r) + 1) >> 2);
+          put(2 * cc + 1, r, (invalue + at(cc + 1, r) + 2) >> 2);
+        }
+        if (dw > 1)
+        {
+          put(2 * (dw - 1), r, (at(dw - 1, r) * 3 + at(dw - 2, r) + 1) >> 2);
+          put(2 * dw - 1, r, at(dw - 1, r));
+        }
+      }
+    }
+    else if (eh == 1 && ev == 2)
+    {
+      for (int r = 0; r < dh; ++r)
+      {
+        for (int v = 0; v < 2; ++v)
+        {
+          const int rn = (v == 0) ? (r > 0 ? r - 1 : r) : (r + 1 < dh ? r + 1 : r);
+          const int bias = (v == 0) ? 1 : 2;
+          for (int cc = 0; cc < dw; ++cc)
+          {
+            put(cc, 2 * r + v, (at(cc, r) * 3 + at(cc, rn) + bias) >> 2);
+          }
+        }
+      }
+    }
+    else
+    {
+      for (std::uint32_t y = 0; y < height; ++y)
+      {
+        for (std::uint32_t x = 0; x < width; ++x)
+        {
+          const int sx = (static_cast<int>(x) * ci.h_samp) / max_h;
+          const int sy = (static_cast<int>(y) * ci.v_samp) / max_v;
+          put(static_cast<int>(x), static_cast<int>(y), at(sx, sy));
+        }
+      }
+    }
+  }
+  // Convert YCbCr to RGB with the fixed-point tables of libjpeg
+  // (jdcolor.c): R uses (91881*cr + 32768) >> 16, B uses
+  // (116130*cb + 32768) >> 16, G uses
+  // (-22554*cb + 32768 - 46802*cr) >> 16, cb/cr centred on 128.
+  std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * out_ch);
+  for (std::uint32_t y = 0; y < height; ++y)
+  {
+    for (std::uint32_t x = 0; x < width; ++x)
+    {
+      const std::size_t idx = static_cast<std::size_t>(y) * width + x;
+      const std::size_t dst = idx * out_ch;
+      if (is_gray)
+      {
+        pixels[dst] = full[0][idx];
+      }
+      else
+      {
+        const int yy = full[0][idx];
+        const int cb = static_cast<int>(full[1][idx]) - 128;
+        const int cr = static_cast<int>(full[2][idx]) - 128;
+        pixels[dst] = clamp_u8(yy + ((91881 * cr + 32768) >> 16));
+        pixels[dst + 1U] = clamp_u8(yy + ((-22554 * cb + 32768 - 46802 * cr) >> 16));
+        pixels[dst + 2U] = clamp_u8(yy + ((116130 * cb + 32768) >> 16));
       }
     }
   }
