@@ -116,8 +116,8 @@ Two specifics worth knowing: a DPAPI envelope written by another Windows user fa
 
 ### qcore-json
 
-- `json::value`: null, boolean, number, string, object. **No arrays.** Factories `boolean`, `number`, `integer`, `unsigned_integer`, `string`, `object`; accessors `as_boolean/as_number/as_string/as_object` abort on the wrong kind, so check `kind_of()` or `is_*()` first. `find(key)` returns a pointer or null. `to_string()` is compact JSON.
-- `json::parse(text)`: strict. Rejects duplicate keys, trailing data, arrays, depth over `kMaxJsonDepth` (32). Failure messages start with `bad_json: `.
+- `json::value`: null, boolean, number, string, object. Factories `boolean`, `number`, `integer`, `unsigned_integer`, `string`, `object`; accessors `as_boolean/as_number/as_string/as_object` abort on the wrong kind, so check `kind_of()` or `is_*()` first. `find(key)` returns a pointer or null. `to_string()` is compact JSON.
+- `json::parse(text)`: strict. Rejects duplicate keys, trailing data and depth over `kMaxJsonDepth` (32), and rejects arrays unless the caller passes `parse_options{.allow_arrays = true}` (see Opt-In Array Support below). Failure messages start with `bad_json: `.
 
 ### qcore-security
 
@@ -326,3 +326,14 @@ Headers under `engine/qcore-interchange/include/qcore/interchange/`:
 - `model.hpp`: exact integer-tick timeline model (`kTicksPerSecond = 254,016,000,000`, zero float time), `timeline_project`, `sequence`, `track`, `clip_item`, `transition_ref`, `marker`, `media_ref`, `bin`, `effect_ref`, and explicit `import_report` (`understood_count` + `dropped` findings).
 - `xml_dom.hpp`: bounded untrusted-input-safe XML DOM parser (`kMaxXmlNodes = 250,000`, `kMaxXmlDepth = 64`, `kMaxXmlStringBytes = 4 MiB`).
 - `formats.hpp`: `read_xmeml`/`write_xmeml` (FCP7 XMEML v4/v5), `read_otio`/`write_otio` (OpenTimelineIO JSON), `read_fcpxml` (FCPXML 1.9–1.11, read-only), `read_edl`/`write_edl` (CMX 3600), `read_fcproj` (`format: "filmcraft.project"`, read-only, refuses `schema_version > 1`), `read_qdproj`/`write_qdproj` (native `.qdproj`, `format: "qassimz.qdproj"`, pretty-printed UTF-8 JSON with embedded `qcore-color` presets & effects, refuses `schema_version > 1`), and `read_prproj`/`write_prproj` (Premiere Pro `.prproj`, gzip CRC-32 + ISIZE verified before XML parse, 64 MiB cap, refuses `Version > 3`, Lumetri Color mapping, lossless round-trip editing preserving unknown classes/base64 blobs + fresh export).
+## `qcore-json` Opt-In Array Support (ORDER 64 & 65, REG-159)
+
+Arrays are off by default and a caller that needs them asks for them, so `qcore-host` bridge v1 messages and `qcore-storage` settings keep the strict contract they had.
+
+- `parse_options{.allow_arrays = false}` is the default. `json::parse(text)` then fails with `bad_json: arrays are not supported` as soon as a value starts with `[`; the rejection is loud, never a silent drop.
+- `parse_options{.allow_arrays = true}` parses arrays as a real kind: `value::kind::array`, built with `value::array(array_type)`, tested with `is_array()`, read with `as_array()` (aborts on the wrong kind like the other accessors, so check `is_array()` first). Elements keep their order.
+- An element can be any value: number, string, boolean, null, object or another array, and an array can sit inside an object. `{"effects":[{"id":"exposure","stops":1.5}]}` round-trips unchanged.
+- Malformed arrays are rejected with `bad_json: ` messages, never repaired: a trailing comma (`[1,]`), a missing comma (`[1 2]`) and an unterminated array (`[`) all fail.
+- Arrays count against `kMaxJsonDepth` (32) exactly like objects, so 40 nested `[` fails with `bad_json: maximum JSON depth exceeded`.
+- `to_string()` serialises arrays compactly and byte-exactly, empty array included: `[1,"two",true,null,[]]` round-trips to the same text.
+
