@@ -47,19 +47,20 @@ struct qcore::error { int code; std::string message; std::string category; };
 
 ### Error codes
 
-Codes are plain ints. Match on `category` and `code` together, because ranges overlap: `qcore::host` webview errors use 1001 and 1002 (category `host.webview`), the same numbers as `kIpcBadMagic` and `kIpcUnsupportedVersion` (category `qcore.ipc`).
+Codes are plain ints. Match on `category` and `code` together. The blocks in the table below are a partition: no two modules share a number, and `.github/scripts/check_error_code_blocks.py`, a CI step on the Windows and Linux jobs, fails when two modules claim one block or a code falls outside its module's block. The host's WebView2 and activation codes used to sit at 1001-1010, inside the IPC block (REG-157); they now live in the host block 9001-9099.
 
 | Range | Where | Header | Category seen in this codebase |
 |---|---|---|---|
 | 0-5 | common codes `kOk`, `kNotFound`, `kInvalidArgument`, `kIoError`, `kUnsupported`, `kInternal` | `qcore/error.hpp` (`qcore::errors`) | per library (for example `config`, `logging`, `host.lifecycle`) |
 | 1001-1018 | IPC | `qcore/ipc/protocol.hpp` (`qcore::ipc::errors`) | `qcore.ipc` |
-| 1001, 1002 | WebView2 runtime missing / too old | `qcore/host/webview.hpp` (`kErrorWebView2RuntimeMissing`, `kErrorWebView2RuntimeTooOld`) | `host.webview` |
 | 2001-2020 | security | `qcore/security/errors.hpp` (`qcore::security::errors`) | `qcore.security` |
 | 3000-3013 | storage | `qcore/storage/errors.hpp` (`qcore::storage::errors`) | `qcore.storage`; storage bring-up in the host uses `qcore.host.storage` |
 | 4000-4099 | image | `qcore/image/errors.hpp` (`qcore::image::errors`) | `qcore.image` |
 | 5001-5010 | interchange | `qcore/interchange/errors.hpp` (`qcore::interchange::errors`) | `qcore.interchange` |
 | 6001-6007 | image document and format codecs | `qcore/image/format_errors.hpp` (`qcore::image::errors`) | `qcore.image` |
+| 7001-7010 | colour | `qcore/color/errors.hpp` (`qcore::color::errors`) | `qcore.color` |
 | 8000-8099 | doc | `qcore/doc/errors.hpp` (`qcore::doc::errors`) | `qcore.doc` |
+| 9001-9099 | host (9001-9010 assigned) | `qcore/host/webview.hpp`, `qcore/host/activation.hpp` | `host.webview` for the two WebView2 codes |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
@@ -70,6 +71,8 @@ Storage (3000-3013): `kStorageIoFailed`, `kStorageDiskFull`, `kStorageSharingVio
 Image (4000-4011 assigned of 4000-4099): `kImageInvalidDimensions` 4000, `kImageBufferSizeMismatch` 4001, `kImageProfileTruncated` 4002, `kImageProfileBadSignature` 4003, `kImageProfileSizeMismatch` 4004, `kImageProfileTagOutOfBounds` 4005, `kImageProfileUnsupportedVersion` 4006, `kImageProfileMissingTag` 4007, `kImageProfileTooLarge` 4008, `kImageProfileUnsupported` 4009, `kImageProfileInvalidTagData` 4010, `kImageAllocationFailed` 4011. Each malformed ICC profile class carries its own code (ORDER 55 rule 37c), so a truncated file reads differently from a lying one in a support log.
 
 Doc (8000-8008 assigned of 8000-8099): `kDocNothingToUndo` 8000, `kDocNothingToRedo` 8001, `kDocNestedMacro` 8002, `kDocMacroNotOpen` 8003, `kDocJobInFlight` 8004 (reserved for the Part 5 jobs integration, rule 69; not returned by the PR 5 stack), `kDocNullCommand` 8005, `kDocNullListener` 8006, `kDocUnknownListener` 8007, `kDocMacroOpen` 8008. When a command's `redo()` or `undo()` fails, the stack propagates the command's own error unchanged; there is no doc wrapper code.
+
+Host (9001-9010 assigned of 9001-9099): `kErrorWebView2RuntimeMissing` 9001 and `kErrorWebView2RuntimeTooOld` 9002 in `qcore/host/webview.hpp`; `kActivationBadRecord` 9003, `kActivationRecordTooLarge` 9004, `kActivationTooOld` 9005, `kActivationBadNonce` 9006, `kActivationBadPath` 9007, `kActivationBadOrigin` 9008, `kActivationUnsupportedVersion` 9009, `kActivationDeliveryTimeout` 9010 in `qcore/host/activation.hpp`. Before REG-157 these were 1001-1010.
 
 Two specifics worth knowing: a DPAPI envelope written by another Windows user fails with `kSecurityAccessDenied` (2005), while a corrupt or tampered envelope is `kSecurityDpapiFailed` (2011). The host exit codes are named constants in `host.hpp`: `kExitClean` 0, `kExitStartupFailure` 1, `kExitTeardownFailure` 2, `kExitRuntimeMissing` 3, `kExitBrowserFailure` 4; use `exit_code_for_startup_error(error)` to map a `host::create` failure.
 
