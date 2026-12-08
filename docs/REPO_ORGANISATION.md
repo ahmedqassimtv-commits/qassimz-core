@@ -36,7 +36,7 @@ Python), and everything else (docs, build helpers, CI machinery).
 | `qcore-base` | result/error model, config, RAII, version/build info, UTF-8 path text | 16 | — | `qcore-base-tests`, `qcore-foundation-tests` |
 | `qcore-logging` | thread-safe logger, redaction, breadcrumbs, memory snapshot | 6 | base | `qcore-logging-tests` |
 | `qcore-diagnostics` | crash handler, minidump + JSON report, stack capture | 8 | base, logging | `qcore-diagnostics-tests`, `qcore-crash-test` |
-| `qcore-json` | strict JSON parser (objects, no arrays on `main`) | 4 | base | `qcore-json-tests` |
+| `qcore-json` | strict JSON parser (objects; arrays opt-in via `parse_options::allow_arrays` since REG-159) | 4 | base | `qcore-json-tests` |
 | `qcore-security` | DLL hardening, DPAPI, credential store, Ed25519 signatures, Authenticode, IPC identity | 50 | base | `qcore-security-tests` + 3 probe binaries + standard-user suite |
 | `qcore-storage` | atomic files, SQLite database + migrations, settings, cache, recovery journal, rollback guard | 31 | base, security | `qcore-storage-tests`, lock holder |
 | `qcore-ipc` | protocol, framing, channel, router, Named Pipes transport, Job Objects | 23 | base, logging, security | `qcore-ipc-tests` |

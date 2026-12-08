@@ -27,6 +27,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_color_pipeline.cpp
     tests/test_color_encode_e2e.cpp
     tests/test_color_preset.cpp
+    tests/test_color_tolerance.cpp
   )
   target_link_libraries(qcore-color-tests PRIVATE
     qcore-color

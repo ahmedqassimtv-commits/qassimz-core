@@ -139,8 +139,12 @@ repository's workflow: run it on the files you touched before you push, not afte
 ## 6. Documentation citations that point at the wrong line
 
 **What happened.** Four documentation places cited `engine/qcore-json/src/json.cpp:201` for the array
-rejection. The rejection is line 214, `return bad_json("arrays are not supported");`, in a file of 583
-lines; nothing near line 201 rejects arrays. The engine register also carried an older stale note naming
+rejection. At the time the rejection was line 214, `return bad_json("arrays are not supported");`, in a
+file of 583 lines; nothing near line 201 rejects arrays. After REG-159 the rejection is conditional:
+`json.cpp` now checks `options_.allow_arrays` and returns that same error from inside the `if` at
+`engine/qcore-json/src/json.cpp:244-246`, then parses the array at line 247. Cite the symbol
+(`allow_arrays`, the `bad_json("arrays are not supported")` return) rather than the line number, which
+is what this entry has now had to do twice. The engine register also carried an older stale note naming
 `:183`. Fixed in PR #74: `docs/CI_GUARDRAILS.md:504`, `docs/QCORE_BULK_TRANSFER_DESIGN.md:193`,
 `docs/ENGINE_CHANGE_REGISTER.md:667`, and item 9 at `:810` reworded rather than renumbered.
 

@@ -1,6 +1,8 @@
-// Tests for Premiere Pro .prproj read-only reader (ORDER 64 Stage 12).
+// Tests for the Premiere Pro .prproj reader and writer (ORDER 64 Stage 12).
 // Exercises the real CC0 test.prproj fixture plus gzip CRC-32, ISIZE, and
-// PremiereData Version refusal tests.
+// PremiereData Version refusal tests, a lossless round-trip edit, and a fresh
+// write. A written file has NOT been opened in Premiere Pro: these tests prove
+// that our reader accepts what our writer emits, which is a weaker claim.
 #include <gtest/gtest.h>
 
 #include <algorithm>
