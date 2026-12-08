@@ -339,13 +339,15 @@ TEST(InterchangeConstructs, XmemlWriterRoundTripsVideoAndAudioTracks) {
   v1.kind = track_kind::video;
   v1.index = 0;
   v1.name = "V1";
-  v1.clips.push_back(clip_item{.id = "vc1",
-                               .name = "Picture",
-                               .media_id = "m1",
-                               .start_ticks = 0,
-                               .end_ticks = frames_to_ticks(48, seq.fps),
-                               .in_ticks = 0,
-                               .out_ticks = frames_to_ticks(48, seq.fps)});
+  clip_item video_clip;
+  video_clip.id = "vc1";
+  video_clip.name = "Picture";
+  video_clip.media_id = "m1";
+  video_clip.start_ticks = 0;
+  video_clip.end_ticks = frames_to_ticks(48, seq.fps);
+  video_clip.in_ticks = 0;
+  video_clip.out_ticks = frames_to_ticks(48, seq.fps);
+  v1.clips.push_back(std::move(video_clip));
   v1.transitions.push_back(transition_ref{.name = "Cross Dissolve",
                                           .start_ticks = frames_to_ticks(36, seq.fps),
                                           .duration_ticks = frames_to_ticks(12, seq.fps)});
@@ -354,19 +356,23 @@ TEST(InterchangeConstructs, XmemlWriterRoundTripsVideoAndAudioTracks) {
   a1.kind = track_kind::audio;
   a1.index = 0;
   a1.name = "A1";
-  a1.clips.push_back(clip_item{.id = "ac1",
-                               .name = "Dialogue",
-                               .media_id = "m1",
-                               .start_ticks = 0,
-                               .end_ticks = frames_to_ticks(96, seq.fps),
-                               .in_ticks = 0,
-                               .out_ticks = frames_to_ticks(96, seq.fps)});
+  clip_item audio_clip;
+  audio_clip.id = "ac1";
+  audio_clip.name = "Dialogue";
+  audio_clip.media_id = "m1";
+  audio_clip.start_ticks = 0;
+  audio_clip.end_ticks = frames_to_ticks(96, seq.fps);
+  audio_clip.in_ticks = 0;
+  audio_clip.out_ticks = frames_to_ticks(96, seq.fps);
+  a1.clips.push_back(std::move(audio_clip));
 
   seq.tracks.push_back(std::move(v1));
   seq.tracks.push_back(std::move(a1));
-  seq.markers.push_back(marker{.name = "Cue",
-                               .position_ticks = frames_to_ticks(24, seq.fps),
-                               .duration_ticks = 0});
+  marker cue;
+  cue.name = "Cue";
+  cue.position_ticks = frames_to_ticks(24, seq.fps);
+  cue.duration_ticks = 0;
+  seq.markers.push_back(std::move(cue));
   src.sequences.push_back(std::move(seq));
 
   const auto xml = write_xmeml(src);
