@@ -187,4 +187,18 @@ private:
     bool notifying_ = false;
 };
 
+
+#if defined(QASSIMZ_TESTING)
+namespace detail {
+
+// Visible for testing; not supported for any other use (ENGINE_API).
+// Arms exactly one allocation failure for the next history reservation,
+// so push() and end_macro() can be shown to refuse instead of leaving
+// the document changed with no undo entry. Unarmed it does nothing and
+// the production path has no branch at all.
+void set_allocation_failure_for_test(bool armed);
+bool fail_next_reservation_for_test();
+
+}  // namespace detail
+#endif
 }  // namespace qcore::doc
