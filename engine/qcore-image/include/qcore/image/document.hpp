@@ -74,6 +74,7 @@ enum class format_id : std::uint8_t {
   raw_cr2 = 16,
   raw_nef = 17,
   raw_arw = 18,
+  webp = 19,
 };
 
 // Verbatim byte-for-byte preservation slot for any format block, tag,

@@ -15,6 +15,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <optional>
+#include <span>
 
 #include "detail/zlib_util.hpp"
 #include "qcore/error.hpp"
@@ -39,6 +41,8 @@ constexpr std::uint16_t kTagTileLength = 323U;
 constexpr std::uint16_t kTagTileOffsets = 324U;
 constexpr std::uint16_t kTagTileByteCounts = 325U;
 constexpr std::uint16_t kTagExtraSamples = 338U;
+constexpr std::uint16_t kTagPredictor = 317U;
+constexpr std::uint16_t kTagSampleFormat = 339U;
 constexpr std::uint16_t kTagIccProfile = 34675U;
 constexpr std::uint16_t kTagPhotoshopLayers = 37724U;
 
@@ -156,6 +160,166 @@ struct ifd_write_entry {
   std::vector<std::uint8_t> raw_bytes;
 };
 
+qcore::result<std::vector<std::uint8_t>> lzw_decompress(std::span<const std::uint8_t> input) {
+  constexpr std::uint32_t kClearCode = 256U;
+  constexpr std::uint32_t kEoiCode = 257U;
+  constexpr std::uint32_t kFirstFree = 258U;
+  constexpr std::uint32_t kMaxCodes = 4096U;
+  std::array<std::int32_t, kMaxCodes> prefix{};
+  std::array<std::uint8_t, kMaxCodes> suffix{};
+  const auto reset_table = [&]() {
+    for (std::uint32_t i = 0; i < 256U; ++i) {
+      prefix[i] = -1;
+      suffix[i] = static_cast<std::uint8_t>(i);
+    }
+  };
+  reset_table();
+  std::vector<std::uint8_t> output;
+  std::vector<std::uint8_t> prev;
+  std::vector<std::uint8_t> entry;
+  std::uint32_t next_code = kFirstFree;
+  std::uint32_t prev_code = 0U;
+  int width = 9;
+  bool have_prev = false;
+  std::size_t bit_pos = 0;
+  const std::size_t total_bits = input.size() * 8U;
+  while (bit_pos + static_cast<std::size_t>(width) <= total_bits) {
+    std::uint32_t code = 0U;
+    for (int i = 0; i < width; ++i) {
+      const std::size_t p = bit_pos + static_cast<std::size_t>(i);
+      code = (code << 1U) | ((input[p >> 3U] >> (7U - (p & 7U))) & 1U);
+    }
+    bit_pos += static_cast<std::size_t>(width);
+    if (code == kClearCode) {
+      reset_table();
+      next_code = kFirstFree;
+      width = 9;
+      have_prev = false;
+      prev.clear();
+      continue;
+    }
+    if (code == kEoiCode) {
+      break;
+    }
+    entry.clear();
+    if (code < next_code) {
+      std::uint32_t walk = code;
+      while (walk >= 256U) {
+        entry.push_back(suffix[walk]);
+        walk = static_cast<std::uint32_t>(prefix[walk]);
+      }
+      entry.push_back(static_cast<std::uint8_t>(walk));
+      std::reverse(entry.begin(), entry.end());
+    } else if (code == next_code && have_prev) {
+      entry = prev;
+      entry.push_back(prev.front());
+    } else {
+      return qcore::result<std::vector<std::uint8_t>>::err(
+          qcore::make_error(errors::kBadFormat, "TIFF LZW code out of range", "image"));
+    }
+    output.insert(output.end(), entry.begin(), entry.end());
+    if (have_prev && next_code < kMaxCodes) {
+      prefix[next_code] = static_cast<std::int32_t>(prev_code);
+      suffix[next_code] = entry.front();
+      ++next_code;
+      if (next_code == (1U << static_cast<std::uint32_t>(width)) - 1U && width < 12) {
+        ++width;  // TIFF LZW early change: widen one entry before the table fills.
+      }
+    }
+    prev = entry;
+    prev_code = code;
+    have_prev = true;
+  }
+  return qcore::result<std::vector<std::uint8_t>>::ok(std::move(output));
+}
+
+std::optional<qcore::error> apply_predictor(std::span<std::uint8_t> chunk, std::size_t row_samples,
+                                            std::size_t rows, std::uint32_t spp, std::uint32_t bps,
+                                            std::uint16_t sample_format, bool le,
+                                            std::uint16_t predictor, std::uint16_t compression) {
+  if (predictor == 1U) {
+    return std::nullopt;
+  }
+  if (compression != 5U && compression != 8U && compression != 32946U) {
+    // libtiff wires the predictor only into the LZW and Deflate codecs.
+    return std::nullopt;
+  }
+  std::uint16_t effective = predictor;
+  if (predictor == 2U && sample_format == 3U) {
+    effective = 3U;  // libtiff maps predictor 2 on float samples to the FP predictor.
+  }
+  const std::size_t sample_bytes = bps / 8U;
+  if (spp == 0U || sample_bytes == 0U || row_samples == 0U) {
+    return std::nullopt;
+  }
+  const std::size_t row_bytes = row_samples * sample_bytes;
+  if (chunk.size() < row_bytes * rows) {
+    return std::nullopt;  // The caller reports the truncation.
+  }
+  if (effective == 2U) {
+    if (bps != 8U && bps != 16U && bps != 32U) {
+      return qcore::make_error(errors::kUnsupportedFeature, "unsupported TIFF predictor sample size", "image");
+    }
+    for (std::size_t row = 0; row < rows; ++row) {
+      std::uint8_t* const line = chunk.data() + row * row_bytes;
+      if (bps == 8U) {
+        for (std::size_t i = spp; i < row_samples; ++i) {
+          line[i] = static_cast<std::uint8_t>(line[i] + line[i - spp]);
+        }
+      } else if (bps == 16U) {
+        for (std::size_t i = spp; i < row_samples; ++i) {
+          const std::uint32_t value = (rd16(line + i * 2U, le) + rd16(line + (i - spp) * 2U, le)) & 0xffffU;
+          if (le) {
+            line[i * 2U] = static_cast<std::uint8_t>(value & 0xffU);
+            line[i * 2U + 1U] = static_cast<std::uint8_t>((value >> 8U) & 0xffU);
+          } else {
+            line[i * 2U] = static_cast<std::uint8_t>((value >> 8U) & 0xffU);
+            line[i * 2U + 1U] = static_cast<std::uint8_t>(value & 0xffU);
+          }
+        }
+      } else {
+        for (std::size_t i = spp; i < row_samples; ++i) {
+          const std::uint32_t value = rd32(line + i * 4U, le) + rd32(line + (i - spp) * 4U, le);
+          if (le) {
+            line[i * 4U] = static_cast<std::uint8_t>(value & 0xffU);
+            line[i * 4U + 1U] = static_cast<std::uint8_t>((value >> 8U) & 0xffU);
+            line[i * 4U + 2U] = static_cast<std::uint8_t>((value >> 16U) & 0xffU);
+            line[i * 4U + 3U] = static_cast<std::uint8_t>((value >> 24U) & 0xffU);
+          } else {
+            line[i * 4U] = static_cast<std::uint8_t>((value >> 24U) & 0xffU);
+            line[i * 4U + 1U] = static_cast<std::uint8_t>((value >> 16U) & 0xffU);
+            line[i * 4U + 2U] = static_cast<std::uint8_t>((value >> 8U) & 0xffU);
+            line[i * 4U + 3U] = static_cast<std::uint8_t>(value & 0xffU);
+          }
+        }
+      }
+    }
+    return std::nullopt;
+  }
+  if (effective == 3U) {
+    if (sample_format != 3U || bps != 32U) {
+      return qcore::make_error(errors::kUnsupportedFeature, "TIFF floating-point predictor needs 32-bit float samples", "image");
+    }
+    std::vector<std::uint8_t> planes(row_bytes);
+    const std::size_t stride = static_cast<std::size_t>(spp) * 4U;
+    for (std::size_t row = 0; row < rows; ++row) {
+      std::uint8_t* const line = chunk.data() + row * row_bytes;
+      for (std::size_t i = stride; i < row_bytes; ++i) {
+        line[i] = static_cast<std::uint8_t>(line[i] + line[i - stride]);
+      }
+      std::memcpy(planes.data(), line, row_bytes);
+      for (std::size_t sample = 0; sample < row_samples; ++sample) {
+        for (std::size_t byte = 0; byte < 4U; ++byte) {
+          line[sample * 4U + byte] = planes[byte * row_samples + sample];
+        }
+      }
+    }
+    return std::nullopt;
+  }
+  return qcore::make_error(errors::kUnsupportedFeature, "unsupported TIFF predictor", "image");
+}
+
+
 }  // namespace
 
 qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
@@ -194,7 +358,9 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
   std::uint16_t bps = 8U;
   std::uint16_t compression = 1U;
   std::uint16_t photometric = 2U;
-  std::uint16_t spp = 3U;
+  std::uint16_t spp = 1U;  // TIFF default when tag 277 is absent.
+  std::uint16_t predictor = 1U;
+  std::uint16_t sample_format = 1U;
   std::uint32_t rows_per_strip = 0;
   std::uint32_t tile_w = 0;
   std::uint32_t tile_h = 0;
@@ -232,6 +398,12 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
     };
 
     switch (tag) {
+      case kTagPredictor:
+        if (!vals.empty()) predictor = static_cast<std::uint16_t>(vals[0]);
+        break;
+      case kTagSampleFormat:
+        if (!vals.empty()) sample_format = static_cast<std::uint16_t>(vals[0]);
+        break;
       case kTagImageWidth:
         if (!vals.empty()) width = vals[0];
         break;
@@ -363,7 +535,10 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
       if (compression == 8U || compression == 32946U) {
         return detail::zlib_decompress(slice);
       }
-      return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
+      if (compression == 5U) {
+      return lzw_decompress(slice);
+    }
+    return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
           errors::kUnsupportedFeature, "unsupported TIFF compression",
           "image"));
     };
@@ -382,7 +557,12 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
           if (!chunk.has_value()) {
             return qcore::result<image_document>::err(chunk.error());
           }
-          const auto tdata = std::move(chunk).take_value();
+          auto tdata = std::move(chunk).take_value();
+        const std::size_t tile_row_bytes = static_cast<std::size_t>(tile_w) * bpp;
+        const std::size_t tile_rows = tile_row_bytes == 0U ? 0U : std::min<std::size_t>(tile_h, tdata.size() / tile_row_bytes);
+        if (auto perr = apply_predictor(std::span<std::uint8_t>(tdata.data(), tile_rows * tile_row_bytes), static_cast<std::size_t>(tile_w) * spp, tile_rows, spp, bps, sample_format, le, predictor, compression); perr.has_value()) {
+          return qcore::result<image_document>::err(*perr);
+        }
           for (std::uint32_t py = 0; py < tile_h; ++py) {
             const std::uint32_t dy = ty * tile_h + py;
             if (dy >= height) {
@@ -416,12 +596,17 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
         if (!chunk.has_value()) {
           return qcore::result<image_document>::err(chunk.error());
         }
-        const auto sdata = std::move(chunk).take_value();
+        auto sdata = std::move(chunk).take_value();
         const std::uint32_t rows =
             std::min<std::uint32_t>(rows_per_strip, height - cur_y);
         const std::size_t copy_bytes =
             std::min<std::size_t>(sdata.size(),
                                   static_cast<std::size_t>(rows) * width * bpp);
+    const std::size_t row_bytes = static_cast<std::size_t>(width) * bpp;
+    const std::size_t full_rows = row_bytes == 0U ? 0U : copy_bytes / row_bytes;
+    if (auto perr = apply_predictor(std::span<std::uint8_t>(sdata.data(), full_rows * row_bytes), static_cast<std::size_t>(width) * spp, full_rows, spp, bps, sample_format, le, predictor, compression); perr.has_value()) {
+      return qcore::result<image_document>::err(*perr);
+    }
         std::memcpy(pixels.data() + static_cast<std::size_t>(cur_y) * width * bpp,
                     sdata.data(), copy_bytes);
         cur_y += rows;
