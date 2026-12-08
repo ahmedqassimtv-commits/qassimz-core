@@ -13,6 +13,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
+#include <optional>
 #if !defined(_WIN32)
 #include <locale.h>
 #endif
@@ -144,6 +146,33 @@ std::string format_number(double value) {
   char buffer[64];
   const auto converted = std::to_chars(buffer, buffer + sizeof(buffer), value);
   return std::string(buffer, converted.ptr);
+}
+
+// Exact integer literals: a JSON number with no fraction and no
+// exponent is parsed as an integer when it fits int64 or uint64, so a
+// value above 2^53 keeps every digit instead of being rounded through
+// a double (the qcore-json integer defect). Anything else -- a
+// fractional or exponent literal, or an integer wider than 64 bits --
+// returns std::nullopt and takes the double path unchanged.
+std::optional<value> integer_value_from_token(std::string_view token) {
+  const char* begin = token.data();
+  const char* end = begin + token.size();
+  if (begin == end) {
+    return std::nullopt;
+  }
+  std::int64_t signed_value = 0;
+  const std::from_chars_result signed_result =
+      std::from_chars(begin, end, signed_value);
+  if (signed_result.ec == std::errc{} && signed_result.ptr == end) {
+    return value::integer(signed_value);
+  }
+  std::uint64_t unsigned_value = 0;
+  const std::from_chars_result unsigned_result =
+      std::from_chars(begin, end, unsigned_value);
+  if (unsigned_result.ec == std::errc{} && unsigned_result.ptr == end) {
+    return value::unsigned_integer(unsigned_value);
+  }
+  return std::nullopt;
 }
 
 qcore::result<value> bad_json(const std::string& detail) {
@@ -442,6 +471,16 @@ class parser {
     // on underflow), decimal separator pinned to '.'. Grammar is
     // unchanged (validated above).
     const std::string token(text_.substr(start, pos_ - start));
+    // JSON-01: an integer literal keeps its exact value; only a
+    // literal that does not fit int64/uint64, or that carries a
+    // fraction or exponent, is converted through a double.
+    if (token.find_first_of(".eE") == std::string::npos) {
+      std::optional<qcore::json::value> exact =
+          integer_value_from_token(token);
+      if (exact.has_value()) {
+        return qcore::result<qcore::json::value>::ok(std::move(*exact));
+      }
+    }
     char* end = nullptr;
     const double value = strtod_c_locale(token.c_str(), &end);
     if (end != token.c_str() + token.size()) {
@@ -485,11 +524,25 @@ value value::number(double v) {
 }
 
 value value::integer(std::int64_t v) {
-  return number(static_cast<double>(v));
+  // The exact value is stored beside the double view: v above 2^53
+  // does not survive static_cast<double>, and a caller that serializes
+  // this value must get the digits it supplied (qcore-json integer
+  // defect).
+  value result;
+  result.kind_ = kind::number;
+  result.number_ = static_cast<double>(v);
+  result.integral_ = integral_kind::signed_value;
+  result.signed_integer_ = v;
+  return result;
 }
 
 value value::unsigned_integer(std::uint64_t v) {
-  return number(static_cast<double>(v));
+  value result;
+  result.kind_ = kind::number;
+  result.number_ = static_cast<double>(v);
+  result.integral_ = integral_kind::unsigned_value;
+  result.unsigned_integer_ = v;
+  return result;
 }
 
 value value::string(std::string v) {
@@ -514,6 +567,73 @@ bool value::as_boolean() const {
 double value::as_number() const {
   QCORE_VERIFY(kind_ == kind::number);
   return number_;
+}
+
+qcore::result<std::int64_t> value::as_integer() const {
+  QCORE_VERIFY(kind_ == kind::number);
+  switch (integral_) {
+    case integral_kind::signed_value:
+      return qcore::result<std::int64_t>::ok(signed_integer_);
+    case integral_kind::unsigned_value:
+      if (unsigned_integer_ >
+          static_cast<std::uint64_t>(
+              std::numeric_limits<std::int64_t>::max())) {
+        return qcore::result<std::int64_t>::err(
+            json_error("as_integer: value does not fit int64"));
+      }
+      return qcore::result<std::int64_t>::ok(
+          static_cast<std::int64_t>(unsigned_integer_));
+    case integral_kind::none:
+      break;
+  }
+  // A plain double is an exact int64 only when it is integral and in
+  // range; 2^53 is the largest value at which every integer is
+  // representable, so anything above it that is not already an exact
+  // integer here is reported rather than rounded.
+  if (!std::isfinite(number_) || number_ != std::trunc(number_) ||
+      number_ < -9223372036854775808.0 ||
+      number_ >= 9223372036854775808.0) {
+    return qcore::result<std::int64_t>::err(
+        json_error("as_integer: value is not an exact int64"));
+  }
+  return qcore::result<std::int64_t>::ok(
+      static_cast<std::int64_t>(number_));
+}
+
+qcore::result<std::uint64_t> value::as_unsigned_integer() const {
+  QCORE_VERIFY(kind_ == kind::number);
+  switch (integral_) {
+    case integral_kind::unsigned_value:
+      return qcore::result<std::uint64_t>::ok(unsigned_integer_);
+    case integral_kind::signed_value:
+      if (signed_integer_ < 0) {
+        return qcore::result<std::uint64_t>::err(
+            json_error("as_unsigned_integer: value is negative"));
+      }
+      return qcore::result<std::uint64_t>::ok(
+          static_cast<std::uint64_t>(signed_integer_));
+    case integral_kind::none:
+      break;
+  }
+  if (!std::isfinite(number_) || number_ != std::trunc(number_) ||
+      number_ < 0.0 || number_ >= 18446744073709551616.0) {
+    return qcore::result<std::uint64_t>::err(
+        json_error("as_unsigned_integer: value is not an exact uint64"));
+  }
+  return qcore::result<std::uint64_t>::ok(
+      static_cast<std::uint64_t>(number_));
+}
+
+std::string value::format_exact_integer() const {
+  char buffer[32];
+  if (integral_ == integral_kind::signed_value) {
+    const auto converted =
+        std::to_chars(buffer, buffer + sizeof(buffer), signed_integer_);
+    return std::string(buffer, converted.ptr);
+  }
+  const auto converted =
+      std::to_chars(buffer, buffer + sizeof(buffer), unsigned_integer_);
+  return std::string(buffer, converted.ptr);
 }
 
 const std::string& value::as_string() const {
@@ -545,6 +665,9 @@ std::string value::to_string() const {
     case kind::boolean:
       return boolean_ ? "true" : "false";
     case kind::number:
+      if (integral_ != integral_kind::none) {
+        return format_exact_integer();
+      }
       return format_number(number_);
     case kind::string: {
       std::string out;
