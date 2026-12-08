@@ -3,11 +3,8 @@
 // each test's comment. Deterministic: no wall clock, no I/O.
 #include <gtest/gtest.h>
 
-#include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <memory>
-#include <new>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,52 +14,6 @@
 #include "qcore/doc/stack.hpp"
 #include "qcore/error.hpp"
 #include "qcore/verify.hpp"
-
-namespace {
-
-// Deterministic allocation failure for the two recording tests below.
-// The global operator new is replaced (below, at global scope) so it
-// throws std::bad_alloc once while this flag is armed; the stack's
-// recording reservation is then the first allocation in the call, which
-// is exactly the step under test.
-bool g_fail_next_allocation = false;
-
-class allocation_failure_guard {
-public:
-    allocation_failure_guard() { g_fail_next_allocation = true; }
-    ~allocation_failure_guard() { g_fail_next_allocation = false; }
-    allocation_failure_guard(const allocation_failure_guard&) = delete;
-    allocation_failure_guard& operator=(const allocation_failure_guard&) =
-        delete;
-    allocation_failure_guard(allocation_failure_guard&&) = delete;
-    allocation_failure_guard& operator=(allocation_failure_guard&&) = delete;
-};
-
-}  // namespace
-
-void* operator new(std::size_t size) {
-    if (g_fail_next_allocation) {
-        g_fail_next_allocation = false;
-        throw std::bad_alloc();
-    }
-    void* memory = std::malloc(size == 0 ? 1 : size);
-    if (memory == nullptr) {
-        throw std::bad_alloc();
-    }
-    return memory;
-}
-
-void* operator new[](std::size_t size) { return ::operator new(size); }
-
-void operator delete(void* memory) noexcept { std::free(memory); }
-
-void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
-
-void operator delete[](void* memory) noexcept { std::free(memory); }
-
-void operator delete[](void* memory, std::size_t) noexcept {
-    std::free(memory);
-}
 
 namespace {
 
@@ -810,12 +761,11 @@ TEST(DocStack, PushRefusedWhenRecordingCannotAllocate) {
     // The command is allocated before the failure is armed, so the first
     // allocation inside push() is the stack's recording reservation.
     auto cmd = std::make_unique<add_command>(document, 5);
-    {
-        allocation_failure_guard guard;
-        auto pushed = stack.push(std::move(cmd));
-        ASSERT_FALSE(pushed.has_value());
-        EXPECT_EQ(pushed.error().code, qcore::errors::kInternal);
-    }
+    qcore::doc::detail::set_allocation_failure_for_test(true);
+    auto pushed = stack.push(std::move(cmd));
+    qcore::doc::detail::set_allocation_failure_for_test(false);
+    ASSERT_FALSE(pushed.has_value());
+    EXPECT_EQ(pushed.error().code, qcore::errors::kInternal);
     EXPECT_EQ(document.accumulator, 0);  // the command never ran
     EXPECT_EQ(stack.count(), 0u);
     EXPECT_FALSE(stack.can_undo());
@@ -834,12 +784,11 @@ TEST(DocStack, EndMacroRefusedWhenRecordingCannotAllocate) {
     ASSERT_TRUE(
         stack.push(std::make_unique<add_command>(document, 3)).has_value());
     EXPECT_EQ(document.accumulator, 5);
-    {
-        allocation_failure_guard guard;
-        auto ended = stack.end_macro();
-        ASSERT_FALSE(ended.has_value());
-        EXPECT_EQ(ended.error().code, qcore::errors::kInternal);
-    }
+    qcore::doc::detail::set_allocation_failure_for_test(true);
+    auto ended = stack.end_macro();
+    qcore::doc::detail::set_allocation_failure_for_test(false);
+    ASSERT_FALSE(ended.has_value());
+    EXPECT_EQ(ended.error().code, qcore::errors::kInternal);
     EXPECT_TRUE(stack.macro_open());
     EXPECT_EQ(stack.count(), 0u);
     ASSERT_TRUE(stack.end_macro().has_value());
