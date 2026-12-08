@@ -88,6 +88,7 @@
 | REG-157 | 2026-12-08 | PR (audit fixes) | `fix/error-code-blocks` | Error codes are a partition: the host's WebView2 codes (1001, 1002) and activation codes (1003-1010) were inside the range `qcore::ipc::errors` had already claimed, so they move to 9001-9010 in a host block of their own; `docs/ENGINE_API.md` gains the host and colour rows and stops describing overlapping ranges, and `check_error_code_blocks.py` fails when two modules claim one number or a code falls outside its module's block |
 | REG-158 | 2026-12-08 | PR (TIFF decoder hardening) | `fix/tiff-ifd-offset-overflow` | TIFF baseline header check computed `ifd_off + 2U` in 32-bit arithmetic, so offset `0xFFFFFFFF` wrapped to 1, passed the size guard, and the entry-count read went out of bounds; cast the offset to `std::size_t` first, plus one portable regression test |
 | REG-159 | 2026-12-08 | PR (`feat/color-and-interchange`) | `feat/color-and-interchange` | ORDER 64 & 65: opt-in JSON arrays in `qcore-json` — `value::kind::array` with the `value::array()` factory and `is_array()`/`as_array()` accessors, plus `parse_options { bool allow_arrays = false; }` so the default parser still rejects arrays loudly for bridge v1 and settings; nesting and `kMaxJsonDepth` enforced, malformed arrays rejected, four portable tests. |
+| REG-160 | 2026-12-08 | PR (`feat/image-decode`) | `feat/image-decode` | ORDER 55 PR2: the canonical decode layer (`decode.hpp`, `decode()`, `decode_bytes()`, `decode_options`, `decoded_image`, `source_format`) and the from-scratch WebP decoder (VP8 lossy with the full loop filter, VP8L lossless, ALPH, RIFF container). Error codes `4012`-`4020` documented in `image/errors.hpp`; five limits in `image/src/limits.hpp`; `format_id::webp = 19`; corpus and reference-hash tests for every format the layer opens. |
 
 ---
 
@@ -959,9 +960,9 @@
 
 | البند | القيمة الحالية | الموضع | مصدره |
 |---|---|---|---|
-| اختبارات Windows debug/release/analyze | 837 لكل منها | `.github/scripts/expected_counts.json` | REG-050 |
-| اختبارات Windows ASan | 835 | نفس الملف | REG-050 |
-| اختبارات Linux debug وasan | 455 لكل منهما | نفس الملف | REG-050 |
+| اختبارات Windows debug/release/analyze | 1158 لكل منها | `.github/scripts/expected_counts.json` | REG-050 |
+| اختبارات Windows ASan | 1156 | نفس الملف | REG-050 |
+| اختبارات Linux debug وasan | 752 لكل منهما | نفس الملف | REG-050 |
 | تغطية clang-tidy | 100% مع قائمة استثناءات منصّة موثقة | `tidy_coverage.ps1` + `tidy_platform_exclusions.json` | REG-050 |
 | shards | tidy ×6، analyze ×1 (أرضية 110 كائنات) | `.github/workflows/ci.yml` | REG-048، REG-050 |
 | مهلة اكتشاف gtest | 30 ثانية | كل مواضع `gtest_discover_tests` | REG-021 |
@@ -971,11 +972,17 @@
 
 | الثابت | القيمة | الموضع | مصدره |
 |---|---|---|---|
-| أكواد أخطاء الصورة | 4000..4011 | `image/errors.hpp:13` | REG-150 |
+| أكواد أخطاء الصورة | 4000..4020 | `image/errors.hpp:13` | REG-150، REG-160 |
 | `kWorkingFormat` | `rgba16_unorm_premul` | `image/pixel.hpp:82` | REG-150 |
 | `kDisplayFormat` | `rgba8_unorm_premul` | `image/pixel.hpp:84` | REG-150 |
 | `kIccMaxProfileBytes` | 4194304 (4 MiB) | `image/colour.hpp:180` | REG-150 |
 | `kIccHeaderBytes` | 128 | `image/colour.hpp:182` | REG-150 |
+| `kImageMaxDimension` | 300000 | `image/src/limits.hpp:26` | REG-160 |
+| `kImageMaxDecodedBytes` | 268435456 (256 MiB) | `image/src/limits.hpp:31` | REG-160 |
+| `kImageMaxFramesRead` | 1 | `image/src/limits.hpp:37` | REG-160 |
+| `kImageDecodeTimeBudgetMs` | 2000 | `image/src/limits.hpp:41` | REG-160 |
+| `kImageMaxFileBytes` | 1073741824 (1 GiB) | `image/src/limits.hpp:48` | REG-160 |
+| `format_id::webp` | 19 | `image/document.hpp:77` | REG-160 |
 
 ---
 

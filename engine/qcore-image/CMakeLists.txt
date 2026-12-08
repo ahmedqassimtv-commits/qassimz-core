@@ -49,6 +49,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_image_corpus.cpp
     tests/test_image_decode.cpp
     tests/test_image_webp.cpp
+    tests/test_image_webp_reference.cpp
     tests/test_image_document.cpp
     tests/test_image_icc.cpp
     tests/test_image_identify.cpp
@@ -86,7 +87,7 @@ if(QASSIMZ_BUILD_TESTS)
   endif()
 endif()
 
-if(WIN32)
+if(WIN32 AND QASSIMZ_BUILD_TESTS)
     target_sources(qcore-image-tests PRIVATE tests/win32/test_image_wic.cpp)
     target_link_libraries(qcore-image-tests PRIVATE ole32 windowscodecs)
 endif()

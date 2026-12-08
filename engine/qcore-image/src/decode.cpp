@@ -37,6 +37,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <span>
 #include <string>
 #include <utility>
@@ -226,7 +227,7 @@ result<header_probe> probe_tiff(std::span<const std::uint8_t> data) {
         visited.push_back(ifd_offset);
         const std::size_t entry_size = big_tiff ? 20 : 12;
         const std::size_t count_size = big_tiff ? 8 : 2;
-        if (ifd_offset + count_size > data.size()) {
+        if (ifd_offset > data.size() || data.size() - static_cast<std::size_t>(ifd_offset) < count_size) {
             return result<header_probe>::err(truncated("TIFF IFD offset runs past the end of the file"));
         }
         const std::uint64_t entry_count =
@@ -234,7 +235,12 @@ result<header_probe> probe_tiff(std::span<const std::uint8_t> data) {
                      : read_u16(data, static_cast<std::size_t>(ifd_offset), big_endian);
         const std::size_t entries_offset = static_cast<std::size_t>(ifd_offset) + count_size;
         const std::size_t next_offset_size = big_tiff ? 8 : 4;
-        if (entries_offset + entry_count * entry_size + next_offset_size > data.size()) {
+        // entry_count comes from the file. Multiply in 64 bits and compare
+        // against the bytes that are actually left, so neither the multiply
+        // nor the add can wrap.
+        const std::size_t remaining = data.size() - entries_offset;
+        if (remaining < next_offset_size ||
+            entry_count > static_cast<std::uint64_t>((remaining - next_offset_size) / entry_size)) {
             return result<header_probe>::err(truncated("TIFF IFD entries run past the end of the file"));
         }
         ++frames;

@@ -72,8 +72,11 @@ result<std::vector<std::uint8_t>> decode_vp8l_alpha(std::span<const std::uint8_t
 // VP8 lossy keyframe decode. Returns straight-alpha RGBA8 pixels with
 // opaque alpha; the caller applies ALPH alpha when present. The loop
 // filter is implemented in full (RFC 6386 section 15), and YUV-to-RGB
-// conversion with fancy chroma upsampling matches the reference decoder
-// (libwebp) exactly, which the corpus hashes prove.
+// conversion with fancy chroma upsampling follows the reference decoder
+// (libwebp). The corpus hashes pin the decoded pixels of the corpus files
+// only; agreement with libwebp on images outside the corpus is covered by
+// tests/test_image_webp_reference.cpp, whose expected values are hashes
+// produced by libwebp for a generated image set and checked in as numbers.
 result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitstream,
                                              const webp_limits& limits,
                                              std::uint32_t& width, std::uint32_t& height);

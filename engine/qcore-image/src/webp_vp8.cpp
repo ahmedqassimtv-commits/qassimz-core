@@ -98,10 +98,12 @@ public:
 private:
     int next_byte() {
         if (pos_ >= data_.size()) {
-            ++overread_;
-            if (overread_ > 32) {
-                exhausted_ = true;
-            }
+            // The reference decoder flags the end of the partition the first
+            // time it needs a byte it cannot read, and the frame is then
+            // refused as truncated. Returning zeros for the rest of the
+            // stream instead would let a payload truncated at bitstream level
+            // decode into a plausible but wrong image.
+            exhausted_ = true;
             return 0;
         }
         return data_[pos_++];
@@ -112,7 +114,6 @@ private:
     int range_ = 255;
     int value_ = 0;
     int shift_count_ = 0;
-    int overread_ = 0;
     bool exhausted_ = false;
 };
 
@@ -817,15 +818,28 @@ b_neighbors gather_b_neighbors(const frame_planes& planes, int mb_x, int mb_y, i
                 n.top[static_cast<std::size_t>(4 + i)] =
                     planes.y[static_cast<std::size_t>(y0 - 1) * stride + x0 + 4 + i];
             }
-        } else if (by == 0 && mb_x + 1 < mb_w && mb_y > 0) {
-            for (int i = 0; i < 4; ++i) {
-                n.top[static_cast<std::size_t>(4 + i)] =
-                    planes.y[static_cast<std::size_t>(y0 - 1) * stride + x0 + 4 + i];
+        } else if (mb_y > 0) {
+            // Rightmost block of the macroblock: the four pixels above it in
+            // the block row above are the pixels above the macroblock itself,
+            // which are decoded, so the reference decoder uses those four for
+            // every block row of the rightmost block. On the right frame
+            // border there is no macroblock to the right, so it uses the
+            // macroblock's own last top pixel four times.
+            const std::size_t top_row = static_cast<std::size_t>(mb_y * 16 - 1) * stride;
+            if (mb_x + 1 < mb_w) {
+                for (int i = 0; i < 4; ++i) {
+                    n.top[static_cast<std::size_t>(4 + i)] =
+                        planes.y[top_row + static_cast<std::size_t>(mb_x * 16 + 16 + i)];
+                }
+            } else {
+                const std::uint8_t last_top =
+                    planes.y[top_row + static_cast<std::size_t>(mb_x * 16 + 15)];
+                for (int i = 0; i < 4; ++i) {
+                    n.top[static_cast<std::size_t>(4 + i)] = last_top;
+                }
             }
         } else {
-            // Right-edge block below the top block row (or no MB above-
-            // right): the above-right pixels are not yet decoded and
-            // take the frame-edge value 127 (RFC 6386 section 12.3).
+            // Top macroblock row: the above-right pixels do not exist.
             for (int i = 0; i < 4; ++i) {
                 n.top[static_cast<std::size_t>(4 + i)] = 127;
             }
@@ -1232,7 +1246,7 @@ void reconstruct_mb(frame_planes& planes, const mb_info& mb, int mb_x, int mb_y,
     for (int by = 0; by < 2; ++by) {
         for (int bx = 0; bx < 2; ++bx) {
             std::array<std::int16_t, 16> residual{};
-      idct4x4(u_coeffs[static_cast<std::size_t>(by * 2 + bx)].data(), residual.data());
+            idct4x4(u_coeffs[static_cast<std::size_t>(by * 2 + bx)].data(), residual.data());
             add_residual(u_dst + by * 4 * uv_stride + bx * 4, uv_stride, residual.data());
             idct4x4(v_coeffs[static_cast<std::size_t>(by * 2 + bx)].data(), residual.data());
             add_residual(v_dst + by * 4 * uv_stride + bx * 4, uv_stride, residual.data());
@@ -1280,6 +1294,9 @@ result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitst
     auto header = parse_frame_header(mode_decoder);
     if (!header.has_value()) {
         return result<std::vector<std::uint8_t>>::err(header.error());
+    }
+    if (mode_decoder.exhausted()) {
+        return result<std::vector<std::uint8_t>>::err(truncated_error());
     }
     const int num_parts = header.value().num_token_partitions;
     const std::size_t sizes_offset = 10 + part0_size;
@@ -1414,13 +1431,28 @@ result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitst
                 contexts.left_u.fill(0);
                 contexts.left_v.fill(0);
             }
-    reconstruct_mb(planes, mb, mb_x, mb_y, mb_w, y_coeffs, u_coeffs, v_coeffs);
+            reconstruct_mb(planes, mb, mb_x, mb_y, mb_w, y_coeffs, u_coeffs, v_coeffs);
             mbs.push_back(mb);
         }
         if (mode_decoder.exhausted() || tokens.exhausted()) {
             return result<std::vector<std::uint8_t>>::err(truncated_error());
         }
-        filter_row(planes, header.value(), mbs, mb_w, mb_y);
+        // Filter the macroblock row two rows back, not this one. The loop
+        // filter rewrites the last four rows of the row above the edge it
+        // filters, and those rows are still needed unfiltered as prediction
+        // input for the next macroblock row. The reference decoder keeps an
+        // explicit copy of the samples above each row for the same reason;
+        // deferring the filter by two rows leaves those samples untouched and
+        // still runs the filter over already-filtered pixels above the edge,
+        // which is the order the filter expects.
+        if (mb_y >= 2) {
+            filter_row(planes, header.value(), mbs, mb_w, mb_y - 2);
+        }
+    }
+    for (int row = mb_h - 2; row < mb_h; ++row) {
+        if (row >= 0) {
+            filter_row(planes, header.value(), mbs, mb_w, row);
+        }
     }
 
     return result<std::vector<std::uint8_t>>::ok(yuv_to_rgba(planes, width, height));

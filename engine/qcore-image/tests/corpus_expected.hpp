@@ -78,6 +78,14 @@ inline constexpr corpus_negative kCorpusNegatives[] = {
     {"webp_lying.webp", errors::kImageDecodedTooLarge},
     {"psd_lying.psd", errors::kImageDecodedTooLarge},
     {"unknown.bin", errors::kImageUnsupportedFormat},
+    {"jpeg_truncated.jpg", errors::kImageTruncatedFile},
+    {"webp_vp8_truncated.webp", errors::kImageTruncatedFile},
+    // The ZIP and PDF readers report a damaged archive or trailer as a bad
+    // format (4020) rather than as truncation; the decode layer maps what
+    // the codec returns. Recorded here so the behaviour is pinned either way.
+    {"kra_truncated.kra", errors::kImageDecodeFailed},
+    {"ora_truncated.ora", errors::kImageDecodeFailed},
+    {"pdf_truncated.pdf", errors::kImageDecodeFailed},
 };
 
 inline constexpr std::uint64_t kOrientation6AppliedHash = 0x7d001ce4306ba8bdULL;

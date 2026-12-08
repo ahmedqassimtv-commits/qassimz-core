@@ -82,7 +82,10 @@ result<std::vector<chunk>> parse_chunks(std::span<const std::uint8_t> bytes) {
         chunks.push_back(item);
         offset = payload_offset + size + (size % 2);
     }
-    if (offset < riff_size && riff_size - offset >= 8) {
+    // The loop leaves at most seven trailing bytes, which are tolerated the
+    // way the reference decoder tolerates them. Landing past the end means the
+    // final odd-sized chunk is missing its pad byte, which is truncation.
+    if (offset > riff_size) {
         return result<std::vector<chunk>>::err(truncated_error());
     }
     return result<std::vector<chunk>>::ok(std::move(chunks));

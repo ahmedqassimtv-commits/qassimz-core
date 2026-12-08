@@ -683,7 +683,11 @@ result<std::vector<std::uint32_t>> apply_color_index(std::vector<std::uint32_t> 
                                                      std::uint32_t width,
                                                      std::uint32_t height,
                                                      const transform& item) {
-    std::vector<std::uint32_t> palette(static_cast<std::size_t>(item.num_colors), 0);
+    // The reference decoder expands the colour map to a fixed 256 entries
+    // and zero-fills the entries past num_colors, so an index at or above
+    // num_colors selects transparent black instead of failing the image.
+    // num_colors is read from eight bits, so it never exceeds 256.
+    std::vector<std::uint32_t> palette(256U, 0U);
     for (int i = 0; i < item.num_colors; ++i) {
         const std::uint32_t value = item.data[static_cast<std::size_t>(i)];
         palette[static_cast<std::size_t>(i)] =
@@ -693,9 +697,6 @@ result<std::vector<std::uint32_t>> apply_color_index(std::vector<std::uint32_t> 
     if (item.num_colors > 16) {
         for (std::size_t i = 0; i < out.size(); ++i) {
             const std::uint32_t index = (pixels[i] >> 8) & 0xffu;
-            if (index >= palette.size()) {
-                return result<std::vector<std::uint32_t>>::err(invalid_error("VP8L palette index out of range"));
-            }
             out[i] = palette[index];
         }
         return result<std::vector<std::uint32_t>>::ok(out);
@@ -712,9 +713,6 @@ result<std::vector<std::uint32_t>> apply_color_index(std::vector<std::uint32_t> 
             const int slot = static_cast<int>(x % static_cast<std::uint32_t>(per_byte));
             const int shift = bits_per_index * slot;
             const std::uint32_t index = (packed >> shift) & mask;
-            if (index >= palette.size()) {
-                return result<std::vector<std::uint32_t>>::err(invalid_error("VP8L palette index out of range"));
-            }
             out[static_cast<std::size_t>(y) * width + x] = palette[index];
         }
     }

@@ -160,7 +160,8 @@ struct ifd_write_entry {
   std::vector<std::uint8_t> raw_bytes;
 };
 
-qcore::result<std::vector<std::uint8_t>> lzw_decompress(std::span<const std::uint8_t> input) {
+qcore::result<std::vector<std::uint8_t>> lzw_decompress(std::span<const std::uint8_t> input,
+                                                        std::size_t max_output) {
   constexpr std::uint32_t kClearCode = 256U;
   constexpr std::uint32_t kEoiCode = 257U;
   constexpr std::uint32_t kFirstFree = 258U;
@@ -218,6 +219,10 @@ qcore::result<std::vector<std::uint8_t>> lzw_decompress(std::span<const std::uin
           qcore::make_error(errors::kBadFormat, "TIFF LZW code out of range", "image"));
     }
     output.insert(output.end(), entry.begin(), entry.end());
+    if (output.size() > max_output) {
+      return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
+          errors::kLimitExceeded, "TIFF LZW output exceeds the strip size", "image"));
+    }
     if (have_prev && next_code < kMaxCodes) {
       prefix[next_code] = static_cast<std::int32_t>(prev_code);
       suffix[next_code] = entry.front();
@@ -518,8 +523,11 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
   // If no Photoshop layers were present, decode baseline stripped/tiled pixels.
   if (doc.layers.empty()) {
     const std::size_t bpp = static_cast<std::size_t>(spp) * sample_bytes;
-    std::vector<std::uint8_t> pixels(
-        static_cast<std::size_t>(width) * height * bpp, 0U);
+    // A strip or tile can never decompress to more than the whole image, so
+    // this is the ceiling handed to the LZW decoder. Without it a few KB of
+    // LZW can expand without limit.
+    const std::size_t image_bytes = static_cast<std::size_t>(width) * height * bpp;
+    std::vector<std::uint8_t> pixels(image_bytes, 0U);
     const auto decompress_chunk =
         [&](std::uint32_t off,
             std::uint32_t cnt) -> qcore::result<std::vector<std::uint8_t>> {
@@ -536,11 +544,10 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
         return detail::zlib_decompress(slice);
       }
       if (compression == 5U) {
-      return lzw_decompress(slice);
-    }
-    return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
-          errors::kUnsupportedFeature, "unsupported TIFF compression",
-          "image"));
+        return lzw_decompress(slice, image_bytes);
+      }
+      return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
+          errors::kUnsupportedFeature, "unsupported TIFF compression", "image"));
     };
 
     if (tile_w > 0U && tile_h > 0U && !tile_offsets.empty()) {
