@@ -13,6 +13,7 @@
 #include "qcore/doc/command.hpp"
 #include "qcore/doc/errors.hpp"
 #include "qcore/doc/stack.hpp"
+#include "qcore/verify.hpp"
 
 namespace {
 
@@ -121,6 +122,7 @@ public:
             return qcore::result<void>::err(
                 qcore::make_error(kTestUndoFailed, "test undo failure", "qcore.doc.test"));
         }
+        QCORE_VERIFY(model_.text.size() >= payload_.size());
         model_.text.resize(model_.text.size() - payload_.size());
         return qcore::result<void>::ok();
     }

@@ -19,6 +19,7 @@
 
 #include "qcore/doc/command.hpp"
 #include "qcore/doc/stack.hpp"
+#include "qcore/verify.hpp"
 
 namespace {
 
@@ -122,6 +123,7 @@ public:
     }
 
     [[nodiscard]] qcore::result<void> undo() override {
+        QCORE_VERIFY(model_.text.size() >= payload_.size());
         model_.text.resize(model_.text.size() - payload_.size());
         return qcore::result<void>::ok();
     }
