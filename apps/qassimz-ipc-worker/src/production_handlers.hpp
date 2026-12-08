@@ -12,16 +12,18 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
+#include "document_payload.hpp"
 #include "qcore/ipc/router.hpp"
 #include "qcore/result.hpp"
 
 namespace qassimz::worker {
 
-// Registers worker.ping / worker.shutdown. `shutdown_requested`
-// is set by worker.shutdown so the worker loop can drain and
-// exit 0 (same mechanism as demo.shutdown).
+// Registers worker.ping / worker.shutdown / image.open_document.
+// `shutdown_requested` is set by worker.shutdown so the worker loop
+// can drain and exit 0 (same mechanism as demo.shutdown).
 inline qcore::result<void> register_production_handlers(
     qcore::ipc::router& router, bool& shutdown_requested) {
   auto ping_registered = router.register_handler(
@@ -42,6 +44,13 @@ inline qcore::result<void> register_production_handlers(
       });
   if (!shutdown_registered.has_value()) {
     return shutdown_registered;
+  }
+  auto open_document_registered = router.register_handler(
+      std::string(kOpenDocumentRequestType),
+      handle_open_document,
+      validate_open_document_payload);
+  if (!open_document_registered.has_value()) {
+    return open_document_registered;
   }
   return qcore::result<void>::ok();
 }

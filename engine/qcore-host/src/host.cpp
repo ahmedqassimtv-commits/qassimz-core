@@ -48,11 +48,13 @@
 #include "qcore/host/security.hpp"
 #include "qcore/host/storage_runtime.hpp"
 #include "qcore/host/worker_supervisor.hpp"
+#include "qcore/ipc/protocol.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/security/process_hardening.hpp"
 #include "qcore/verify.hpp"
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -101,6 +103,25 @@ std::map<const host*, host_test_state>& host_test_states() {
   return *states;
 }
 #endif
+
+thread_local bool g_in_worker_callback = false;
+
+class worker_callback_scope_guard {
+ public:
+  worker_callback_scope_guard() noexcept : previous_(g_in_worker_callback) {
+    g_in_worker_callback = true;
+  }
+  ~worker_callback_scope_guard() noexcept { g_in_worker_callback = previous_; }
+  worker_callback_scope_guard(const worker_callback_scope_guard&) = delete;
+  worker_callback_scope_guard& operator=(const worker_callback_scope_guard&) =
+      delete;
+  worker_callback_scope_guard(worker_callback_scope_guard&&) = delete;
+  worker_callback_scope_guard& operator=(worker_callback_scope_guard&&) =
+      delete;
+
+ private:
+  bool previous_ = false;
+};
 
 // Source tag for every log record from this file.
 inline constexpr const char* kLogSource = "host.host";
@@ -2211,6 +2232,63 @@ host_worker_status host::worker_status() const {
     status.failure_reason = status.last_error;
   }
   return status;
+}
+
+qcore::result<std::vector<std::uint8_t>> host::call_worker_sync(
+    std::string type, std::vector<std::uint8_t> payload,
+    std::chrono::milliseconds timeout) {
+  if (g_in_worker_callback) {
+    return qcore::result<std::vector<std::uint8_t>>::err(host_error(
+        qcore::errors::kInvalidArgument,
+        "call_worker_sync cannot be called from inside a worker callback"));
+  }
+  if (!options_.enable_worker || worker_ == nullptr) {
+    return qcore::result<std::vector<std::uint8_t>>::err(
+        host_error(qcore::ipc::errors::kIpcNotConnected,
+                   "worker is not enabled"));
+  }
+  const ::qcore::host::worker_status current = worker_->status();
+  if (current.state == worker_state::stopped ||
+      current.state == worker_state::stopping) {
+    return qcore::result<std::vector<std::uint8_t>>::err(
+        host_error(qcore::ipc::errors::kIpcNotConnected,
+                   "worker supervisor is stopped"));
+  }
+
+  struct sync_call_state {
+    std::mutex mutex;
+    std::condition_variable cv;
+    qcore::result<std::vector<std::uint8_t>> outcome =
+        qcore::result<std::vector<std::uint8_t>>::err(
+            host_error(qcore::ipc::errors::kIpcTimeout,
+                       "worker call timed out"));
+    bool done = false;
+  };
+  auto state = std::make_shared<sync_call_state>();
+  worker_->call(
+      std::move(type), std::move(payload),
+      [state](qcore::result<std::vector<std::uint8_t>> reply) {
+        const worker_callback_scope_guard guard;
+        {
+          std::lock_guard<std::mutex> lock(state->mutex);
+          state->outcome = std::move(reply);
+          state->done = true;
+        }
+        state->cv.notify_one();
+      });
+
+  const std::chrono::milliseconds bounded =
+      timeout < std::chrono::milliseconds::zero()
+          ? std::chrono::milliseconds::zero()
+          : timeout;
+  std::unique_lock<std::mutex> lock(state->mutex);
+  if (!state->cv.wait_for(lock, bounded,
+                          [&state] { return state->done; })) {
+    return qcore::result<std::vector<std::uint8_t>>::err(
+        host_error(qcore::ipc::errors::kIpcTimeout,
+                   "worker call timed out"));
+  }
+  return std::move(state->outcome);
 }
 
 void* host::window_handle() const noexcept {

@@ -16,15 +16,19 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "qcore/diagnostics.hpp"
 #include "qcore/host/activation.hpp"
 #include "qcore/host/bridge.hpp"
 #include "qcore/host/host.hpp"
+#include "qcore/json/json.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/path_text.hpp"
 #include "qcore/security/process_hardening.hpp"
@@ -33,6 +37,7 @@
 #include "association_win32.hpp"
 #include "command_line.hpp"
 #include "crash_notice.hpp"
+#include "document_open.hpp"
 #include "host_paths.hpp"
 #include "protocol_url.hpp"
 #include "single_instance_handoff.hpp"
@@ -553,7 +558,47 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
                     qcore::host::json_value::boolean(acknowledged)}}));
         },
         qcore::host::validate_empty_payload);
-    if (!registered_pending.has_value() || !registered_ack_doc.has_value()) {
+    const auto registered_open_doc = app_host->register_handler(
+        "host.open_document",
+        [host_cell](const qcore::host::json_value& payload) {
+          try {
+            qcore::host::host* const host_ptr = *host_cell;
+            if (host_ptr == nullptr) {
+              return qcore::result<qcore::host::json_value>::ok(
+                  qassimz::host_app::make_worker_failed_reply(
+                      qcore::errors::kInternal));
+            }
+            const std::string request_json = payload.to_string();
+            std::vector<std::uint8_t> request_bytes(request_json.begin(),
+                                                    request_json.end());
+            const qcore::result<std::vector<std::uint8_t>> reply =
+                host_ptr->call_worker_sync(
+                    "image.open_document", std::move(request_bytes),
+                    qassimz::host_app::kOpenDocumentWorkerTimeout);
+            if (!reply.has_value()) {
+              return qcore::result<qcore::host::json_value>::ok(
+                  qassimz::host_app::make_worker_failed_reply(
+                      reply.error().code));
+            }
+            const std::string reply_text(reply.value().begin(),
+                                         reply.value().end());
+            auto parsed = qcore::json::parse(reply_text);
+            if (!parsed.has_value() || !parsed.value().is_object()) {
+              return qcore::result<qcore::host::json_value>::ok(
+                  qassimz::host_app::make_worker_failed_reply(
+                      qcore::errors::kInternal));
+            }
+            return qcore::result<qcore::host::json_value>::ok(
+                std::move(parsed).take_value());
+          } catch (...) {
+            return qcore::result<qcore::host::json_value>::ok(
+                qassimz::host_app::make_worker_failed_reply(
+                    qcore::errors::kInternal));
+          }
+        },
+        qassimz::host_app::validate_open_document_request);
+    if (!registered_pending.has_value() || !registered_ack_doc.has_value() ||
+        !registered_open_doc.has_value()) {
       qcore::logging::logger::instance().warning(
           "activation bridge handlers could not be registered",
           "qassimz.host.activation");

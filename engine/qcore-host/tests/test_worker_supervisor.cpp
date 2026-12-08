@@ -1772,6 +1772,51 @@ TEST(WorkerSupervisor, D27_UnrequestedWorkerReportsDisabledState) {
   EXPECT_EQ(status.worker_pid, 0U);
 }
 
+// ORDER 57 (section 6.3): call_worker_sync returns kIpcNotConnected when
+// the host was created with enable_worker = false.
+TEST(WorkerSupervisor, CallWorkerSyncDisabledReturnsNotConnected) {
+  qcore::host::host_options options;
+  options.app_id = "QASSIMZ.Test";
+  options.enable_worker = false;
+
+  auto created = qcore::host::host::create(options);
+  ASSERT_TRUE(created.has_value()) << created.error().to_string();
+  auto app_host = std::move(created).take_value();
+  ASSERT_NE(app_host, nullptr);
+  if (app_host == nullptr) {
+    return;
+  }
+
+  const auto reply = app_host->call_worker_sync(
+      "worker.ping", std::vector<std::uint8_t>{'h', 'i'}, 1000ms);
+  ASSERT_FALSE(reply.has_value());
+  EXPECT_EQ(reply.error().code, qcore::ipc::errors::kIpcNotConnected);
+}
+
+// ORDER 57 (section 6.3): call_worker_sync completes a worker.ping round
+// trip against the test worker when the host has an active supervisor.
+TEST(WorkerSupervisor, CallWorkerSyncPingRoundTrip) {
+  qcore::host::host_options options;
+  options.app_id = "QASSIMZ.Test";
+  options.enable_worker = true;
+  options.worker_exe_path = worker_exe_path();
+  options.require_signed_worker = false;
+
+  auto created = qcore::host::host::create(options);
+  ASSERT_TRUE(created.has_value()) << created.error().to_string();
+  auto app_host = std::move(created).take_value();
+  ASSERT_NE(app_host, nullptr);
+  if (app_host == nullptr) {
+    return;
+  }
+
+  const std::vector<std::uint8_t> ping_payload{'h', 'i'};
+  const auto reply =
+      app_host->call_worker_sync("worker.ping", ping_payload, 5000ms);
+  ASSERT_TRUE(reply.has_value()) << reply.error().to_string();
+  EXPECT_EQ(reply.value(), ping_payload);
+}
+
 // D-28: deliver_degradations() must deliver the worker snapshot
 // captured at queue time rather than re-reading live state at
 // delivery time. Hold delivery via the D-09 re-entry guard while

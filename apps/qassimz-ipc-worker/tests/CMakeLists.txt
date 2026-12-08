@@ -34,6 +34,7 @@ gtest_discover_tests(qassimz-ipc-worker-tests
   PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
 add_executable(qassimz-ipc-worker-prod-tests
+  test_worker_document_payload.cpp
   test_worker_prod_handlers.cpp
 )
 # On non-Windows the worker app directory is not added (the exes
@@ -42,10 +43,13 @@ add_executable(qassimz-ipc-worker-prod-tests
 # so the prod test links shipped registration code on Linux too.
 if(NOT TARGET qassimz-ipc-worker-prod-objects)
   add_library(qassimz-ipc-worker-prod-objects OBJECT
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/document_payload.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/registration.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/token_load.cpp)
   target_link_libraries(qassimz-ipc-worker-prod-objects PUBLIC
+    qcore-image
     qcore-ipc
+    qcore-json
     qcore-security
   )
   target_include_directories(qassimz-ipc-worker-prod-objects PUBLIC
@@ -55,8 +59,13 @@ if(NOT TARGET qassimz-ipc-worker-prod-objects)
 endif()
 target_include_directories(qassimz-ipc-worker-prod-tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_definitions(qassimz-ipc-worker-prod-tests PRIVATE
+  QASSIMZ_IMAGE_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/engine/qcore-image/tests/fixtures"
+)
 target_link_libraries(qassimz-ipc-worker-prod-tests PRIVATE
+  qcore-image
   qcore-ipc
+  qcore-json
   # D-04: the shipped registration objects themselves, so
   # ProductionRegistrationHasNoDemoSurface exercises the code the
   # production exe links, not a header-only stand-in.

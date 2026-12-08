@@ -6,6 +6,7 @@ add_executable(qassimz-host WIN32
   src/association_win32.cpp
   src/command_line.cpp
   src/crash_notice.cpp
+  src/document_open.cpp
   src/document_router.cpp
   src/protocol_url.cpp
   src/single_instance_handoff.cpp
