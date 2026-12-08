@@ -121,7 +121,10 @@ int decode_tree(bool_decoder& decoder, const std::int8_t* tree, const std::uint8
     int node = 0;
     while (true) {
         const int bit = decoder.read(probs[node >> 1]);
-        const int next = tree[node + bit];
+        // The tree holds signed bytes; convert through unsigned char so the
+        // sign extension is arithmetic rather than implementation-defined.
+        const int raw = static_cast<int>(static_cast<std::uint8_t>(tree[node + bit]));
+        const int next = raw < 128 ? raw : raw - 256;
         if (next <= 0) {
             return -next;
         }
@@ -271,7 +274,7 @@ result<frame_header> parse_frame_header(bool_decoder& decoder) {
     if (decoder.exhausted()) {
         return result<frame_header>::err(truncated_error());
     }
-    return result<frame_header>::ok(std::move(header));
+    return result<frame_header>::ok(header);
 }
 
 struct quantizers {
@@ -306,7 +309,17 @@ quantizers make_quantizers(const frame_header& header, int segment) {
     return out;
 }
 
-int mb_filter_level(const frame_header& header, int segment, int y_mode) {
+// The segment index and the luma mode are both small integers that select a
+// filter delta; grouping them stops the two from being passed in the wrong
+// order.
+struct segment_mode {
+    int segment = 0;
+    int y_mode = 0;
+};
+
+int mb_filter_level(const frame_header& header, segment_mode mode) {
+    const int segment = mode.segment;
+    const int y_mode = mode.y_mode;
     int level = header.filter_level;
     if (header.seg_enabled) {
         const int feature = header.seg_lf[static_cast<std::size_t>(segment)];
@@ -323,7 +336,9 @@ int decode_token(bool_decoder& decoder, const std::uint8_t* probs, bool skip_eob
     int node = skip_eob_branch ? 2 : 0;
     while (true) {
         const int bit = decoder.read(probs[node >> 1]);
-        const int next = kCoeffTree[static_cast<std::size_t>(node + bit)];
+        const int raw =
+            static_cast<int>(static_cast<std::uint8_t>(kCoeffTree[static_cast<std::size_t>(node + bit)]));
+        const int next = raw < 128 ? raw : raw - 256;
         if (next <= 0) {
             return -next;
         }
@@ -351,8 +366,21 @@ struct block_result {
     bool nonzero = false;
 };
 
-block_result decode_block(bool_decoder& decoder, const frame_header& header, int type,
-                          int context, int dc_quant, int ac_quant, bool has_dc) {
+// The block type, its coefficient context and the two quantisers used for
+// it. Grouped because they are four small integers in a row.
+struct block_quant {
+    int type = 0;
+    int context = 0;
+    int dc = 0;
+    int ac = 0;
+};
+
+block_result decode_block(bool_decoder& decoder, const frame_header& header, block_quant quant,
+                          bool has_dc) {
+    const int type = quant.type;
+    const int context = quant.context;
+    const int dc_quant = quant.dc;
+    const int ac_quant = quant.ac;
     block_result out;
     out.coeffs.fill(0);
     int ctx = context;
@@ -797,8 +825,22 @@ void predict_8x8(int mode, const std::vector<std::uint8_t>& plane, int stride, i
     }
 }
 
-b_neighbors gather_b_neighbors(const frame_planes& planes, int mb_x, int mb_y, int mb_w,
-                               int bx, int by) {
+// One 4x4 block inside the frame: which macroblock, how wide the frame is in
+// macroblocks, and which block inside the macroblock.
+struct block_pos {
+    int mb_x = 0;
+    int mb_y = 0;
+    int mb_w = 0;
+    int bx = 0;
+    int by = 0;
+};
+
+b_neighbors gather_b_neighbors(const frame_planes& planes, block_pos pos) {
+    const int mb_x = pos.mb_x;
+    const int mb_y = pos.mb_y;
+    const int mb_w = pos.mb_w;
+    const int bx = pos.bx;
+    const int by = pos.by;
     b_neighbors n;
     const int stride = planes.y_stride;
     const int x0 = mb_x * 16 + bx * 4;
@@ -869,7 +911,8 @@ struct filter_params {
     int hev_threshold = 0;
 };
 
-filter_params make_filter_params(int level, int sharpness) {
+filter_params make_filter_params(int level, const frame_header& header) {
+    const int sharpness = header.sharpness;
     filter_params params;
     int interior = level;
     if (sharpness != 0) {
@@ -937,8 +980,21 @@ void subblock_adjust(std::array<int, 8>& p) {
 
 // Filter one vertical edge: pixels p[0..7] are columns x-4..x+3 for each
 // row in [y, y+count). mb_edge selects the macroblock-edge kernel.
-void filter_vertical_edge(std::vector<std::uint8_t>& plane, int stride, int x, int y,
-                          int count, const filter_params& params, bool mb_edge) {
+// One filter edge: the plane stride, the top-left sample of the edge and the
+// number of samples along it.
+struct edge_span {
+    int stride = 0;
+    int x = 0;
+    int y = 0;
+    int count = 0;
+};
+
+void filter_vertical_edge(std::vector<std::uint8_t>& plane, edge_span span,
+                          const filter_params& params, bool mb_edge) {
+    const int stride = span.stride;
+    const int x = span.x;
+    const int y = span.y;
+    const int count = span.count;
     const int edge_limit = mb_edge ? params.mbedge_limit : params.sub_bedge_limit;
     for (int row = 0; row < count; ++row) {
         std::uint8_t* base = &plane[static_cast<std::size_t>(y + row) * stride + x - 4];
@@ -962,8 +1018,12 @@ void filter_vertical_edge(std::vector<std::uint8_t>& plane, int stride, int x, i
     }
 }
 
-void filter_horizontal_edge(std::vector<std::uint8_t>& plane, int stride, int x, int y,
-                            int count, const filter_params& params, bool mb_edge) {
+void filter_horizontal_edge(std::vector<std::uint8_t>& plane, edge_span span,
+                            const filter_params& params, bool mb_edge) {
+    const int stride = span.stride;
+    const int x = span.x;
+    const int y = span.y;
+    const int count = span.count;
     const int edge_limit = mb_edge ? params.mbedge_limit : params.sub_bedge_limit;
     for (int col = 0; col < count; ++col) {
         std::array<int, 8> p{};
@@ -988,8 +1048,11 @@ void filter_horizontal_edge(std::vector<std::uint8_t>& plane, int stride, int x,
     }
 }
 
-void simple_filter_vertical(std::vector<std::uint8_t>& plane, int stride, int x, int y,
-                            int count, int edge_limit) {
+void simple_filter_vertical(std::vector<std::uint8_t>& plane, edge_span span, int edge_limit) {
+    const int stride = span.stride;
+    const int x = span.x;
+    const int y = span.y;
+    const int count = span.count;
     for (int row = 0; row < count; ++row) {
         std::uint8_t* base = &plane[static_cast<std::size_t>(y + row) * stride + x - 2];
         std::array<int, 8> p = {0, 0, base[0], base[1], base[2], base[3], 0, 0};
@@ -1002,8 +1065,11 @@ void simple_filter_vertical(std::vector<std::uint8_t>& plane, int stride, int x,
     }
 }
 
-void simple_filter_horizontal(std::vector<std::uint8_t>& plane, int stride, int x, int y,
-                              int count, int edge_limit) {
+void simple_filter_horizontal(std::vector<std::uint8_t>& plane, edge_span span, int edge_limit) {
+    const int stride = span.stride;
+    const int x = span.x;
+    const int y = span.y;
+    const int count = span.count;
     for (int col = 0; col < count; ++col) {
         std::array<int, 8> p{};
         p[2] = plane[static_cast<std::size_t>(y - 2) * stride + x + col];
@@ -1023,7 +1089,7 @@ void simple_filter_horizontal(std::vector<std::uint8_t>& plane, int stride, int 
 
 // Filters one macroblock row in the order VP8 specifies (RFC 6386
 // section 15.1): for each macroblock in the row, its vertical
-// macroblock edge, its vertical subblock edges, the horizontal
+// macroblock edge}, its vertical subblock edges, the horizontal
 // macroblock edge at its top, then its horizontal subblock edges.
 // Called after row mb_y is reconstructed so the next row's prediction
 // reads filtered pixels.
@@ -1033,68 +1099,53 @@ void filter_row(frame_planes& planes, const frame_header& header,
         const int x0 = mb_x * 16;
         const int cx0 = mb_x * 8;
         const mb_info& mb = mbs[static_cast<std::size_t>(mb_y * mb_w + mb_x)];
-        const int level = mb_filter_level(header, mb.segment, mb.y_mode);
+        const int level = mb_filter_level(header, {mb.segment, mb.y_mode});
         if (level > 0) {
-            const filter_params params = make_filter_params(level, header.sharpness);
+            const filter_params params = make_filter_params(level, header);
             const int y0 = mb_y * 16;
             const int cy0 = mb_y * 8;
             const bool filter_subblocks = mb.y_mode == 4 || !mb.skip;
             if (header.filter_type == 1) {
                 if (mb_x > 0) {
-                    simple_filter_vertical(planes.y, planes.y_stride, x0, y0, 16,
-                                            params.mbedge_limit);
+                    simple_filter_vertical(planes.y, {planes.y_stride, x0, y0, 16}, params.mbedge_limit);
                 }
                 if (filter_subblocks) {
                     for (int i = 1; i < 4; ++i) {
-                        simple_filter_vertical(planes.y, planes.y_stride, x0 + i * 4, y0, 16,
-                                               params.sub_bedge_limit);
+                        simple_filter_vertical(planes.y, {planes.y_stride, x0 + i * 4, y0, 16}, params.sub_bedge_limit);
                     }
                 }
                 if (mb_y > 0) {
-                    simple_filter_horizontal(planes.y, planes.y_stride, x0, y0, 16,
-                                                params.mbedge_limit);
+                    simple_filter_horizontal(planes.y, {planes.y_stride, x0, y0, 16}, params.mbedge_limit);
                 }
                 if (filter_subblocks) {
                     for (int i = 1; i < 4; ++i) {
-                        simple_filter_horizontal(planes.y, planes.y_stride, x0, y0 + i * 4, 16,
-                                                 params.sub_bedge_limit);
+                        simple_filter_horizontal(planes.y, {planes.y_stride, x0, y0 + i * 4, 16}, params.sub_bedge_limit);
                     }
                 }
             } else {
                 if (mb_x > 0) {
-                    filter_vertical_edge(planes.y, planes.y_stride, x0, y0, 16, params, true);
-                    filter_vertical_edge(planes.u, planes.uv_stride, cx0, cy0, 8, params,
-                                            true);
-                    filter_vertical_edge(planes.v, planes.uv_stride, cx0, cy0, 8, params,
-                                            true);
+                    filter_vertical_edge(planes.y, {planes.y_stride, x0, y0, 16}, params, true);
+                    filter_vertical_edge(planes.u, {planes.uv_stride, cx0, cy0, 8}, params, true);
+                    filter_vertical_edge(planes.v, {planes.uv_stride, cx0, cy0, 8}, params, true);
                 }
                 if (filter_subblocks) {
                     for (int i = 1; i < 4; ++i) {
-                        filter_vertical_edge(planes.y, planes.y_stride, x0 + i * 4, y0, 16,
-                                                params, false);
+                        filter_vertical_edge(planes.y, {planes.y_stride, x0 + i * 4, y0, 16}, params, false);
                     }
-                    filter_vertical_edge(planes.u, planes.uv_stride, cx0 + 4, cy0, 8, params,
-                                            false);
-                    filter_vertical_edge(planes.v, planes.uv_stride, cx0 + 4, cy0, 8, params,
-                                            false);
+                    filter_vertical_edge(planes.u, {planes.uv_stride, cx0 + 4, cy0, 8}, params, false);
+                    filter_vertical_edge(planes.v, {planes.uv_stride, cx0 + 4, cy0, 8}, params, false);
                 }
                 if (mb_y > 0) {
-                    filter_horizontal_edge(planes.y, planes.y_stride, x0, y0, 16, params,
-                                            true);
-                    filter_horizontal_edge(planes.u, planes.uv_stride, cx0, cy0, 8, params,
-                                            true);
-                    filter_horizontal_edge(planes.v, planes.uv_stride, cx0, cy0, 8, params,
-                                            true);
+                    filter_horizontal_edge(planes.y, {planes.y_stride, x0, y0, 16}, params, true);
+                    filter_horizontal_edge(planes.u, {planes.uv_stride, cx0, cy0, 8}, params, true);
+                    filter_horizontal_edge(planes.v, {planes.uv_stride, cx0, cy0, 8}, params, true);
                 }
                 if (filter_subblocks) {
                     for (int i = 1; i < 4; ++i) {
-                        filter_horizontal_edge(planes.y, planes.y_stride, x0, y0 + i * 4, 16,
-                                               params, false);
+                        filter_horizontal_edge(planes.y, {planes.y_stride, x0, y0 + i * 4, 16}, params, false);
                     }
-                    filter_horizontal_edge(planes.u, planes.uv_stride, cx0, cy0 + 4, 8, params,
-                                           false);
-                    filter_horizontal_edge(planes.v, planes.uv_stride, cx0, cy0 + 4, 8, params,
-                                           false);
+                    filter_horizontal_edge(planes.u, {planes.uv_stride, cx0, cy0 + 4, 8}, params, false);
+                    filter_horizontal_edge(planes.v, {planes.uv_stride, cx0, cy0 + 4, 8}, params, false);
                 }
             }
         }
@@ -1219,7 +1270,7 @@ void reconstruct_mb(frame_planes& planes, const mb_info& mb, int mb_x, int mb_y,
         for (int by = 0; by < 4; ++by) {
             for (int bx = 0; bx < 4; ++bx) {
                 std::uint8_t* block = y_dst + by * 4 * stride + bx * 4;
-                const b_neighbors neighbors = gather_b_neighbors(planes, mb_x, mb_y, mb_w, bx, by);
+                const b_neighbors neighbors = gather_b_neighbors(planes, {mb_x, mb_y, mb_w, bx, by});
                 predict_b_block(mb.b_modes[static_cast<std::size_t>(by * 4 + bx)], neighbors,
 
                                 block, stride);
@@ -1282,8 +1333,7 @@ result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitst
     if (width == 0 || height == 0) {
         return result<std::vector<std::uint8_t>>::err(invalid_error("VP8 dimensions must be positive"));
     }
-    auto gate = checked_decoded_bytes(width, height, 8, limits.max_dimension,
-                                      limits.max_decoded_bytes);
+    auto gate = checked_decoded_bytes({width, height, 8, limits.max_dimension, limits.max_decoded_bytes});
     if (!gate.has_value()) {
         return result<std::vector<std::uint8_t>>::err(gate.error());
     }
@@ -1367,8 +1417,7 @@ result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitst
                 if (mb.y_mode != 4) {
                     const int ctx = contexts.above_y2[static_cast<std::size_t>(mb_x)] +
                                     contexts.left_y2;
-                    const block_result y2 = decode_block(tokens, header.value(), 1, ctx, quant.y2_dc,
-                                                         quant.y2_ac, true);
+                    const block_result y2 = decode_block(tokens, header.value(), {1, ctx, quant.y2_dc, quant.y2_ac}, true);
                     walsh4x4(y2.coeffs.data(), dc_values.data());
                     contexts.above_y2[static_cast<std::size_t>(mb_x)] = y2.nonzero ? 1 : 0;
                     contexts.left_y2 = y2.nonzero ? 1 : 0;
@@ -1379,8 +1428,7 @@ result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitst
                             contexts.above_y[static_cast<std::size_t>(mb_x * 4 + bx)] +
                             contexts.left_y[static_cast<std::size_t>(by)];
                         const bool is_b_pred = mb.y_mode == 4;
-                        block_result block = decode_block(tokens, header.value(), is_b_pred ? 3 : 0, ctx,
-                                                          quant.y1_dc, quant.y1_ac, is_b_pred);
+                        block_result block = decode_block(tokens, header.value(), {is_b_pred ? 3 : 0, ctx, quant.y1_dc, quant.y1_ac}, is_b_pred);
                         if (!is_b_pred) {
                             block.coeffs[0] = dc_values[static_cast<std::size_t>(by * 4 + bx)];
                         }
@@ -1396,8 +1444,7 @@ result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitst
                     const int u_ctx =
                         contexts.above_u[static_cast<std::size_t>(mb_x * 2 + bx)] +
                         contexts.left_u[static_cast<std::size_t>(by)];
-                    const block_result ublock = decode_block(tokens, header.value(), 2, u_ctx,
-                                                             quant.uv_dc, quant.uv_ac, true);
+                    const block_result ublock = decode_block(tokens, header.value(), {2, u_ctx, quant.uv_dc, quant.uv_ac}, true);
                     u_coeffs[static_cast<std::size_t>(by * 2 + bx)] = ublock.coeffs;
                     contexts.above_u[static_cast<std::size_t>(mb_x * 2 + bx)] =
                         ublock.nonzero ? 1 : 0;
@@ -1409,8 +1456,7 @@ result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitst
                     const int v_ctx =
                         contexts.above_v[static_cast<std::size_t>(mb_x * 2 + bx)] +
                         contexts.left_v[static_cast<std::size_t>(by)];
-                    const block_result vblock = decode_block(tokens, header.value(), 2, v_ctx,
-                                                             quant.uv_dc, quant.uv_ac, true);
+                    const block_result vblock = decode_block(tokens, header.value(), {2, v_ctx, quant.uv_dc, quant.uv_ac}, true);
                     v_coeffs[static_cast<std::size_t>(by * 2 + bx)] = vblock.coeffs;
                     contexts.above_v[static_cast<std::size_t>(mb_x * 2 + bx)] =
                         vblock.nonzero ? 1 : 0;

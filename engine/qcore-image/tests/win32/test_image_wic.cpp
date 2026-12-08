@@ -20,7 +20,7 @@
 #include <cstring>
 #include <vector>
 
-#include "image_test_util.hpp"
+#include "../image_test_util.hpp"
 #include "qcore/image/decode.hpp"
 #include "qcore/image/errors.hpp"
 

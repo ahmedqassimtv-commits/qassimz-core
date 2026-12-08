@@ -9,57 +9,60 @@
 
 namespace qcore::image::corpus {
 
+// Field order is by alignment: the three 8-byte members first, then the
+// 4-byte ones, then the small ones, so the table has no padding between
+// rows. The initialiser order below matches this order.
 struct corpus_case {
     const char* file;
-    source_format format;
+    std::uint64_t hash;
+    std::uint64_t profile_hash;
     std::uint32_t width;
     std::uint32_t height;
-    std::uint64_t hash;
-    bool assumed_srgb;
-    bool has_profile;
     std::uint32_t frame_count;
     std::uint32_t orientation_reported;
-    std::uint64_t profile_hash;
     std::uint32_t profile_size;
+    source_format format;
+    bool assumed_srgb;
+    bool has_profile;
     bool wic_parity;
 };
 
 inline constexpr corpus_case kCorpusCases[] = {
-    {"tiff_rgb8.tif", source_format::tiff, 37U, 23U, 0x9443bbbb77b1acadULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, true},
-    {"tiff_rgb16.tif", source_format::tiff, 29U, 19U, 0x3e36771f8aaa6864ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, true},
-    {"tiff_tiled.tif", source_format::tiff, 40U, 32U, 0x7946c49c8caec1f9ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, true},
-    {"tiff_lzw.tif", source_format::tiff, 33U, 21U, 0x089ae6204c8772cbULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, true},
-    {"tiff_deflate.tif", source_format::tiff, 33U, 21U, 0xfc3ebac58952ed25ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, true},
-    {"tiff_icc.tif", source_format::tiff, 31U, 17U, 0xf9d2d64440abad36ULL, false, true, 1U, 1U, 0xb2f6464dacbceaf3ULL, 508U, false},
-    {"tiff_orientation6.tif", source_format::tiff, 26U, 14U, 0xf2d3f20295d3d1a5ULL, true, false, 1U, 6U, 0x0000000000000000ULL, 0U, false},
-    {"tiff_gray8.tif", source_format::tiff, 24U, 16U, 0x01c604a3cbac359fULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, true},
-    {"tiff_multipage.tif", source_format::tiff, 20U, 12U, 0x7a36a89734c86865ULL, true, false, 2U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"png_rgba8.png", source_format::png, 35U, 22U, 0x41360d9dc27d5ac9ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, true},
-    {"png_rgba8_semi.png", source_format::png, 35U, 22U, 0x9be6c3c2bb077f4bULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"png_rgb16.png", source_format::png, 27U, 18U, 0xfd0794e286a7c530ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, true},
-    {"png_palette.png", source_format::png, 30U, 20U, 0x16eb81de8ef4b725ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, true},
-    {"png_iccp.png", source_format::png, 31U, 17U, 0xb168a8aaa10e453cULL, false, true, 1U, 1U, 0xb2f6464dacbceaf3ULL, 508U, false},
-    {"png_gray8.png", source_format::png, 24U, 16U, 0x4f37e22dd7b8cee5ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, true},
-    {"png_apng.png", source_format::png, 22U, 14U, 0x4c53b321987adcfdULL, true, false, 2U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"webp_lossless_rgb.webp", source_format::webp, 41U, 27U, 0x43bf41139431f2cdULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"webp_lossless_rgba.webp", source_format::webp, 39U, 25U, 0xb84aa8336ec85e2aULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"webp_lossless_palette.webp", source_format::webp, 28U, 18U, 0x50912890341a13e7ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"webp_lossless_small.webp", source_format::webp, 3U, 2U, 0xac74ebd27ecc13afULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"webp_lossy_q90.webp", source_format::webp, 48U, 32U, 0x3640f810e84c5df5ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"webp_lossy_alpha.webp", source_format::webp, 44U, 30U, 0xb4eff6012b76952bULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"webp_iccp.webp", source_format::webp, 31U, 17U, 0xbd4eaa43fc2c6b4dULL, false, true, 1U, 1U, 0xb2f6464dacbceaf3ULL, 508U, false},
-    {"webp_animated.webp", source_format::webp, 36U, 24U, 0xaad6d85febc67099ULL, true, false, 3U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"webp_exif_xmp.webp", source_format::webp, 30U, 20U, 0xe06b49d01d771093ULL, true, false, 1U, 6U, 0x0000000000000000ULL, 0U, false},
-    {"psd_groups.psd", source_format::psd, 200U, 200U, 0x8f0db60eb2fd6cf0ULL, false, true, 1U, 1U, 0x15f0d93d5a6c822fULL, 3144U, false},
-    {"psb_64bit.psb", source_format::psb, 413U, 413U, 0xa395693be0167f37ULL, false, true, 1U, 1U, 0x15f0d93d5a6c822fULL, 3144U, false},
-    {"psd_rle.psd", source_format::psd, 200U, 200U, 0x785c11bc6770d54fULL, false, true, 1U, 1U, 0x15f0d93d5a6c822fULL, 3144U, false},
-    {"kra_layers.kra", source_format::kra, 24U, 16U, 0x936ca8f8ac7037a2ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"pdn_layers.pdn", source_format::pdn, 24U, 16U, 0x936ca8f8ac7037a2ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"ora_single.ora", source_format::ora, 24U, 16U, 0x07c045c9a6c4de05ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"xcf_layers.xcf", source_format::xcf, 40U, 30U, 0x4cbb1b1453755817ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"svg_rects.svg", source_format::svg, 24U, 16U, 0xfdf56be0c2569f65ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"pdf_image.pdf", source_format::pdf, 24U, 16U, 0x07c045c9a6c4de05ULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
-    {"jpeg_rgb.jpg", source_format::jpeg, 40U, 28U, 0xa5095123eeff64cdULL, true, false, 1U, 1U, 0x0000000000000000ULL, 0U, false},
+    {"tiff_rgb8.tif", 0x9443bbbb77b1acadULL, 0x0000000000000000ULL, 37U, 23U, 1U, 1U, 0U, source_format::tiff, true, false, true},
+    {"tiff_rgb16.tif", 0x3e36771f8aaa6864ULL, 0x0000000000000000ULL, 29U, 19U, 1U, 1U, 0U, source_format::tiff, true, false, true},
+    {"tiff_tiled.tif", 0x7946c49c8caec1f9ULL, 0x0000000000000000ULL, 40U, 32U, 1U, 1U, 0U, source_format::tiff, true, false, true},
+    {"tiff_lzw.tif", 0x089ae6204c8772cbULL, 0x0000000000000000ULL, 33U, 21U, 1U, 1U, 0U, source_format::tiff, true, false, true},
+    {"tiff_deflate.tif", 0xfc3ebac58952ed25ULL, 0x0000000000000000ULL, 33U, 21U, 1U, 1U, 0U, source_format::tiff, true, false, true},
+    {"tiff_icc.tif", 0xf9d2d64440abad36ULL, 0xb2f6464dacbceaf3ULL, 31U, 17U, 1U, 1U, 508U, source_format::tiff, false, true, false},
+    {"tiff_orientation6.tif", 0xf2d3f20295d3d1a5ULL, 0x0000000000000000ULL, 26U, 14U, 1U, 6U, 0U, source_format::tiff, true, false, false},
+    {"tiff_gray8.tif", 0x01c604a3cbac359fULL, 0x0000000000000000ULL, 24U, 16U, 1U, 1U, 0U, source_format::tiff, true, false, true},
+    {"tiff_multipage.tif", 0x7a36a89734c86865ULL, 0x0000000000000000ULL, 20U, 12U, 2U, 1U, 0U, source_format::tiff, true, false, false},
+    {"png_rgba8.png", 0x41360d9dc27d5ac9ULL, 0x0000000000000000ULL, 35U, 22U, 1U, 1U, 0U, source_format::png, true, false, true},
+    {"png_rgba8_semi.png", 0x9be6c3c2bb077f4bULL, 0x0000000000000000ULL, 35U, 22U, 1U, 1U, 0U, source_format::png, true, false, false},
+    {"png_rgb16.png", 0xfd0794e286a7c530ULL, 0x0000000000000000ULL, 27U, 18U, 1U, 1U, 0U, source_format::png, true, false, true},
+    {"png_palette.png", 0x16eb81de8ef4b725ULL, 0x0000000000000000ULL, 30U, 20U, 1U, 1U, 0U, source_format::png, true, false, true},
+    {"png_iccp.png", 0xb168a8aaa10e453cULL, 0xb2f6464dacbceaf3ULL, 31U, 17U, 1U, 1U, 508U, source_format::png, false, true, false},
+    {"png_gray8.png", 0x4f37e22dd7b8cee5ULL, 0x0000000000000000ULL, 24U, 16U, 1U, 1U, 0U, source_format::png, true, false, true},
+    {"png_apng.png", 0x4c53b321987adcfdULL, 0x0000000000000000ULL, 22U, 14U, 2U, 1U, 0U, source_format::png, true, false, false},
+    {"webp_lossless_rgb.webp", 0x43bf41139431f2cdULL, 0x0000000000000000ULL, 41U, 27U, 1U, 1U, 0U, source_format::webp, true, false, false},
+    {"webp_lossless_rgba.webp", 0xb84aa8336ec85e2aULL, 0x0000000000000000ULL, 39U, 25U, 1U, 1U, 0U, source_format::webp, true, false, false},
+    {"webp_lossless_palette.webp", 0x50912890341a13e7ULL, 0x0000000000000000ULL, 28U, 18U, 1U, 1U, 0U, source_format::webp, true, false, false},
+    {"webp_lossless_small.webp", 0xac74ebd27ecc13afULL, 0x0000000000000000ULL, 3U, 2U, 1U, 1U, 0U, source_format::webp, true, false, false},
+    {"webp_lossy_q90.webp", 0x3640f810e84c5df5ULL, 0x0000000000000000ULL, 48U, 32U, 1U, 1U, 0U, source_format::webp, true, false, false},
+    {"webp_lossy_alpha.webp", 0xb4eff6012b76952bULL, 0x0000000000000000ULL, 44U, 30U, 1U, 1U, 0U, source_format::webp, true, false, false},
+    {"webp_iccp.webp", 0xbd4eaa43fc2c6b4dULL, 0xb2f6464dacbceaf3ULL, 31U, 17U, 1U, 1U, 508U, source_format::webp, false, true, false},
+    {"webp_animated.webp", 0xaad6d85febc67099ULL, 0x0000000000000000ULL, 36U, 24U, 3U, 1U, 0U, source_format::webp, true, false, false},
+    {"webp_exif_xmp.webp", 0xe06b49d01d771093ULL, 0x0000000000000000ULL, 30U, 20U, 1U, 6U, 0U, source_format::webp, true, false, false},
+    {"psd_groups.psd", 0x8f0db60eb2fd6cf0ULL, 0x15f0d93d5a6c822fULL, 200U, 200U, 1U, 1U, 3144U, source_format::psd, false, true, false},
+    {"psb_64bit.psb", 0xa395693be0167f37ULL, 0x15f0d93d5a6c822fULL, 413U, 413U, 1U, 1U, 3144U, source_format::psb, false, true, false},
+    {"psd_rle.psd", 0x785c11bc6770d54fULL, 0x15f0d93d5a6c822fULL, 200U, 200U, 1U, 1U, 3144U, source_format::psd, false, true, false},
+    {"kra_layers.kra", 0x936ca8f8ac7037a2ULL, 0x0000000000000000ULL, 24U, 16U, 1U, 1U, 0U, source_format::kra, true, false, false},
+    {"pdn_layers.pdn", 0x936ca8f8ac7037a2ULL, 0x0000000000000000ULL, 24U, 16U, 1U, 1U, 0U, source_format::pdn, true, false, false},
+    {"ora_single.ora", 0x07c045c9a6c4de05ULL, 0x0000000000000000ULL, 24U, 16U, 1U, 1U, 0U, source_format::ora, true, false, false},
+    {"xcf_layers.xcf", 0x4cbb1b1453755817ULL, 0x0000000000000000ULL, 40U, 30U, 1U, 1U, 0U, source_format::xcf, true, false, false},
+    {"svg_rects.svg", 0xfdf56be0c2569f65ULL, 0x0000000000000000ULL, 24U, 16U, 1U, 1U, 0U, source_format::svg, true, false, false},
+    {"pdf_image.pdf", 0x07c045c9a6c4de05ULL, 0x0000000000000000ULL, 24U, 16U, 1U, 1U, 0U, source_format::pdf, true, false, false},
+    {"jpeg_rgb.jpg", 0xa5095123eeff64cdULL, 0x0000000000000000ULL, 40U, 28U, 1U, 1U, 0U, source_format::jpeg, true, false, false},
 };
 
 struct corpus_negative {

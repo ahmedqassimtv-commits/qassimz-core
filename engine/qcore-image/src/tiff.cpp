@@ -166,8 +166,11 @@ qcore::result<std::vector<std::uint8_t>> lzw_decompress(std::span<const std::uin
   constexpr std::uint32_t kEoiCode = 257U;
   constexpr std::uint32_t kFirstFree = 258U;
   constexpr std::uint32_t kMaxCodes = 4096U;
-  std::array<std::int32_t, kMaxCodes> prefix{};
-  std::array<std::uint8_t, kMaxCodes> suffix{};
+  // Heap, not stack: two 4096-entry tables are 20 KB of frame, which MSVC
+  // /analyze rejects (C6262). A vector per call keeps the decoder free of
+  // shared mutable state, so it stays safe to run on several threads.
+  std::vector<std::int32_t> prefix(kMaxCodes, 0);
+  std::vector<std::uint8_t> suffix(kMaxCodes, 0);
   const auto reset_table = [&]() {
     for (std::uint32_t i = 0; i < 256U; ++i) {
       prefix[i] = -1;
@@ -238,10 +241,31 @@ qcore::result<std::vector<std::uint8_t>> lzw_decompress(std::span<const std::uin
   return qcore::result<std::vector<std::uint8_t>>::ok(std::move(output));
 }
 
-std::optional<qcore::error> apply_predictor(std::span<std::uint8_t> chunk, std::size_t row_samples,
-                                            std::size_t rows, std::uint32_t spp, std::uint32_t bps,
-                                            std::uint16_t sample_format, bool le,
-                                            std::uint16_t predictor, std::uint16_t compression) {
+// The two TIFF codec parameters that decide whether a predictor applies.
+struct predictor_codec {
+  std::uint16_t predictor = 1;
+  std::uint16_t compression = 1;
+};
+
+// Row geometry of the tile being de-predicted.
+struct predictor_geometry {
+  std::size_t row_samples = 0;
+  std::uint32_t spp = 1;
+  std::size_t rows = 0;
+  std::uint32_t bps = 1;
+  std::uint16_t sample_format = 1;
+};
+
+std::optional<qcore::error> apply_predictor(std::span<std::uint8_t> chunk,
+                                            predictor_geometry geometry, bool le,
+                                            predictor_codec codec) {
+  const std::size_t row_samples = geometry.row_samples;
+  const std::uint32_t spp = geometry.spp;
+  const std::size_t rows = geometry.rows;
+  const std::uint32_t bps = geometry.bps;
+  const std::uint16_t sample_format = geometry.sample_format;
+  const std::uint16_t predictor = codec.predictor;
+  const std::uint16_t compression = codec.compression;
   if (predictor == 1U) {
     return std::nullopt;
   }
@@ -567,7 +591,9 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
           auto tdata = std::move(chunk).take_value();
         const std::size_t tile_row_bytes = static_cast<std::size_t>(tile_w) * bpp;
         const std::size_t tile_rows = tile_row_bytes == 0U ? 0U : std::min<std::size_t>(tile_h, tdata.size() / tile_row_bytes);
-        if (auto perr = apply_predictor(std::span<std::uint8_t>(tdata.data(), tile_rows * tile_row_bytes), static_cast<std::size_t>(tile_w) * spp, tile_rows, spp, bps, sample_format, le, predictor, compression); perr.has_value()) {
+        if (auto perr = apply_predictor(std::span<std::uint8_t>(tdata.data(), tile_rows * tile_row_bytes),
+                     {static_cast<std::size_t>(tile_w) * spp, spp, tile_rows, bps, sample_format}, le,
+                     {predictor, compression}); perr.has_value()) {
           return qcore::result<image_document>::err(*perr);
         }
           for (std::uint32_t py = 0; py < tile_h; ++py) {
@@ -611,7 +637,9 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
                                   static_cast<std::size_t>(rows) * width * bpp);
     const std::size_t row_bytes = static_cast<std::size_t>(width) * bpp;
     const std::size_t full_rows = row_bytes == 0U ? 0U : copy_bytes / row_bytes;
-    if (auto perr = apply_predictor(std::span<std::uint8_t>(sdata.data(), full_rows * row_bytes), static_cast<std::size_t>(width) * spp, full_rows, spp, bps, sample_format, le, predictor, compression); perr.has_value()) {
+    if (auto perr = apply_predictor(std::span<std::uint8_t>(sdata.data(), full_rows * row_bytes),
+                     {static_cast<std::size_t>(width) * spp, spp, full_rows, bps, sample_format}, le,
+                     {predictor, compression}); perr.has_value()) {
       return qcore::result<image_document>::err(*perr);
     }
         std::memcpy(pixels.data() + static_cast<std::size_t>(cur_y) * width * bpp,

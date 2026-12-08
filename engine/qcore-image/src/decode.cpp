@@ -187,7 +187,7 @@ result<header_probe> probe_png(std::span<const std::uint8_t> data) {
     if (!saw_iend) {
         return result<header_probe>::err(truncated("PNG file has no IEND chunk"));
     }
-    return result<header_probe>::ok(std::move(probe));
+    return result<header_probe>::ok(probe);
 }
 
 result<header_probe> probe_tiff(std::span<const std::uint8_t> data) {
@@ -319,7 +319,7 @@ result<header_probe> probe_tiff(std::span<const std::uint8_t> data) {
     }
     probe.frame_count = frames;
     probe.probed = true;
-    return result<header_probe>::ok(std::move(probe));
+    return result<header_probe>::ok(probe);
 }
 
 result<header_probe> probe_psd(std::span<const std::uint8_t> data) {
@@ -358,7 +358,7 @@ result<header_probe> probe_psd(std::span<const std::uint8_t> data) {
     if (offset + 2 > data.size()) {
         return result<header_probe>::err(truncated("PSD merged image data missing"));
     }
-    return result<header_probe>::ok(std::move(probe));
+    return result<header_probe>::ok(probe);
 }
 
 result<header_probe> probe_jpeg(std::span<const std::uint8_t> data) {
@@ -393,14 +393,14 @@ result<header_probe> probe_jpeg(std::span<const std::uint8_t> data) {
             probe.height = read_u16(data, offset + 5, true);
             probe.width = read_u16(data, offset + 7, true);
             probe.probed = true;
-            return result<header_probe>::ok(std::move(probe));
+            return result<header_probe>::ok(probe);
         }
         if (marker == 0xda) {
             break;
         }
         offset += 2 + length;
     }
-    return result<header_probe>::ok(std::move(probe));
+    return result<header_probe>::ok(probe);
 }
 
 std::uint32_t exif_orientation(std::span<const std::uint8_t> exif) {
@@ -551,9 +551,17 @@ result<std::vector<std::uint16_t>> layer_to_rgba16(const layer& item,
     return result<std::vector<std::uint16_t>>::ok(std::move(out));
 }
 
-void composite_over(std::vector<std::uint16_t>& canvas, std::uint32_t canvas_width,
-                    std::uint32_t canvas_height, const std::vector<std::uint16_t>& layer_pixels,
-                    const layer& item, std::uint32_t opacity) {
+// Canvas size in pixels for the flattening pass.
+struct canvas_size {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
+void composite_over(std::vector<std::uint16_t>& canvas, canvas_size size,
+                    const std::vector<std::uint16_t>& layer_pixels, const layer& item,
+                    std::uint32_t opacity) {
+    const std::uint32_t canvas_width = size.width;
+    const std::uint32_t canvas_height = size.height;
     for (std::uint32_t y = 0; y < item.height; ++y) {
         const std::int64_t dst_y = static_cast<std::int64_t>(item.y) + y;
         if (dst_y < 0 || dst_y >= canvas_height) {
@@ -615,7 +623,7 @@ result<void> composite_layers(const std::vector<layer>& layers,
         if (!pixels.has_value()) {
             return result<void>::err(pixels.error());
         }
-        composite_over(canvas, canvas_width, canvas_height, pixels.value(), item, opacity);
+        composite_over(canvas, {canvas_width, canvas_height}, pixels.value(), item, opacity);
     }
     return result<void>::ok();
 }
@@ -911,9 +919,7 @@ result<decoded_parts> decode_document_bytes(std::span<const std::uint8_t> data,
         }
         probe = probed.value();
         if (probe.probed) {
-            auto gate = detail::checked_decoded_bytes(probe.width, probe.height, 8,
-                                                      options.max_dimension,
-                                                      options.max_decoded_bytes);
+            auto gate = detail::checked_decoded_bytes({probe.width, probe.height, 8, options.max_dimension, options.max_decoded_bytes});
             if (!gate.has_value()) {
                 return result<decoded_parts>::err(gate.error());
             }
@@ -965,8 +971,8 @@ result<decoded_parts> decode_document_bytes(std::span<const std::uint8_t> data,
     if (auto step = time_budget.check(); !step.has_value()) {
         return result<decoded_parts>::err(step.error());
     }
-    auto gate = detail::checked_decoded_bytes(document.value().width, document.value().height, 8,
-                                              options.max_dimension, options.max_decoded_bytes);
+    auto gate = detail::checked_decoded_bytes({document.value().width, document.value().height, 8,
+                                               options.max_dimension, options.max_decoded_bytes});
     if (!gate.has_value()) {
         return result<decoded_parts>::err(gate.error());
     }
@@ -1011,8 +1017,8 @@ result<decoded_parts> decode_webp_bytes(std::span<const std::uint8_t> data,
     if (!probe.has_value()) {
         return result<decoded_parts>::err(probe.error());
     }
-    auto gate = detail::checked_decoded_bytes(probe.value().width, probe.value().height, 8,
-                                              options.max_dimension, options.max_decoded_bytes);
+    auto gate = detail::checked_decoded_bytes({probe.value().width, probe.value().height, 8,
+                                               options.max_dimension, options.max_decoded_bytes});
     if (!gate.has_value()) {
         return result<decoded_parts>::err(gate.error());
     }
@@ -1042,10 +1048,10 @@ result<decoded_parts> decode_webp_bytes(std::span<const std::uint8_t> data,
         return result<decoded_parts>::err(straight16.error());
     }
     decoded_parts parts;
-    parts.straight = std::move(straight16).take_value();
-    parts.embedded_profile = std::move(decoded.value().icc_profile);
-    parts.exif = std::move(decoded.value().exif);
-    parts.xmp = std::move(decoded.value().xmp);
+    parts.straight = straight16.value();
+    parts.embedded_profile = decoded.value().icc_profile;
+    parts.exif = decoded.value().exif;
+    parts.xmp = decoded.value().xmp;
     parts.frame_count = decoded.value().frame_count;
     if (!parts.exif.empty()) {
         std::vector<std::uint8_t> exif_bytes(parts.exif.size());

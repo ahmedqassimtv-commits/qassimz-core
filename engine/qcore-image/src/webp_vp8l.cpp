@@ -550,8 +550,19 @@ int trunc_half(int value) {
     return value / 2;
 }
 
-std::uint32_t predict_pixel(int mode, std::uint32_t left, std::uint32_t top,
-                            std::uint32_t top_left, std::uint32_t top_right) {
+// The four already-decoded neighbours a VP8L predictor can use.
+struct pixel_neighbors {
+    std::uint32_t left = 0;
+    std::uint32_t top = 0;
+    std::uint32_t top_left = 0;
+    std::uint32_t top_right = 0;
+};
+
+std::uint32_t predict_pixel(int mode, pixel_neighbors n) {
+    const std::uint32_t left = n.left;
+    const std::uint32_t top = n.top;
+    const std::uint32_t top_left = n.top_left;
+    const std::uint32_t top_right = n.top_right;
     switch (mode) {
         case 0:
             return 0xff000000u;
@@ -613,8 +624,16 @@ std::uint32_t predict_pixel(int mode, std::uint32_t left, std::uint32_t top,
     }
 }
 
-void apply_predictor(std::vector<std::uint32_t>& pixels, std::uint32_t width,
-                     std::uint32_t height, const transform& item) {
+// Width and height of the image being transformed.
+struct image_extent {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
+void apply_predictor(std::vector<std::uint32_t>& pixels, image_extent extent,
+                     const transform& item) {
+    const std::uint32_t width = extent.width;
+    const std::uint32_t height = extent.height;
     for (std::uint32_t y = 0; y < height; ++y) {
         for (std::uint32_t x = 0; x < width; ++x) {
             const std::size_t index = static_cast<std::size_t>(y) * width + x;
@@ -633,36 +652,52 @@ void apply_predictor(std::vector<std::uint32_t>& pixels, std::uint32_t width,
                 const std::uint32_t top_left = pixels[index - width - 1];
                 const std::uint32_t top_right =
                     x + 1 < width ? pixels[index - width + 1] : pixels[index - x];
-                predicted = predict_pixel(mode, left, top, top_left, top_right);
+                predicted = predict_pixel(mode, {left, top, top_left, top_right});
             }
             pixels[index] = add_pixels(pixels[index], predicted);
         }
     }
 }
 
-int color_transform_delta(int multiplier, int channel) {
+// One signed cross-colour coefficient and the channel it is applied to.
+struct delta_pair {
+    int multiplier = 0;
+    int channel = 0;
+};
+
+int color_transform_delta(delta_pair pair) {
+    const int multiplier = pair.multiplier;
+    const int channel = pair.channel;
     const int signed_channel = channel >= 128 ? channel - 256 : channel;
     return (multiplier * signed_channel) >> 5;
 }
 
-void apply_cross_color(std::vector<std::uint32_t>& pixels, std::uint32_t width,
-                       std::uint32_t height, const transform& item) {
+void apply_cross_color(std::vector<std::uint32_t>& pixels, image_extent extent,
+                       const transform& item) {
+    const std::uint32_t width = extent.width;
+    const std::uint32_t height = extent.height;
     for (std::uint32_t y = 0; y < height; ++y) {
         for (std::uint32_t x = 0; x < width; ++x) {
             const std::size_t index = static_cast<std::size_t>(y) * width + x;
             const std::uint32_t element =
                 item.data[static_cast<std::size_t>(y >> item.size_bits) * item.data_width +
                           (x >> item.size_bits)];
-            const int green_to_red = static_cast<int>(static_cast<std::int8_t>(element & 0xffu));
-            const int green_to_blue = static_cast<int>(static_cast<std::int8_t>((element >> 8) & 0xffu));
-            const int red_to_blue = static_cast<int>(static_cast<std::int8_t>((element >> 16) & 0xffu));
+            // The three coefficients are signed bytes. Convert them with
+            // explicit arithmetic instead of a signed char cast, which is
+            // implementation-defined for values above 127.
+            const auto as_signed_byte = [](std::uint32_t byte) {
+                return byte < 128U ? static_cast<int>(byte) : static_cast<int>(byte) - 256;
+            };
+            const int green_to_red = as_signed_byte(element & 0xffu);
+            const int green_to_blue = as_signed_byte((element >> 8) & 0xffu);
+            const int red_to_blue = as_signed_byte((element >> 16) & 0xffu);
             const std::uint32_t pixel = pixels[index];
             const int green = static_cast<int>((pixel >> 8) & 0xffu);
             const int red = static_cast<int>((pixel >> 16) & 0xffu) +
-                            color_transform_delta(green_to_red, green);
+                            color_transform_delta({green_to_red, green});
             const int blue = static_cast<int>(pixel & 0xffu) +
-                             color_transform_delta(green_to_blue, green) +
-                             color_transform_delta(red_to_blue, red & 0xff);
+                             color_transform_delta({green_to_blue, green}) +
+                             color_transform_delta({red_to_blue, red & 0xff});
             pixels[index] = (pixel & 0xff00ff00u) |
                             (static_cast<std::uint32_t>(red & 0xff) << 16) |
                             static_cast<std::uint32_t>(blue & 0xff);
@@ -790,9 +825,9 @@ result<std::vector<std::uint32_t>> decode_vp8l_pixels(bit_reader& reader, std::u
     auto pixels = std::move(decoded_pixels).take_value();
     for (auto it = transforms.rbegin(); it != transforms.rend(); ++it) {
         if (it->type == 0) {
-            apply_predictor(pixels, current_width, height, *it);
+            apply_predictor(pixels, {current_width, height}, *it);
         } else if (it->type == 1) {
-            apply_cross_color(pixels, current_width, height, *it);
+            apply_cross_color(pixels, {current_width, height}, *it);
         } else if (it->type == 2) {
             apply_subtract_green(pixels);
         } else {
@@ -810,9 +845,10 @@ result<std::vector<std::uint32_t>> decode_vp8l_pixels(bit_reader& reader, std::u
 }  // namespace
 
 result<std::vector<std::uint8_t>> decode_vp8l(std::span<const std::uint8_t> bitstream,
-                                              const webp_limits& limits,
-                                              std::uint32_t& width, std::uint32_t& height,
+                                              const webp_limits& limits, webp_size& size,
                                               bool& alpha_used) {
+    std::uint32_t& width = size.width;
+    std::uint32_t& height = size.height;
     bit_reader reader(bitstream);
     auto signature = reader.read(8);
     if (!signature.has_value()) {
@@ -843,8 +879,7 @@ result<std::vector<std::uint8_t>> decode_vp8l(std::span<const std::uint8_t> bits
     width = width_minus_one.value() + 1;
     height = height_minus_one.value() + 1;
     alpha_used = alpha_flag.value() != 0;
-    auto gate = checked_decoded_bytes(width, height, 8, limits.max_dimension,
-                                      limits.max_decoded_bytes);
+    auto gate = checked_decoded_bytes({width, height, 8, limits.max_dimension, limits.max_decoded_bytes});
     if (!gate.has_value()) {
         return result<std::vector<std::uint8_t>>::err(gate.error());
     }
@@ -868,8 +903,7 @@ result<std::vector<std::uint8_t>> decode_vp8l(std::span<const std::uint8_t> bits
 result<std::vector<std::uint8_t>> decode_vp8l_alpha(std::span<const std::uint8_t> bitstream,
                                                       const webp_limits& limits,
                                                       std::uint32_t width, std::uint32_t height) {
-    auto gate = checked_decoded_bytes(width, height, 8, limits.max_dimension,
-                                         limits.max_decoded_bytes);
+    auto gate = checked_decoded_bytes({width, height, 8, limits.max_dimension, limits.max_decoded_bytes});
     if (!gate.has_value()) {
         return result<std::vector<std::uint8_t>>::err(gate.error());
     }

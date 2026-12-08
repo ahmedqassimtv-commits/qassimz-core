@@ -23,9 +23,15 @@ const corpus::corpus_case* find_case(const char* file) {
     return nullptr;
 }
 
-std::uint16_t premul(std::uint32_t channel8, std::uint32_t alpha8) {
-    const std::uint32_t c = channel8 * 257U;
-    const std::uint32_t a = alpha8 * 257U;
+// One 8-bit channel and the alpha it is premultiplied by.
+struct channel_alpha {
+    std::uint32_t channel = 0;
+    std::uint32_t alpha = 0;
+};
+
+std::uint16_t premul(channel_alpha sample) {
+    const std::uint32_t c = sample.channel * 257U;
+    const std::uint32_t a = sample.alpha * 257U;
     return static_cast<std::uint16_t>((c * a + 32767U) / 65535U);
 }
 }  // namespace
@@ -60,16 +66,16 @@ TEST(ImageWebp, AlphaPreservedExactly) {
     EXPECT_EQ(pixel_channel(decoded.value(), 38, 0, 3), 65535U);
     const auto small = decode(corpus_path("webp_lossless_small.webp"));
     ASSERT_TRUE(small.has_value()) << small.error().message;
-    EXPECT_EQ(pixel_channel(small.value(), 0, 0, 0), premul(10, 255));
-    EXPECT_EQ(pixel_channel(small.value(), 0, 0, 1), premul(200, 255));
-    EXPECT_EQ(pixel_channel(small.value(), 0, 0, 2), premul(30, 255));
+    EXPECT_EQ(pixel_channel(small.value(), 0, 0, 0), premul({10, 255}));
+    EXPECT_EQ(pixel_channel(small.value(), 0, 0, 1), premul({200, 255}));
+    EXPECT_EQ(pixel_channel(small.value(), 0, 0, 2), premul({30, 255}));
     EXPECT_EQ(pixel_channel(small.value(), 1, 0, 3), 128U * 257U);
-    EXPECT_EQ(pixel_channel(small.value(), 1, 0, 0), premul(250, 128));
+    EXPECT_EQ(pixel_channel(small.value(), 1, 0, 0), premul({250, 128}));
     EXPECT_EQ(pixel_channel(small.value(), 2, 0, 0), 0U);
     EXPECT_EQ(pixel_channel(small.value(), 2, 0, 3), 0U);
-    EXPECT_EQ(pixel_channel(small.value(), 2, 1, 0), premul(200, 50));
-    EXPECT_EQ(pixel_channel(small.value(), 2, 1, 1), premul(150, 50));
-    EXPECT_EQ(pixel_channel(small.value(), 2, 1, 2), premul(100, 50));
+    EXPECT_EQ(pixel_channel(small.value(), 2, 1, 0), premul({200, 50}));
+    EXPECT_EQ(pixel_channel(small.value(), 2, 1, 1), premul({150, 50}));
+    EXPECT_EQ(pixel_channel(small.value(), 2, 1, 2), premul({100, 50}));
 }
 
 TEST(ImageWebp, IccpExtractedByteIdentical) {

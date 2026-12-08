@@ -53,10 +53,22 @@ inline constexpr std::uint64_t kImageMaxFileBytes = kImageMaxDecodedBytes * 4;
 // max_dimension, kImageSizeOverflow when the product cannot be represented,
 // kImageDecodedTooLarge when the product exceeds max_decoded_bytes. The
 // check runs before allocation on every path that calls it.
-inline result<std::uint64_t> checked_decoded_bytes(std::uint64_t width, std::uint64_t height,
-                                                   std::uint64_t bytes_per_pixel,
-                                                   std::uint32_t max_dimension,
-                                                   std::uint64_t max_decoded_bytes) {
+// Everything the gate needs for one decode: the declared extent, the working
+// pixel size, and the two limits it enforces.
+struct decode_extent {
+    std::uint64_t width = 0;
+    std::uint64_t height = 0;
+    std::uint64_t bytes_per_pixel = 0;
+    std::uint32_t max_dimension = 0;
+    std::uint64_t max_decoded_bytes = 0;
+};
+
+inline result<std::uint64_t> checked_decoded_bytes(const decode_extent& extent) {
+    const std::uint64_t width = extent.width;
+    const std::uint64_t height = extent.height;
+    const std::uint64_t bytes_per_pixel = extent.bytes_per_pixel;
+    const std::uint32_t max_dimension = extent.max_dimension;
+    const std::uint64_t max_decoded_bytes = extent.max_decoded_bytes;
     if (width == 0 || height == 0) {
         return result<std::uint64_t>::err(make_error(errors::kImageDimensionTooLarge,
                                           "declared image dimension is zero", "image"));

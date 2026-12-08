@@ -174,11 +174,14 @@ result<frame_image> decode_frame_chunks(std::span<const chunk> chunks,
     for (const chunk& item : chunks) {
         if (is_chunk(item, "VP8L")) {
             bool alpha_used = false;
-            auto decoded = decode_vp8l(item.payload, limits, out.width, out.height, alpha_used);
+            webp_size size{out.width, out.height};
+            auto decoded = decode_vp8l(item.payload, limits, size, alpha_used);
             if (!decoded.has_value()) {
                 return result<frame_image>::err(decoded.error());
             }
-            out.rgba = std::move(decoded).value();
+            out.width = size.width;
+            out.height = size.height;
+            out.rgba = decoded.value();
             out.has_alpha = alpha_used;
             return result<frame_image>::ok(out);
         }
@@ -187,7 +190,7 @@ result<frame_image> decode_frame_chunks(std::span<const chunk> chunks,
             if (!decoded.has_value()) {
                 return result<frame_image>::err(decoded.error());
             }
-            out.rgba = std::move(decoded).value();
+            out.rgba = decoded.value();
             if (has_alph) {
                 auto alpha = decode_alpha(alph, out.width, out.height, limits);
                 if (!alpha.has_value()) {
@@ -310,8 +313,7 @@ result<webp_decoded> decode_webp(std::span<const std::uint8_t> bytes,
         }
         return result<webp_decoded>::ok(out);
     }
-    auto gate = checked_decoded_bytes(canvas_width, canvas_height, 8, limits.max_dimension,
-                                      limits.max_decoded_bytes);
+    auto gate = checked_decoded_bytes({canvas_width, canvas_height, 8, limits.max_dimension, limits.max_decoded_bytes});
     if (!gate.has_value()) {
         return result<webp_decoded>::err(gate.error());
     }

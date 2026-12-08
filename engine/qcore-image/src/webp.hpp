@@ -53,12 +53,18 @@ struct webp_decoded {
 result<webp_decoded> decode_webp(std::span<const std::uint8_t> bytes,
                                  const webp_limits& limits);
 
+// Size of a decoded frame, so the two dimensions cannot be passed in the
+// wrong order.
+struct webp_size {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
 // VP8L bitstream decode.
 // Returns straight-alpha RGBA8 pixels. alpha_used reports the bitstream
 // alpha flag; when it is false the alpha channel is opaque.
 result<std::vector<std::uint8_t>> decode_vp8l(std::span<const std::uint8_t> bitstream,
-                                              const webp_limits& limits,
-                                              std::uint32_t& width, std::uint32_t& height,
+                                              const webp_limits& limits, webp_size& size,
                                               bool& alpha_used);
 
 // ALPH alpha data coded as VP8L: the same image stream as decode_vp8l
