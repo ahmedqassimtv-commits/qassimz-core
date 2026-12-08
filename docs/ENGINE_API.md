@@ -297,3 +297,36 @@ Headers under `engine/qcore-image/include/qcore/image/`:
 - `svg.hpp`: `import_svg` (shapes and paths only, including curve commands `C/S/Q/T/A` and relative `h/v`; no text layout; always `read_only = true` with visible warnings and verbatim preservation of unrepresented elements).
 - `pdf.hpp`: `import_pdf`, `export_pdf` (structural import with Flate-stream page content, no font rendering, no placed images, plus minimal PDF 1.4 export writer).
 - `identify.hpp`: `identify_format`, `is_preserve_only_format`, `preserve_unrendered_format`, `open_image_document` (bounded <= 64 KiB magic-byte identification; EPS/AI/INDD/Camera RAW return `kRecognisedNotRendered` without parsing).
+
+---
+
+## `qcore-json` Opt-In Array Support (REG-152)
+
+Header: `engine/qcore-json/include/qcore/json/json.hpp`.
+
+- `value::kind::array`, `value::array_type`, `value::array(...)`, `value::is_array()`, `value::as_array()`.
+- `parse_options { bool allow_arrays = false; }` and `parse(const std::string& text, parse_options options)`.
+- Default `parse(text)` keeps `allow_arrays = false` and continues rejecting JSON arrays with `"bad_json: arrays are not supported"` so `qcore-host` bridge protocol v1 and `qcore-storage` settings remain 100% backwards-compatible.
+
+---
+
+## `qcore-color` (Linear-Light Colour Pipeline, Presets & Still Encoders — ORDER 64 & 65, REG-152)
+
+Headers under `engine/qcore-color/include/qcore/color/`:
+
+- `errors.hpp`: error category `"qcore.color"`, codes `7001`–`7010` (`kUnknownEffect`, `kParameterOutOfRange`, `kMissingField`, `kUnsupportedSchemaVersion`, `kUnsupportedOutputFormat`, `kInvalidPreset`, `kInvalidImage`, `kEncodeFailed`, `kDecodeFailed`, `kInternal`).
+- `colour_space.hpp`: `working_space` (`rec709`, `rec2100_pq`, `rec2100_hlg`), `kReferenceWhiteNits = 203.0F`, `linear_to_encoded`/`encoded_to_linear`, `linear_luma`, and 3x3 Bradford chromatic adaptation (`build_bradford_wb_matrix`, `apply_mat3`).
+- `preset.hpp`: single-source-of-truth `effect_defs()` table for all 11 controls (`exposure`, `contrast`, `tone_range`, `white_balance`, `colour_intensity`, `curves`, `wheels`, `hsl_qualifier`, `vignette`, `grain`, `sharpen`), versioned JSON preset serializer/parser (`parse_preset`, `serialize_preset`, `validate_preset`), and built-in 12-preset catalogue (`catalogue_presets()`, `find_catalogue_preset`).
+- `evaluator.hpp`: unclamped scene-linear `float32` RGBA `linear_image`, `linear_image_from_document`, and deterministic CPU pipeline evaluator (`evaluate_preset`).
+- `encode.hpp`: `encode_output` supporting `png16`, `png8`, `tiff16`, `psd16`, `psd32f`, and `jpeg8` via `qcore-image`.
+
+---
+
+## `qcore-interchange` (Integer-Tick Timeline Interchange & Project Readers — ORDER 64 & 65, REG-152)
+
+Headers under `engine/qcore-interchange/include/qcore/interchange/`:
+
+- `errors.hpp`: error category `"qcore.interchange"`, codes `8001`–`8010` (`kMalformedContainer`, `kCrcMismatch`, `kSizeMismatch`, `kLimitExceeded`, `kMalformedXml`, `kMalformedJson`, `kUnsupportedVersion`, `kMissingField`, `kInvalidTime`, `kInternal`).
+- `model.hpp`: exact integer-tick timeline model (`kTicksPerSecond = 254,016,000,000`, zero float time), `timeline_project`, `sequence`, `track`, `clip_item`, `transition_ref`, `marker`, `media_ref`, `bin`, `effect_ref`, and explicit `import_report` (`understood_count` + `dropped` findings).
+- `xml_dom.hpp`: bounded untrusted-input-safe XML DOM parser (`kMaxXmlNodes = 250,000`, `kMaxXmlDepth = 64`, `kMaxXmlStringBytes = 4 MiB`).
+- `formats.hpp`: `read_xmeml`/`write_xmeml` (FCP7 XMEML v4/v5), `read_otio`/`write_otio` (OpenTimelineIO JSON), `read_fcpxml` (FCPXML 1.9–1.11, read-only), `read_edl`/`write_edl` (CMX 3600), `read_fcproj` (`format: "filmcraft.project"`, read-only, refuses `schema_version > 1`), and `read_prproj` (Premiere Pro `.prproj`, read-only, gzip CRC-32 + ISIZE verified before XML parse, 64 MiB cap, refuses `Version > 3`).
