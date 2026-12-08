@@ -1,0 +1,27 @@
+# Records the conventions the tree already follows; it changes no file.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.{cpp,hpp,c,h}]
+indent_size = 2
+
+[*.py]
+indent_size = 4
+
+[*.ps1]
+indent_size = 4
+
+[*.{md,markdown}]
+trim_trailing_whitespace = false
+
+[*.{psd,psb,xcf,qdt,png,ico}]
+# Binary. Listed so an editor does not offer to trim or re-indent them.
+insert_final_newline = false
+trim_trailing_whitespace = false
