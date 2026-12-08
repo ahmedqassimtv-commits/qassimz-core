@@ -103,6 +103,10 @@ add_subdirectory(engine/qcore-storage)
 # on every platform; its Win32 backends arrive in later PRs.
 add_subdirectory(engine/qcore-image)
 
+# ORDER 55 Part 3 PR 5: the document command stack module. Portable,
+# so it builds on every platform; document/save arrives in PR 6.
+add_subdirectory(engine/qcore-doc)
+
 # Phase 3 host (Windows only): the native application host library + the
 # qassimz-host executable. Other platforms skip them (Win32 + WebView2).
 if(WIN32)

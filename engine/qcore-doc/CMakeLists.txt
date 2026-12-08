@@ -1,0 +1,41 @@
+# qcore-doc: undoable command stack (ORDER 55 Part 3 PR 5).
+# Dependency direction: base <- logging <- doc. No storage
+# dependency in PR 5 (document/save is PR 6). Portable module:
+# no Win32 paths.
+add_library(qcore-doc STATIC
+    src/command.cpp
+    src/stack.cpp
+)
+target_include_directories(qcore-doc PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+qassimz_configure_target(qcore-doc)
+target_link_libraries(qcore-doc PUBLIC qcore-base qcore-logging)
+
+# --- Tests -------------------------------------------------------------------
+if(QASSIMZ_BUILD_TESTS)
+    find_package(GTest CONFIG REQUIRED)
+
+    add_executable(qcore-doc-tests
+        tests/test_doc_stack.cpp
+        tests/test_doc_stack_property.cpp
+    )
+    target_link_libraries(qcore-doc-tests PRIVATE
+        qcore-doc
+        GTest::gtest
+        GTest::gtest_main
+    )
+    qassimz_configure_test_target(qcore-doc-tests)
+
+    include(GoogleTest)
+    gtest_discover_tests(qcore-doc-tests DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT} PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
+
+    if(MSVC)
+        add_test(NAME qcore-doc-tests-pdb-file-exists
+            COMMAND ${CMAKE_COMMAND}
+                "-DFILES=$<TARGET_PDB_FILE:qcore-doc-tests>"
+                -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
+        set_tests_properties(qcore-doc-tests-pdb-file-exists PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
+    endif()
+endif()
