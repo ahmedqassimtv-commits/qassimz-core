@@ -171,3 +171,12 @@ with no run that describes its final state.
 what was wrong in the next commit message rather than pushing a stream of small corrections. When you
 report a run, report the run whose head commit is the current head of the branch; a green run on an
 older commit is not a green branch.
+
+## 8. Run the local gate before every push
+
+Before every push, run `python tools/local_gate.py` on Windows from a clean working tree (use `--full`
+for ASan, C++23, `/analyze`, unsigned-worker, and crash-test; `--tidy` when local `clang-tidy` is
+`22.1.8`; and `python3 tools/local_gate.py --linux` inside WSL2 or on Linux for the portable half).
+Paste the summary written to `out/local-gate/summary-<short-sha>.txt` into the pull request body.
+A `CI-ONLY` line in the summary is a gap to report, never a pass: every `CI-ONLY` check remains
+unverified until GitHub Actions passes it on the branch head.
