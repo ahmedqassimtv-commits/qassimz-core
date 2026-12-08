@@ -177,7 +177,7 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
         errors::kBadFormat, "invalid TIFF magic number", "image"));
   }
   const std::uint32_t ifd_off = rd32(bytes.data() + 4U, le);
-  if (ifd_off + 2U > bytes.size()) {
+  if (static_cast<std::size_t>(ifd_off) + 2U > bytes.size()) {
     return qcore::result<image_document>::err(qcore::make_error(
         errors::kBadFormat, "TIFF IFD offset out of range", "image"));
   }
