@@ -56,6 +56,7 @@ Codes are plain ints. Match on `category` and `code` together, because ranges ov
 | 2001-2020 | security | `qcore/security/errors.hpp` (`qcore::security::errors`) | `qcore.security` |
 | 3000-3013 | storage | `qcore/storage/errors.hpp` (`qcore::storage::errors`) | `qcore.storage`; storage bring-up in the host uses `qcore.host.storage` |
 | 4000-4099 | image | `qcore/image/errors.hpp` (`qcore::image::errors`) | `qcore.image` |
+| 5001-5010 | interchange | `qcore/interchange/errors.hpp` (`qcore::interchange::errors`) | `qcore.interchange` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
@@ -310,7 +311,7 @@ Header: `engine/qcore-json/include/qcore/json/json.hpp`.
 
 ---
 
-## `qcore-color` (Linear-Light Colour Pipeline, Presets & Still Encoders — ORDER 64 & 65, REG-152)
+## `qcore-color` (Linear-Light Colour Pipeline, Presets & Still Encoders — ORDER 64 & 65, REG-154)
 
 Headers under `engine/qcore-color/include/qcore/color/`:
 
@@ -322,11 +323,11 @@ Headers under `engine/qcore-color/include/qcore/color/`:
 
 ---
 
-## `qcore-interchange` (Integer-Tick Timeline Interchange & Project Readers — ORDER 64 & 65, REG-152)
+## `qcore-interchange` (Integer-Tick Timeline Interchange & Project Readers — ORDER 64 & 65, REG-154)
 
 Headers under `engine/qcore-interchange/include/qcore/interchange/`:
 
-- `errors.hpp`: error category `"qcore.interchange"`, codes `8001`–`8010` (`kMalformedContainer`, `kCrcMismatch`, `kSizeMismatch`, `kLimitExceeded`, `kMalformedXml`, `kMalformedJson`, `kUnsupportedVersion`, `kMissingField`, `kInvalidTime`, `kInternal`).
+- `errors.hpp`: error category `"qcore.interchange"`, codes `5001`–`5010` (`kMalformedContainer`, `kCrcMismatch`, `kSizeMismatch`, `kLimitExceeded`, `kMalformedXml`, `kMalformedJson`, `kUnsupportedVersion`, `kMissingField`, `kInvalidTime`, `kInternal`).
 - `model.hpp`: exact integer-tick timeline model (`kTicksPerSecond = 254,016,000,000`, zero float time), `timeline_project`, `sequence`, `track`, `clip_item`, `transition_ref`, `marker`, `media_ref`, `bin`, `effect_ref`, and explicit `import_report` (`understood_count` + `dropped` findings).
 - `xml_dom.hpp`: bounded untrusted-input-safe XML DOM parser (`kMaxXmlNodes = 250,000`, `kMaxXmlDepth = 64`, `kMaxXmlStringBytes = 4 MiB`).
 - `formats.hpp`: `read_xmeml`/`write_xmeml` (FCP7 XMEML v4/v5), `read_otio`/`write_otio` (OpenTimelineIO JSON), `read_fcpxml` (FCPXML 1.9–1.11, read-only), `read_edl`/`write_edl` (CMX 3600), `read_fcproj` (`format: "filmcraft.project"`, read-only, refuses `schema_version > 1`), `read_qdproj`/`write_qdproj` (native `.qdproj`, `format: "qassimz.qdproj"`, pretty-printed UTF-8 JSON with embedded `qcore-color` presets & effects, refuses `schema_version > 1`), and `read_prproj`/`write_prproj` (Premiere Pro `.prproj`, gzip CRC-32 + ISIZE verified before XML parse, 64 MiB cap, refuses `Version > 3`, Lumetri Color mapping, lossless round-trip editing preserving unknown classes/base64 blobs + fresh export).
