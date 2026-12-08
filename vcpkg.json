@@ -10,6 +10,13 @@
     {
       "name": "webview2",
       "platform": "windows"
+    },
+    "zlib"
+  ],
+  "overrides": [
+    {
+      "name": "zlib",
+      "version": "1.4"
     }
   ],
   "name": "qassimz-core",

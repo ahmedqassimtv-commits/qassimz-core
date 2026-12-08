@@ -1,0 +1,680 @@
+// qcore::image::tiff — baseline (stripped & tiled) and Photoshop-layered
+// TIFF (Image Source Data tag 37724) reader/writer (ORDER 56 Commit 5).
+//
+// Apache-2.0 ported/adapted into C++20 from pinned commit
+// 45b6c8d9c2b6ed4ca9e5b832de90c2a93ebbd94a (see
+// engine/qcore-image/third_party/LICENSE-APACHE, NOTICE, ATTRIBUTION.md).
+// Modified for qcore::image::image_document.
+#include "qcore/image/tiff.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "detail/zlib_util.hpp"
+#include "qcore/error.hpp"
+#include "qcore/image/format_errors.hpp"
+#include "qcore/image/psd.hpp"
+
+namespace qcore::image {
+
+namespace {
+
+constexpr std::uint16_t kTagImageWidth = 256U;
+constexpr std::uint16_t kTagImageLength = 257U;
+constexpr std::uint16_t kTagBitsPerSample = 258U;
+constexpr std::uint16_t kTagCompression = 259U;
+constexpr std::uint16_t kTagPhotometric = 262U;
+constexpr std::uint16_t kTagStripOffsets = 273U;
+constexpr std::uint16_t kTagSamplesPerPixel = 277U;
+constexpr std::uint16_t kTagRowsPerStrip = 278U;
+constexpr std::uint16_t kTagStripByteCounts = 279U;
+constexpr std::uint16_t kTagTileWidth = 322U;
+constexpr std::uint16_t kTagTileLength = 323U;
+constexpr std::uint16_t kTagTileOffsets = 324U;
+constexpr std::uint16_t kTagTileByteCounts = 325U;
+constexpr std::uint16_t kTagExtraSamples = 338U;
+constexpr std::uint16_t kTagIccProfile = 34675U;
+constexpr std::uint16_t kTagPhotoshopLayers = 37724U;
+
+constexpr char kPsdLayerBlockHeader[] = "Adobe Photoshop Document Data Block";
+constexpr std::size_t kPsdLayerBlockHeaderLen = 36U;  // includes NUL
+
+std::uint16_t rd16(const std::uint8_t* p, bool le) {
+  if (le) {
+    return static_cast<std::uint16_t>(p[0] |
+                                      (static_cast<std::uint16_t>(p[1]) << 8U));
+  }
+  return static_cast<std::uint16_t>((static_cast<std::uint16_t>(p[0]) << 8U) |
+                                    p[1]);
+}
+
+std::uint32_t rd32(const std::uint8_t* p, bool le) {
+  if (le) {
+    return static_cast<std::uint32_t>(p[0]) |
+           (static_cast<std::uint32_t>(p[1]) << 8U) |
+           (static_cast<std::uint32_t>(p[2]) << 16U) |
+           (static_cast<std::uint32_t>(p[3]) << 24U);
+  }
+  return (static_cast<std::uint32_t>(p[0]) << 24U) |
+         (static_cast<std::uint32_t>(p[1]) << 16U) |
+         (static_cast<std::uint32_t>(p[2]) << 8U) |
+         static_cast<std::uint32_t>(p[3]);
+}
+
+void wr_le16(std::vector<std::uint8_t>& out, std::uint16_t v) {
+  out.push_back(static_cast<std::uint8_t>(v & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>((v >> 8U) & 0xFFU));
+}
+
+void wr_le32(std::vector<std::uint8_t>& out, std::uint32_t v) {
+  out.push_back(static_cast<std::uint8_t>(v & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>((v >> 8U) & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>((v >> 16U) & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>((v >> 24U) & 0xFFU));
+}
+
+void wr_be32(std::vector<std::uint8_t>& out, std::uint32_t v) {
+  out.push_back(static_cast<std::uint8_t>((v >> 24U) & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>((v >> 16U) & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>((v >> 8U) & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>(v & 0xFFU));
+}
+
+std::size_t tiff_type_size(std::uint16_t type) {
+  switch (type) {
+    case 1:
+    case 2:
+    case 6:
+    case 7:
+      return 1U;
+    case 3:
+    case 8:
+      return 2U;
+    case 4:
+    case 9:
+    case 11:
+      return 4U;
+    case 5:
+    case 10:
+    case 12:
+      return 8U;
+    default:
+      return 1U;
+  }
+}
+
+struct tiff_array_desc {
+  std::uint16_t type = 0;
+  std::uint32_t count = 0;
+  std::uint32_t val_or_off = 0;
+  bool le = true;
+};
+
+std::vector<std::uint32_t> read_u32_array(std::span<const std::uint8_t> bytes,
+                                          tiff_array_desc d) {
+  std::vector<std::uint32_t> out;
+  const std::size_t esz = tiff_type_size(d.type);
+  if (d.count == 1U && esz <= 4U) {
+    if (d.type == 3U) {
+      out.push_back(d.le ? (d.val_or_off & 0xFFFFU)
+                         : ((d.val_or_off >> 16U) & 0xFFFFU));
+    } else {
+      out.push_back(d.val_or_off);
+    }
+    return out;
+  }
+  const std::size_t total = static_cast<std::size_t>(d.count) * esz;
+  if (static_cast<std::size_t>(d.val_or_off) + total > bytes.size()) {
+    return out;
+  }
+  out.reserve(d.count);
+  for (std::uint32_t i = 0; i < d.count; ++i) {
+    const std::uint8_t* p =
+        bytes.data() + static_cast<std::size_t>(d.val_or_off) +
+        static_cast<std::size_t>(i) * esz;
+    if (d.type == 3U) {
+      out.push_back(rd16(p, d.le));
+    } else if (d.type == 4U) {
+      out.push_back(rd32(p, d.le));
+    } else {
+      out.push_back(p[0]);
+    }
+  }
+  return out;
+}
+
+struct ifd_write_entry {
+  std::uint16_t tag = 0;
+  std::uint16_t type = 0;
+  std::uint32_t count = 0;
+  std::vector<std::uint8_t> raw_bytes;
+};
+
+}  // namespace
+
+qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
+  if (bytes.size() < 8U) {
+    return qcore::result<image_document>::err(qcore::make_error(
+        errors::kBadFormat, "truncated TIFF header", "image"));
+  }
+  bool le = false;
+  if (bytes[0] == 'I' && bytes[1] == 'I') {
+    le = true;
+  } else if (bytes[0] == 'M' && bytes[1] == 'M') {
+    le = false;
+  } else {
+    return qcore::result<image_document>::err(qcore::make_error(
+        errors::kBadFormat, "invalid TIFF byte-order mark", "image"));
+  }
+  if (rd16(bytes.data() + 2U, le) != 42U) {
+    return qcore::result<image_document>::err(qcore::make_error(
+        errors::kBadFormat, "invalid TIFF magic number", "image"));
+  }
+  const std::uint32_t ifd_off = rd32(bytes.data() + 4U, le);
+  if (ifd_off + 2U > bytes.size()) {
+    return qcore::result<image_document>::err(qcore::make_error(
+        errors::kBadFormat, "TIFF IFD offset out of range", "image"));
+  }
+  const std::uint16_t entry_count = rd16(bytes.data() + ifd_off, le);
+  if (static_cast<std::size_t>(ifd_off) + 2U +
+          static_cast<std::size_t>(entry_count) * 12U >
+      bytes.size()) {
+    return qcore::result<image_document>::err(qcore::make_error(
+        errors::kBadFormat, "truncated TIFF IFD entries", "image"));
+  }
+
+  std::uint32_t width = 0;
+  std::uint32_t height = 0;
+  std::uint16_t bps = 8U;
+  std::uint16_t compression = 1U;
+  std::uint16_t photometric = 2U;
+  std::uint16_t spp = 3U;
+  std::uint32_t rows_per_strip = 0;
+  std::uint32_t tile_w = 0;
+  std::uint32_t tile_h = 0;
+  std::vector<std::uint32_t> strip_offsets;
+  std::vector<std::uint32_t> strip_counts;
+  std::vector<std::uint32_t> tile_offsets;
+  std::vector<std::uint32_t> tile_counts;
+  std::vector<std::uint8_t> icc_profile;
+  std::vector<std::uint8_t> ps_layer_tag;
+  std::vector<preserved_block> preserved;
+
+  for (std::uint16_t i = 0; i < entry_count; ++i) {
+    const std::size_t epos =
+        static_cast<std::size_t>(ifd_off) + 2U + static_cast<std::size_t>(i) * 12U;
+    const std::uint16_t tag = rd16(bytes.data() + epos, le);
+    const std::uint16_t type = rd16(bytes.data() + epos + 2U, le);
+    const std::uint32_t count = rd32(bytes.data() + epos + 4U, le);
+    const std::uint32_t val_off = rd32(bytes.data() + epos + 8U, le);
+
+    const auto vals =
+        read_u32_array(bytes, tiff_array_desc{type, count, val_off, le});
+    const auto raw_tag_bytes = [&]() -> std::vector<std::uint8_t> {
+      const std::size_t n = static_cast<std::size_t>(count) * tiff_type_size(type);
+      if (n <= 4U) {
+        return std::vector<std::uint8_t>(
+            bytes.begin() + static_cast<std::ptrdiff_t>(epos + 8U),
+            bytes.begin() + static_cast<std::ptrdiff_t>(epos + 8U + n));
+      }
+      if (static_cast<std::size_t>(val_off) + n <= bytes.size()) {
+        return std::vector<std::uint8_t>(
+            bytes.begin() + static_cast<std::ptrdiff_t>(val_off),
+            bytes.begin() + static_cast<std::ptrdiff_t>(val_off + n));
+      }
+      return {};
+    };
+
+    switch (tag) {
+      case kTagImageWidth:
+        if (!vals.empty()) width = vals[0];
+        break;
+      case kTagImageLength:
+        if (!vals.empty()) height = vals[0];
+        break;
+      case kTagBitsPerSample:
+        if (!vals.empty()) bps = static_cast<std::uint16_t>(vals[0]);
+        break;
+      case kTagCompression:
+        if (!vals.empty()) compression = static_cast<std::uint16_t>(vals[0]);
+        break;
+      case kTagPhotometric:
+        if (!vals.empty()) photometric = static_cast<std::uint16_t>(vals[0]);
+        break;
+      case kTagSamplesPerPixel:
+        if (!vals.empty()) spp = static_cast<std::uint16_t>(vals[0]);
+        break;
+      case kTagRowsPerStrip:
+        if (!vals.empty()) rows_per_strip = vals[0];
+        break;
+      case kTagStripOffsets:
+        strip_offsets = vals;
+        break;
+      case kTagStripByteCounts:
+        strip_counts = vals;
+        break;
+      case kTagTileWidth:
+        if (!vals.empty()) tile_w = vals[0];
+        break;
+      case kTagTileLength:
+        if (!vals.empty()) tile_h = vals[0];
+        break;
+      case kTagTileOffsets:
+        tile_offsets = vals;
+        break;
+      case kTagTileByteCounts:
+        tile_counts = vals;
+        break;
+      case kTagExtraSamples:
+        break;
+      case kTagIccProfile:
+        icc_profile = raw_tag_bytes();
+        break;
+      case kTagPhotoshopLayers:
+        ps_layer_tag = raw_tag_bytes();
+        break;
+      default:
+        preserved.push_back(
+            preserved_block{std::to_string(tag), "tiff_tag", raw_tag_bytes()});
+        break;
+    }
+  }
+
+  if (width == 0U || height == 0U || (bps != 8U && bps != 16U && bps != 32U)) {
+    return qcore::result<image_document>::err(qcore::make_error(
+        errors::kBadFormat, "invalid TIFF dimensions or bit depth", "image"));
+  }
+  color_mode mode = color_mode::rgb;
+  if (photometric == 0U || photometric == 1U) {
+    mode = color_mode::grayscale;
+  } else if (photometric == 5U) {
+    mode = color_mode::cmyk;
+  } else if (photometric == 8U || photometric == 9U) {
+    mode = color_mode::lab;
+  }
+  const auto depth = static_cast<bit_depth>(bps);
+  const std::size_t sample_bytes = bytes_per_sample(depth);
+
+  image_document doc;
+  doc.width = width;
+  doc.height = height;
+  doc.mode = mode;
+  doc.depth = depth;
+  doc.source_format = format_id::tiff;
+  doc.icc_profile = std::move(icc_profile);
+  doc.preserved_blocks = std::move(preserved);
+
+  // If Photoshop Image Source Data tag (37724) is present, decode layers!
+  if (ps_layer_tag.size() > kPsdLayerBlockHeaderLen + 12U &&
+      std::memcmp(ps_layer_tag.data(), kPsdLayerBlockHeader,
+                  kPsdLayerBlockHeaderLen) == 0) {
+    std::size_t p = kPsdLayerBlockHeaderLen;
+    while (p + 12U <= ps_layer_tag.size()) {
+      if (std::memcmp(ps_layer_tag.data() + p, "8BIM", 4U) != 0) {
+        break;
+      }
+      const std::string key(
+          reinterpret_cast<const char*>(ps_layer_tag.data() + p + 4U), 4U);
+      const std::uint32_t blen = rd32(ps_layer_tag.data() + p + 8U, false);
+      p += 12U;
+      if (p + blen > ps_layer_tag.size()) {
+        break;
+      }
+      const auto slice =
+          std::span<const std::uint8_t>(ps_layer_tag.data() + p, blen);
+      p += blen + ((blen & 3U) != 0U ? (4U - (blen & 3U)) : 0U);
+      if (key == "Layr" || key == "Lr16" || key == "Lr32") {
+        auto lres = decode_psd_layer_block(slice, false, depth, mode);
+        if (!lres.has_value()) {
+          return qcore::result<image_document>::err(lres.error());
+        }
+        doc.layers = std::move(lres).take_value();
+      } else {
+        doc.add_preserved_block(preserved_block{
+            key, "tiff_psd_block",
+            std::vector<std::uint8_t>(slice.begin(), slice.end())});
+      }
+    }
+  }
+
+  // If no Photoshop layers were present, decode baseline stripped/tiled pixels.
+  if (doc.layers.empty()) {
+    const std::size_t bpp = static_cast<std::size_t>(spp) * sample_bytes;
+    std::vector<std::uint8_t> pixels(
+        static_cast<std::size_t>(width) * height * bpp, 0U);
+    const auto decompress_chunk =
+        [&](std::uint32_t off,
+            std::uint32_t cnt) -> qcore::result<std::vector<std::uint8_t>> {
+      if (static_cast<std::size_t>(off) + cnt > bytes.size()) {
+        return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
+            errors::kBadFormat, "TIFF strip/tile out of bounds", "image"));
+      }
+      const auto slice = bytes.subspan(off, cnt);
+      if (compression == 1U) {
+        return qcore::result<std::vector<std::uint8_t>>::ok(
+            std::vector<std::uint8_t>(slice.begin(), slice.end()));
+      }
+      if (compression == 8U || compression == 32946U) {
+        return detail::zlib_decompress(slice);
+      }
+      return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
+          errors::kUnsupportedFeature, "unsupported TIFF compression",
+          "image"));
+    };
+
+    if (tile_w > 0U && tile_h > 0U && !tile_offsets.empty()) {
+      const std::uint32_t tx_cnt = (width + tile_w - 1U) / tile_w;
+      const std::uint32_t ty_cnt = (height + tile_h - 1U) / tile_h;
+      for (std::uint32_t ty = 0; ty < ty_cnt; ++ty) {
+        for (std::uint32_t tx = 0; tx < tx_cnt; ++tx) {
+          const std::size_t ti =
+              static_cast<std::size_t>(ty) * tx_cnt + tx;
+          if (ti >= tile_offsets.size() || ti >= tile_counts.size()) {
+            break;
+          }
+          auto chunk = decompress_chunk(tile_offsets[ti], tile_counts[ti]);
+          if (!chunk.has_value()) {
+            return qcore::result<image_document>::err(chunk.error());
+          }
+          const auto tdata = std::move(chunk).take_value();
+          for (std::uint32_t py = 0; py < tile_h; ++py) {
+            const std::uint32_t dy = ty * tile_h + py;
+            if (dy >= height) {
+              break;
+            }
+            const std::uint32_t copy_w =
+                std::min<std::uint32_t>(tile_w, width - tx * tile_w);
+            const std::size_t src_off =
+                static_cast<std::size_t>(py) * tile_w * bpp;
+            const std::size_t dst_off =
+                (static_cast<std::size_t>(dy) * width +
+                 static_cast<std::size_t>(tx) * tile_w) *
+                bpp;
+            if (src_off + copy_w * bpp <= tdata.size()) {
+              std::memcpy(pixels.data() + dst_off, tdata.data() + src_off,
+                          copy_w * bpp);
+            }
+          }
+        }
+      }
+    } else if (!strip_offsets.empty()) {
+      if (rows_per_strip == 0U) {
+        rows_per_strip = height;
+      }
+      std::uint32_t cur_y = 0;
+      for (std::size_t si = 0;
+           si < strip_offsets.size() && si < strip_counts.size() &&
+           cur_y < height;
+           ++si) {
+        auto chunk = decompress_chunk(strip_offsets[si], strip_counts[si]);
+        if (!chunk.has_value()) {
+          return qcore::result<image_document>::err(chunk.error());
+        }
+        const auto sdata = std::move(chunk).take_value();
+        const std::uint32_t rows =
+            std::min<std::uint32_t>(rows_per_strip, height - cur_y);
+        const std::size_t copy_bytes =
+            std::min<std::size_t>(sdata.size(),
+                                  static_cast<std::size_t>(rows) * width * bpp);
+        std::memcpy(pixels.data() + static_cast<std::size_t>(cur_y) * width * bpp,
+                    sdata.data(), copy_bytes);
+        cur_y += rows;
+      }
+    }
+
+    layer base;
+    base.id = 1;
+    base.kind = layer_kind::raster;
+    base.name = "Background";
+    base.width = width;
+    base.height = height;
+    base.channel_count = spp;
+    base.pixels = std::move(pixels);
+    doc.layers.push_back(std::move(base));
+  }
+
+  return qcore::result<image_document>::ok(std::move(doc));
+}
+
+qcore::result<std::vector<std::uint8_t>> encode_tiff(
+    const image_document& doc,
+    tiff_encode_options options) {
+  auto valid = validate_document(doc);
+  if (!valid.has_value()) {
+    return qcore::result<std::vector<std::uint8_t>>::err(valid.error());
+  }
+  const std::uint32_t base_ch = base_channel_count(doc.mode);
+  const bool has_alpha =
+      !doc.layers.empty() && doc.layers[0].channel_count > base_ch;
+  const std::uint16_t spp = static_cast<std::uint16_t>(base_ch + (has_alpha ? 1U : 0U));
+  const std::size_t sample_bytes = bytes_per_sample(doc.depth);
+  const std::size_t bpp = static_cast<std::size_t>(spp) * sample_bytes;
+
+  // Composite/base pixel buffer
+  std::vector<std::uint8_t> flat(
+      static_cast<std::size_t>(doc.width) * doc.height * bpp, 0U);
+  if (!doc.layers.empty() && doc.layers[0].kind == layer_kind::raster &&
+      doc.layers[0].pixels.size() == flat.size()) {
+    flat = doc.layers[0].pixels;
+  }
+
+  std::vector<std::uint8_t> out;
+  // Little-endian TIFF header
+  out.push_back('I');
+  out.push_back('I');
+  wr_le16(out, 42U);
+  wr_le32(out, 0U);  // placeholder IFD offset
+
+  const auto write_chunk = [&](std::span<const std::uint8_t> raw)
+      -> qcore::result<std::pair<std::uint32_t, std::uint32_t>> {
+    const auto off = static_cast<std::uint32_t>(out.size());
+    if (options.compress_deflate) {
+      auto z = detail::zlib_compress(raw);
+      if (!z.has_value()) {
+        return qcore::result<std::pair<std::uint32_t, std::uint32_t>>::err(
+            z.error());
+      }
+      const auto comp = std::move(z).take_value();
+      out.insert(out.end(), comp.begin(), comp.end());
+      return qcore::result<std::pair<std::uint32_t, std::uint32_t>>::ok(
+          {off, static_cast<std::uint32_t>(comp.size())});
+    }
+    out.insert(out.end(), raw.begin(), raw.end());
+    return qcore::result<std::pair<std::uint32_t, std::uint32_t>>::ok(
+        {off, static_cast<std::uint32_t>(raw.size())});
+  };
+
+  std::vector<std::uint32_t> offsets;
+  std::vector<std::uint32_t> counts;
+  const std::uint32_t tsz = std::max<std::uint32_t>(1U, options.tile_size);
+  if (options.tiled) {
+    const std::uint32_t tx_cnt = (doc.width + tsz - 1U) / tsz;
+    const std::uint32_t ty_cnt = (doc.height + tsz - 1U) / tsz;
+    for (std::uint32_t ty = 0; ty < ty_cnt; ++ty) {
+      for (std::uint32_t tx = 0; tx < tx_cnt; ++tx) {
+        std::vector<std::uint8_t> tile(
+            static_cast<std::size_t>(tsz) * tsz * bpp, 0U);
+        for (std::uint32_t py = 0; py < tsz; ++py) {
+          const std::uint32_t dy = ty * tsz + py;
+          if (dy >= doc.height) {
+            break;
+          }
+          const std::uint32_t cw =
+              std::min<std::uint32_t>(tsz, doc.width - tx * tsz);
+          std::memcpy(tile.data() + static_cast<std::size_t>(py) * tsz * bpp,
+                      flat.data() +
+                          (static_cast<std::size_t>(dy) * doc.width +
+                           static_cast<std::size_t>(tx) * tsz) *
+                              bpp,
+                      cw * bpp);
+        }
+        auto wr = write_chunk(tile);
+        if (!wr.has_value()) {
+          return qcore::result<std::vector<std::uint8_t>>::err(wr.error());
+        }
+        offsets.push_back(wr.value().first);
+        counts.push_back(wr.value().second);
+      }
+    }
+  } else {
+    auto wr = write_chunk(flat);
+    if (!wr.has_value()) {
+      return qcore::result<std::vector<std::uint8_t>>::err(wr.error());
+    }
+    offsets.push_back(wr.value().first);
+    counts.push_back(wr.value().second);
+  }
+
+  std::vector<ifd_write_entry> entries;
+  const auto add_u32 = [&](std::uint16_t tag, std::uint32_t v) {
+    std::vector<std::uint8_t> b;
+    wr_le32(b, v);
+    entries.push_back(ifd_write_entry{tag, 4U, 1U, std::move(b)});
+  };
+  const auto add_u16 = [&](std::uint16_t tag, std::uint16_t v) {
+    std::vector<std::uint8_t> b;
+    wr_le16(b, v);
+    entries.push_back(ifd_write_entry{tag, 3U, 1U, std::move(b)});
+  };
+  const auto add_u32_vec = [&](std::uint16_t tag,
+                               const std::vector<std::uint32_t>& vs) {
+    std::vector<std::uint8_t> b;
+    for (const auto v : vs) {
+      wr_le32(b, v);
+    }
+    entries.push_back(ifd_write_entry{tag, 4U, static_cast<std::uint32_t>(vs.size()),
+                                      std::move(b)});
+  };
+
+  add_u32(kTagImageWidth, doc.width);
+  add_u32(kTagImageLength, doc.height);
+  {
+    std::vector<std::uint8_t> b;
+    for (std::uint16_t i = 0; i < spp; ++i) {
+      wr_le16(b, static_cast<std::uint16_t>(doc.depth));
+    }
+    entries.push_back(ifd_write_entry{kTagBitsPerSample, 3U, spp, std::move(b)});
+  }
+  add_u16(kTagCompression, options.compress_deflate ? 8U : 1U);
+  std::uint16_t photo = 2U;
+  if (doc.mode == color_mode::grayscale) photo = 1U;
+  if (doc.mode == color_mode::cmyk) photo = 5U;
+  if (doc.mode == color_mode::lab) photo = 8U;
+  add_u16(kTagPhotometric, photo);
+  add_u16(kTagSamplesPerPixel, spp);
+  if (options.tiled) {
+    add_u32(kTagTileWidth, tsz);
+    add_u32(kTagTileLength, tsz);
+    add_u32_vec(kTagTileOffsets, offsets);
+    add_u32_vec(kTagTileByteCounts, counts);
+  } else {
+    add_u32_vec(kTagStripOffsets, offsets);
+    add_u32(kTagRowsPerStrip, doc.height);
+    add_u32_vec(kTagStripByteCounts, counts);
+  }
+  if (has_alpha) {
+    add_u16(kTagExtraSamples, 2U);
+  }
+  if (!doc.icc_profile.empty()) {
+    entries.push_back(ifd_write_entry{
+        kTagIccProfile, 7U, static_cast<std::uint32_t>(doc.icc_profile.size()),
+        doc.icc_profile});
+  }
+
+  // Embed Photoshop Image Source Data (tag 37724) whenever multiple layers or
+  // rich layer metadata exist.
+  if (!doc.layers.empty()) {
+    auto lblock =
+        encode_psd_layer_block(doc.layers, false, doc.depth, doc.mode);
+    if (!lblock.has_value()) {
+      return qcore::result<std::vector<std::uint8_t>>::err(lblock.error());
+    }
+    std::vector<std::uint8_t> tag37724(
+        reinterpret_cast<const std::uint8_t*>(kPsdLayerBlockHeader),
+        reinterpret_cast<const std::uint8_t*>(kPsdLayerBlockHeader) +
+            kPsdLayerBlockHeaderLen);
+    const std::string lkey = (doc.depth == bit_depth::bits32)
+                                 ? "Lr32"
+                                 : ((doc.depth == bit_depth::bits16) ? "Lr16"
+                                                                     : "Layr");
+    tag37724.insert(tag37724.end(), {'8', 'B', 'I', 'M'});
+    tag37724.insert(tag37724.end(), lkey.begin(), lkey.end());
+    const auto lb = std::move(lblock).take_value();
+    wr_be32(tag37724, static_cast<std::uint32_t>(lb.size()));
+    tag37724.insert(tag37724.end(), lb.begin(), lb.end());
+    while ((tag37724.size() & 3U) != 0U) {
+      tag37724.push_back(0U);
+    }
+    for (const auto& blk : doc.preserved_blocks) {
+      if (blk.scope == "tiff_psd_block" && blk.tag.size() == 4U) {
+        tag37724.insert(tag37724.end(), {'8', 'B', 'I', 'M'});
+        tag37724.insert(tag37724.end(), blk.tag.begin(), blk.tag.end());
+        wr_be32(tag37724, static_cast<std::uint32_t>(blk.bytes.size()));
+        tag37724.insert(tag37724.end(), blk.bytes.begin(), blk.bytes.end());
+        while ((tag37724.size() & 3U) != 0U) {
+          tag37724.push_back(0U);
+        }
+      }
+    }
+    entries.push_back(ifd_write_entry{
+        kTagPhotoshopLayers, 7U, static_cast<std::uint32_t>(tag37724.size()),
+        std::move(tag37724)});
+  }
+
+  for (const auto& blk : doc.preserved_blocks) {
+    if (blk.scope == "tiff_tag") {
+      const auto tid = static_cast<std::uint16_t>(std::stoul(blk.tag));
+      entries.push_back(ifd_write_entry{
+          tid, 7U, static_cast<std::uint32_t>(blk.bytes.size()), blk.bytes});
+    }
+  }
+
+  std::sort(entries.begin(), entries.end(),
+            [](const auto& a, const auto& b) { return a.tag < b.tag; });
+
+  // Write out-of-line tag payloads first.
+  std::vector<std::uint32_t> payload_offsets(entries.size(), 0U);
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    if (entries[i].raw_bytes.size() > 4U) {
+      if ((out.size() & 1U) != 0U) {
+        out.push_back(0U);
+      }
+      payload_offsets[i] = static_cast<std::uint32_t>(out.size());
+      out.insert(out.end(), entries[i].raw_bytes.begin(),
+                 entries[i].raw_bytes.end());
+    }
+  }
+  if ((out.size() & 1U) != 0U) {
+    out.push_back(0U);
+  }
+  const auto ifd_offset = static_cast<std::uint32_t>(out.size());
+  out[4] = static_cast<std::uint8_t>(ifd_offset & 0xFFU);
+  out[5] = static_cast<std::uint8_t>((ifd_offset >> 8U) & 0xFFU);
+  out[6] = static_cast<std::uint8_t>((ifd_offset >> 16U) & 0xFFU);
+  out[7] = static_cast<std::uint8_t>((ifd_offset >> 24U) & 0xFFU);
+
+  wr_le16(out, static_cast<std::uint16_t>(entries.size()));
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    wr_le16(out, entries[i].tag);
+    wr_le16(out, entries[i].type);
+    wr_le32(out, entries[i].count);
+    if (entries[i].raw_bytes.size() <= 4U) {
+      std::array<std::uint8_t, 4> inline_val{};
+      std::memcpy(inline_val.data(), entries[i].raw_bytes.data(),
+                  entries[i].raw_bytes.size());
+      out.insert(out.end(), inline_val.begin(), inline_val.end());
+    } else {
+      wr_le32(out, payload_offsets[i]);
+    }
+  }
+  wr_le32(out, 0U);  // next IFD = 0
+  return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
+}
+
+}  // namespace qcore::image

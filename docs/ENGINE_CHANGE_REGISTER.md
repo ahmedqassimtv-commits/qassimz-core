@@ -77,6 +77,7 @@
 | REG-052 | 2026-12-07 | PR #77 | `feat/activation-record` | ORDER 54 Stage 1 PR 1: activation record in qcore-host (validation, atomic write, consume, sweep, dedupe, bounded delivery), host error codes 1003-1010, portable + Win32 tests; no app handoff, no protocol or registry work |
 | REG-053 | 2026-12-07 | PR #80 (`14dda26`) | `feat/single-instance-handoff` | ORDER 54 Stage 1 PR 2: app-side command-line parser (Stage 1C) and single-instance handoff (Stage 1B) in `apps/qassimz-host`, startup sweep + read-only no-reparse open, portable + Win32 two-process handoff tests; instance lock unchanged |
 | REG-054 | 2026-12-07 | PR #81 | `feat/activation-ui-bridge` | ORDER 54 Stage 1 PR 3: pending-activation state in `qcore-host`, dedicated activation poll timer (`kActivationTimerId = 2`, 200 ms) + teardown, `host.document_open` event + `host.get_pending_document`/`host.ack_document_open` handlers, UI listener + `check_document_open.js` |
+| REG-055 | 2026-12-08 | PR #86 | `feat/layered-image-port` | ORDER 56: layered engine document model, pinned `zlib` 1.4, PNG, from-scratch JPEG, PSD/PSB (Phases A–C, float 32-bit, merged composite), Photoshop-layered TIFF, ORA/PDN, KRA/XCF, bounded SVG shapes/paths renderer, PDF structural reader & minimal export, and magic-byte identification/preservation for EPS/AI/INDD/RAW |
 | REG-150 | 2026-12-07 | PR (ORDER 55 Part 2 PR 1) | `feat/image-core` | ORDER 55 Part 2 PR 1 (rule 37): new `qcore-image` module core — seven pixel formats with named conversion, canonical 16-bit premultiplied working format, portable ICC profile reader (v2+v4, bounded 4 MiB), six-step XYZ D50 colour transform with bit-exact identity, image error codes 4000-4011; portable tests only, no decoders, no Win32 backend yet |
 
 ---
@@ -689,6 +690,16 @@
 - **Revert**: revert this PR's commit(s); no on-disk schema or bridge protocol version changed.
 - **Notes**: no new third-party dependency, no new suppressions, no new CI job; manual reload check on owner's machine recorded as owed.
 
+### REG-055 · Layered engine document model and image format port (ORDER 56)
+
+- **Date**: 2026-12-08.
+- **PR/commit**: PR #86, branch `feat/layered-image-port`, merged with `origin/main` (`3a70f70`, PR #83).
+- **What changed**: Added layered `image_document` model (`document.{hpp,cpp}`), pinned `zlib` `1.4` (`vcpkg.json`, Zlib licence), PNG 8/16-bit + Adam7 codec (`png.{hpp,cpp}`), from-scratch JPEG baseline/progressive decoder and baseline encoder with verbatim Exif/ICC and unmodified pass-through (`jpeg.{hpp,cpp}`), PSD/PSB layered read/write across 8/16/32-bit IEEE-754 float RGB/Grayscale/CMYK/Lab Phases A–C with merged composite read/write (`psd.{hpp,cpp}`), baseline & Photoshop-layered TIFF tag `37724` (`tiff.{hpp,cpp}`), OpenRaster & Paint.NET (`ora_pdn.{hpp,cpp}`), Krita & GIMP XCF (`kra_xcf.{hpp,cpp}`), bounded read-only SVG shapes/paths renderer with curve commands (`svg.{hpp,cpp}`), PDF structural reader with Flate streams & minimal export writer (`pdf.{hpp,cpp}`), and bounded magic-byte identifier & preserve-only handler for EPS/AI/INDD/Camera RAW (`identify.{hpp,cpp}`). Apache-2.0 attribution files (`LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`) sit inside `engine/qcore-image/third_party/` covering only the ported modules.
+- **Why**: ORDER 56 (owner direction 2026-12-08) — deliver the engine document model, raster codecs, and ported image format readers/writers in one run.
+- **Files**: `vcpkg.json`, `CMakeLists.txt`, `engine/qcore-image/**`, `engine/qcore-image/third_party/{LICENSE-APACHE,NOTICE,ATTRIBUTION.md}`, `.github/scripts/expected_counts.json`, `docs/ENGINE_CHANGE_REGISTER.md`, `docs/ENGINE_API.md`.
+- **Verification**: Real-fixture tests against pinned upstream corpora + Linux/Windows CI 18/18 green.
+- **Revert**: revert this PR's merge commit; PR #83's `pixel.cpp` and `colour.cpp` remain intact.
+
 ### REG-150 · Image module core (ORDER 55, Part 2, PR 1)
 
 - **Date**: 2026-12-07.
@@ -700,6 +711,7 @@
 - **Verification**: Linux build + 51 new portable tests green locally (GCC, C++20 and C++23 compiles, ASan+UBSan run clean); clang-tidy 22.1.8 (the CI-pinned version) clean on the touched C++ files against a Linux compile database; gate scripts (`check_suppressions.py`, `check_engine_register.py`, `check_test_seams.py`) green locally. No Win32 code path exists in this PR, so there is no Win32 coverage to declare; Windows execution of the portable suite is proven by this PR's Windows CI jobs. Expected counts move from the merged baseline (Linux 558, Windows 956, Windows ASan 954 after PR #82 merged) by the 51 portable tests on every report, plus one MSVC PDB-exists test on the five Windows reports (Linux 609, Windows 1008, Windows ASan 1006).
 - **Revert**: revert this PR's commits; nothing outside `qcore-image` consumes the new API yet, so no call site breaks.
 - **Notes**: no new third-party dependency and no `vcpkg.json` change; no new suppressions. The error-range table row for 4000-4099 is added to `docs/ENGINE_API.md` in this PR under ORDER 55 rule 20 and the Parallel Run Protocol amendment of 2026-12-07 23:22 EET, which made that file the fifth shared file (append-only, merge `origin/main` first); the row text is also quoted in the PR body. The ORDER 55 research appendix was received (36,189 bytes, three files in the pinned thread); PR 1's requirements are complete in the order text (rules 32-37), and the appendix is available as reference for later PRs.
+>>>>>>> origin/main
 
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
 
