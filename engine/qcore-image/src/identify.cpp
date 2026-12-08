@@ -1,6 +1,7 @@
 // qcore::image::identify implementation (ORDER 56 Commit 10).
 #include "qcore/image/identify.hpp"
 
+#include "webp.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -99,6 +100,11 @@ format_id identify_format(std::span<const std::uint8_t> bytes) {
   if (head.size() >= 8U &&
       std::memcmp(head.data(), kPngSig.data(), kPngSig.size()) == 0) {
     return format_id::png;
+  }
+  // WebP (RIFF container)
+  if (head.size() >= 12U && std::memcmp(head.data(), "RIFF", 4) == 0 &&
+      std::memcmp(head.data() + 8, "WEBP", 4) == 0) {
+    return format_id::webp;
   }
   // JPEG
   if (head[0] == 0xFFU && head[1] == 0xD8U && head[2] == 0xFFU) {
@@ -212,6 +218,47 @@ qcore::result<preserved_format_result> preserve_unrendered_format(
   return qcore::result<preserved_format_result>::ok(std::move(out));
 }
 
+namespace {
+
+// WebP decodes through the PR2 portable decoder (src/webp.cpp); the
+// document carries the decoded first frame as a single raster layer,
+// mirroring the flattened documents the other codecs produce.
+qcore::result<image_document> decode_webp_document(std::span<const std::uint8_t> bytes) {
+    const detail::webp_limits limits;
+    auto decoded = detail::decode_webp(bytes, limits);
+    if (!decoded.has_value()) {
+        return qcore::result<image_document>::err(decoded.error());
+    }
+    image_document document;
+    document.width = decoded.value().width;
+    document.height = decoded.value().height;
+    document.mode = color_mode::rgb;
+    document.depth = bit_depth::bits8;
+    document.source_format = format_id::webp;
+    const auto to_u8 = [](std::span<const std::byte> input) {
+        std::vector<std::uint8_t> output;
+        output.reserve(input.size());
+        for (const std::byte value : input) {
+            output.push_back(std::to_integer<std::uint8_t>(value));
+        }
+        return output;
+    };
+    document.icc_profile = to_u8(decoded.value().icc_profile);
+    document.exif_data = to_u8(decoded.value().exif);
+    layer raster;
+    raster.id = 1;
+    raster.kind = layer_kind::raster;
+    raster.name = "Background";
+    raster.width = decoded.value().width;
+    raster.height = decoded.value().height;
+    raster.channel_count = 4;
+    raster.pixels = decoded.value().rgba;
+    document.layers.push_back(std::move(raster));
+    return qcore::result<image_document>::ok(std::move(document));
+}
+
+} // namespace
+
 qcore::result<image_document> open_image_document(
     std::span<const std::uint8_t> bytes) {
   const format_id id = identify_format(bytes);
@@ -242,6 +289,8 @@ qcore::result<image_document> open_image_document(
       return import_svg(bytes);
     case format_id::pdf:
       return import_pdf(bytes);
+        case format_id::webp:
+            return decode_webp_document(bytes);
     default:
       return qcore::result<image_document>::err(qcore::make_error(
           errors::kBadFormat, "unrecognised image format", "image"));

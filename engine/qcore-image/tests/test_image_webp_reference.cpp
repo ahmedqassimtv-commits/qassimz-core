@@ -1,0 +1,79 @@
+// Differential WebP tests against reference hashes produced by libwebp.
+//
+// The hashes in webp_reference_expected.hpp were computed by libwebp 1.6.0
+// (through Pillow 12.3.0) from the fixtures in tests/corpus, so a failure
+// here means this decoder disagrees with the reference decoder on pixels, not
+// that a fixture drifted. No reference library is linked: the numbers are
+// checked in.
+//
+// These cases exist because the checked-in corpus only covers lossy images
+// whose second macroblock row uses 16x16 prediction, which hid two defects
+// the wider set exposes: the above-right samples of the rightmost 4x4 block,
+// and prediction reading loop-filtered samples from the macroblock row above.
+#include <gtest/gtest.h>
+
+#include <cstring>
+
+#include "corpus_expected.hpp"
+#include "image_test_util.hpp"
+#include "qcore/image/decode.hpp"
+#include "qcore/image/errors.hpp"
+#include "webp_reference_expected.hpp"
+
+namespace {
+using namespace qcore::image;
+using namespace qcore::image::test;
+
+const corpus::webp_reference_case* find_reference(const char* file) {
+    for (const corpus::webp_reference_case& test_case : corpus::kWebpReferenceCases) {
+        if (std::strcmp(test_case.file, file) == 0) {
+            return &test_case;
+        }
+    }
+    return nullptr;
+}
+
+void check_hash(const char* file) {
+    SCOPED_TRACE(file);
+    const corpus::webp_reference_case* expected = find_reference(file);
+    ASSERT_NE(expected, nullptr);
+    const auto decoded = decode(corpus_path(file));
+    ASSERT_TRUE(decoded.has_value()) << decoded.error().message;
+    EXPECT_EQ(decoded.value().source(), source_format::webp);
+    EXPECT_EQ(decoded.value().width(), expected->width);
+    EXPECT_EQ(decoded.value().height(), expected->height);
+    EXPECT_EQ(hash_pixels(decoded.value()), expected->hash);
+}
+}  // namespace
+
+TEST(ImageWebpReference, LossyMatchesLibwebp) {
+    for (const char* file : {"ref_lossy_gradient_48x32_q90.webp", "ref_lossy_noise_64x64_q50.webp",
+                             "ref_lossy_edge_33x17_q90.webp", "ref_lossy_checker_48x32_q100.webp"}) {
+        check_hash(file);
+    }
+}
+
+TEST(ImageWebpReference, LosslessMatchesLibwebp) {
+    for (const char* file : {"ref_lossless_rgb_41x27.webp", "ref_lossless_alpha_17x13.webp",
+                             "ref_lossless_alpha_15x16.webp"}) {
+        check_hash(file);
+    }
+}
+
+TEST(ImageWebpReference, DimensionsMatchReference) {
+    for (const corpus::webp_reference_case& test_case : corpus::kWebpReferenceCases) {
+        SCOPED_TRACE(test_case.file);
+        const auto decoded = decode(corpus_path(test_case.file));
+        ASSERT_TRUE(decoded.has_value()) << decoded.error().message;
+        EXPECT_EQ(decoded.value().width(), test_case.width);
+        EXPECT_EQ(decoded.value().height(), test_case.height);
+    }
+}
+
+TEST(ImageWebpReference, TruncatedBitstreamIsRefused) {
+    const std::vector<std::byte> bytes = read_file_bytes(corpus_path(corpus::kWebpTruncatedBitstream));
+    ASSERT_FALSE(bytes.empty());
+    const auto decoded = decode_bytes(bytes);
+    ASSERT_FALSE(decoded.has_value()) << "a VP8 payload truncated inside the bitstream decoded as a valid image";
+    EXPECT_EQ(decoded.error().code, errors::kImageTruncatedFile) << decoded.error().message;
+}

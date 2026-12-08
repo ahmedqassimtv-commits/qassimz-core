@@ -5,6 +5,7 @@ find_package(ZLIB REQUIRED)
 
 add_library(qcore-image STATIC
   src/colour.cpp
+  src/decode.cpp
   src/detail/zip_util.cpp
   src/detail/zlib_util.cpp
   src/document.cpp
@@ -18,6 +19,9 @@ add_library(qcore-image STATIC
   src/psd.cpp
   src/svg.cpp
   src/tiff.cpp
+  src/webp.cpp
+  src/webp_vp8.cpp
+  src/webp_vp8l.cpp
 )
 
 target_include_directories(qcore-image PUBLIC
@@ -42,6 +46,10 @@ if(QASSIMZ_BUILD_TESTS)
   add_executable(qcore-image-tests
     tests/fuzz_icc_profile.cpp
     tests/test_image_colour.cpp
+    tests/test_image_corpus.cpp
+    tests/test_image_decode.cpp
+    tests/test_image_webp.cpp
+    tests/test_image_webp_reference.cpp
     tests/test_image_document.cpp
     tests/test_image_icc.cpp
     tests/test_image_identify.cpp
@@ -63,6 +71,7 @@ if(QASSIMZ_BUILD_TESTS)
   )
   target_compile_definitions(qcore-image-tests PRIVATE
     QASSIMZ_IMAGE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    QASSIMZ_IMAGE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus"
   )
   qassimz_configure_test_target(qcore-image-tests)
 
@@ -76,4 +85,9 @@ if(QASSIMZ_BUILD_TESTS)
         -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
     set_tests_properties(qcore-image-tests-pdb-file-exists PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
   endif()
+endif()
+
+if(WIN32 AND QASSIMZ_BUILD_TESTS)
+    target_sources(qcore-image-tests PRIVATE tests/win32/test_image_wic.cpp)
+    target_link_libraries(qcore-image-tests PRIVATE ole32 windowscodecs)
 endif()

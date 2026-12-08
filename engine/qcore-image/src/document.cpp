@@ -195,6 +195,8 @@ std::string_view format_name(format_id id) {
       return "nef";
     case format_id::raw_arw:
       return "arw";
+    case format_id::webp:
+        return "webp";
   }
   return "unknown";
 }

@@ -1,0 +1,61 @@
+# Image decode corpus (ORDER 55 PR2, rules 38-39)
+
+Generated with Pillow 13.0.0 (libwebp 1.6.0) plus hand-written PNG/ICC/PDF/SVG
+writers and the PR #86 encoders (KRA/PDN) where noted. PSD/PSB/XCF files are
+copied from tests/fixtures (see its README for provenance). Reference hashes
+are FNV-1a 64 over canonical rgba16_unorm_premul bytes, computed independently
+of the C++ decoder: source pixels for lossless formats, Pillow (libwebp/libjpeg)
+decode for lossy formats, Pillow composite decode for PSD/PSB, spec-math ICC
+matrix transform for ICC-tagged files, and the documented normal-over flatten
+rule applied to PR #86 layer output for layered routing formats.
+
+WIC parity subset (tests/win32): TIFF/PNG files with opaque or binary alpha and
+no embedded profile, so WIC premultiplication and 8-to-16-bit expansion are
+exact; the WIC format converter is not colour-managed, so ICC-tagged files are
+covered by the portable tests only.
+
+- tiff_rgb8.tif: 8-bit RGB TIFF decodes to canonical; untagged so assumed_srgb.
+- tiff_rgb16.tif: 16-bit RGB TIFF (hand-written, little-endian); 16-bit samples preserved exactly; WIC parity member.
+- tiff_tiled.tif: tiled TIFF (16x16 tiles) decodes to canonical.
+- tiff_lzw.tif: LZW-compressed TIFF decodes to canonical.
+- tiff_deflate.tif: Deflate-compressed TIFF decodes to canonical.
+- tiff_icc.tif: TIFF ICC tag 34675 (Adobe RGB) extracted and transformed to sRGB working space.
+- tiff_orientation6.tif: TIFF orientation 6 reported; pixels unrotated by default.
+- tiff_gray8.tif: grayscale TIFF expands to RGB canonical.
+- tiff_multipage.tif: two-page TIFF: first page decoded, frame_count 2, first_frame_only_applied.
+- png_rgba8.png: 8-bit RGBA PNG with binary alpha; WIC parity member.
+- png_rgba8_semi.png: 8-bit RGBA PNG with gradient alpha; premultiply rounding proven.
+- png_rgb16.png: 16-bit RGBA PNG (hand-written) with binary alpha; WIC parity member.
+- png_palette.png: palette PNG with tRNS (binary alpha) expands to canonical; WIC parity member.
+- png_iccp.png: PNG iCCP (Adobe RGB) extracted byte-identical and transformed to sRGB.
+- png_gray8.png: grayscale PNG expands to RGB canonical; WIC parity member.
+- png_apng.png: APNG: first frame decoded, frame_count 2, first_frame_only_applied.
+- webp_lossless_rgb.webp: VP8L lossless RGB pixel-exact vs libwebp reference (Pillow 13.0.0).
+- webp_lossless_rgba.webp: VP8L lossless RGBA: alpha preserved exactly (exact=True).
+- webp_lossless_palette.webp: VP8L few-colour image exercises color-index transform.
+- webp_lossless_small.webp: VP8L 3x2 edge case: predictor edges and transparent pixel RGB preserved.
+- webp_lossy_q90.webp: VP8 lossy q90 hash matches libwebp reference decode (Pillow 13.0.0, libwebp 1.6.0).
+- webp_lossy_alpha.webp: VP8 lossy + ALPH chunk: alpha plane decoded and combined; hash vs libwebp reference.
+- webp_iccp.webp: WebP ICCP chunk (Adobe RGB) extracted byte-identical and transformed to sRGB.
+- webp_animated.webp: animated WebP: first frame decoded, frame_count 3, first_frame_only_applied.
+- webp_exif_xmp.webp: WebP EXIF (orientation 6) and XMP chunks preserved as opaque metadata.
+- psd_groups.psd: layered PSD with groups: decode returns the merged composite (rule 38 fallback); merged image compression RLE; ICC resource 1039 transformed to sRGB; reference: PR #86 merged Background layer (Pillow cannot read this file).
+- psb_64bit.psb: PSB (large document) decodes to canonical via merged composite; merged image compression RLE; ICC resource 1039 transformed to sRGB; reference: PR #86 merged Background layer (Pillow cannot read this file).
+- psd_rle.psd: PSD with RLE-compressed merged image decodes to canonical; merged image compression RLE; ICC resource 1039 transformed to sRGB; reference: PR #86 merged Background layer (Pillow cannot read this file).
+- kra_layers.kra: KRA written by PR #86 encode_kra (Background + 200-opacity overlay); decode flattens bottom-to-top.
+- pdn_layers.pdn: PDN written by PR #86 encode_pdn (Background + 200-opacity overlay); decode flattens bottom-to-top.
+- ora_single.ora: OpenRaster single layer (hand-built zip) decodes to canonical.
+- xcf_layers.xcf: GIMP XCF fixture: PR #86 layer output flattened by documented normal-over rule.
+- svg_rects.svg: SVG with pixel-aligned rects rasterizes to exact fills.
+- pdf_image.pdf: hand-written PDF with FlateDecode image XObject decodes to canonical.
+- jpeg_rgb.jpg: JPEG q90 hash vs libjpeg reference decode (Pillow 13.0.0).
+- tiff_truncated.tif: tiff_rgb8.tif cut to 60%: refused with kImageTruncatedFile.
+- png_truncated.png: png_rgba8.png cut to 60%: refused with kImageTruncatedFile.
+- webp_truncated.webp: webp_lossless_rgb.webp cut to 60%: refused with kImageTruncatedFile.
+- webp_lossy_truncated.webp: webp_lossy_q90.webp cut to 60%: refused with kImageTruncatedFile.
+- psd_truncated.psd: psd_groups.psd cut to 60%: refused with kImageTruncatedFile.
+- png_lying.png: PNG IHDR declares 20000x20000 (3.2 GB canonical): refused before allocation.
+- tiff_lying.tif: TIFF IFD declares 20000x20000: refused before allocation.
+- webp_lying.webp: VP8L header declares 16384x16384: refused before allocation.
+- psd_lying.psd: PSD header declares 20000x20000: refused before allocation.
+- unknown.bin: unknown magic bytes refused with kImageUnsupportedFormat.

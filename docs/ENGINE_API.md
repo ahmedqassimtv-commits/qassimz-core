@@ -18,7 +18,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-storage` | `qcore/storage/` `atomic_file.hpp`, `cache.hpp`, `database.hpp`, `errors.hpp`, `instance_lock.hpp`, `recovery_journal.hpp`, `rollback_store.hpp`, `settings_store.hpp` | `qcore::storage` |
 | `qcore-ipc` | `qcore/ipc/` `auth.hpp`, `channel.hpp`, `framing.hpp`, `process.hpp`, `protocol.hpp`, `router.hpp`, `transport.hpp` | `qcore::ipc` |
 | `qcore-host` | `qcore/host/` `bridge.hpp`, `diagnostics.hpp`, `host.hpp`, `lifecycle.hpp`, `recovery.hpp`, `security.hpp`, `storage_runtime.hpp`, `webview.hpp`, `window.hpp`, `worker_supervisor.hpp` | `qcore::host` |
-| `qcore-image` | `qcore/image/` `colour.hpp`, `document.hpp`, `errors.hpp`, `format_errors.hpp`, `identify.hpp`, `jpeg.hpp`, `kra_xcf.hpp`, `ora_pdn.hpp`, `pdf.hpp`, `pixel.hpp`, `png.hpp`, `psd.hpp`, `svg.hpp`, `tiff.hpp` | `qcore::image` |
+| `qcore-image` | `qcore/image/` `colour.hpp`, `decode.hpp`, `document.hpp`, `errors.hpp`, `format_errors.hpp`, `identify.hpp`, `jpeg.hpp`, `kra_xcf.hpp`, `ora_pdn.hpp`, `pdf.hpp`, `pixel.hpp`, `png.hpp`, `psd.hpp`, `svg.hpp`, `tiff.hpp` | `qcore::image` |
 | `qcore-doc` | `qcore/doc/` `command.hpp`, `errors.hpp`, `stack.hpp` | `qcore::doc` |
 
 Dependency direction: base <- logging <- diagnostics; base <- json; base <- security <- storage; base/logging/security <- ipc; everything <- host.
@@ -306,6 +306,15 @@ Headers under `engine/qcore-image/include/qcore/image/`:
 - `svg.hpp`: `import_svg` (shapes and paths only, including curve commands `C/S/Q/T/A` and relative `h/v`; no text layout; always `read_only = true` with visible warnings and verbatim preservation of unrepresented elements).
 - `pdf.hpp`: `import_pdf`, `export_pdf` (structural import with Flate-stream page content, no font rendering, no placed images, plus minimal PDF 1.4 export writer).
 - `identify.hpp`: `identify_format`, `is_preserve_only_format`, `preserve_unrendered_format`, `open_image_document` (bounded <= 64 KiB magic-byte identification; EPS/AI/INDD/Camera RAW return `kRecognisedNotRendered` without parsing).
+
+### Decode layer (ORDER 55, REG-160)
+
+- `decode.hpp`: `decode(path, options)`, `decode_bytes(bytes, options)`, `decode_options`, `source_format`, `decoded_image`.
+- Output format: always `pixel_format::rgba16_unorm_premul` in the sRGB working space (`pixel.hpp`). The source profile bytes stay available verbatim through `embedded_profile()`; `assumed_srgb()` says whether the pixels were taken to be sRGB without a profile.
+- `decode_options`: `max_decoded_bytes` (default 268435456), `max_dimension` (default 300000), `first_frame_only` (default true; a multi-frame container reports the true `frame_count()` and decodes frame 0, and asking for every frame returns `kImageMultiFrameUnsupported`), `apply_orientation` (default false: pixels are stored as they are and the EXIF/TIFF orientation is only reported), and `now` (clock used by the decode time budget, injected by tests).
+- Limits (`src/limits.hpp`, mirrored by the defaults above and static-asserted so they cannot drift): `kImageMaxDimension` 300000, `kImageMaxDecodedBytes` 268435456, `kImageMaxFramesRead` 1, `kImageDecodeTimeBudgetMs` 2000, `kImageMaxFileBytes` 1073741824.
+- Error codes used by the layer (partition `4012`-`4020`): `4012` unsupported format, `4013` truncated file, `4015` decoded size past the limits, `4020` decode failed, including a codec that reports a bad format or a feature it does not implement. A codec's own `6001`-`6007` codes never cross the API; `decode.cpp` maps them.
+- Behaviour the layer owns: content sniffing, refuse-before-allocation header gates, structural truncation checks, document flattening (visible layers bottom first, normal blending, layer opacity, groups flattened in order), 8/16-bit and 32-bit float sample conversion, ICC transformation to sRGB, EXIF orientation reporting and optional application, and frame counting.
 
 ---
 
