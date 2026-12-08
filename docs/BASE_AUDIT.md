@@ -51,7 +51,7 @@ family beyond the one line.
 
 ## Outcome
 
-BASE-01 is closed as *verified*: the four units are read, the six
+BASE-01 is closed as *verified*: the four units are read, the eight
 production NOLINTs are justified and correctly scoped, and the
 defects the read surfaced are the ones this commit fixes. The
 "zero NOLINT" wording alignment is done (DOC-01, Commit 11):
