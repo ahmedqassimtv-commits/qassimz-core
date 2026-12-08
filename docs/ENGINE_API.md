@@ -282,3 +282,22 @@ Notes on the example:
 - `worker.ping` and `worker.shutdown` are the two request types the production worker answers. `demo.*` types exist only in `QASSIMZ_TESTING` builds and answer `unknown_type` otherwise. Any other worker request type needs a handler registered in the worker app (`apps/qassimz-ipc-worker`).
 - The supervisor delivers the per-launch session token and the host PID to the worker through its environment, never on the command line. You do not pass either.
 - To run with the shipped host instead: fill `host_options` (`app_id`, `window.title`, `storage_root`, `enable_worker = true`, `on_degraded`), call `host::host::create`, then `run()`. See `apps/qassimz-host/src/main.cpp`.
+
+
+---
+
+## `qcore-image` (Layered Document Model & Image Format Codecs — ORDER 56, REG-055)
+
+Headers under `engine/qcore-image/include/qcore/image/`:
+
+- `document.hpp`: `image_document`, `layer`, `layer_mask`, `text_layer_data`, `adjustment_layer_data`, `layer_effect`, `preserved_block`, `color_mode`, `bit_depth`, `layer_kind`, `blend_mode`, `format_id`, `validate_document`.
+- `format_errors.hpp`: error codes `6001`–`6007` (`kInvalidDocument`, `kBadFormat`, `kUnsupportedFeature`, `kLimitExceeded`, `kCompressionError`, `kReadOnlyDocument`, `kRecognisedNotRendered`).
+- `png.hpp`: `decode_png`, `encode_png` (8/16-bit, alpha, Adam7 interlaced read, pinned `zlib` 1.4).
+- `jpeg.hpp`: `decode_jpeg`, `encode_jpeg` (from-scratch baseline/progressive decode, baseline encode, restart markers, 4:4:4/4:2:0, verbatim Exif & ICC; unmodified save is an explicit pass-through returning `doc.original_bytes`).
+- `psd.hpp`: `decode_psd`, `encode_psd`, `decode_psd_layer_block`, `encode_psd_layer_block` (PSD v1 & PSB v2 64-bit, 8/16-bit integer & 32-bit IEEE-754 float, RGB/Grayscale/CMYK/Lab, `Lr16`/`Lr32`, flattened Section 5 read + real composite export, Phases A–C, verbatim preserved blocks).
+- `tiff.hpp`: `decode_tiff`, `encode_tiff` (baseline stripped/tiled + Photoshop layered tag `37724`).
+- `ora_pdn.hpp`: `decode_ora`, `encode_ora`, `decode_pdn`, `encode_pdn` (OpenRaster & Paint.NET).
+- `kra_xcf.hpp`: `decode_kra`, `encode_kra`, `decode_xcf`, `encode_xcf` (Krita & GIMP XCF v000–v023 with 64-bit pointers and RLE/zlib tiles).
+- `svg.hpp`: `import_svg` (shapes and paths only, including curve commands `C/S/Q/T/A` and relative `h/v`; no text layout; always `read_only = true` with visible warnings and verbatim preservation of unrepresented elements).
+- `pdf.hpp`: `import_pdf`, `export_pdf` (structural import with Flate-stream page content, no font rendering, no placed images, plus minimal PDF 1.4 export writer).
+- `identify.hpp`: `identify_format`, `is_preserve_only_format`, `preserve_unrendered_format`, `open_image_document` (bounded <= 64 KiB magic-byte identification; EPS/AI/INDD/Camera RAW return `kRecognisedNotRendered` without parsing).
