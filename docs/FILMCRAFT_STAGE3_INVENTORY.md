@@ -74,9 +74,9 @@
 ## 5. What `qcore-json` gives for schema validation
 
 - Files: `engine/qcore-json/include/qcore/json/json.hpp`, `engine/qcore-json/src/json.cpp`.
-- **Provides:** strict UTF-8 JSON parser and compact deterministic writer; rejects duplicate keys and trailing data; caps nesting depth at `kMaxJsonDepth = 32` (`json.hpp:23`); five value kinds only (`null`, `boolean`, `number`, `string`, `object` — `json.hpp:30`).
+- **Provides:** strict UTF-8 JSON parser and compact deterministic writer; rejects duplicate keys and trailing data; caps nesting depth at `kMaxJsonDepth = 32` (`json.hpp:23`); six value kinds (`null`, `boolean`, `number`, `string`, `object`, and `array` since REG-159, `json.hpp:30`).
 - **Does NOT provide:**
-  - **No JSON arrays:** `json.cpp:214` explicitly returns `bad_json("arrays are not supported")`.
+  - **No JSON arrays by default:** the parser returns `bad_json("arrays are not supported")` unless the caller opts in. As of REG-159 (`2026-12-08`) `qcore-json` carries `value::kind::array` and `parse_options { bool allow_arrays = false; }`, so arrays are available to documents that enable them (colour presets, OTIO, `.fcproj`) while the bridge and settings contracts still reject them. This paragraph describes the tree at the time of the gate; see Revision 1 at the end of this document.
   - **No schema validator:** all schema/range validation is hand-written in C++ over `qcore::json::value`.
 
 ---
@@ -98,3 +98,19 @@ Per ORDER 64 §3.3 Stage 0 (*"If the answers contradict this order, say so and s
 1. **Preset schema encoding (Stage 4):** Use flat indexed keys in `qcore-json` (preserving `qcore-json`'s no-array invariant) **or** extend `qcore-json` to support arrays?
 2. **Encode targets (Stage 6):** Scope Stage 6 to still/sequence targets already supported by `engine/qcore-image` (16-bit PNG sequence, 16/32-bit TIFF/PSD, 8-bit JPEG) and defer 10-bit 4:2:2 intermediate & high-bit-depth video delivery codecs to the future video/timeline order (matching line 309)?
 3. **Upstream pin & Stage 8 GPU:** Record owner approval for `storytold/filmcraft` commit `832a0be41c4c5fd919f9a2cbb3f21c34b1d19187` (Apache-2.0) and confirm whether Stages 4–7 proceed CPU-only first (with Stage 8 GPU deferred until a GPU backend dependency is approved in `vcpkg.json`).
+
+---
+
+## Revision 1 (2026-12-08, after REG-159)
+
+Section 5 and the Layer 1 row of section 6 record that `qcore-json` rejects arrays. That was true when
+this gate was written and is no longer true. REG-159 added `value::kind::array` and
+`parse_options { bool allow_arrays = false; }`, so the colour preset parser and the interchange readers
+parse arrays with `allow_arrays = true`, while bridge v1 and the settings documents keep the loud
+refusal. Decision 1 at the end of this document was therefore taken as "extend `qcore-json`", and the
+work landed.
+
+Decisions 2 and 3 are recorded as deferred scope in `docs/PROFESSIONAL-BAR.md` section 3: no GPU backend
+and no video codec dependency is in `vcpkg.json`, and Stage 6 shipped still-image targets only. The
+`.prproj` statement in that section has since been corrected: read and write both exist, and a written
+file opening in Premiere Pro is not verified.

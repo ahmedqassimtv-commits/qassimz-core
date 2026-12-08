@@ -33,6 +33,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_interchange_otio_edl_fcproj.cpp
     tests/test_interchange_qdproj.cpp
     tests/test_interchange_prproj.cpp
+    tests/test_interchange_constructs.cpp
   )
   target_link_libraries(qcore-interchange-tests PRIVATE
     qcore-interchange
