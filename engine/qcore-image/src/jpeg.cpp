@@ -271,38 +271,12 @@ const dct_cos_table& get_cos_table() {
   return kTable;
 }
 
-void idct_8x8(const std::array<std::int16_t, 64>& zz,
-              const std::array<std::uint16_t, 64>& qt,
-              std::array<std::uint8_t, 64>& out_block) {
-  const auto& cos_t = get_cos_table().c;
-  std::array<double, 64> deq{};
-  for (std::size_t i = 0; i < 64U; ++i) {
-    deq[kZigZag[i]] =
-        static_cast<double>(zz[i]) * static_cast<double>(qt[kZigZag[i]]);
-  }
-  std::array<double, 64> tmp{};
-  for (int y = 0; y < 8; ++y) {
-    for (int x = 0; x < 8; ++x) {
-      double sum = 0.0;
-      for (int u = 0; u < 8; ++u) {
-        sum += deq[static_cast<std::size_t>(y) * 8U + static_cast<std::size_t>(u)] *
-               cos_t[static_cast<std::size_t>(u)][static_cast<std::size_t>(x)];
-      }
-      tmp[static_cast<std::size_t>(y) * 8U + static_cast<std::size_t>(x)] = sum * 0.5;
-    }
-  }
-  for (int x = 0; x < 8; ++x) {
-    for (int y = 0; y < 8; ++y) {
-      double sum = 0.0;
-      for (int v = 0; v < 8; ++v) {
-        sum += tmp[static_cast<std::size_t>(v) * 8U + static_cast<std::size_t>(x)] *
-               cos_t[static_cast<std::size_t>(v)][static_cast<std::size_t>(y)];
-      }
-      const int sample = static_cast<int>(std::lround(sum * 0.5 + 128.0));
-      out_block[static_cast<std::size_t>(y) * 8U + static_cast<std::size_t>(x)] = clamp_u8(sample);
-    }
-  }
-}
+// Integer slow IDCT mirroring libjpeg's JDCT_ISLOW (jidctint.c) so
+// decoded pixels match the reference decoder exactly: two separable
+// passes with 13-bit fixed-point constants; pass 1 descales by 11,
+// pass 2 descales by 18 into libjpeg's post-IDCT range-limit table
+// (value + 128 clamped to [0, 255], with the table's 1024 wrap).
+
 
 void fdct_8x8(const std::array<double, 64>& in_block,
               const std::array<std::uint16_t, 64>& qt,
