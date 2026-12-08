@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -322,7 +321,7 @@ void idct_pass(const std::array<std::int64_t, 8> &in, std::array<std::int64_t, 8
   std::int64_t s2 = o1 + o2;
   std::int64_t s3 = o0 + o2;
   std::int64_t s4 = o1 + o3;
-  const std::int64_t s5 = (s3 + s4) * 9638;
+  const std::int64_t s5 = (s3 + s4) * 9633;
   o0 *= 2446;
   o1 *= 16819;
   o2 *= 25172;
@@ -383,22 +382,6 @@ void idct_8x8(const std::array<std::int16_t, 64> &zz, const std::array<std::uint
       out_block[static_cast<std::size_t>(y) * 8U + static_cast<std::size_t>(c)] = idct_range_limit(idct_descale(row[static_cast<std::size_t>(c)], 18));
     }
   }
-  static int dbg_block = 0;
-  if (dbg_block < 5)
-  {
-    std::fprintf(stderr, "BLK %d DEQ", dbg_block);
-    for (int i = 0; i < 64; ++i)
-    {
-      std::fprintf(stderr, " %lld", static_cast<long long>(deq[static_cast<std::size_t>(i)]));
-    }
-    std::fprintf(stderr, "\nOUT");
-    for (int i = 0; i < 64; ++i)
-    {
-      std::fprintf(stderr, " %u", static_cast<unsigned>(out_block[static_cast<std::size_t>(i)]));
-    }
-    std::fprintf(stderr, "\n");
-  }
-  ++dbg_block;
 }
 
 void fdct_8x8(const std::array<double, 64>& in_block,
