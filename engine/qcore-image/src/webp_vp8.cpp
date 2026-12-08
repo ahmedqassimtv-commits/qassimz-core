@@ -313,7 +313,7 @@ int mb_filter_level(const frame_header& header, int segment, int y_mode) {
     }
     if (header.lf_delta_enabled) {
         level += header.ref_deltas[0];
-        level += header.mode_deltas[y_mode == 4 ? 0 : 2];
+        level += y_mode == 4 ? header.mode_deltas[0] : 0;
     }
     return clamp_int(level, 0, 63);
 }
@@ -860,9 +860,9 @@ filter_params make_filter_params(int level, int sharpness) {
     int interior = level;
     if (sharpness != 0) {
         interior >>= sharpness > 4 ? 2 : 1;
-    }
-    if (interior > 9 - sharpness) {
-        interior = 9 - sharpness;
+        if (interior > 9 - sharpness) {
+            interior = 9 - sharpness;
+        }
     }
     if (interior < 1) {
         interior = 1;
@@ -894,10 +894,10 @@ bool high_edge_variance(const std::array<int, 8>& p, const filter_params& params
 }
 
 void common_adjust(std::array<int, 8>& p) {
-    const int w = clamp_signed(clamp_signed(p[2] - p[5]) + 3 * (p[4] - p[3]));
-    const int a1 = clamp_signed((3 * w + 4) >> 3);
-    const int a2 = clamp_signed((3 * w + 3) >> 3);
-    p[4] = clamp_int(p[4] - a1, 0, 255);
+    const int a = 3 * (p[4] - p[3]) + clamp_signed(p[2] - p[5]);
+    const int a1 = clamp_int((a + 4) >> 3, -16, 15);
+    const int a2 = clamp_int((a + 3) >> 3, -16, 15);
+        p[4] = clamp_int(p[4] - a1, 0, 255);
     p[3] = clamp_int(p[3] + a2, 0, 255);
 }
 
@@ -912,12 +912,14 @@ void mb_adjust(std::array<int, 8>& p) {
 }
 
 void subblock_adjust(std::array<int, 8>& p) {
-    const int w = clamp_signed(clamp_signed(p[2] - p[5]) + 3 * (p[4] - p[3]));
-    p[4] = clamp_int(p[4] - clamp_signed((27 * w + 63) >> 7), 0, 255);
-    p[3] = clamp_int(p[3] + clamp_signed((27 * w + 63) >> 7), 0, 255);
-    p[5] = clamp_int(p[5] - clamp_signed((18 * w + 63) >> 7), 0, 255);
-    p[2] = clamp_int(p[2] + clamp_signed((18 * w + 63) >> 7), 0, 255);
-}
+    const int a = 3 * (p[4] - p[3]);
+    const int a1 = clamp_int((a + 4) >> 3, -16, 15);
+    const int a2 = clamp_int((a + 3) >> 3, -16, 15);
+    const int a3 = (a1 + 1) >> 1;
+    p[4] = clamp_int(p[4] - a1, 0, 255);
+    p[3] = clamp_int(p[3] + a2, 0, 255);
+    p[5] = clamp_int(p[5] - a3, 0, 255);
+    p[2] = clamp_int(p[2] + a3, 0, 255);}
 
 // Filter one vertical edge: pixels p[0..7] are columns x-4..x+3 for each
 // row in [y, y+count). mb_edge selects the macroblock-edge kernel.
@@ -1006,75 +1008,80 @@ void simple_filter_horizontal(std::vector<std::uint8_t>& plane, int stride, int 
 }
 
 // Filters one macroblock row in the order VP8 specifies (RFC 6386
-// section 15.1): for each macroblock in the row, its vertical edges,
-// the horizontal macroblock edge at its top, then the horizontal
-// subblock edges of the macroblock above. Called after row mb_y is
-// reconstructed so the next row's prediction reads filtered pixels;
-// mb_y == mb_h filters only the last row's horizontal subblock edges.
+// section 15.1): for each macroblock in the row, its vertical
+// macroblock edge, its vertical subblock edges, the horizontal
+// macroblock edge at its top, then its horizontal subblock edges.
+// Called after row mb_y is reconstructed so the next row's prediction
+// reads filtered pixels.
 void filter_row(frame_planes& planes, const frame_header& header,
-                const std::vector<mb_info>& mbs, int mb_w, int mb_h, int mb_y) {
+                const std::vector<mb_info>& mbs, int mb_w, int mb_y) {
     for (int mb_x = 0; mb_x < mb_w; ++mb_x) {
         const int x0 = mb_x * 16;
         const int cx0 = mb_x * 8;
-        if (mb_y < mb_h) {
-            const mb_info& mb = mbs[static_cast<std::size_t>(mb_y * mb_w + mb_x)];
-            const int level = mb_filter_level(header, mb.segment, mb.y_mode);
-            if (level > 0) {
-                const filter_params params = make_filter_params(level, header.sharpness);
-                const int y0 = mb_y * 16;
-                const int cy0 = mb_y * 8;
-                if (header.filter_type == 1) {
-                    if (mb_x > 0) {
-                        simple_filter_vertical(planes.y, planes.y_stride, x0, y0, 16,
-                                               params.mbedge_limit);
-                    }
-                    if (mb_y > 0) {
-                        simple_filter_horizontal(planes.y, planes.y_stride, x0, y0, 16,
-                                                 params.mbedge_limit);
-                    }
-                } else {
-                    const bool filter_subblocks = mb.y_mode == 4 || !mb.skip;
-                    if (mb_x > 0) {
-                        filter_vertical_edge(planes.y, planes.y_stride, x0, y0, 16, params, true);
-                        filter_vertical_edge(planes.u, planes.uv_stride, cx0, cy0, 8, params,
-                                             true);
-                        filter_vertical_edge(planes.v, planes.uv_stride, cx0, cy0, 8, params,
-                                             true);
-                    }
-                    if (filter_subblocks) {
-                        for (int i = 1; i < 4; ++i) {
-                            filter_vertical_edge(planes.y, planes.y_stride, x0 + i * 4, y0, 16,
-                                                 params, false);
-                        }
-                        filter_vertical_edge(planes.u, planes.uv_stride, cx0 + 4, cy0, 8, params,
-                                             false);
-                        filter_vertical_edge(planes.v, planes.uv_stride, cx0 + 4, cy0, 8, params,
-                                             false);
-                    }
-                    if (mb_y > 0) {
-                        filter_horizontal_edge(planes.y, planes.y_stride, x0, y0, 16, params,
-                                               true);
-                        filter_horizontal_edge(planes.u, planes.uv_stride, cx0, cy0, 8, params,
-                                               true);
-                        filter_horizontal_edge(planes.v, planes.uv_stride, cx0, cy0, 8, params,
-                                               true);
+        const mb_info& mb = mbs[static_cast<std::size_t>(mb_y * mb_w + mb_x)];
+        const int level = mb_filter_level(header, mb.segment, mb.y_mode);
+        if (level > 0) {
+            const filter_params params = make_filter_params(level, header.sharpness);
+            const int y0 = mb_y * 16;
+            const int cy0 = mb_y * 8;
+            const bool filter_subblocks = mb.y_mode == 4 || !mb.skip;
+            if (header.filter_type == 1) {
+                if (mb_x > 0) {
+                    simple_filter_vertical(planes.y, planes.y_stride, x0, y0, 16,
+                                            params.mbedge_limit);
+                }
+                if (filter_subblocks) {
+                    for (int i = 1; i < 4; ++i) {
+                        simple_filter_vertical(planes.y, planes.y_stride, x0 + i * 4, y0, 16,
+                                               params.sub_bedge_limit);
                     }
                 }
-            }
-        }
-        if (mb_y > 0 && header.filter_type != 1) {
-            const mb_info& above = mbs[static_cast<std::size_t>((mb_y - 1) * mb_w + mb_x)];
-            const int level = mb_filter_level(header, above.segment, above.y_mode);
-            if (level > 0 && (above.y_mode == 4 || !above.skip)) {
-                const filter_params params = make_filter_params(level, header.sharpness);
-                const int y0 = (mb_y - 1) * 16;
-                const int cy0 = (mb_y - 1) * 8;
-                for (int i = 1; i < 4; ++i) {
-                    filter_horizontal_edge(planes.y, planes.y_stride, x0, y0 + i * 4, 16, params,
+                if (mb_y > 0) {
+                    simple_filter_horizontal(planes.y, planes.y_stride, x0, y0, 16,
+                                                params.mbedge_limit);
+                }
+                if (filter_subblocks) {
+                    for (int i = 1; i < 4; ++i) {
+                        simple_filter_horizontal(planes.y, planes.y_stride, x0, y0 + i * 4, 16,
+                                                 params.sub_bedge_limit);
+                    }
+                }
+            } else {
+                if (mb_x > 0) {
+                    filter_vertical_edge(planes.y, planes.y_stride, x0, y0, 16, params, true);
+                    filter_vertical_edge(planes.u, planes.uv_stride, cx0, cy0, 8, params,
+                                            true);
+                    filter_vertical_edge(planes.v, planes.uv_stride, cx0, cy0, 8, params,
+                                            true);
+                }
+                if (filter_subblocks) {
+                    for (int i = 1; i < 4; ++i) {
+                        filter_vertical_edge(planes.y, planes.y_stride, x0 + i * 4, y0, 16,
+                                                params, false);
+                    }
+                    filter_vertical_edge(planes.u, planes.uv_stride, cx0 + 4, cy0, 8, params,
+                                            false);
+                    filter_vertical_edge(planes.v, planes.uv_stride, cx0 + 4, cy0, 8, params,
+                                            false);
+                }
+                if (mb_y > 0) {
+                    filter_horizontal_edge(planes.y, planes.y_stride, x0, y0, 16, params,
+                                            true);
+                    filter_horizontal_edge(planes.u, planes.uv_stride, cx0, cy0, 8, params,
+                                            true);
+                    filter_horizontal_edge(planes.v, planes.uv_stride, cx0, cy0, 8, params,
+                                            true);
+                }
+                if (filter_subblocks) {
+                    for (int i = 1; i < 4; ++i) {
+                        filter_horizontal_edge(planes.y, planes.y_stride, x0, y0 + i * 4, 16,
+                                               params, false);
+                    }
+                    filter_horizontal_edge(planes.u, planes.uv_stride, cx0, cy0 + 4, 8, params,
+                                           false);
+                    filter_horizontal_edge(planes.v, planes.uv_stride, cx0, cy0 + 4, 8, params,
                                            false);
                 }
-                filter_horizontal_edge(planes.u, planes.uv_stride, cx0, cy0 + 4, 8, params, false);
-                filter_horizontal_edge(planes.v, planes.uv_stride, cx0, cy0 + 4, 8, params, false);
             }
         }
     }
@@ -1413,10 +1420,9 @@ result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitst
         if (mode_decoder.exhausted() || tokens.exhausted()) {
             return result<std::vector<std::uint8_t>>::err(truncated_error());
         }
-        filter_row(planes, header.value(), mbs, mb_w, mb_h, mb_y);
+        filter_row(planes, header.value(), mbs, mb_w, mb_y);
     }
 
-    filter_row(planes, header.value(), mbs, mb_w, mb_h, mb_h);
     return result<std::vector<std::uint8_t>>::ok(yuv_to_rgba(planes, width, height));
 }
 
