@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "qcore/image/document.hpp"
@@ -119,7 +120,8 @@ TEST(ImageTiff, RejectsWrappedIfdOffsetWithoutReading) {
                                        0xFF, 0xFF, 0xFF};
   const auto opened = decode_tiff(bytes);
   ASSERT_FALSE(opened.has_value());
-  EXPECT_EQ(opened.error().code, qcore::image::errors::kBadFormat);
+  EXPECT_NE(opened.error().to_string().find("IFD offset out of range"),
+            std::string::npos);
 }
 
 }  // namespace
