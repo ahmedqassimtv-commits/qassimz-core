@@ -31,8 +31,10 @@ inline constexpr std::string_view kWebView2SdkVersion = "1.0.4370.26";
 // §5.8 / §4.2 of the plan) — never a crash, never a silent failure.
 // Distinct from the qcore::errors:: codes (which top out at 5) so the host
 // can tell it apart. This is the ONE canonical definition of that value:
-// host.hpp documents it and does not redefine it.
-inline constexpr int kErrorWebView2RuntimeMissing = 1001;
+// host.hpp documents it and does not redefine it. 9001 sits in the host's
+// own block 9000-9099 (docs/ENGINE_API.md section 2); it used to be 1001,
+// which the IPC codes had already claimed.
+inline constexpr int kErrorWebView2RuntimeMissing = 9001;
 
 // create() returns make_error(kErrorWebView2RuntimeTooOld, ...,
 // "host.webview") when a WebView2 Runtime IS installed but is older
@@ -41,7 +43,7 @@ inline constexpr int kErrorWebView2RuntimeMissing = 1001;
 // host maps it to kExitRuntimeMissing exactly like a missing
 // Runtime: the remediation is identical (install the current
 // Runtime), and the §9.2 operational test covers both.
-inline constexpr int kErrorWebView2RuntimeTooOld = 1002;
+inline constexpr int kErrorWebView2RuntimeTooOld = 9002;
 
 // Settings disposition (PR C, V0_2_1 item 3). The pinned values live
 // in webview_settings_policy (security.hpp) and are applied by
