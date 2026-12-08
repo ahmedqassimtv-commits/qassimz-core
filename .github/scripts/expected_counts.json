@@ -1,11 +1,11 @@
 {
-  "junit-linux-gcc-asan.xml": 683,
-  "junit-linux-gcc-debug.xml": 683,
-  "junit-windows-msvc-analyze.xml": 1083,
-  "junit-windows-msvc-asan.xml": 1081,
-  "junit-windows-msvc-debug.xml": 1083,
-  "junit-windows-msvc-release-cxx23.xml": 1083,
-  "junit-windows-msvc-release.xml": 1083,
+  "junit-linux-gcc-asan.xml": 651,
+  "junit-linux-gcc-debug.xml": 651,
+  "junit-windows-msvc-analyze.xml": 1052,
+  "junit-windows-msvc-asan.xml": 1050,
+  "junit-windows-msvc-debug.xml": 1052,
+  "junit-windows-msvc-release-cxx23.xml": 1052,
+  "junit-windows-msvc-release.xml": 1052,
   "_portable_suites": [
     "AtomicFileClassify",
     "AtomicFileTest",
@@ -51,6 +51,7 @@
     "FramingSplitFeed",
     "FramingStrict",
     "FramingValidation",
+    "HostDocumentOpen",
     "HostPaths",
     "ImageColour",
     "ImageDocument",
@@ -99,6 +100,7 @@
     "UniqueResource",
     "Version",
     "WorkerDemoHandlers",
+    "WorkerDocumentPayload",
     "WorkerTokenLoad",
     "WriteCrashReport"
   ]

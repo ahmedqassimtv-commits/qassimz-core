@@ -11,9 +11,11 @@ add_executable(qassimz-host-tests
   test_single_instance_handoff.cpp
   test_protocol_url.cpp
   test_association_router.cpp
+  test_document_open.cpp
   ../src/association_win32.cpp
   ../src/crash_notice.cpp
   ../src/command_line.cpp
+  ../src/document_open.cpp
   ../src/document_router.cpp
   ../src/protocol_url.cpp
   ../src/single_instance_handoff.cpp

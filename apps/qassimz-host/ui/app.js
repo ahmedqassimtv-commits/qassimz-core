@@ -11,6 +11,8 @@
   var workerEl = document.getElementById("worker-status");
   var degradationEl = document.getElementById("degradation");
   var documentEl = document.getElementById("document-open");
+  var layersEl = document.getElementById("document-layers");
+  var readonlyEl = document.getElementById("document-readonly");
   var pending = new Map();
   var nextId = 1;
 
@@ -96,6 +98,63 @@
     return true;
   }
 
+  function renderDocumentLayers(reply) {
+    if (!reply || reply.ok !== true) {
+      var code = (reply && typeof reply.code === "string" && reply.code) || "error";
+      var message = (reply && typeof reply.message === "string") ? reply.message : "";
+      if (layersEl) {
+        layersEl.textContent = message ? code + ": " + message : code;
+        layersEl.className = "bad";
+      }
+      if (readonlyEl) {
+        readonlyEl.textContent = "";
+        readonlyEl.className = "";
+      }
+      return;
+    }
+    var lines = [];
+    var width = typeof reply.width === "number" ? reply.width : 0;
+    var height = typeof reply.height === "number" ? reply.height : 0;
+    var mode = typeof reply.colour_mode === "string" ? reply.colour_mode : "";
+    var depthBits = typeof reply.bit_depth === "number" ? reply.bit_depth : 0;
+    var format = typeof reply.source_format === "string" ? reply.source_format : "";
+    lines.push(width + "x" + height + " " + mode + " " + depthBits + "-bit " + format);
+
+    var count = typeof reply.layer_count === "number" ? reply.layer_count : 0;
+    for (var i = 0; i < count; i += 1) {
+      var prefix = "layer." + i + ".";
+      var depth = typeof reply[prefix + "depth"] === "number" && reply[prefix + "depth"] > 0
+        ? reply[prefix + "depth"]
+        : 0;
+      var indent = "";
+      for (var d = 0; d < depth; d += 1) {
+        indent += "  ";
+      }
+      var name = typeof reply[prefix + "name"] === "string" ? reply[prefix + "name"] : "";
+      var kind = typeof reply[prefix + "kind"] === "string" ? reply[prefix + "kind"] : "";
+      var opacity = typeof reply[prefix + "opacity"] === "number" ? reply[prefix + "opacity"] : 0;
+      var blend = typeof reply[prefix + "blend"] === "string" ? reply[prefix + "blend"] : "";
+      var visible = reply[prefix + "visible"] !== false;
+      var line = indent + name + " (" + kind + ", opacity " + opacity + ", " + blend + ")";
+      if (!visible) {
+        line += " hidden";
+      }
+      lines.push(line);
+    }
+    if (layersEl) {
+      layersEl.textContent = lines.join("\n");
+      layersEl.className = "ok";
+    }
+    if (readonlyEl) {
+      var isReadOnly = reply.read_only === true;
+      var warning = isReadOnly && typeof reply.read_only_warning === "string"
+        ? reply.read_only_warning
+        : "";
+      readonlyEl.textContent = warning;
+      readonlyEl.className = isReadOnly ? "bad" : "";
+    }
+  }
+
   function handleDocumentOpen(payload) {
     if (!renderDocumentOpen(payload)) {
       return;
@@ -104,6 +163,20 @@
       // Acknowledgement failure is non-fatal; the host keeps the pending
       // document so a subsequent reload can retry.
     });
+    var docPath = typeof payload.path === "string" ? payload.path : "";
+    if (docPath) {
+      call("host.open_document", { path: docPath })
+        .then(function (result) {
+          renderDocumentLayers(result);
+        })
+        .catch(function (err) {
+          renderDocumentLayers({
+            ok: false,
+            code: "bridge_error",
+            message: (err && err.message) || "unknown error"
+          });
+        });
+    }
   }
 
   function handleEvent(msg) {
