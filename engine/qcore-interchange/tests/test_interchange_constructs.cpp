@@ -373,6 +373,7 @@ TEST(InterchangeConstructs, XmemlWriterRoundTripsVideoAndAudioTracks) {
   cue.position_ticks = frames_to_ticks(24, seq.fps);
   cue.duration_ticks = 0;
   seq.markers.push_back(std::move(cue));
+  const rational_rate seq_fps = seq.fps;
   src.sequences.push_back(std::move(seq));
 
   const auto xml = write_xmeml(src);
@@ -386,12 +387,12 @@ TEST(InterchangeConstructs, XmemlWriterRoundTripsVideoAndAudioTracks) {
   EXPECT_EQ(out.tracks[0].name, "V1");
   EXPECT_EQ(out.tracks[1].name, "A1");
   ASSERT_EQ(out.tracks[0].clips.size(), 1U);
-  EXPECT_EQ(out.tracks[0].clips[0].end_ticks, frames_to_ticks(48, seq.fps));
+  EXPECT_EQ(out.tracks[0].clips[0].end_ticks, frames_to_ticks(48, seq_fps));
   ASSERT_EQ(out.tracks[0].transitions.size(), 1U);
   EXPECT_EQ(out.tracks[0].transitions[0].duration_ticks,
-            frames_to_ticks(12, seq.fps));
+            frames_to_ticks(12, seq_fps));
   ASSERT_EQ(out.markers.size(), 1U);
-  EXPECT_EQ(out.markers[0].position_ticks, frames_to_ticks(24, seq.fps));
+  EXPECT_EQ(out.markers[0].position_ticks, frames_to_ticks(24, seq_fps));
 }
 
 }  // namespace

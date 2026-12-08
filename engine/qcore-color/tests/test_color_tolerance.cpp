@@ -28,22 +28,33 @@ namespace {
 
 using namespace qcore::color;
 
+// Width and height grouped into one type, so a call site cannot swap them.
+struct image_extent {
+  std::uint32_t width = 0;
+  std::uint32_t height = 0;
+};
+
 // Builds a width x height image where every pixel carries the same linear
 // light RGB value and alpha 1.0.
-linear_image solid_image(std::uint32_t width, std::uint32_t height, float r,
-                         float g, float b) {
+linear_image solid_image(image_extent extent, rgb_f32 colour) {
   linear_image img;
-  img.width = width;
-  img.height = height;
+  img.width = extent.width;
+  img.height = extent.height;
   img.space = working_space::rec709;
-  img.rgba.resize(static_cast<std::size_t>(width) * height * 4U);
-  for (std::size_t p = 0; p < static_cast<std::size_t>(width) * height; ++p) {
-    img.rgba[p * 4U + 0] = r;
-    img.rgba[p * 4U + 1] = g;
-    img.rgba[p * 4U + 2] = b;
+  img.rgba.resize(static_cast<std::size_t>(extent.width) * extent.height * 4U);
+  for (std::size_t p = 0;
+       p < static_cast<std::size_t>(extent.width) * extent.height; ++p) {
+    img.rgba[p * 4U + 0] = colour.r;
+    img.rgba[p * 4U + 1] = colour.g;
+    img.rgba[p * 4U + 2] = colour.b;
     img.rgba[p * 4U + 3] = 1.0F;
   }
   return img;
+}
+
+// A 1x1 image of one linear-light colour: the shape most of these tests need.
+linear_image solid_pixel(rgb_f32 colour) {
+  return solid_image(image_extent{1U, 1U}, colour);
 }
 
 // A preset carrying exactly one effect, so a test measures one control.
@@ -99,7 +110,7 @@ hsl_value to_hsl(float r, float g, float b) {
 TEST(ColorTolerance, ExposureStopsArePowersOfTwoWithNoClamp) {
   preset p = single_effect("exposure");
   p.effects[0].set_param("stops", 1.0F);
-  const auto up = evaluate_preset(solid_image(1, 1, 0.18F, 0.18F, 0.18F), p);
+  const auto up = evaluate_preset(solid_pixel(rgb_f32{0.18F, 0.18F, 0.18F}), p);
   ASSERT_TRUE(up.has_value()) << up.error().to_string();
   // 0.18 * 2^1 = 0.36 exactly.
   EXPECT_NEAR(pixel(up.value(), 0).r, 0.36F, 1e-6F);
@@ -108,7 +119,8 @@ TEST(ColorTolerance, ExposureStopsArePowersOfTwoWithNoClamp) {
 
   preset down = single_effect("exposure");
   down.effects[0].set_param("stops", -2.0F);
-  const auto lower = evaluate_preset(solid_image(1, 1, 0.18F, 0.18F, 0.18F), down);
+  const auto lower =
+      evaluate_preset(solid_pixel(rgb_f32{0.18F, 0.18F, 0.18F}), down);
   ASSERT_TRUE(lower.has_value()) << lower.error().to_string();
   // 0.18 * 2^-2 = 0.045 exactly.
   EXPECT_NEAR(pixel(lower.value(), 0).r, 0.045F, 1e-7F);
@@ -116,20 +128,23 @@ TEST(ColorTolerance, ExposureStopsArePowersOfTwoWithNoClamp) {
   // HDR headroom survives: 1.0 linear pushed two stops is 4.0, not 1.0.
   preset hdr = single_effect("exposure");
   hdr.effects[0].set_param("stops", 2.0F);
-  const auto bright = evaluate_preset(solid_image(1, 1, 1.0F, 1.0F, 1.0F), hdr);
+  const auto bright =
+      evaluate_preset(solid_pixel(rgb_f32{1.0F, 1.0F, 1.0F}), hdr);
   ASSERT_TRUE(bright.has_value()) << bright.error().to_string();
   EXPECT_NEAR(pixel(bright.value(), 0).r, 4.0F, 1e-5F);
   std::cout << "[ColorTolerance] exposure 1.0 + 2 stops = "
             << pixel(bright.value(), 0).r << "\n";
 }
 
-// 2. contrast: pivot anchored power law, out = pivot * (in/pivot)^(2^(amount/100)).
+// 2. contrast: pivot anchored power law, out = pivot *
+// (in/pivot)^(2^(amount/100)).
 TEST(ColorTolerance, ContrastIsPivotAnchoredPowerLaw) {
   preset p = single_effect("contrast");
   p.effects[0].set_param("amount", 100.0F);
   p.effects[0].set_param("pivot", 0.18F);
   // amount 100 gives k = 2^1 = 2, so 0.36 -> 0.18 * (0.36/0.18)^2 = 0.72.
-  const auto out = evaluate_preset(solid_image(1, 1, 0.36F, 0.36F, 0.36F), p);
+  const auto out =
+      evaluate_preset(solid_pixel(rgb_f32{0.36F, 0.36F, 0.36F}), p);
   ASSERT_TRUE(out.has_value()) << out.error().to_string();
   EXPECT_NEAR(pixel(out.value(), 0).r, 0.72F, 1e-5F);
 
@@ -138,7 +153,7 @@ TEST(ColorTolerance, ContrastIsPivotAnchoredPowerLaw) {
   pivot_only.effects[0].set_param("amount", 100.0F);
   pivot_only.effects[0].set_param("pivot", 0.18F);
   const auto at_pivot =
-      evaluate_preset(solid_image(1, 1, 0.18F, 0.18F, 0.18F), pivot_only);
+      evaluate_preset(solid_pixel(rgb_f32{0.18F, 0.18F, 0.18F}), pivot_only);
   ASSERT_TRUE(at_pivot.has_value()) << at_pivot.error().to_string();
   EXPECT_NEAR(pixel(at_pivot.value(), 0).r, 0.18F, 1e-6F);
   std::cout << "[ColorTolerance] contrast amount 100, 0.36 -> "
@@ -149,7 +164,7 @@ TEST(ColorTolerance, ContrastIsPivotAnchoredPowerLaw) {
 TEST(ColorTolerance, ToneRangeHighlightsCompressWithoutClipping) {
   preset p = single_effect("tone_range");
   p.effects[0].set_param("highlights", -100.0F);
-  const auto out = evaluate_preset(solid_image(1, 1, 1.0F, 1.0F, 1.0F), p);
+  const auto out = evaluate_preset(solid_pixel(rgb_f32{1.0F, 1.0F, 1.0F}), p);
   ASSERT_TRUE(out.has_value()) << out.error().to_string();
 
   // Derived from the documented operator at a pixel whose Rec.709 luma is 1.0:
@@ -168,7 +183,8 @@ TEST(ColorTolerance, ToneRangeHighlightsCompressWithoutClipping) {
 TEST(ColorTolerance, WhiteBalanceBradfordMovesNeutralToWarmLocus) {
   preset p = single_effect("white_balance");
   p.effects[0].set_param("temperature", 35.0F);
-  const auto out = evaluate_preset(solid_image(1, 1, 0.18F, 0.18F, 0.18F), p);
+  const auto out =
+      evaluate_preset(solid_pixel(rgb_f32{0.18F, 0.18F, 0.18F}), p);
   ASSERT_TRUE(out.has_value()) << out.error().to_string();
   const rgb_f32 o = pixel(out.value(), 0);
 
@@ -193,7 +209,7 @@ TEST(ColorTolerance, WhiteBalanceBradfordMovesNeutralToWarmLocus) {
 TEST(ColorTolerance, ColourIntensitySaturationZeroCollapsesToLuma) {
   preset p = single_effect("colour_intensity");
   p.effects[0].set_param("saturation", 0.0F);
-  const auto out = evaluate_preset(solid_image(1, 1, 0.5F, 0.2F, 0.1F), p);
+  const auto out = evaluate_preset(solid_pixel(rgb_f32{0.5F, 0.2F, 0.1F}), p);
   ASSERT_TRUE(out.has_value()) << out.error().to_string();
   const rgb_f32 o = pixel(out.value(), 0);
 
@@ -207,7 +223,8 @@ TEST(ColorTolerance, ColourIntensitySaturationZeroCollapsesToLuma) {
   // Saturation 200 doubles the distance from luma: luma + 2*(v - luma).
   preset twice = single_effect("colour_intensity");
   twice.effects[0].set_param("saturation", 200.0F);
-  const auto doubled = evaluate_preset(solid_image(1, 1, 0.5F, 0.2F, 0.1F), twice);
+  const auto doubled =
+      evaluate_preset(solid_pixel(rgb_f32{0.5F, 0.2F, 0.1F}), twice);
   ASSERT_TRUE(doubled.has_value()) << doubled.error().to_string();
   EXPECT_NEAR(pixel(doubled.value(), 0).r, luma + 2.0F * (0.5F - luma), 1e-5F);
   EXPECT_NEAR(pixel(doubled.value(), 0).b, luma + 2.0F * (0.1F - luma), 1e-5F);
@@ -219,8 +236,10 @@ TEST(ColorTolerance, ColourIntensitySaturationZeroCollapsesToLuma) {
   preset vib = single_effect("colour_intensity");
   vib.effects[0].set_param("saturation", 100.0F);
   vib.effects[0].set_param("vibrance", 100.0F);
-  const auto muted = evaluate_preset(solid_image(1, 1, 0.30F, 0.25F, 0.22F), vib);
-  const auto vivid = evaluate_preset(solid_image(1, 1, 0.8F, 0.1F, 0.1F), vib);
+  const auto muted =
+      evaluate_preset(solid_pixel(rgb_f32{0.30F, 0.25F, 0.22F}), vib);
+  const auto vivid =
+      evaluate_preset(solid_pixel(rgb_f32{0.8F, 0.1F, 0.1F}), vib);
   ASSERT_TRUE(muted.has_value()) << muted.error().to_string();
   ASSERT_TRUE(vivid.has_value()) << vivid.error().to_string();
   auto chroma_factor = [](float out_r, float in_r, float luma) {
@@ -245,7 +264,8 @@ TEST(ColorTolerance, ColourIntensitySaturationZeroCollapsesToLuma) {
 TEST(ColorTolerance, CurvesLumaSplineLiftsMidtonesOnEncodedDomain) {
   preset p = single_effect("curves");
   p.effects[0].set_curve("luma", {{0.0F, 0.0F}, {0.5F, 0.6F}, {1.0F, 1.0F}});
-  const auto out = evaluate_preset(solid_image(1, 1, 0.18F, 0.18F, 0.18F), p);
+  const auto out =
+      evaluate_preset(solid_pixel(rgb_f32{0.18F, 0.18F, 0.18F}), p);
   ASSERT_TRUE(out.has_value()) << out.error().to_string();
 
   // 0.18 linear is 0.409008 encoded under the BT.709 OETF. A monotone
@@ -261,7 +281,8 @@ TEST(ColorTolerance, CurvesLumaSplineLiftsMidtonesOnEncodedDomain) {
   preset identity = single_effect("curves");
   identity.effects[0].set_curve(
       "luma", {{0.0F, 0.0F}, {0.25F, 0.25F}, {0.5F, 0.5F}, {1.0F, 1.0F}});
-  const auto flat = evaluate_preset(solid_image(1, 1, 0.18F, 0.18F, 0.18F), identity);
+  const auto flat =
+      evaluate_preset(solid_pixel(rgb_f32{0.18F, 0.18F, 0.18F}), identity);
   ASSERT_TRUE(flat.has_value()) << flat.error().to_string();
   EXPECT_NEAR(pixel(flat.value(), 0).r, 0.18F, 1e-4F);
   std::cout << "[ColorTolerance] curves luma midtone lift 0.18 -> "
@@ -273,7 +294,8 @@ TEST(ColorTolerance, WheelsGainAndGammaPerChannel) {
   preset p = single_effect("wheels");
   p.effects[0].set_param("gain_r", 2.0F);
   p.effects[0].set_param("gamma_g", 2.0F);
-  const auto out = evaluate_preset(solid_image(1, 1, 0.25F, 0.25F, 0.25F), p);
+  const auto out =
+      evaluate_preset(solid_pixel(rgb_f32{0.25F, 0.25F, 0.25F}), p);
   ASSERT_TRUE(out.has_value()) << out.error().to_string();
   const rgb_f32 o = pixel(out.value(), 0);
   // gain 2 on red: 0.25 * 2 = 0.5. gamma 2 on green: 0.25^(1/2) = 0.5.
@@ -285,7 +307,8 @@ TEST(ColorTolerance, WheelsGainAndGammaPerChannel) {
   // A negative lift is applied to the black point and must not clamp at 0.
   preset lift = single_effect("wheels");
   lift.effects[0].set_param("lift_b", -0.2F);
-  const auto lifted = evaluate_preset(solid_image(1, 1, 0.1F, 0.1F, 0.1F), lift);
+  const auto lifted =
+      evaluate_preset(solid_pixel(rgb_f32{0.1F, 0.1F, 0.1F}), lift);
   ASSERT_TRUE(lifted.has_value()) << lifted.error().to_string();
   // out = 0.1 + (-0.2) * (1 - 0.1) = -0.08, preserved.
   EXPECT_NEAR(pixel(lifted.value(), 0).b, -0.08F, 1e-6F);
@@ -308,7 +331,8 @@ TEST(ColorTolerance, HslQualifierShiftsHueInsideTheMatteOnly) {
   p.effects[0].set_param("sat_scale", 1.0F);
   p.effects[0].set_param("luma_shift", 0.0F);
 
-  const auto out = evaluate_preset(solid_image(1, 1, r_lin, g_lin, b_lin), p);
+  const auto out =
+      evaluate_preset(solid_pixel(rgb_f32{r_lin, g_lin, b_lin}), p);
   ASSERT_TRUE(out.has_value()) << out.error().to_string();
   const rgb_f32 o = pixel(out.value(), 0);
   const hsl_value hsl =
@@ -325,14 +349,15 @@ TEST(ColorTolerance, HslQualifierShiftsHueInsideTheMatteOnly) {
   const float far_r = encoded_to_linear(0.2F, working_space::rec709);
   const float far_b = encoded_to_linear(0.8F, working_space::rec709);
   const auto untouched =
-      evaluate_preset(solid_image(1, 1, far_r, far_r, far_b), p);
+      evaluate_preset(solid_pixel(rgb_f32{far_r, far_r, far_b}), p);
   ASSERT_TRUE(untouched.has_value()) << untouched.error().to_string();
   EXPECT_NEAR(pixel(untouched.value(), 0).b, far_b, 1e-6F);
   std::cout << "[ColorTolerance] hsl_qualifier hue 30 -> " << hsl.h
             << " deg, s=" << hsl.s << ", l=" << hsl.l << "\n";
 }
 
-// 9. vignette: elliptical radial falloff, centre untouched, corner at a known gain.
+// 9. vignette: elliptical radial falloff, centre untouched, corner at a known
+// gain.
 TEST(ColorTolerance, VignetteCentreUntouchedAndCornerAtDocumentedGain) {
   preset p = single_effect("vignette");
   p.effects[0].set_param("amount", -1.0F);
@@ -340,7 +365,9 @@ TEST(ColorTolerance, VignetteCentreUntouchedAndCornerAtDocumentedGain) {
   p.effects[0].set_param("roundness", 0.0F);
   p.effects[0].set_param("feather", 50.0F);
 
-  const auto out = evaluate_preset(solid_image(5, 5, 0.5F, 0.5F, 0.5F), p);
+  const linear_image flat_frame =
+      solid_image(image_extent{5U, 5U}, rgb_f32{0.5F, 0.5F, 0.5F});
+  const auto out = evaluate_preset(flat_frame, p);
   ASSERT_TRUE(out.has_value()) << out.error().to_string();
 
   // Centre pixel (2,2): normalised distance 0, falloff 0, gain 2^0 = 1.
@@ -363,7 +390,8 @@ TEST(ColorTolerance, GrainIsDeterministicAndAmplitudeBounded) {
   p.effects[0].set_param("size", 1.0F);
   p.effects[0].set_param("seed", 7.0F);
 
-  const linear_image base = solid_image(8, 8, 0.18F, 0.18F, 0.18F);
+  const linear_image base =
+      solid_image(image_extent{8U, 8U}, rgb_f32{0.18F, 0.18F, 0.18F});
   const auto a = evaluate_preset(base, p);
   const auto b = evaluate_preset(base, p);
   ASSERT_TRUE(a.has_value()) << a.error().to_string();
@@ -394,8 +422,9 @@ TEST(ColorTolerance, SharpenImpulseMatchesDocumentedKernel) {
   img.width = 5;
   img.height = 5;
   img.space = working_space::rec709;
-  img.rgba.assign(25U * 4U, 0.0F);
-  for (std::size_t i = 0; i < 25U; ++i) {
+  constexpr std::size_t kPixels = 25U;
+  img.rgba.assign(kPixels * 4U, 0.0F);
+  for (std::size_t i = 0; i < kPixels; ++i) {
     img.rgba[i * 4U + 3] = 1.0F;
   }
   const std::size_t centre = static_cast<std::size_t>(2) * 5U + 2U;
@@ -418,8 +447,9 @@ TEST(ColorTolerance, SharpenImpulseMatchesDocumentedKernel) {
   // clamped pipeline would return 0 here.
   const std::size_t above = static_cast<std::size_t>(1) * 5U + 2U;
   EXPECT_NEAR(pixel(out.value(), above).r, -0.078125F, 1e-6F);
-  std::cout << "[ColorTolerance] sharpen centre " << pixel(out.value(), centre).r
-            << ", neighbour " << pixel(out.value(), above).r << "\n";
+  std::cout << "[ColorTolerance] sharpen centre "
+            << pixel(out.value(), centre).r << ", neighbour "
+            << pixel(out.value(), above).r << "\n";
 }
 
 }  // namespace
