@@ -36,6 +36,45 @@ TEST(Json, RejectsArrays) {
   EXPECT_NE(parsed.error().message.find("bad_json:"), std::string::npos);
 }
 
+TEST(Json, ParsesArraysWhenEnabled) {
+  const qcore::json::parse_options opts{.allow_arrays = true};
+  const auto parsed = parse("[1,\"two\",true,null,[]]", opts);
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().to_string();
+  ASSERT_TRUE(parsed.value().is_array());
+  const auto& elems = parsed.value().as_array();
+  ASSERT_EQ(elems.size(), 5U);
+  EXPECT_EQ(elems[0].as_number(), 1.0);
+  EXPECT_EQ(elems[1].as_string(), "two");
+  EXPECT_TRUE(elems[2].as_boolean());
+  EXPECT_TRUE(elems[3].is_null());
+  EXPECT_TRUE(elems[4].is_array());
+  EXPECT_TRUE(elems[4].as_array().empty());
+  EXPECT_EQ(parsed.value().to_string(), "[1,\"two\",true,null,[]]");
+}
+
+TEST(Json, NestedArraysAndObjectsRoundTrip) {
+  const qcore::json::parse_options opts{.allow_arrays = true};
+  const std::string text = "{\"effects\":[{\"id\":\"exposure\",\"stops\":1.5}]}";
+  const auto parsed = parse(text, opts);
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().to_string();
+  EXPECT_EQ(parsed.value().to_string(), text);
+}
+
+TEST(Json, RejectsMalformedAndDeepArrays) {
+  const qcore::json::parse_options opts{.allow_arrays = true};
+  EXPECT_FALSE(parse("[1,]", opts).has_value());
+  EXPECT_FALSE(parse("[1 2]", opts).has_value());
+  EXPECT_FALSE(parse("[", opts).has_value());
+  std::string deep;
+  for (int i = 0; i < 40; ++i) {
+    deep.push_back('[');
+  }
+  for (int i = 0; i < 40; ++i) {
+    deep.push_back(']');
+  }
+  EXPECT_FALSE(parse(deep, opts).has_value());
+}
+
 TEST(Json, RejectsDuplicateKeys) {
   auto parsed = parse("{\"a\":1,\"a\":2}");
   EXPECT_FALSE(parsed.has_value());
