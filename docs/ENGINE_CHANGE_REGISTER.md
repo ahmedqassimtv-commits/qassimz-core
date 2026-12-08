@@ -80,7 +80,7 @@
 | REG-055 | 2026-12-08 | PR #86 | `feat/layered-image-port` | ORDER 56: layered engine document model, pinned `zlib` 1.4, PNG, from-scratch JPEG, PSD/PSB (Phases A–C, float 32-bit, merged composite), Photoshop-layered TIFF, ORA/PDN, KRA/XCF, bounded SVG shapes/paths renderer, PDF structural reader & minimal export, and magic-byte identification/preservation for EPS/AI/INDD/RAW |
 | REG-150 | 2026-12-07 | PR (ORDER 55 Part 2 PR 1) | `feat/image-core` | ORDER 55 Part 2 PR 1 (rule 37): new `qcore-image` module core — seven pixel formats with named conversion, canonical 16-bit premultiplied working format, portable ICC profile reader (v2+v4, bounded 4 MiB), six-step XYZ D50 colour transform with bit-exact identity, image error codes 4000-4011; portable tests only, no decoders, no Win32 backend yet |
 | REG-151 | 2026-12-08 | PR #87 (`4196f58`) | `feat/open-layered-document` | ORDER 57: open a layered document from the app — production worker handler `image.open_document` (portable flat metadata encoder, 256 MiB file limit, 60 KiB reply cap), `qcore::host::host::call_worker_sync`, bridge handler `host.open_document` (5000 ms sync wait), UI layer tree and read-only warning rendering, portable and Win32 tests. `zlib` is built static through an overlay triplet so the worker keeps `SYSTEM32_ONLY`. |
-| REG-152 | 2026-12-08 | PR (`feat/color-and-interchange`) | `feat/color-and-interchange` | ORDER 64 & 65: opt-in JSON arrays in `qcore-json` (`parse_options::allow_arrays`, default `false`), new `qcore-color` module (linear-light float32 pipeline, Rec.709/PQ/HLG `1.0 = 203 cd/m²`, Bradford adaptation, 11 controls, 12-preset catalogue, still encoders via `qcore-image`, errors `7001`–`7010`), and new `qcore-interchange` module (integer-tick `254,016,000,000` ticks/sec model, bounded XML DOM, XMEML/OTIO/FCPXML/EDL/`.fcproj`/verified `.prproj` reader, errors `8001`–`8010`). Stage 8 GPU and high-bit-depth video codecs deferred. |
+| REG-154 | 2026-12-08 | PR (`feat/color-and-interchange`) | `feat/color-and-interchange` | ORDER 64 & 65: opt-in JSON arrays in `qcore-json` (`parse_options::allow_arrays`, default `false`), new `qcore-color` module (linear-light float32 pipeline, Rec.709/PQ/HLG `1.0 = 203 cd/m²`, Bradford adaptation, 11 controls, 12-preset catalogue, still encoders via `qcore-image`, errors `7001`–`7010`), and new `qcore-interchange` module (integer-tick `254,016,000,000` ticks/sec model, bounded XML DOM, XMEML/OTIO/FCPXML/EDL/`.fcproj`/verified `.prproj` reader, errors `8001`–`8010`). Stage 8 GPU and high-bit-depth video codecs deferred. |
 
 ---
 
@@ -726,7 +726,7 @@
 - **Revert**: revert this PR's merge commit; no on-disk schema, `vcpkg.json`, or `engine/qcore-image` files changed.
 - **Notes**: Known limitation (ORDER 57 section 4.3): this version answers the `host.open_document` UI request synchronously on the UI thread via `call_worker_sync`, bounded by the 5000 ms timeout; an asynchronous path is out of scope for ORDER 57. No new third-party dependency, no new suppressions, no changes inside `engine/qcore-image`.
 
-### REG-152 · `qcore-color` and `qcore-interchange` modules + opt-in JSON arrays (ORDER 64 & 65)
+### REG-154 · `qcore-color` and `qcore-interchange` modules + opt-in JSON arrays (ORDER 64 & 65)
 
 - **Date**: 2026-12-08.
 - **PR/commit**: branch `feat/color-and-interchange`.
