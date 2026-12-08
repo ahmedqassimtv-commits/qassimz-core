@@ -1,6 +1,6 @@
 # QCore engine API
 
-What an app developer needs from the eight engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
+What an app developer needs from the ten engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
 
 Windows is the shipping platform. Pure-logic parts (result, config, json, bridge protocol, IPC channel/router/framing, storage) also build and test on Linux. Win32-only classes are marked.
 
@@ -18,7 +18,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-storage` | `qcore/storage/` `atomic_file.hpp`, `cache.hpp`, `database.hpp`, `errors.hpp`, `instance_lock.hpp`, `recovery_journal.hpp`, `rollback_store.hpp`, `settings_store.hpp` | `qcore::storage` |
 | `qcore-ipc` | `qcore/ipc/` `auth.hpp`, `channel.hpp`, `framing.hpp`, `process.hpp`, `protocol.hpp`, `router.hpp`, `transport.hpp` | `qcore::ipc` |
 | `qcore-host` | `qcore/host/` `bridge.hpp`, `diagnostics.hpp`, `host.hpp`, `lifecycle.hpp`, `recovery.hpp`, `security.hpp`, `storage_runtime.hpp`, `webview.hpp`, `window.hpp`, `worker_supervisor.hpp` | `qcore::host` |
-| `qcore-image` | `qcore/image/` `colour.hpp`, `errors.hpp`, `pixel.hpp` | `qcore::image` |
+| `qcore-image` | `qcore/image/` `colour.hpp`, `document.hpp`, `errors.hpp`, `format_errors.hpp`, `identify.hpp`, `jpeg.hpp`, `kra_xcf.hpp`, `ora_pdn.hpp`, `pdf.hpp`, `pixel.hpp`, `png.hpp`, `psd.hpp`, `svg.hpp`, `tiff.hpp` | `qcore::image` |
 | `qcore-doc` | `qcore/doc/` `command.hpp`, `errors.hpp`, `stack.hpp` | `qcore::doc` |
 
 Dependency direction: base <- logging <- diagnostics; base <- json; base <- security <- storage; base/logging/security <- ipc; everything <- host.
@@ -57,6 +57,8 @@ Codes are plain ints. Match on `category` and `code` together, because ranges ov
 | 2001-2020 | security | `qcore/security/errors.hpp` (`qcore::security::errors`) | `qcore.security` |
 | 3000-3013 | storage | `qcore/storage/errors.hpp` (`qcore::storage::errors`) | `qcore.storage`; storage bring-up in the host uses `qcore.host.storage` |
 | 4000-4099 | image | `qcore/image/errors.hpp` (`qcore::image::errors`) | `qcore.image` |
+| 5001-5010 | interchange | `qcore/interchange/errors.hpp` (`qcore::interchange::errors`) | `qcore.interchange` |
+| 6001-6007 | image document and format codecs | `qcore/image/format_errors.hpp` (`qcore::image::errors`) | `qcore.image` |
 | 8000-8099 | doc | `qcore/doc/errors.hpp` (`qcore::doc::errors`) | `qcore.doc` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
@@ -114,8 +116,8 @@ Two specifics worth knowing: a DPAPI envelope written by another Windows user fa
 
 ### qcore-json
 
-- `json::value`: null, boolean, number, string, object. **No arrays.** Factories `boolean`, `number`, `integer`, `unsigned_integer`, `string`, `object`; accessors `as_boolean/as_number/as_string/as_object` abort on the wrong kind, so check `kind_of()` or `is_*()` first. `find(key)` returns a pointer or null. `to_string()` is compact JSON.
-- `json::parse(text)`: strict. Rejects duplicate keys, trailing data, arrays, depth over `kMaxJsonDepth` (32). Failure messages start with `bad_json: `.
+- `json::value`: null, boolean, number, string, object. Factories `boolean`, `number`, `integer`, `unsigned_integer`, `string`, `object`; accessors `as_boolean/as_number/as_string/as_object` abort on the wrong kind, so check `kind_of()` or `is_*()` first. `integer()` and `unsigned_integer()` keep the exact 64-bit value they were given: `is_integer()` says one is stored, and `as_integer()`/`as_unsigned_integer()` return it exactly or fail with `kInvalidArgument` (wrong kind, fractional, or out of range). `as_number()` is the double view and is exact only to 2^53; `to_string()` prints the exact integer digits, so a value above 2^53 survives a write. `find(key)` returns a pointer or null. `to_string()` is compact JSON.
+- `json::parse(text)`: strict. Rejects duplicate keys, trailing data and depth over `kMaxJsonDepth` (32), and rejects arrays unless the caller passes `parse_options{.allow_arrays = true}` (see Opt-In Array Support below). An integer literal with no fraction and no exponent that fits `int64`/`uint64` becomes an exact integer value, so `9007199254740993` round-trips unchanged; every other number is a double. Failure messages start with `bad_json: `.
 
 ### qcore-security
 
@@ -301,3 +303,36 @@ Headers under `engine/qcore-image/include/qcore/image/`:
 - `svg.hpp`: `import_svg` (shapes and paths only, including curve commands `C/S/Q/T/A` and relative `h/v`; no text layout; always `read_only = true` with visible warnings and verbatim preservation of unrepresented elements).
 - `pdf.hpp`: `import_pdf`, `export_pdf` (structural import with Flate-stream page content, no font rendering, no placed images, plus minimal PDF 1.4 export writer).
 - `identify.hpp`: `identify_format`, `is_preserve_only_format`, `preserve_unrendered_format`, `open_image_document` (bounded <= 64 KiB magic-byte identification; EPS/AI/INDD/Camera RAW return `kRecognisedNotRendered` without parsing).
+
+---
+
+## `qcore-color` (Linear-Light Colour Pipeline, Presets & Still Encoders — ORDER 64 & 65, REG-154)
+
+Headers under `engine/qcore-color/include/qcore/color/`:
+
+- `errors.hpp`: error category `"qcore.color"`, codes `7001`–`7010` (`kUnknownEffect`, `kParameterOutOfRange`, `kMissingField`, `kUnsupportedSchemaVersion`, `kUnsupportedOutputFormat`, `kInvalidPreset`, `kInvalidImage`, `kEncodeFailed`, `kDecodeFailed`, `kInternal`).
+- `colour_space.hpp`: `working_space` (`rec709`, `rec2100_pq`, `rec2100_hlg`), `kReferenceWhiteNits = 203.0F`, `linear_to_encoded`/`encoded_to_linear`, `linear_luma`, and 3x3 Bradford chromatic adaptation (`build_bradford_wb_matrix`, `apply_mat3`).
+- `preset.hpp`: single-source-of-truth `effect_defs()` table for all 11 controls (`exposure`, `contrast`, `tone_range`, `white_balance`, `colour_intensity`, `curves`, `wheels`, `hsl_qualifier`, `vignette`, `grain`, `sharpen`), versioned JSON preset serializer/parser (`parse_preset`, `serialize_preset`, `validate_preset`), and built-in 12-preset catalogue (`catalogue_presets()`, `find_catalogue_preset`).
+- `evaluator.hpp`: unclamped scene-linear `float32` RGBA `linear_image`, `linear_image_from_document`, and deterministic CPU pipeline evaluator (`evaluate_preset`).
+- `encode.hpp`: `encode_output` supporting `png16`, `png8`, `tiff16`, `psd16`, `psd32f`, and `jpeg8` via `qcore-image`.
+
+---
+
+## `qcore-interchange` (Integer-Tick Timeline Interchange & Project Readers — ORDER 64 & 65, REG-154)
+
+Headers under `engine/qcore-interchange/include/qcore/interchange/`:
+
+- `errors.hpp`: error category `"qcore.interchange"`, codes `5001`–`5010` (`kMalformedContainer`, `kCrcMismatch`, `kSizeMismatch`, `kLimitExceeded`, `kMalformedXml`, `kMalformedJson`, `kUnsupportedVersion`, `kMissingField`, `kInvalidTime`, `kInternal`).
+- `model.hpp`: exact integer-tick timeline model (`kTicksPerSecond = 254,016,000,000`, zero float time), `timeline_project`, `sequence`, `track`, `clip_item`, `transition_ref`, `marker`, `media_ref`, `bin`, `effect_ref`, and explicit `import_report` (`understood_count` + `dropped` findings).
+- `xml_dom.hpp`: bounded untrusted-input-safe XML DOM parser (`kMaxXmlNodes = 250,000`, `kMaxXmlDepth = 64`, `kMaxXmlStringBytes = 4 MiB`).
+- `formats.hpp`: `read_xmeml`/`write_xmeml` (FCP7 XMEML v4/v5), `read_otio`/`write_otio` (OpenTimelineIO JSON), `read_fcpxml` (FCPXML 1.9–1.11, read-only), `read_edl`/`write_edl` (CMX 3600), `read_fcproj` (`format: "filmcraft.project"`, read-only, refuses `schema_version > 1`), `read_qdproj`/`write_qdproj` (native `.qdproj`, `format: "qassimz.qdproj"`, pretty-printed UTF-8 JSON with embedded `qcore-color` presets & effects, refuses `schema_version > 1`), and `read_prproj`/`write_prproj` (Premiere Pro `.prproj`, gzip CRC-32 + ISIZE verified before XML parse, 64 MiB cap, refuses `Version > 3`, Lumetri Color mapping, lossless round-trip editing preserving unknown classes/base64 blobs + fresh export).
+## `qcore-json` Opt-In Array Support (ORDER 64 & 65, REG-159)
+
+Arrays are off by default and a caller that needs them asks for them, so `qcore-host` bridge v1 messages and `qcore-storage` settings keep the strict contract they had.
+
+- `parse_options{.allow_arrays = false}` is the default. `json::parse(text)` then fails with `bad_json: arrays are not supported` as soon as a value starts with `[`; the rejection is loud, never a silent drop.
+- `parse_options{.allow_arrays = true}` parses arrays as a real kind: `value::kind::array`, built with `value::array(array_type)`, tested with `is_array()`, read with `as_array()` (aborts on the wrong kind like the other accessors, so check `is_array()` first). Elements keep their order.
+- An element can be any value: number, string, boolean, null, object or another array, and an array can sit inside an object. `{"effects":[{"id":"exposure","stops":1.5}]}` round-trips unchanged.
+- Malformed arrays are rejected with `bad_json: ` messages, never repaired: a trailing comma (`[1,]`), a missing comma (`[1 2]`) and an unterminated array (`[`) all fail.
+- Arrays count against `kMaxJsonDepth` (32) exactly like objects, so 40 nested `[` fails with `bad_json: maximum JSON depth exceeded`.
+- `to_string()` serialises arrays compactly and byte-exactly, empty array included: `[1,"two",true,null,[]]` round-trips to the same text.
