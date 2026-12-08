@@ -1,6 +1,6 @@
 # QCore engine API
 
-What an app developer needs from the eight engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
+What an app developer needs from the ten engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
 
 Windows is the shipping platform. Pure-logic parts (result, config, json, bridge protocol, IPC channel/router/framing, storage) also build and test on Linux. Win32-only classes are marked.
 
@@ -18,7 +18,8 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-storage` | `qcore/storage/` `atomic_file.hpp`, `cache.hpp`, `database.hpp`, `errors.hpp`, `instance_lock.hpp`, `recovery_journal.hpp`, `rollback_store.hpp`, `settings_store.hpp` | `qcore::storage` |
 | `qcore-ipc` | `qcore/ipc/` `auth.hpp`, `channel.hpp`, `framing.hpp`, `process.hpp`, `protocol.hpp`, `router.hpp`, `transport.hpp` | `qcore::ipc` |
 | `qcore-host` | `qcore/host/` `bridge.hpp`, `diagnostics.hpp`, `host.hpp`, `lifecycle.hpp`, `recovery.hpp`, `security.hpp`, `storage_runtime.hpp`, `webview.hpp`, `window.hpp`, `worker_supervisor.hpp` | `qcore::host` |
-| `qcore-image` | `qcore/image/` `colour.hpp`, `errors.hpp`, `pixel.hpp` | `qcore::image` |
+| `qcore-image` | `qcore/image/` `colour.hpp`, `document.hpp`, `errors.hpp`, `format_errors.hpp`, `identify.hpp`, `jpeg.hpp`, `kra_xcf.hpp`, `ora_pdn.hpp`, `pdf.hpp`, `pixel.hpp`, `png.hpp`, `psd.hpp`, `svg.hpp`, `tiff.hpp` | `qcore::image` |
+| `qcore-doc` | `qcore/doc/` `command.hpp`, `errors.hpp`, `stack.hpp` | `qcore::doc` |
 
 Dependency direction: base <- logging <- diagnostics; base <- json; base <- security <- storage; base/logging/security <- ipc; everything <- host.
 
@@ -57,6 +58,8 @@ Codes are plain ints. Match on `category` and `code` together, because ranges ov
 | 3000-3013 | storage | `qcore/storage/errors.hpp` (`qcore::storage::errors`) | `qcore.storage`; storage bring-up in the host uses `qcore.host.storage` |
 | 4000-4099 | image | `qcore/image/errors.hpp` (`qcore::image::errors`) | `qcore.image` |
 | 5001-5010 | interchange | `qcore/interchange/errors.hpp` (`qcore::interchange::errors`) | `qcore.interchange` |
+| 6001-6007 | image document and format codecs | `qcore/image/format_errors.hpp` (`qcore::image::errors`) | `qcore.image` |
+| 8000-8099 | doc | `qcore/doc/errors.hpp` (`qcore::doc::errors`) | `qcore.doc` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
@@ -65,6 +68,8 @@ Security (2001-2020): `kSecurityDllHardeningFailed` 2001, `kSecurityDaclFailed` 
 Storage (3000-3013): `kStorageIoFailed`, `kStorageDiskFull`, `kStorageSharingViolation`, `kStorageAlreadyRunning`, `kStorageJournalCorrupt`, `kStorageSettingsInvalid`, `kStorageSchemaTooNew`, `kStorageNotFound`, `kStorageCorrupt`, `kStorageAccessDenied`, `kStorageDatabaseError`, `kStorageMigrationFailed`, `kStorageBackupFailed`, `kStorageCorruptionDetected` (3000 up to 3013 in that order).
 
 Image (4000-4011 assigned of 4000-4099): `kImageInvalidDimensions` 4000, `kImageBufferSizeMismatch` 4001, `kImageProfileTruncated` 4002, `kImageProfileBadSignature` 4003, `kImageProfileSizeMismatch` 4004, `kImageProfileTagOutOfBounds` 4005, `kImageProfileUnsupportedVersion` 4006, `kImageProfileMissingTag` 4007, `kImageProfileTooLarge` 4008, `kImageProfileUnsupported` 4009, `kImageProfileInvalidTagData` 4010, `kImageAllocationFailed` 4011. Each malformed ICC profile class carries its own code (ORDER 55 rule 37c), so a truncated file reads differently from a lying one in a support log.
+
+Doc (8000-8008 assigned of 8000-8099): `kDocNothingToUndo` 8000, `kDocNothingToRedo` 8001, `kDocNestedMacro` 8002, `kDocMacroNotOpen` 8003, `kDocJobInFlight` 8004 (reserved for the Part 5 jobs integration, rule 69; not returned by the PR 5 stack), `kDocNullCommand` 8005, `kDocNullListener` 8006, `kDocUnknownListener` 8007, `kDocMacroOpen` 8008. When a command's `redo()` or `undo()` fails, the stack propagates the command's own error unchanged; there is no doc wrapper code.
 
 Two specifics worth knowing: a DPAPI envelope written by another Windows user fails with `kSecurityAccessDenied` (2005), while a corrupt or tampered envelope is `kSecurityDpapiFailed` (2011). The host exit codes are named constants in `host.hpp`: `kExitClean` 0, `kExitStartupFailure` 1, `kExitTeardownFailure` 2, `kExitRuntimeMissing` 3, `kExitBrowserFailure` 4; use `exit_code_for_startup_error(error)` to map a `host::create` failure.
 

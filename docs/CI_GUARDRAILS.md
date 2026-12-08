@@ -401,7 +401,7 @@ checks، لأن PR توثيقيًا عندها سيعلق بلا نتائج فح
 `grep -rn NOLINT engine/ apps/` returns exactly these lines —
 any new `NOLINT` must update this list in the same change:
 
-Production (7, each line-scoped and justified in
+Production (8, each line-scoped and justified in
 `docs/BASE_AUDIT.md`):
 
 - `engine/qcore-base/include/qcore/config.hpp:31` —
@@ -413,7 +413,7 @@ Production (7, each line-scoped and justified in
 - `engine/qcore-storage/src/rollback_store.cpp:270` —
   `NOLINT(clang-analyzer-unix.BlockInCriticalSection)` (F-09:
   verified-regular-file read under `mutex_`; see BASE_AUDIT #7)
-- `engine/qcore-diagnostics/src/diagnostics.cpp:825` —
+- `engine/qcore-diagnostics/src/diagnostics.cpp:876` —
   `NOLINTNEXTLINE(clang-analyzer-core.NullDereference)`
 - `engine/qcore-host/src/window.cpp:315` —
   `NOLINTNEXTLINE(performance-no-int-to-ptr,bugprone-int-to-pointer-cast)`
@@ -421,14 +421,18 @@ Production (7, each line-scoped and justified in
   suppression itself)
 - `engine/qcore-host/include/qcore/host/bridge.hpp:146` —
   `NOLINTNEXTLINE(bugprone-exception-escape)`
+- `apps/qassimz-host/src/crash_notice.cpp:34` —
+  `NOLINT(bugprone-easily-swappable-parameters)` (ORDER 54 crash
+  dialog; two adjacent path roots fixed by the order's signature;
+  see BASE_AUDIT #8)
 
 Tests (3, intentional moved-from-state probes):
 
-- `engine/qcore-base/tests/test_qcore_foundation.cpp:687` —
+- `engine/qcore-base/tests/test_qcore_foundation.cpp:729` —
   `NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)`
-- `engine/qcore-base/tests/test_qcore_foundation.cpp:707` —
+- `engine/qcore-base/tests/test_qcore_foundation.cpp:749` —
   `NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)`
-- `engine/qcore-base/tests/test_qcore_foundation.cpp:799` —
+- `engine/qcore-base/tests/test_qcore_foundation.cpp:870` —
   `NOLINTNEXTLINE(bugprone-use-after-move)`
 
 There is no "zero NOLINT" claim anywhere in the docs: the

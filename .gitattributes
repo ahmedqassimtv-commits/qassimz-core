@@ -1,0 +1,31 @@
+# Repository-wide file rules.
+#
+# Text files are normalised to LF in the repository. Every text file in this
+# tree is already LF, so this records the existing state; it renormalises
+# nothing on its own.
+* text=auto eol=lf
+
+# Binary test fixtures, evidence images and build products: never converted,
+# never merged, never diffed. A line-ending conversion inside one of these
+# files corrupts it silently, and the SHA-256 recorded in
+# engine/qcore-image/tests/fixtures/README.md is what would break.
+*.psd  binary
+*.psb  binary
+*.xcf  binary
+*.qdt  binary
+*.png  binary
+*.ico  binary
+*.dll  binary
+*.exe  binary
+*.lib  binary
+*.pdb  binary
+
+# Golden corpora: a change to any of these is a format change, so a textual
+# diff would be misleading. Review them as bytes.
+packages/qassimz_qdt/tests/corpus/** -diff
+engine/qcore-image/tests/fixtures/**  -diff
+
+# GitHub renders these as text and a diff is the review.
+*.md   text
+*.yml  text
+*.json text

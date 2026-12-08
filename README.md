@@ -1,77 +1,105 @@
 # QASSIMZ Core
 
-Native C++20 desktop platform for the QASSIMZ software system: a shared
-engine (Guardian, isolated workers, secure updates) plus a Win32 + WebView2
-host that reuses the existing React/TypeScript interfaces.
+The native C++20 foundation under the QASSIMZ desktop applications: a hardened Win32 host that
+renders the interface in a locked-down WebView2, an isolated worker process that does the heavy
+work, the IPC between them, the security primitives that make the isolation mean something, and
+durable storage underneath.
 
-> Phases 01–06 are closed in the repository: tags `phase-02-complete`,
-> `phase-03-complete`, `phase-05-complete` and `phase-06-complete` exist
-> (`phase-06-complete` sits on the Phase 06 merge of 2026-12-05; later
-> hardening batches are on `main` after it). Project version is 0.3.0.
-> Two things are not proven and are listed in
-> [`docs/ACCEPTED_OPEN_ITEMS.md`](docs/ACCEPTED_OPEN_ITEMS.md): the real
-> Defender lock smoke (GAP-02) and the manual host run on the owner's PC.
-> The public engine surface is documented in
-> [`docs/ENGINE_API.md`](docs/ENGINE_API.md). The full audit this work is
-> based on is `docs/QASSIMZ_MASTER_AUDIT.md`.
+![QASSIMZ Core engine architecture: ten libraries in seven dependency bands, three apps on top, and the parts that do not exist yet](docs/engine-map.png)
 
-## Current state
+**Version 0.3.0** · tree at `main` · **691** tests on Linux, **1093** on Windows, every count pinned in
+`.github/scripts/expected_counts.json` · **17** CI jobs plus the engine-register gate.
 
-- Build infrastructure: CMake + Ninja + vcpkg Manifest Mode (pinned
-  baseline), CMake presets; GitHub Actions on `windows-latest`
-  and `ubuntu-latest` (see CI below).
-- Engine libraries: `qcore-base` (version/build info, error/result
-  model), `qcore-logging`, `qcore-diagnostics` (crash dumps),
-  `qcore-json` (strict JSON parser), `qcore-host` (Win32 + WebView2
-  host, bridge protocol v1), `qcore-ipc` (versioned IPC protocol,
-  Named Pipes transport, Job Object process isolation),
-  `qcore-security` (DLL hardening, Authenticode/Ed25519, DPAPI,
-  credential store, IPC identity), `qcore-storage` (atomic files,
-  SQLite database, settings, rollback store, instance lock).
-  Apps: `qassimz-host`, `qassimz-ipc-worker`, plus
-  `qassimz-smoke` (manual verification binary, not shipped).
-- Phase status: Phases 01–06 are closed. Phase 04 delivered IPC &
-  process isolation; Phase 05 delivered Security & Storage —
-  process/DLL hardening, DPAPI envelopes, Ed25519 verification
-  with rollback protection, atomic storage, and SQLite with
-  transactional migrations; the production Ed25519 signing and
-  revocation public keys are pinned (offline key ceremony
-  2026-12-04). Phase 06 wired those libraries into the host: it
-  opens its storage at startup (unrecoverable storage failures
-  stop startup with a visible error, recoverable ones run in a
-  visible degraded mode), launches and supervises the IPC worker
-  (job-object containment with a one-process limit, verified
-  handshake, bounded restart; a worker failure degrades visibly
-  instead of taking the host down), and verifies the worker
-  binary before every launch (trusted by the build-generated
-  SHA-256 content pin, or by Authenticode with a pinned signer
-  thumbprint; plus the signed manifest and rollback guard when a
-  manifest is present; no code-signing certificate is required).
-  Phase 06 Step 4 items 4.1, 4.2 and 4.4 are closed on hosted CI
-  (standard-user suites, real `sleep_ms` timing).
-  Current state, plainly: everything that hosted CI can prove is
-  proven. Two checks need the owner's PC and are not done: the
-  real Windows Defender lock smoke (GAP-02, steps 1–2 of
-  `docs/DEFENDER_SMOKE_PLAN.md`) and the manual host run from
-  `docs/PHASE_03_FOUNDATION_AND_HOST.md` §9. Issues #33, #34 and
-  #35 (runtime revocation) are deferred to an updater phase. The
-  second-standard-user DPAPI check was run on the owner's PC on
-  2026-12-05 (Issue #26) and passed.
+## What this repository is
 
-## Prerequisites (Windows)
+Ten static libraries, three executables and one Python package. It is not an application: it is the
+part every QASSIMZ application will share. The honest summary is in [What does not exist](#what-does-not-exist).
 
-- Visual Studio 2022 or newer with the MSVC C++ workload (default toolset; no toolset
-  version is pinned — CMake picks the installed default).
-- CMake 3.28+ and Ninja (both preinstalled on `windows-latest` runners).
-- vcpkg as a Git submodule in `third_party/vcpkg`, pinned to the same
-  commit as `builtin-baseline` in `vcpkg.json`
-  (`ba33ef1a2fb3c6519e819cd767bb8fd1677f1323`). Nothing depends on the
-  runner's preinstalled `C:\vcpkg` anymore. After cloning, fetch it with
-  `git submodule update --init --depth 1`, then build once with
-  `third_party/vcpkg/bootstrap-vcpkg.bat` (the CI does the same, with the
-  built `vcpkg.exe` cached between runs).
+| Path | What lives there |
+|---|---|
+| `engine/` | Ten libraries, in dependency order below. |
+| `apps/` | `qassimz-host` (the shipping Windows app), `qassimz-ipc-worker` (the isolated worker), `qassimz-smoke` (manual verification binary, not shipped). |
+| `packages/qassimz_qdt` | Python reference implementation of the QDT document container, with a 14-file hostile corpus. Not part of the CMake build. |
+| `docs/` | 28 documents: API reference, change register, CI guardrails, phase plans, threat model, standing rules. |
+| `experiments/` | Exploratory work, deliberately outside every gate. |
+| `tools/local_gate.py` | Local mirror of the CI matrix, run before a push. |
+
+## The module map
+
+Dependencies point one way, upwards. A library may use anything below it and nothing above it.
+
+| Band | Module | What it is for | Public headers | Tests |
+|---|---|---|---|---|
+| 06 | `qassimz-host` | The shipping application: window, bridge handlers, single-instance handoff, document open, crash notice. Windows only. | — | 56 cases, 11 suites |
+| 06 | `qassimz-ipc-worker` | The isolated process. Answers `worker.ping`, `worker.shutdown` and `image.open_document`. Windows only. | — | 13 cases, 4 suites |
+| 06 | `qassimz-smoke` | Manual GAP-02 verification binary. Built, never shipped, never run by CI. | — | none |
+| 05 | `qcore-host` | Win32 window, locked-down WebView2, bridge protocol, lifecycle and recovery machines, storage runtime, worker supervisor. Windows only. | 11 | 378 cases, 67 suites |
+| 04 | `qcore-image` | Layered document model, ten image formats, pixel formats, ICC reader, colour transform. | 14 | 85 cases, 14 suites |
+| 04 | `qcore-doc` | The undoable command stack: push, merge, macros, clean state, undo limit. | 3 | 40 cases, 2 suites |
+| 03 | `qcore-ipc` | Envelope, framing, channel state machine, router, Named Pipes transport, Job Objects. | 7 | 172 cases, 36 suites |
+| 02 | `qcore-storage` | Atomic files, settings, SQLite with migrations, cache, instance lock, recovery journal, rollback guard. | 8 | 120 cases, 8 suites |
+| 02 | `qcore-security` | DLL hardening, DPAPI, Credential Manager, Ed25519 with rollback protection, Authenticode, IPC peer identity. | 9 | 71 cases, 14 suites |
+| 01 | `qcore-logging` | Rotating, redacting logger with breadcrumbs for the crash report; memory snapshots. | 2 | 32 cases, 2 suites |
+| 01 | `qcore-json` | Strict JSON value, reader and writer. No arrays, depth capped at 32. | 1 | 16 cases, 2 suites |
+| 01 | `qcore-diagnostics` | Crash handler, minidump plus JSON report, stack capture. Win32 backend. | 1 | 19 cases, 7 suites |
+| 00 | `qcore-base` | Result and error model, config, version and build identity, RAII helpers, UTF-8 paths. | 9 | 80 cases, 11 suites |
+
+Case counts are `TEST`/`TEST_F` declarations in the sources. The numbers CI enforces are larger,
+because gtest expands typed and parameterised tests and three CTest entries are not gtest cases at
+all: see [Tests](#tests).
+
+Dependency direction, in the form the headers use:
+`base <- logging <- diagnostics`, `base <- json`, `base <- security <- storage`,
+`base/logging/security <- ipc`, `base/logging <- image`, `base/logging <- doc`, everything `<- host`.
+
+## What the engine does today
+
+- **A hardened host.** One Win32 window, one locked-down WebView2, a strict JSON bridge (64 KiB
+  messages, origin restricted to `https://app.qassimz.local`, exact-match type allowlist). DLL
+  loading is hardened first thing in `main`; the data directory is created with a current-user-only
+  DACL.
+- **Isolation that is verified, not assumed.** The worker runs inside a Job Object with a
+  one-process limit, handshakes with a per-launch session token delivered through the environment,
+  proves liveness, and restarts with bounded backoff. Its binary is verified before every launch by a
+  build-generated SHA-256 pin or by Authenticode against a pinned signer thumbprint.
+- **Visible degradation instead of a silent crash.** Unrecoverable storage failures stop startup with
+  a readable error; recoverable ones run in a degraded mode that the interface shows. A third
+  renderer failure inside 60 seconds shows the fallback page; a browser-process failure exits with
+  code 4.
+- **Durable storage.** Atomic replace with a sharing-violation retry, single-instance lock, recovery
+  journal with torn-tail detection, versioned settings with a `.bak` fallback, SQLite in WAL mode with
+  `synchronous=FULL` and one transaction per migration step, quota-bounded SHA-256 cache.
+- **Documents.** A layered document model with PNG, JPEG, PSD/PSB, TIFF, OpenRaster, Paint.NET,
+  Krita, XCF, SVG and PDF readers, seven pixel formats, a portable ICC v2/v4 reader and a six-step
+  colour transform whose identity case is bit-exact. An undoable command stack with macros, merging,
+  clean state and a 10,000-step property test.
+- **Opening a document end to end.** The interface asks `host.open_document`, the host forwards
+  `image.open_document` to the worker, and the reply paints the layer tree without transferring a
+  single pixel.
+
+## What does not exist
+
+Stated plainly, because the difference between the chassis and an editor is the whole point:
+
+- **No playback.** No render graph, frame cache, compositor or presentation clock.
+- **No video or audio.** The image module decodes still images only; there is no container parsing,
+  no video codec, no audio codec, and no audio device.
+- **No timeline.** No media clock, keyframes, transforms, masks or time remap.
+- **No GPU path.** The colour transform is CPU float32.
+- **No document save.** `qcore-doc` is the undo stack; the document model and save are the next step
+  in its order.
+- **No interchange formats.** EDL, FCPXML, OTIO, `.prproj` and AAF exist only inside open PR #93,
+  together with a `qcore-color` module. Nothing in this README counts them.
+- **No updater**, so runtime revocation delivery (Issues #33-35) is not implemented.
+- **No out-of-tree consumption.** There are no `install()` or `export()` rules; the libraries are
+  consumed inside this repository only.
 
 ## Build
+
+Prerequisites: Visual Studio 2022 or newer with the MSVC C++ workload, CMake 3.28+, Ninja, and the
+vcpkg submodule (`git submodule update --init --depth 1`, then
+`third_party/vcpkg/bootstrap-vcpkg.bat` once). vcpkg runs in manifest mode against the baseline in
+`vcpkg.json`; the submodule is pinned to the same commit.
 
 ```powershell
 cmake --preset windows-msvc-debug
@@ -79,35 +107,96 @@ cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug --output-on-failure
 ```
 
-Presets: `windows-msvc-debug`, `windows-msvc-release`,
-`windows-msvc-asan` (RelWithDebInfo + AddressSanitizer),
-`windows-msvc-release-cxx23` (configure + build only),
-`windows-msvc-analyze` (`/analyze`), `windows-msvc-clang-tidy`.
+Presets: `windows-msvc-debug`, `windows-msvc-release`, `windows-msvc-asan` (RelWithDebInfo plus
+AddressSanitizer), `windows-msvc-release-cxx23`, `windows-msvc-analyze` (`/W4 /analyze`),
+`windows-msvc-clang-tidy`, `windows-msvc-release-prod` (the shipped worker configuration, no test
+surface), `linux-gcc-debug` and `linux-gcc-asan`.
+
+The portable half — base, logging, json, the pure IPC layers, storage's POSIX backend, security's
+portable crypto, image and doc — also builds and tests on Linux:
+
+```bash
+cmake --preset linux-gcc-debug && ctest --preset linux-gcc-debug
+```
+
+## Tests
+
+| Report | Tests |
+|---|---|
+| `linux-gcc-debug`, `linux-gcc-asan` | 691 each |
+| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1093 each |
+| `windows-msvc-asan` | 1091 |
+| Portable suites pinned by name | 96 |
+
+Windows ASan is two short by design: the diagnostics Arabic-path crash test and the security
+secret-leak canary are both excluded under ASan, because its vectored exception handler intercepts
+the deliberate access violation before the crash filter runs.
+
+The counts are not documentation, they are a gate. `.github/scripts/expected_counts.json` pins the
+number of tests every report must contain, so a run that gains or loses one test without that file
+moving fails. A GTEST_SKIP allow-list, empty by default, permits no skips at all.
 
 ## CI
 
-GitHub Actions: on `windows-latest`, build + test
-(Debug / Release / ASan / C++23 — all four run the test suite),
-`static-analysis (clang-tidy)`, `static-analysis (MSVC
-/analyze)`, and `crash-test` (verifies a real, analysable
-crash dump tied to the build); on `ubuntu-latest`,
-build + test of the portable units (GCC Debug and
-ASan+UBSan). Every test job enforces the GTEST_SKIP
-allow-list gate (empty by default), and the Release job
-verifies CFG/CET markers in the shipped executables.
+Seventeen jobs on GitHub Actions, plus `engine-register` as its own workflow:
 
-The clang-tidy job runs in one of three modes (full / changed
-/ skip): full on pushes to `main` and whenever a fallback
-trigger is present (headers, build files, `.github/**`, …);
-changed analyses only the C++ files a PR touches; skip
-succeeds quickly when no C++ changed. The locked design and
-evidence record live in `docs/CI_GUARDRAILS.md` §7.
+| Job | What a green run proves |
+|---|---|
+| `build+test (windows-msvc-debug / release / asan / release-cxx23)` | Four Windows configurations build and run the full suite. Release also verifies CFG, CET and `/DEPENDENTLOADFLAG` in all three executables, and runs the standard-user suites under a throwaway local account. |
+| `build+test-linux (linux-gcc-debug / asan)` | The portable half under GCC, plus the non-Windows tidy gate over the 7 translation units Windows never compiles, the suppression ratchet, and the QDT package tests. |
+| `static-analysis (clang-tidy shard 0…5)` | Six shards over the Windows compilation database with a pinned LLVM 22.1.8 and warnings as errors. Full on `main`, changed files on a pull request, skipped when no C++ changed. |
+| `static-analysis (clang-tidy coverage)` | The six shard counts sum to the database size, so no file escapes analysis silently. |
+| `static-analysis (MSVC /analyze)` | `/W4` and `/analyze` with warnings as errors over every target including tests, then the suite runs on the analyzed build. |
+| `crash-test (release, no ASan)` | A real access violation produces an analysable dump, a JSON report and a matching PDB, on the configuration that ships. |
+| `production worker` | The shipped worker is built without test surface and carries no demo string, in ASCII or UTF-16. |
+| `unsigned-worker override` | The development override is refused outside a single-config Debug build, and its true branch works where it is allowed. |
+| `engine-register` | A change under `engine/` adds a REG entry to `docs/ENGINE_CHANGE_REGISTER.md` in the same pull request (a module's own `tests/` is exempt). |
 
-## Rules
+Sixteen scripts under `.github/scripts/` gate the runs: the skip allow-list, the JUnit count gate, the
+UI sync check, the test-seam gate over 19 `*_for_test` seams, three node render checks, the timeout
+gates, the hardening checker, the suppression ratchet, the tidy coverage proof, the demo-string
+rejection, the engine register check and the standard-user runner.
 
-- No push, release, tag, or merge without the owner's explicit approval.
-- Python apps in `qassimz-monorepo` stay untouched until replacements are
-  proven and the migration phase starts.
+`python tools/local_gate.py` mirrors the matrix locally so a push can be checked before it costs a
+run; `--full` adds the opt-in steps, `--linux` covers the portable half.
+
+## Rules that govern a change
+
+- **No push, tag, release or merge without the owner's explicit approval.** A green run is permission
+  to ask, not permission to merge.
+- **Tests ship with the change.** No later test pass, no "tests later" branch. Exploratory work lives
+  in `experiments/`, is never built or counted, and nothing moves from there into the gated tree
+  without a test.
+- **Win32 code is unverified until Windows CI runs it.** A local Linux build never compiles a
+  `_win32.cpp` file, so "passed locally" must name the platform, and every pull request declares
+  whether its Win32 paths are executed on CI, partially covered through a seam, or not executed.
+- **The dependency set is closed.** zlib is the one approved exception, for a specific order. Any
+  other library is an owner decision with a licence review, a supply-chain review and an update
+  policy in writing before the pull request that adds it.
+- **No suppressions.** No `/wd`, no `#pragma warning(disable)`, no `NOLINT`, no `GTEST_SKIP`, no
+  `DISABLED_`, no `#if 0`. One documented false positive is allowed through a single helper. The
+  suppression ratchet fails the build if any count rises above its baseline.
+- **Push once.** A newer push cancels the run in flight; report the run whose head is the current
+  head of the branch.
+
+The full record, each rule with the run that proves it, is in `docs/CI_GUARDRAILS.md` and
+`docs/MUSE_STANDING_RULES.md`.
+
+## Documentation
+
+| Document | What it answers |
+|---|---|
+| [`docs/ENGINE_API.md`](docs/ENGINE_API.md) | What an app developer needs from each library, written from the headers. |
+| [`docs/ENGINE_CHANGE_REGISTER.md`](docs/ENGINE_CHANGE_REGISTER.md) | Every change under `engine/`, REG-001 onwards, with constants, verification and revert steps. |
+| [`docs/CI_GUARDRAILS.md`](docs/CI_GUARDRAILS.md) | Every gate, and the failure that created it. |
+| [`docs/MUSE_STANDING_RULES.md`](docs/MUSE_STANDING_RULES.md) | Recurring mistakes, each with the run that proves it. |
+| [`docs/ACCEPTED_OPEN_ITEMS.md`](docs/ACCEPTED_OPEN_ITEMS.md) | The four things the project knowingly closes without. |
+| [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | What the isolation defends against. |
+| [`docs/PHASE_0*_*.md`](docs/) | The plan and closure record of each phase, 01 through 06. |
+
+`docs/ENGINE_API.md` and `docs/ENGINE_CHANGE_REGISTER.md` are the in-tree sources of truth for the
+surface and the history; the architecture document produced alongside this README is a reading of
+them plus the tree, and is not committed here.
 
 ## License
 
