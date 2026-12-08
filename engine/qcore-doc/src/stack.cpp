@@ -11,6 +11,27 @@
 #include "qcore/verify.hpp"
 
 namespace qcore::doc {
+
+#if defined(QASSIMZ_TESTING)
+namespace detail {
+namespace {
+bool g_fail_next_reservation_for_test = false;
+}  // namespace
+
+void set_allocation_failure_for_test(bool armed) {
+    g_fail_next_reservation_for_test = armed;
+}
+
+bool fail_next_reservation_for_test() {
+    if (!g_fail_next_reservation_for_test) {
+        return false;
+    }
+    g_fail_next_reservation_for_test = false;
+    return true;
+}
+}  // namespace detail
+#endif
+
 namespace {
 
 // One macro step: children executed in order, undone in reverse
@@ -77,8 +98,15 @@ private:
 // changed with no undo entry (qcore-doc defect: push() ran redo()
 // first and a bad_alloc in the recording push_back then lost the
 // history). Geometric growth keeps push() amortized O(1).
+
+
 template <typename entry>
 [[nodiscard]] bool reserve_one_more(std::vector<entry>& entries) {
+#if defined(QASSIMZ_TESTING)
+    if (detail::fail_next_reservation_for_test()) {
+        return false;
+    }
+#endif
     if (entries.size() < entries.capacity()) {
         return true;
     }
