@@ -134,7 +134,8 @@ public:
             const int index = value - first_code_[static_cast<std::size_t>(len)];
             if (index >= 0 && index < counts_[static_cast<std::size_t>(len)]) {
                 return result<int>::ok(static_cast<int>(
-                    symbols_[static_cast<std::size_t>(base_[static_cast<std::size_t>(len)] + index)]));
+                    symbols_[static_cast<std::size_t>(base_[static_cast<std::size_t>(len)]) +
+                             static_cast<std::size_t>(index)]));
             }
         }
         return result<int>::err(invalid_error("VP8L Huffman code is invalid"));

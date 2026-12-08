@@ -305,7 +305,7 @@ result<webp_decoded> decode_webp(std::span<const std::uint8_t> bytes,
         }
         out.width = frame.value().width;
         out.height = frame.value().height;
-        out.rgba = std::move(frame.value().rgba);
+        out.rgba = frame.value().rgba;
         out.has_alpha = frame.value().has_alpha;
         out.frame_count = 1;
         if (canvas_width != 0 && (canvas_width != out.width || canvas_height != out.height)) {

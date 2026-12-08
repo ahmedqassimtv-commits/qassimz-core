@@ -875,13 +875,18 @@ result<decoded_image> finish_decode(decoded_parts parts, source_format source,
     if (auto step = time_budget.check(); !step.has_value()) {
         return result<decoded_image>::err(step.error());
     }
+    if (!parts.straight.has_value()) {
+        // Internal invariant: every decode path that reaches here has pixels.
+        return result<decoded_image>::err(
+            make_error(errors::kImageDecodeFailed, "decode finished without pixels", "image"));
+    }
     bool orientation_applied = false;
     if (options.apply_orientation && parts.orientation != 1) {
         auto rotated = apply_orientation(*parts.straight, parts.orientation);
         if (!rotated.has_value()) {
             return result<decoded_image>::err(rotated.error());
         }
-        parts.straight = std::move(rotated).value();
+        parts.straight = std::move(rotated).take_value();
         orientation_applied = true;
     }
     auto profiled = wrap_colour(std::move(*parts.straight), parts.embedded_profile, time_budget);

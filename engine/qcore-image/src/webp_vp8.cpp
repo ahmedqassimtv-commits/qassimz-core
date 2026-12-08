@@ -337,7 +337,7 @@ int decode_token(bool_decoder& decoder, const std::uint8_t* probs, bool skip_eob
     while (true) {
         const int bit = decoder.read(probs[node >> 1]);
         const int raw =
-            static_cast<int>(static_cast<std::uint8_t>(kCoeffTree[static_cast<std::size_t>(node + bit)]));
+            static_cast<int>(static_cast<std::uint8_t>(kCoeffTree[(static_cast<std::size_t>(node) + static_cast<std::size_t>(bit))]));
         const int next = raw < 128 ? raw : raw - 256;
         if (next <= 0) {
             return -next;
@@ -421,15 +421,15 @@ void idct4x4(const std::int16_t* in, std::int16_t* out) {
         const int c1 = ((in[4 + i] * kSin) >> 16) - (in[12 + i] + ((in[12 + i] * kCos) >> 16));
         const int d1 = (in[4 + i] + ((in[4 + i] * kCos) >> 16)) + ((in[12 + i] * kSin) >> 16);
     tmp[static_cast<std::size_t>(i)] = a1 + d1;
-        tmp[static_cast<std::size_t>(12 + i)] = a1 - d1;
-        tmp[static_cast<std::size_t>(4 + i)] = b1 + c1;
-        tmp[static_cast<std::size_t>(8 + i)] = b1 - c1;
+        tmp[(12 + static_cast<std::size_t>(i))] = a1 - d1;
+        tmp[(4 + static_cast<std::size_t>(i))] = b1 + c1;
+        tmp[(8 + static_cast<std::size_t>(i))] = b1 - c1;
     }
   for (int i = 0; i < 16; i += 4) {
-        const int a1 = tmp[static_cast<std::size_t>(i)] + tmp[static_cast<std::size_t>(i + 2)];
-        const int b1 = tmp[static_cast<std::size_t>(i)] - tmp[static_cast<std::size_t>(i + 2)];
-        const int c1 = ((tmp[static_cast<std::size_t>(i + 1)] * kSin) >> 16) - (tmp[static_cast<std::size_t>(i + 3)] + ((tmp[static_cast<std::size_t>(i + 3)] * kCos) >> 16));
-        const int d1 = (tmp[static_cast<std::size_t>(i + 1)] + ((tmp[static_cast<std::size_t>(i + 1)] * kCos) >> 16)) + ((tmp[static_cast<std::size_t>(i + 3)] * kSin) >> 16);
+        const int a1 = tmp[static_cast<std::size_t>(i)] + tmp[(static_cast<std::size_t>(i) + 2)];
+        const int b1 = tmp[static_cast<std::size_t>(i)] - tmp[(static_cast<std::size_t>(i) + 2)];
+        const int c1 = ((tmp[(static_cast<std::size_t>(i) + 1)] * kSin) >> 16) - (tmp[(static_cast<std::size_t>(i) + 3)] + ((tmp[(static_cast<std::size_t>(i) + 3)] * kCos) >> 16));
+        const int d1 = (tmp[(static_cast<std::size_t>(i) + 1)] + ((tmp[(static_cast<std::size_t>(i) + 1)] * kCos) >> 16)) + ((tmp[(static_cast<std::size_t>(i) + 3)] * kSin) >> 16);
         out[i] = static_cast<std::int16_t>((a1 + d1 + 4) >> 3);
         out[i + 3] = static_cast<std::int16_t>((a1 - d1 + 4) >> 3);
         out[i + 1] = static_cast<std::int16_t>((b1 + c1 + 4) >> 3);
@@ -446,15 +446,15 @@ void walsh4x4(const std::int16_t* in, std::int16_t* out) {
         const int c1 = in[4 + i] - in[8 + i];
         const int d1 = in[i] - in[12 + i];
         tmp[static_cast<std::size_t>(i)] = a1 + b1;
-        tmp[static_cast<std::size_t>(4 + i)] = c1 + d1;
-        tmp[static_cast<std::size_t>(8 + i)] = a1 - b1;
-        tmp[static_cast<std::size_t>(12 + i)] = d1 - c1;
+        tmp[(4 + static_cast<std::size_t>(i))] = c1 + d1;
+        tmp[(8 + static_cast<std::size_t>(i))] = a1 - b1;
+        tmp[(12 + static_cast<std::size_t>(i))] = d1 - c1;
     }
     for (int i = 0; i < 16; i += 4) {
-        const int a1 = tmp[static_cast<std::size_t>(i)] + tmp[static_cast<std::size_t>(i + 3)];
-        const int b1 = tmp[static_cast<std::size_t>(i + 1)] + tmp[static_cast<std::size_t>(i + 2)];
-        const int c1 = tmp[static_cast<std::size_t>(i + 1)] - tmp[static_cast<std::size_t>(i + 2)];
-        const int d1 = tmp[static_cast<std::size_t>(i)] - tmp[static_cast<std::size_t>(i + 3)];
+        const int a1 = tmp[static_cast<std::size_t>(i)] + tmp[(static_cast<std::size_t>(i) + 3)];
+        const int b1 = tmp[(static_cast<std::size_t>(i) + 1)] + tmp[(static_cast<std::size_t>(i) + 2)];
+        const int c1 = tmp[(static_cast<std::size_t>(i) + 1)] - tmp[(static_cast<std::size_t>(i) + 2)];
+        const int d1 = tmp[static_cast<std::size_t>(i)] - tmp[(static_cast<std::size_t>(i) + 3)];
         out[i] = static_cast<std::int16_t>((a1 + b1 + 3) >> 3);
         out[i + 1] = static_cast<std::int16_t>((c1 + d1 + 3) >> 3);
         out[i + 2] = static_cast<std::int16_t>((a1 - b1 + 3) >> 3);
@@ -743,7 +743,7 @@ void predict_16x16(int mode, const frame_planes& planes, int mb_x, int mb_y,
           dc = (sum_left + 8) >> 4;
         }
         for (int y = 0; y < 16; ++y) {
-            std::memset(dst + y * stride, dc, 16);
+            std::memset(dst + static_cast<std::size_t>(y) * static_cast<std::size_t>(stride), dc, 16);
         }
     } else if (mode == 1) {
         for (int y = 0; y < 16; ++y) {
@@ -753,7 +753,8 @@ void predict_16x16(int mode, const frame_planes& planes, int mb_x, int mb_y,
         }
     } else if (mode == 2) {
         for (int y = 0; y < 16; ++y) {
-            std::memset(dst + y * stride, left[static_cast<std::size_t>(y)], 16);
+            std::memset(dst + static_cast<std::size_t>(y) * static_cast<std::size_t>(stride),
+                    left[static_cast<std::size_t>(y)], 16);
         }
     } else if (mode == 3) {
         for (int y = 0; y < 16; ++y) {
@@ -803,7 +804,7 @@ void predict_8x8(int mode, const std::vector<std::uint8_t>& plane, int stride, i
           dc = (sum_left + 4) >> 3;
         }
         for (int y = 0; y < 8; ++y) {
-            std::memset(dst + y * stride, dc, 8);
+            std::memset(dst + static_cast<std::size_t>(y) * static_cast<std::size_t>(stride), dc, 8);
         }
     } else if (mode == 1) {
         for (int y = 0; y < 8; ++y) {
@@ -813,7 +814,8 @@ void predict_8x8(int mode, const std::vector<std::uint8_t>& plane, int stride, i
         }
     } else if (mode == 2) {
         for (int y = 0; y < 8; ++y) {
-            std::memset(dst + y * stride, left[static_cast<std::size_t>(y)], 8);
+            std::memset(dst + static_cast<std::size_t>(y) * static_cast<std::size_t>(stride),
+                    left[static_cast<std::size_t>(y)], 8);
         }
     } else if (mode == 3) {
         for (int y = 0; y < 8; ++y) {
@@ -857,7 +859,7 @@ b_neighbors gather_b_neighbors(const frame_planes& planes, block_pos pos) {
         }
         if (bx < 3) {
             for (int i = 0; i < 4; ++i) {
-                n.top[static_cast<std::size_t>(4 + i)] =
+                n.top[(4 + static_cast<std::size_t>(i))] =
                     planes.y[static_cast<std::size_t>(y0 - 1) * stride + x0 + 4 + i];
             }
         } else if (mb_y > 0) {
@@ -870,20 +872,20 @@ b_neighbors gather_b_neighbors(const frame_planes& planes, block_pos pos) {
             const std::size_t top_row = static_cast<std::size_t>(mb_y * 16 - 1) * stride;
             if (mb_x + 1 < mb_w) {
                 for (int i = 0; i < 4; ++i) {
-                    n.top[static_cast<std::size_t>(4 + i)] =
+                    n.top[(4 + static_cast<std::size_t>(i))] =
                         planes.y[top_row + static_cast<std::size_t>(mb_x * 16 + 16 + i)];
                 }
             } else {
                 const std::uint8_t last_top =
                     planes.y[top_row + static_cast<std::size_t>(mb_x * 16 + 15)];
                 for (int i = 0; i < 4; ++i) {
-                    n.top[static_cast<std::size_t>(4 + i)] = last_top;
+                    n.top[(4 + static_cast<std::size_t>(i))] = last_top;
                 }
             }
         } else {
             // Top macroblock row: the above-right pixels do not exist.
             for (int i = 0; i < 4; ++i) {
-                n.top[static_cast<std::size_t>(4 + i)] = 127;
+                n.top[(4 + static_cast<std::size_t>(i))] = 127;
             }
         }
     }
@@ -893,9 +895,7 @@ b_neighbors gather_b_neighbors(const frame_planes& planes, block_pos pos) {
                 planes.y[static_cast<std::size_t>(y0 + i) * stride + x0 - 1];
         }
     }
-    if (n.has_top && n.has_left) {
-        n.top_left = planes.y[static_cast<std::size_t>(y0 - 1) * stride + x0 - 1];
-    } else if (n.has_top && bx == 0 && mb_x == 0) {
+    if (n.has_top && bx == 0 && mb_x == 0 && !n.has_left) {
         // Frame left edge: the pixel above-left is the left border (129).
         n.top_left = 129;
     } else if (n.has_top) {
@@ -1098,7 +1098,7 @@ void filter_row(frame_planes& planes, const frame_header& header,
     for (int mb_x = 0; mb_x < mb_w; ++mb_x) {
         const int x0 = mb_x * 16;
         const int cx0 = mb_x * 8;
-        const mb_info& mb = mbs[static_cast<std::size_t>(mb_y * mb_w + mb_x)];
+        const mb_info& mb = mbs[(static_cast<std::size_t>(mb_y * mb_w) + static_cast<std::size_t>(mb_x))];
         const int level = mb_filter_level(header, {mb.segment, mb.y_mode});
         if (level > 0) {
             const filter_params params = make_filter_params(level, header);
@@ -1223,26 +1223,26 @@ mb_info parse_mb_info(bool_decoder& decoder, const frame_header& header,
     if (mb.y_mode == 4) {
         for (int by = 0; by < 4; ++by) {
             for (int bx = 0; bx < 4; ++bx) {
-                const int above = by == 0 ? above_b_modes[static_cast<std::size_t>(mb_x * 4 + bx)]
-                                          : mb.b_modes[static_cast<std::size_t>((by - 1) * 4 + bx)];
+                const int above = by == 0 ? above_b_modes[(static_cast<std::size_t>(mb_x * 4) + static_cast<std::size_t>(bx))]
+                                          : mb.b_modes[(static_cast<std::size_t>((by - 1) * 4) + static_cast<std::size_t>(bx))];
                 const int left = bx == 0 ? left_b_modes[static_cast<std::size_t>(by)]
                                          : mb.b_modes[static_cast<std::size_t>(by * 4 + bx - 1)];
                 const std::size_t prob_index =
                     (static_cast<std::size_t>(above) * 10 + static_cast<std::size_t>(left)) * 9;
-                mb.b_modes[static_cast<std::size_t>(by * 4 + bx)] =
+                mb.b_modes[(static_cast<std::size_t>(by) * 4 + static_cast<std::size_t>(bx))] =
                     decode_tree(decoder, kBModeTree.data(), &vp8::kKfBModeProbs[prob_index]);
             }
         }
     }
     mb.uv_mode = decode_tree(decoder, kUvModeTree.data(), vp8::kKfUvModeProbs.data());
     for (int bx = 0; bx < 4; ++bx) {
-        above_b_modes[static_cast<std::size_t>(mb_x * 4 + bx)] =
-            mb.y_mode == 4 ? mb.b_modes[static_cast<std::size_t>(12 + bx)]
+        above_b_modes[(static_cast<std::size_t>(mb_x * 4) + static_cast<std::size_t>(bx))] =
+            mb.y_mode == 4 ? mb.b_modes[(12 + static_cast<std::size_t>(bx))]
                            : b_mode_context_value(mb.y_mode);
     }
     for (int by = 0; by < 4; ++by) {
         left_b_modes[static_cast<std::size_t>(by)] =
-            mb.y_mode == 4 ? mb.b_modes[static_cast<std::size_t>(by * 4 + 3)]
+            mb.y_mode == 4 ? mb.b_modes[(static_cast<std::size_t>(by * 4) + 3)]
                            : b_mode_context_value(mb.y_mode);
     }
     return mb;
@@ -1265,17 +1265,19 @@ void reconstruct_mb(frame_planes& planes, const mb_info& mb, int mb_x, int mb_y,
                     const std::array<std::array<std::int16_t, 16>, 4>& v_coeffs) {
     const int stride = planes.y_stride;
     std::uint8_t* y_dst =
-        &planes.y[static_cast<std::size_t>(mb_y * 16) * stride + mb_x * 16];
+        &planes.y[static_cast<std::size_t>(mb_y) * 16 * static_cast<std::size_t>(stride) +
+                  static_cast<std::size_t>(mb_x) * 16];
     if (mb.y_mode == 4) {
         for (int by = 0; by < 4; ++by) {
             for (int bx = 0; bx < 4; ++bx) {
-                std::uint8_t* block = y_dst + by * 4 * stride + bx * 4;
+                std::uint8_t* block = y_dst + static_cast<std::size_t>(by) * 4 * static_cast<std::size_t>(stride) +
+                        static_cast<std::size_t>(bx) * 4;
                 const b_neighbors neighbors = gather_b_neighbors(planes, {mb_x, mb_y, mb_w, bx, by});
-                predict_b_block(mb.b_modes[static_cast<std::size_t>(by * 4 + bx)], neighbors,
+                predict_b_block(mb.b_modes[(static_cast<std::size_t>(by) * 4 + static_cast<std::size_t>(bx))], neighbors,
 
                                 block, stride);
                 std::array<std::int16_t, 16> residual{};
-                idct4x4(y_coeffs[static_cast<std::size_t>(by * 4 + bx)].data(), residual.data());
+                idct4x4(y_coeffs[(static_cast<std::size_t>(by) * 4 + static_cast<std::size_t>(bx))].data(), residual.data());
                 add_residual(block, stride, residual.data());
             }
         }
@@ -1284,23 +1286,28 @@ void reconstruct_mb(frame_planes& planes, const mb_info& mb, int mb_x, int mb_y,
         for (int by = 0; by < 4; ++by) {
             for (int bx = 0; bx < 4; ++bx) {
                 std::array<std::int16_t, 16> residual{};
-                idct4x4(y_coeffs[static_cast<std::size_t>(by * 4 + bx)].data(), residual.data());
-                add_residual(y_dst + by * 4 * stride + bx * 4, stride, residual.data());
+                idct4x4(y_coeffs[(static_cast<std::size_t>(by) * 4 + static_cast<std::size_t>(bx))].data(), residual.data());
+                add_residual(y_dst + static_cast<std::size_t>(by) * 4 * static_cast<std::size_t>(stride) +
+                        static_cast<std::size_t>(bx) * 4, stride, residual.data());
             }
         }
     }
     const int uv_stride = planes.uv_stride;
-    std::uint8_t* u_dst = &planes.u[static_cast<std::size_t>(mb_y * 8) * uv_stride + mb_x * 8];
-    std::uint8_t* v_dst = &planes.v[static_cast<std::size_t>(mb_y * 8) * uv_stride + mb_x * 8];
+    std::uint8_t* u_dst = &planes.u[static_cast<std::size_t>(mb_y) * 8 * static_cast<std::size_t>(uv_stride) +
+                  static_cast<std::size_t>(mb_x) * 8];
+    std::uint8_t* v_dst = &planes.v[static_cast<std::size_t>(mb_y) * 8 * static_cast<std::size_t>(uv_stride) +
+                  static_cast<std::size_t>(mb_x) * 8];
     predict_8x8(mb.uv_mode, planes.u, uv_stride, mb_x, mb_y, u_dst);
     predict_8x8(mb.uv_mode, planes.v, uv_stride, mb_x, mb_y, v_dst);
     for (int by = 0; by < 2; ++by) {
         for (int bx = 0; bx < 2; ++bx) {
             std::array<std::int16_t, 16> residual{};
-            idct4x4(u_coeffs[static_cast<std::size_t>(by * 2 + bx)].data(), residual.data());
-            add_residual(u_dst + by * 4 * uv_stride + bx * 4, uv_stride, residual.data());
-            idct4x4(v_coeffs[static_cast<std::size_t>(by * 2 + bx)].data(), residual.data());
-            add_residual(v_dst + by * 4 * uv_stride + bx * 4, uv_stride, residual.data());
+            idct4x4(u_coeffs[(static_cast<std::size_t>(by * 2) + static_cast<std::size_t>(bx))].data(), residual.data());
+            add_residual(u_dst + static_cast<std::size_t>(by) * 4 * static_cast<std::size_t>(uv_stride) +
+                        static_cast<std::size_t>(bx) * 4, uv_stride, residual.data());
+            idct4x4(v_coeffs[(static_cast<std::size_t>(by * 2) + static_cast<std::size_t>(bx))].data(), residual.data());
+            add_residual(v_dst + static_cast<std::size_t>(by) * 4 * static_cast<std::size_t>(uv_stride) +
+                        static_cast<std::size_t>(bx) * 4, uv_stride, residual.data());
         }
     }
 }
@@ -1425,15 +1432,15 @@ result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitst
                 for (int by = 0; by < 4; ++by) {
                     for (int bx = 0; bx < 4; ++bx) {
                         const int ctx =
-                            contexts.above_y[static_cast<std::size_t>(mb_x * 4 + bx)] +
+                            contexts.above_y[(static_cast<std::size_t>(mb_x * 4) + static_cast<std::size_t>(bx))] +
                             contexts.left_y[static_cast<std::size_t>(by)];
                         const bool is_b_pred = mb.y_mode == 4;
                         block_result block = decode_block(tokens, header.value(), {is_b_pred ? 3 : 0, ctx, quant.y1_dc, quant.y1_ac}, is_b_pred);
                         if (!is_b_pred) {
-                            block.coeffs[0] = dc_values[static_cast<std::size_t>(by * 4 + bx)];
+                            block.coeffs[0] = dc_values[(static_cast<std::size_t>(by) * 4 + static_cast<std::size_t>(bx))];
                         }
-                        y_coeffs[static_cast<std::size_t>(by * 4 + bx)] = block.coeffs;
-                        contexts.above_y[static_cast<std::size_t>(mb_x * 4 + bx)] =
+                        y_coeffs[(static_cast<std::size_t>(by) * 4 + static_cast<std::size_t>(bx))] = block.coeffs;
+                        contexts.above_y[(static_cast<std::size_t>(mb_x * 4) + static_cast<std::size_t>(bx))] =
                             block.nonzero ? 1 : 0;
                         contexts.left_y[static_cast<std::size_t>(by)] = block.nonzero ? 1 : 0;
                     }
@@ -1442,11 +1449,11 @@ result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitst
             for (int by = 0; by < 2; ++by) {
                 for (int bx = 0; bx < 2; ++bx) {
                     const int u_ctx =
-                        contexts.above_u[static_cast<std::size_t>(mb_x * 2 + bx)] +
+                        contexts.above_u[(static_cast<std::size_t>(mb_x * 2) + static_cast<std::size_t>(bx))] +
                         contexts.left_u[static_cast<std::size_t>(by)];
                     const block_result ublock = decode_block(tokens, header.value(), {2, u_ctx, quant.uv_dc, quant.uv_ac}, true);
-                    u_coeffs[static_cast<std::size_t>(by * 2 + bx)] = ublock.coeffs;
-                    contexts.above_u[static_cast<std::size_t>(mb_x * 2 + bx)] =
+                    u_coeffs[(static_cast<std::size_t>(by * 2) + static_cast<std::size_t>(bx))] = ublock.coeffs;
+                    contexts.above_u[(static_cast<std::size_t>(mb_x * 2) + static_cast<std::size_t>(bx))] =
                         ublock.nonzero ? 1 : 0;
                     contexts.left_u[static_cast<std::size_t>(by)] = ublock.nonzero ? 1 : 0;
                 }
@@ -1454,25 +1461,25 @@ result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitst
             for (int by = 0; by < 2; ++by) {
                 for (int bx = 0; bx < 2; ++bx) {
                     const int v_ctx =
-                        contexts.above_v[static_cast<std::size_t>(mb_x * 2 + bx)] +
+                        contexts.above_v[(static_cast<std::size_t>(mb_x * 2) + static_cast<std::size_t>(bx))] +
                         contexts.left_v[static_cast<std::size_t>(by)];
                     const block_result vblock = decode_block(tokens, header.value(), {2, v_ctx, quant.uv_dc, quant.uv_ac}, true);
-                    v_coeffs[static_cast<std::size_t>(by * 2 + bx)] = vblock.coeffs;
-                    contexts.above_v[static_cast<std::size_t>(mb_x * 2 + bx)] =
+                    v_coeffs[(static_cast<std::size_t>(by * 2) + static_cast<std::size_t>(bx))] = vblock.coeffs;
+                    contexts.above_v[(static_cast<std::size_t>(mb_x * 2) + static_cast<std::size_t>(bx))] =
                         vblock.nonzero ? 1 : 0;
                     contexts.left_v[static_cast<std::size_t>(by)] = vblock.nonzero ? 1 : 0;
                 }
             }
             } else {
                 for (int bx = 0; bx < 4; ++bx) {
-                    contexts.above_y[static_cast<std::size_t>(mb_x * 4 + bx)] = 0;
+                    contexts.above_y[(static_cast<std::size_t>(mb_x * 4) + static_cast<std::size_t>(bx))] = 0;
                 }
                 contexts.left_y.fill(0);
                 contexts.above_y2[static_cast<std::size_t>(mb_x)] = 0;
                 contexts.left_y2 = 0;
                 for (int bx = 0; bx < 2; ++bx) {
-                    contexts.above_u[static_cast<std::size_t>(mb_x * 2 + bx)] = 0;
-                    contexts.above_v[static_cast<std::size_t>(mb_x * 2 + bx)] = 0;
+                    contexts.above_u[(static_cast<std::size_t>(mb_x * 2) + static_cast<std::size_t>(bx))] = 0;
+                    contexts.above_v[(static_cast<std::size_t>(mb_x * 2) + static_cast<std::size_t>(bx))] = 0;
                 }
                 contexts.left_u.fill(0);
                 contexts.left_v.fill(0);

@@ -11,6 +11,11 @@
 // ICC-tagged files are left out on purpose: WIC's scaling and colour
 // management differ from the canonical rule in ways this test is not the
 // place to pin down.
+//
+// The truncated PNG case at the end is not a parity comparison. The decode
+// layer must refuse truncated input; WIC accepts that fixture on the Windows
+// runners, because it decodes the rows that arrived instead of failing the
+// image. That difference is recorded there, not asserted.
 #include <windows.h>
 #include <wincodec.h>
 
@@ -48,8 +53,13 @@ class com_apartment {
             CoUninitialize();
         }
     }
+    // The apartment is uninitialised exactly once, so the holder is neither
+    // copyable nor movable: a move would leave two objects that each look like
+    // they own the same CoInitializeEx call.
     com_apartment(const com_apartment&) = delete;
     com_apartment& operator=(const com_apartment&) = delete;
+    com_apartment(com_apartment&&) = delete;
+    com_apartment& operator=(com_apartment&&) = delete;
     bool usable() const { return SUCCEEDED(hr_) || hr_ == RPC_E_CHANGED_MODE; }
 
   private:
@@ -64,10 +74,16 @@ void release(T*& pointer) {
     }
 }
 
+// Size of a decoded bitmap in pixels.
+struct wic_size {
+    UINT width = 0;
+    UINT height = 0;
+};
+
 // Decodes an in-memory image with WIC into 32bpp BGRA, top-down, and returns
 // false if any WIC step fails (a truncated or unsupported file fails here).
 bool wic_decode_bgra(const std::vector<std::byte>& bytes, std::vector<std::uint8_t>& pixels,
-                     UINT& width, UINT& height) {
+                     wic_size& size) {
     if (bytes.empty()) {
         return false;
     }
@@ -105,11 +121,12 @@ bool wic_decode_bgra(const std::vector<std::byte>& bytes, std::vector<std::uint8
                                          nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
             break;
         }
-        if (FAILED(converter->GetSize(&width, &height))) {
+        if (FAILED(converter->GetSize(&size.width, &size.height))) {
             break;
         }
-        pixels.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4U, 0U);
-        if (FAILED(converter->CopyPixels(nullptr, width * 4U, static_cast<UINT>(pixels.size()),
+        pixels.assign(
+            static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height) * 4U, 0U);
+        if (FAILED(converter->CopyPixels(nullptr, size.width * 4U, static_cast<UINT>(pixels.size()),
                                          pixels.data()))) {
             break;
         }
@@ -144,12 +161,11 @@ TEST(ImageWic, EightBitFormatsMatchTheDecodeLayer) {
         ASSERT_TRUE(decoded.has_value()) << decoded.error().message;
 
         std::vector<std::uint8_t> bgra;
-        UINT wic_width = 0;
-        UINT wic_height = 0;
-        ASSERT_TRUE(wic_decode_bgra(bytes, bgra, wic_width, wic_height))
+        wic_size wic;
+        ASSERT_TRUE(wic_decode_bgra(bytes, bgra, wic))
             << "WIC could not decode a file the decode layer accepts";
-        ASSERT_EQ(wic_width, decoded.value().width());
-        ASSERT_EQ(wic_height, decoded.value().height());
+        ASSERT_EQ(wic.width, decoded.value().width());
+        ASSERT_EQ(wic.height, decoded.value().height());
 
         std::size_t compared = 0;
         for (std::uint32_t y = 0; y < decoded.value().height(); ++y) {
@@ -157,8 +173,7 @@ TEST(ImageWic, EightBitFormatsMatchTheDecodeLayer) {
                 if (pixel_channel(decoded.value(), x, y, 3) != 65535U) {
                     continue;
                 }
-                const std::size_t offset =
-                    (static_cast<std::size_t>(y) * wic_width + x) * 4U;
+                const std::size_t offset = (static_cast<std::size_t>(y) * wic.width + x) * 4U;
                 EXPECT_EQ(bgra[offset + 0U], straight8(decoded.value(), x, y, 2));
                 EXPECT_EQ(bgra[offset + 1U], straight8(decoded.value(), x, y, 1));
                 EXPECT_EQ(bgra[offset + 2U], straight8(decoded.value(), x, y, 0));
@@ -170,7 +185,11 @@ TEST(ImageWic, EightBitFormatsMatchTheDecodeLayer) {
     }
 }
 
-TEST(ImageWic, TruncatedPngIsRefusedByBothDecoders) {
+// The one case here that is not a parity comparison. Our contract is that a
+// truncated PNG is refused; WIC accepting the same bytes says nothing about
+// whether we are right, so the test asserts our refusal and only checks that
+// the WIC helper stays self-consistent whatever WIC decides.
+TEST(ImageWic, TruncatedPngIsRefusedByTheDecodeLayer) {
     com_apartment com;
     ASSERT_TRUE(com.usable());
 
@@ -181,9 +200,16 @@ TEST(ImageWic, TruncatedPngIsRefusedByBothDecoders) {
     ASSERT_FALSE(decoded.has_value());
     EXPECT_EQ(decoded.error().code, errors::kImageTruncatedFile) << decoded.error().message;
 
+    // WIC's tolerance of the truncated tail is not our expected behaviour, so
+    // nothing here asserts that WIC refuses the file. If it does decode, the
+    // helper must still return a buffer matching the size it reports, which is
+    // the promise the parity test above relies on.
     std::vector<std::uint8_t> bgra;
-    UINT wic_width = 0;
-    UINT wic_height = 0;
-    EXPECT_FALSE(wic_decode_bgra(bytes, bgra, wic_width, wic_height))
-        << "WIC decoded a truncated PNG that the decode layer refuses";
+    wic_size wic;
+    if (wic_decode_bgra(bytes, bgra, wic)) {
+        EXPECT_GT(wic.width, 0U);
+        EXPECT_GT(wic.height, 0U);
+        EXPECT_EQ(bgra.size(), static_cast<std::size_t>(wic.width) *
+                                   static_cast<std::size_t>(wic.height) * 4U);
+    }
 }
