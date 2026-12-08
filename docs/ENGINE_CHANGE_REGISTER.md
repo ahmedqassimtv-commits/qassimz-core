@@ -81,6 +81,7 @@
 | REG-150 | 2026-12-07 | PR (ORDER 55 Part 2 PR 1) | `feat/image-core` | ORDER 55 Part 2 PR 1 (rule 37): new `qcore-image` module core — seven pixel formats with named conversion, canonical 16-bit premultiplied working format, portable ICC profile reader (v2+v4, bounded 4 MiB), six-step XYZ D50 colour transform with bit-exact identity, image error codes 4000-4011; portable tests only, no decoders, no Win32 backend yet |
 | REG-151 | 2026-12-08 | PR (ORDER 57) | `feat/open-layered-document` | ORDER 57: open a layered document from the app — production worker handler `image.open_document` (portable flat metadata encoder, 256 MiB file limit, 60 KiB reply cap), `qcore::host::host::call_worker_sync`, bridge handler `host.open_document` (5000 ms sync wait), UI layer tree and read-only warning rendering, portable and Win32 tests |
 | REG-152 | 2026-12-08 | PR (ORDER 55 Part 3 PR 5) | `feat/doc-stack` | ORDER 55 Part 3 PR 5 (rules 46, 47, 49): new `qcore-doc` module — `qcore::doc::command` + `undo_stack` (push executes redo, merge, macros, clean state, undo limit; 47a-h), doc error codes 8000-8008, 10,000-step fixed-seed property gate; portable tests only, no document/save (PR 6), no Win32 paths |
+| REG-153 | 2026-12-08 | PR (TIFF decoder hardening) | `fix/tiff-ifd-offset-overflow` | TIFF baseline header check computed `ifd_off + 2U` in 32-bit arithmetic, so offset `0xFFFFFFFF` wrapped to 1, passed the size guard, and the entry-count read went out of bounds; cast the offset to `std::size_t` first, plus one portable regression test |
 
 ---
 
@@ -739,6 +740,18 @@
 - **Verification**: rule 49 gate — a 10,000-step random command sequence returns to its exact starting state hash when undone in full, a merge does not grow the stack, and the clean state survives an undo-limit drop as rule 47e defines it. Linux GCC Debug and GCC ASan/UBSan local builds on the merged tree at `54f45ec`: ctest 691/691 (baseline 651 at `54f45ec`, +40 new portable tests, measured from the ctest JUnit output). Windows counts measured from CI run 47970572077 at head `447c45c` (count-gate JUnit actuals): Debug/Release/C++23//analyze 1093, ASan 1091 (baseline 1052/1050 at `54f45ec`, unchanged by PR #89; +41 = 40 portable tests + 1 MSVC PDB-exists test, cross-checked by TEST/TEST_F enumeration of the new test files).
 - **Revert**: delete `engine/qcore-doc/`, remove the root CMake entry, the three `ENGINE_API.md` additions, and the counts/suites additions in `expected_counts.json`; no other module depends on `qcore-doc` yet.
 - **Notes**: `engine/qcore-image` is untouched by this PR. Dependency direction: base <- logging <- doc; no storage dependency in PR 5. The stack is single-threaded (the document's thread, PR 6); macros are unlabeled in PR 5 (labels are presentation state for PR 6).
+
+### REG-153 · TIFF decoder: cast the IFD offset to std::size_t before the range check
+
+- **Date**: 2026-12-08.
+- **PR/commit**: branch `fix/tiff-ifd-offset-overflow`, base `main` at `3d192b3dfe55750099913320a58825ad0b8aaec0` (PR #92 merge); commits `4cd47184` (source), `e66cb979` (test), then the counts update and this entry.
+- **What changed**: one condition in `engine/qcore-image/src/tiff.cpp:180`. The baseline header check computed `ifd_off + 2U` in 32-bit arithmetic, where `ifd_off` is a `std::uint32_t` read from bytes 4-7 of the file. An offset of `0xFFFFFFFF` wrapped to 1, passed the `> bytes.size()` guard, and the entry-count read `rd16(bytes.data() + ifd_off, le)` at line 184 then read outside the buffer. The offset is now cast to `std::size_t` before the addition, matching the entry-count bounds check at line 185, which already carried the cast. One new portable test, `ImageTiff.RejectsWrappedIfdOffsetWithoutReading` in `engine/qcore-image/tests/test_image_tiff.cpp`, feeds an eight-byte header with IFD offset `0xFFFFFFFF` and asserts `decode_tiff` returns `kBadFormat`.
+- **Why**: out-of-bounds read in the TIFF decoder, reachable from an untrusted file. The decoder's contract is to refuse a malformed file with a format error, not to read past the buffer.
+- **Files**: `engine/qcore-image/src/tiff.cpp`, `engine/qcore-image/tests/test_image_tiff.cpp`, `.github/scripts/expected_counts.json`, `docs/ENGINE_CHANGE_REGISTER.md`.
+- **Constants**: none. No constant, error code, API surface or file format changed; the check now uses the same cast the entry-count check below it already used.
+- **Verification**: counts move by exactly +1 on all seven reports against `main` at `3d192b3d` (Linux debug/ASan 691 -> 692, Windows analyze/debug/release/release-cxx23 1093 -> 1094, Windows ASan 1091 -> 1092), `_portable_suites` unchanged at 96 because the new case joins the existing `ImageTiff` suite; the gate lines are read from this PR's own run logs.
+- **Revert**: revert the commits; the cast and the test are the whole change and nothing else depends on them.
+- **Notes**: no new suppression, no `vcpkg.json` change, no third-party dependency. The behaviour change is a refusal of an input class that previously read out of bounds, so no file that decoded before decodes differently now.
 
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
 
