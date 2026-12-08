@@ -4,11 +4,11 @@
 #pragma once
 
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "qcore/color/colour_space.hpp"
@@ -45,10 +45,49 @@ struct curve_point {
 struct effect_node {
   std::string id;
   bool enabled = true;
-  std::map<std::string, float> params;
+  std::vector<std::pair<std::string, float>> params;
   // Optional curve point lists for the "curves" effect: keys are
   // "luma", "red", "green", "blue".
-  std::map<std::string, std::vector<curve_point>> curves;
+  std::vector<std::pair<std::string, std::vector<curve_point>>> curves;
+
+  void set_param(std::string_view key, float value) {
+    for (auto& [k, v] : params) {
+      if (k == key) {
+        v = value;
+        return;
+      }
+    }
+    params.emplace_back(std::string(key), value);
+  }
+
+  [[nodiscard]] const float* find_param(std::string_view key) const noexcept {
+    for (const auto& [k, v] : params) {
+      if (k == key) {
+        return &v;
+      }
+    }
+    return nullptr;
+  }
+
+  void set_curve(std::string_view channel, std::vector<curve_point> pts) {
+    for (auto& [ch, existing] : curves) {
+      if (ch == channel) {
+        existing = std::move(pts);
+        return;
+      }
+    }
+    curves.emplace_back(std::string(channel), std::move(pts));
+  }
+
+  [[nodiscard]] const std::vector<curve_point>* find_curve(
+      std::string_view channel) const noexcept {
+    for (const auto& [ch, pts] : curves) {
+      if (ch == channel) {
+        return &pts;
+      }
+    }
+    return nullptr;
+  }
 };
 
 struct output_descriptor {

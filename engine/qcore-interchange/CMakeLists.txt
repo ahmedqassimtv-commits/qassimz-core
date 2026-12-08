@@ -4,6 +4,7 @@ add_library(qcore-interchange STATIC
   src/xml_dom.cpp
   src/xmeml_fcpxml.cpp
   src/otio_edl_fcproj.cpp
+  src/qdproj.cpp
   src/prproj.cpp
 )
 
@@ -30,6 +31,7 @@ if(QASSIMZ_BUILD_TESTS)
   add_executable(qcore-interchange-tests
     tests/test_interchange_xmeml_fcpxml.cpp
     tests/test_interchange_otio_edl_fcproj.cpp
+    tests/test_interchange_qdproj.cpp
     tests/test_interchange_prproj.cpp
   )
   target_link_libraries(qcore-interchange-tests PRIVATE

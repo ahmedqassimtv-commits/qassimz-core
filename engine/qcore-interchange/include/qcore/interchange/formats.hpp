@@ -14,6 +14,8 @@
 namespace qcore::interchange {
 
 inline constexpr std::uint32_t kMaxSupportedFcprojVersion = 1;
+inline constexpr std::uint32_t kMaxSupportedQdprojVersion = 1;
+inline constexpr const char* kQdprojFormatId = "qassimz.qdproj";
 inline constexpr std::uint32_t kMaxSupportedPrprojVersion = 3;
 inline constexpr std::size_t kMaxPrprojUncompressedBytes = 64ULL * 1024ULL * 1024ULL;
 
@@ -40,9 +42,17 @@ inline constexpr std::size_t kMaxPrprojUncompressedBytes = 64ULL * 1024ULL * 102
 [[nodiscard]] qcore::result<timeline_project> read_fcproj(
     std::string_view json);
 
-// Stage 12: Premiere Pro .prproj (gzip + CRC-32 + size check + flat object
-// graph XML, read-only)
+// Native Qassimz project format (.qdproj, pretty-printed UTF-8 JSON, read + write)
+[[nodiscard]] qcore::result<timeline_project> read_qdproj(
+    std::string_view json);
+[[nodiscard]] qcore::result<std::string> write_qdproj(
+    const timeline_project& project);
+
+// Stage 12: Premiere Pro .prproj (gzip + CRC-32 + ISIZE check + flat object
+// graph XML, read + lossless round-trip edit + fresh write)
 [[nodiscard]] qcore::result<timeline_project> read_prproj(
     std::span<const std::uint8_t> gzip_bytes);
+[[nodiscard]] qcore::result<std::vector<std::uint8_t>> write_prproj(
+    const timeline_project& project);
 
 }  // namespace qcore::interchange

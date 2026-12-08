@@ -40,6 +40,7 @@ TEST(InterchangeXmemlFcpxml, XmemlWriteAndReadRoundTripPreservesExactTicks) {
       .in_ticks = frames_to_ticks(12, seq.fps),
       .out_ticks = frames_to_ticks(84, seq.fps),
       .effects = {},
+      .color_preset_json = {},
   });
   v1.clips.push_back(clip_item{
       .id = "clip-2",
@@ -50,6 +51,7 @@ TEST(InterchangeXmemlFcpxml, XmemlWriteAndReadRoundTripPreservesExactTicks) {
       .in_ticks = frames_to_ticks(100, seq.fps),
       .out_ticks = frames_to_ticks(148, seq.fps),
       .effects = {},
+      .color_preset_json = {},
   });
   v1.transitions.push_back(transition_ref{
       .name = "Cross Dissolve",

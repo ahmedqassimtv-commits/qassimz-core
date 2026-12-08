@@ -91,6 +91,9 @@ struct clip_item {
   std::int64_t in_ticks = 0;
   std::int64_t out_ticks = 0;
   std::vector<effect_ref> effects;
+  // Optional serialized qcore-color JSON preset attached to this clip (e.g.
+  // mapped from Premiere Lumetri Color or authored natively in .qdproj).
+  std::string color_preset_json;
 
   bool operator==(const clip_item& other) const = default;
 };
@@ -155,6 +158,12 @@ struct timeline_project {
   std::vector<media_ref> media;
   std::vector<sequence> sequences;
   std::vector<std::string> lut_paths;
+  // Project-level serialized qcore-color JSON presets stored in .qdproj.
+  std::vector<std::string> color_presets_json;
+  // When loaded from a .prproj file, retains the original uncompressed XML so
+  // write_prproj() can apply edits in-place without losing opaque Premiere
+  // classes or base64 blobs.
+  std::string preserved_prproj_xml;
   import_report report;
 };
 

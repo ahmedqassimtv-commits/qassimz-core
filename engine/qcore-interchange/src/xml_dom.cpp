@@ -317,9 +317,29 @@ const xml_node* xml_node::find_child(std::string_view child_tag) const noexcept 
   return nullptr;
 }
 
+xml_node* xml_node::find_child_mut(std::string_view child_tag) noexcept {
+  for (xml_node& child : children) {
+    if (child.tag == child_tag) {
+      return &child;
+    }
+  }
+  return nullptr;
+}
+
 std::string xml_node::child_text(std::string_view child_tag) const {
   const xml_node* child = find_child(child_tag);
   return child != nullptr ? child->text : std::string{};
+}
+
+void xml_node::set_child_text(std::string_view child_tag, std::string value) {
+  if (xml_node* child = find_child_mut(child_tag); child != nullptr) {
+    child->text = std::move(value);
+    return;
+  }
+  xml_node created;
+  created.tag = std::string(child_tag);
+  created.text = std::move(value);
+  children.push_back(std::move(created));
 }
 
 qcore::result<xml_node> parse_xml(std::string_view input) {
@@ -352,6 +372,43 @@ std::string escape_xml(std::string_view text) {
         break;
     }
   }
+  return out;
+}
+
+namespace {
+
+void serialize_xml_node(const xml_node& node, std::string& out) {
+  out.push_back('<');
+  out.append(node.tag);
+  for (const auto& [k, v] : node.attributes) {
+    out.push_back(' ');
+    out.append(k);
+    out.append("=\"");
+    out.append(escape_xml(v));
+    out.push_back('"');
+  }
+  if (node.children.empty() && node.text.empty()) {
+    out.append("/>");
+    return;
+  }
+  out.push_back('>');
+  if (!node.text.empty()) {
+    out.append(escape_xml(node.text));
+  }
+  for (const xml_node& child : node.children) {
+    serialize_xml_node(child, out);
+  }
+  out.append("</");
+  out.append(node.tag);
+  out.push_back('>');
+}
+
+}  // namespace
+
+std::string serialize_xml(const xml_node& root) {
+  std::string out = "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n";
+  serialize_xml_node(root, out);
+  out.push_back('\n');
   return out;
 }
 

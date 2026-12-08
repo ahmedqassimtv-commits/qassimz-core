@@ -24,10 +24,13 @@ struct xml_node {
 
   [[nodiscard]] const std::string* attr(std::string_view name) const noexcept;
   [[nodiscard]] const xml_node* find_child(std::string_view child_tag) const noexcept;
+  [[nodiscard]] xml_node* find_child_mut(std::string_view child_tag) noexcept;
   [[nodiscard]] std::string child_text(std::string_view child_tag) const;
+  void set_child_text(std::string_view child_tag, std::string value);
 };
 
 [[nodiscard]] qcore::result<xml_node> parse_xml(std::string_view input);
 [[nodiscard]] std::string escape_xml(std::string_view text);
+[[nodiscard]] std::string serialize_xml(const xml_node& root);
 
 }  // namespace qcore::interchange

@@ -110,4 +110,133 @@ TEST(InterchangePrproj, RejectsCorruptedGzipCrcAndSizeBeforeXmlParse) {
   EXPECT_EQ(magic_res.error().code, errors::kMalformedContainer);
 }
 
+TEST(InterchangePrproj, EditsRealTestPrprojLosslesslyAndPreservesOpaqueBlobs) {
+  const std::vector<std::uint8_t> original_bytes =
+      read_fixture_bytes("test.prproj");
+  const auto opened = read_prproj(original_bytes);
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+
+  timeline_project edited = opened.value();
+  ASSERT_FALSE(edited.preserved_prproj_xml.empty());
+  const std::size_t original_dropped_count = edited.report.dropped.size();
+  ASSERT_GT(original_dropped_count, 0U);
+
+  // Edit sequence name, first media title, and first video clip timing.
+  ASSERT_EQ(edited.sequences.size(), 1U);
+  edited.sequences[0].name = "video maquetas 2 - Qassimz Cut";
+  edited.media[1].name = "1. TEASER_GRADED.mp4";
+  bool patched_video_clip = false;
+  for (track& trk : edited.sequences[0].tracks) {
+    if (trk.kind == track_kind::video && !trk.clips.empty()) {
+      trk.clips[0].start_ticks = 254016000000LL;   // 1.0 s
+      trk.clips[0].end_ticks = 1524096000000LL;    // 6.0 s
+      patched_video_clip = true;
+      break;
+    }
+  }
+  ASSERT_TRUE(patched_video_clip);
+
+  // Save back to gzipped .prproj and re-open through the verified reader.
+  const auto saved = write_prproj(edited);
+  ASSERT_TRUE(saved.has_value()) << saved.error().message;
+  ASSERT_GT(saved.value().size(), 1000U);
+
+  const auto reopened = read_prproj(saved.value());
+  ASSERT_TRUE(reopened.has_value()) << reopened.error().message;
+  const timeline_project& dst = reopened.value();
+
+  ASSERT_EQ(dst.sequences.size(), 1U);
+  EXPECT_EQ(dst.sequences[0].name, "video maquetas 2 - Qassimz Cut");
+  ASSERT_EQ(dst.media.size(), 3U);
+  EXPECT_EQ(dst.media[1].name, "1. TEASER_GRADED.mp4");
+
+  bool verified_clip = false;
+  for (const track& trk : dst.sequences[0].tracks) {
+    if (trk.kind == track_kind::video && !trk.clips.empty()) {
+      EXPECT_EQ(trk.clips[0].start_ticks, 254016000000LL);
+      EXPECT_EQ(trk.clips[0].end_ticks, 1524096000000LL);
+      verified_clip = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(verified_clip);
+
+  // All opaque Premiere classes and base64 blobs survived round-trip intact.
+  EXPECT_EQ(dst.report.dropped.size(), original_dropped_count);
+}
+
+TEST(InterchangePrproj, WritesFreshPrprojWithLumetriColorAndRoundTrips) {
+  timeline_project fresh;
+  fresh.name = "Qassimz Export to Premiere";
+  fresh.media.push_back(media_ref{
+      .id = "media-hero-1",
+      .name = "HeroShot.mov",
+      .path = "/media/HeroShot.mov",
+      .duration_ticks = frames_to_ticks(240, rational_rate{24, 1}),
+  });
+
+  sequence seq;
+  seq.id = "seq-main";
+  seq.name = "Main Timeline";
+  seq.fps = rational_rate{24, 1};
+
+  track v1;
+  v1.kind = track_kind::video;
+  v1.index = 0;
+  v1.name = "V1";
+  clip_item vc;
+  vc.id = "vclip-1";
+  vc.name = "Hero Shot Graded";
+  vc.media_id = "media-hero-1";
+  vc.start_ticks = frames_to_ticks(0, seq.fps);
+  vc.end_ticks = frames_to_ticks(96, seq.fps);
+  vc.in_ticks = frames_to_ticks(12, seq.fps);
+  vc.out_ticks = frames_to_ticks(108, seq.fps);
+  vc.effects.push_back(effect_ref{
+      .id = "lumetri-1",
+      .name = "Lumetri Color",
+      .enabled = true,
+      .numeric_params =
+          {
+              effect_param_ref{.name = "Exposure", .value = 0.75},
+              effect_param_ref{.name = "Contrast", .value = 22.0},
+              effect_param_ref{.name = "Temperature", .value = 15.0},
+              effect_param_ref{.name = "Saturation", .value = 112.0},
+          },
+  });
+  v1.clips.push_back(std::move(vc));
+  seq.tracks.push_back(std::move(v1));
+  fresh.sequences.push_back(std::move(seq));
+
+  const auto bytes = write_prproj(fresh);
+  ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
+
+  const auto parsed = read_prproj(bytes.value());
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+  const timeline_project& dst = parsed.value();
+  ASSERT_EQ(dst.sequences.size(), 1U);
+  EXPECT_EQ(dst.sequences[0].name, "Main Timeline");
+  EXPECT_EQ(dst.sequences[0].fps.num, 24);
+  EXPECT_EQ(dst.sequences[0].fps.den, 1);
+  ASSERT_EQ(dst.media.size(), 1U);
+  EXPECT_EQ(dst.media[0].name, "HeroShot.mov");
+
+  ASSERT_GE(dst.sequences[0].tracks.size(), 1U);
+  ASSERT_EQ(dst.sequences[0].tracks[0].clips.size(), 1U);
+  const clip_item& rclip = dst.sequences[0].tracks[0].clips[0];
+  EXPECT_EQ(rclip.name, "Hero Shot Graded");
+  EXPECT_EQ(rclip.start_ticks, frames_to_ticks(0, rational_rate{24, 1}));
+  EXPECT_EQ(rclip.end_ticks, frames_to_ticks(96, rational_rate{24, 1}));
+  EXPECT_EQ(rclip.in_ticks, frames_to_ticks(12, rational_rate{24, 1}));
+  EXPECT_EQ(rclip.out_ticks, frames_to_ticks(108, rational_rate{24, 1}));
+  ASSERT_EQ(rclip.effects.size(), 1U);
+  EXPECT_EQ(rclip.effects[0].name, "Lumetri Color");
+  EXPECT_EQ(rclip.effects[0].numeric_params.size(), 4U);
+  // Lumetri Color parameters automatically mapped into a qcore-color preset JSON.
+  EXPECT_NE(rclip.color_preset_json.find("\"exposure\""), std::string::npos);
+  EXPECT_NE(rclip.color_preset_json.find("\"contrast\""), std::string::npos);
+  EXPECT_NE(rclip.color_preset_json.find("\"white_balance\""), std::string::npos);
+  EXPECT_NE(rclip.color_preset_json.find("\"colour_intensity\""), std::string::npos);
+}
+
 }  // namespace

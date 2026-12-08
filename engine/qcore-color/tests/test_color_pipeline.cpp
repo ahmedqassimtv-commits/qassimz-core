@@ -38,15 +38,15 @@ TEST(ColorPipeline, SixteenBitRampThroughFullChainHasNoBanding) {
   p.space = working_space::rec709;
   effect_node exp_node;
   exp_node.id = "exposure";
-  exp_node.params["stops"] = 0.25F;
+  exp_node.set_param("stops", 0.25F);
   effect_node con_node;
   con_node.id = "contrast";
-  con_node.params["amount"] = 18.0F;
-  con_node.params["pivot"] = 0.18F;
+  con_node.set_param("amount", 18.0F);
+  con_node.set_param("pivot", 0.18F);
   effect_node tr_node;
   tr_node.id = "tone_range";
-  tr_node.params["highlights"] = -15.0F;
-  tr_node.params["shadows"] = 10.0F;
+  tr_node.set_param("highlights", -15.0F);
+  tr_node.set_param("shadows", 10.0F);
   p.effects = {exp_node, con_node, tr_node};
 
   const auto graded = evaluate_preset(ramp, p);
@@ -137,7 +137,7 @@ TEST(ColorPipeline, HighlightsKeepSkyEdgeDetailWithoutClipping) {
   p.id = "sky_highlights";
   effect_node tr;
   tr.id = "tone_range";
-  tr.params["highlights"] = -60.0F;
+  tr.set_param("highlights", -60.0F);
   p.effects = {tr};
 
   const auto out = evaluate_preset(sky, p);
@@ -176,14 +176,14 @@ TEST(ColorPipeline, FullControlSetAndThreeRunDeterminism) {
   preset full = *preset_opt;
   effect_node qual;
   qual.id = "hsl_qualifier";
-  qual.params["hue_center"] = 30.0F;
-  qual.params["sat_scale"] = 1.15F;
+  qual.set_param("hue_center", 30.0F);
+  qual.set_param("sat_scale", 1.15F);
   effect_node vig;
   vig.id = "vignette";
-  vig.params["amount"] = -1.0F;
+  vig.set_param("amount", -1.0F);
   effect_node shp;
   shp.id = "sharpen";
-  shp.params["amount"] = 20.0F;
+  shp.set_param("amount", 20.0F);
   full.effects.push_back(qual);
   full.effects.push_back(vig);
   full.effects.push_back(shp);

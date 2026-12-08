@@ -20,11 +20,8 @@ namespace {
 
 float param_or(const effect_node& node, std::string_view key,
                float fallback) noexcept {
-  const auto it = node.params.find(std::string(key));
-  if (it == node.params.end()) {
-    return fallback;
-  }
-  return it->second;
+  const float* val = node.find_param(key);
+  return val != nullptr ? *val : fallback;
 }
 
 float smoothstep(float edge0, float edge1, float x) noexcept {
@@ -259,45 +256,39 @@ void apply_colour_intensity(linear_image& img,
 }
 
 void apply_curves(linear_image& img, const effect_node& node) noexcept {
-  const auto it_luma = node.curves.find("luma");
-  const auto it_r = node.curves.find("red");
-  const auto it_g = node.curves.find("green");
-  const auto it_b = node.curves.find("blue");
-  const bool has_luma = it_luma != node.curves.end();
-  const bool has_r = it_r != node.curves.end();
-  const bool has_g = it_g != node.curves.end();
-  const bool has_b = it_b != node.curves.end();
-  if (!has_luma && !has_r && !has_g && !has_b) {
+  const auto* luma_pts = node.find_curve("luma");
+  const auto* r_pts = node.find_curve("red");
+  const auto* g_pts = node.find_curve("green");
+  const auto* b_pts = node.find_curve("blue");
+  if (luma_pts == nullptr && r_pts == nullptr && g_pts == nullptr &&
+      b_pts == nullptr) {
     return;
   }
   for (std::size_t i = 0; i < img.rgba.size(); i += 4) {
     rgb_f32 px{img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]};
-    if (has_luma) {
+    if (luma_pts != nullptr) {
       const float y = linear_luma(px, img.space);
       if (y > 1e-6F) {
         const float y_enc = linear_to_encoded(y, img.space);
-        const float y_out = encoded_to_linear(eval_curve(it_luma->second, y_enc),
-                                              img.space);
+        const float y_out =
+            encoded_to_linear(eval_curve(*luma_pts, y_enc), img.space);
         const float ratio = y_out / y;
         px.r *= ratio;
         px.g *= ratio;
         px.b *= ratio;
       }
     }
-    if (has_r) {
+    if (r_pts != nullptr) {
       px.r = encoded_to_linear(
-          eval_curve(it_r->second, linear_to_encoded(px.r, img.space)),
-          img.space);
+          eval_curve(*r_pts, linear_to_encoded(px.r, img.space)), img.space);
     }
-    if (has_g) {
+    if (g_pts != nullptr) {
       px.g = encoded_to_linear(
-          eval_curve(it_g->second, linear_to_encoded(px.g, img.space)),
-          img.space);
+          eval_curve(*g_pts, linear_to_encoded(px.g, img.space)), img.space);
     }
-    if (has_b) {
+    if (b_pts != nullptr) {
       px.b = encoded_to_linear(
-          eval_curve(it_b->second, linear_to_encoded(px.b, img.space)),
-          img.space);
+          eval_curve(*b_pts, linear_to_encoded(px.b, img.space)), img.space);
     }
     img.rgba[i + 0] = px.r;
     img.rgba[i + 1] = px.g;

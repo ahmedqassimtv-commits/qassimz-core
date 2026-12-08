@@ -131,7 +131,7 @@ preset make_catalogue_entry(std::string id, std::string name,
 }
 
 effect_node make_effect(std::string id,
-                        std::map<std::string, float> params) {
+                        std::vector<std::pair<std::string, float>> params) {
   effect_node node;
   node.id = std::move(id);
   node.enabled = true;
@@ -147,8 +147,8 @@ std::vector<preset> build_catalogue() {
   {
     effect_node curves;
     curves.id = "curves";
-    curves.curves["luma"] = {{0.0F, 0.015F}, {0.25F, 0.21F}, {0.5F, 0.50F},
-                             {0.78F, 0.83F}, {1.0F, 0.985F}};
+    curves.set_curve("luma", {{0.0F, 0.015F}, {0.25F, 0.21F}, {0.5F, 0.50F},
+                              {0.78F, 0.83F}, {1.0F, 0.985F}});
     items.push_back(make_catalogue_entry(
         "kodak_2383_print", "Kodak 2383 Print", "film_emulation",
         "Derived from published Kodak 2383 print stock H&D toe/shoulder density "
@@ -503,7 +503,7 @@ qcore::result<preset> parse_preset(std::string_view json_text) {
               errors::kInvalidPreset,
               "parameter '" + k + "' must be numeric"));
         }
-        node.params[k] = static_cast<float>(v.as_number());
+        node.set_param(k, static_cast<float>(v.as_number()));
       }
     }
     if (const auto* curves_val = entry.find("curves"); curves_val != nullptr) {
@@ -528,7 +528,7 @@ qcore::result<preset> parse_preset(std::string_view json_text) {
           pts.push_back({static_cast<float>(pt_val.as_array()[0].as_number()),
                          static_cast<float>(pt_val.as_array()[1].as_number())});
         }
-        node.curves[ch] = std::move(pts);
+        node.set_curve(ch, std::move(pts));
       }
     }
     p.effects.push_back(std::move(node));

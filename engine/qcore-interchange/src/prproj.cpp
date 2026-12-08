@@ -1,5 +1,5 @@
-// qcore::interchange::prproj — read-only Premiere Pro .prproj reader
-// (ORDER 64 Stage 12).
+// qcore::interchange::prproj — Premiere Pro .prproj reader, lossless
+// round-trip editor, and fresh .prproj writer (ORDER 64 Stage 12 + edit).
 //
 // Security and integrity properties:
 //   - Validates gzip header (magic, deflate method, flags) before inflating.
@@ -7,16 +7,24 @@
 //   - Verifies both the 8-byte gzip trailer CRC-32 and ISIZE BEFORE passing
 //     bytes to the XML parser.
 //   - Refuses PremiereData Version > kMaxSupportedPrprojVersion.
-//   - Resolves the flat ObjectID / ObjectUID graph and records unknown
-//     classes and opaque binary/base64 payloads in report.dropped.
+//   - Resolves the flat ObjectID / ObjectUID graph, maps known Premiere
+//     Lumetri Color parameters into clip.color_preset_json, and records
+//     unknown classes and opaque binary/base64 payloads in report.dropped.
+//   - On write_prproj(): if project.preserved_prproj_xml is present, patches
+//     the preserved XML DOM in-place (keeping all unknown Premiere classes and
+//     opaque base64 blobs verbatim); otherwise constructs a clean
+//     <PremiereData Version="3"> graph from scratch, and writes a verified
+//     RFC-1952 gzip container with exact CRC-32 and ISIZE.
 #include "qcore/interchange/formats.hpp"
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -28,6 +36,7 @@
 
 #include "qcore/interchange/errors.hpp"
 #include "qcore/interchange/xml_dom.hpp"
+#include "qcore/json/json.hpp"
 
 namespace qcore::interchange {
 namespace {
@@ -49,90 +58,116 @@ using qcore::interchange::errors::make_error;
       static_cast<std::uint16_t>(static_cast<std::uint16_t>(buf[off + 1]) << 8U));
 }
 
+void append_le32(std::vector<std::uint8_t>& out, std::uint32_t val) {
+  out.push_back(static_cast<std::uint8_t>(val & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>((val >> 8U) & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>((val >> 16U) & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>((val >> 24U) & 0xFFU));
+}
+
+[[nodiscard]] std::uint32_t compute_crc32(std::string_view data) noexcept {
+  uLong crc = crc32(0L, Z_NULL, 0);
+  std::size_t off = 0;
+  while (off < data.size()) {
+    const std::size_t step = std::min<std::size_t>(
+        data.size() - off, static_cast<std::size_t>(0x40000000U));
+    crc = crc32(crc,
+                reinterpret_cast<const Bytef*>(data.data() + off),
+                static_cast<uInt>(step));
+    off += step;
+  }
+  return static_cast<std::uint32_t>(crc);
+}
+
 [[nodiscard]] qcore::result<std::string> gunzip_verified(
     std::span<const std::uint8_t> gz) {
-  // Minimum gzip stream: 10-byte header + 2-byte empty deflate + 8-byte trailer
   if (gz.size() < 20) {
-    return qcore::result<std::string>::err(make_error(errors::kMalformedContainer,
-                      "prproj: input too small to be a valid gzip container (" +
-                          std::to_string(gz.size()) + " bytes)"));
+    return qcore::result<std::string>::err(make_error(
+        errors::kMalformedContainer,
+        "prproj: input too small to be a valid gzip container (" +
+            std::to_string(gz.size()) + " bytes)"));
   }
   if (gz[0] != 0x1FU || gz[1] != 0x8BU) {
-    return qcore::result<std::string>::err(make_error(errors::kMalformedContainer,
-                      "prproj: missing gzip magic bytes (expected 0x1F 0x8B)"));
+    return qcore::result<std::string>::err(make_error(
+        errors::kMalformedContainer,
+        "prproj: missing gzip magic bytes (expected 0x1F 0x8B)"));
   }
   if (gz[2] != 8U) {
-    return qcore::result<std::string>::err(make_error(errors::kMalformedContainer,
-                      "prproj: unsupported gzip compression method " +
-                          std::to_string(gz[2]) + " (expected 8 = deflate)"));
+    return qcore::result<std::string>::err(make_error(
+        errors::kMalformedContainer,
+        "prproj: unsupported gzip compression method " +
+            std::to_string(gz[2]) + " (expected 8 = deflate)"));
   }
 
   const std::uint8_t flg = gz[3];
   if ((flg & 0xE0U) != 0U) {
-    return qcore::result<std::string>::err(make_error(errors::kMalformedContainer,
-                      "prproj: reserved gzip header flags set"));
+    return qcore::result<std::string>::err(make_error(
+        errors::kMalformedContainer,
+        "prproj: reserved gzip header flags set"));
   }
 
   std::size_t pos = 10;
   const std::size_t trailer_start = gz.size() - 8;
 
-  // FEXTRA
   if ((flg & 0x04U) != 0U) {
     if (pos + 2 > trailer_start) {
-      return qcore::result<std::string>::err(make_error(errors::kMalformedContainer,
-                        "prproj: truncated gzip FEXTRA length"));
+      return qcore::result<std::string>::err(make_error(
+          errors::kMalformedContainer,
+          "prproj: truncated gzip FEXTRA length"));
     }
     const std::uint16_t xlen = read_le16(gz, pos);
     pos += 2;
     if (pos + xlen > trailer_start) {
-      return qcore::result<std::string>::err(make_error(errors::kMalformedContainer,
-                        "prproj: truncated gzip FEXTRA payload"));
+      return qcore::result<std::string>::err(make_error(
+          errors::kMalformedContainer,
+          "prproj: truncated gzip FEXTRA payload"));
     }
     pos += xlen;
   }
 
-  // FNAME (zero-terminated)
   if ((flg & 0x08U) != 0U) {
     while (pos < trailer_start && gz[pos] != 0U) {
       ++pos;
     }
     if (pos >= trailer_start) {
-      return qcore::result<std::string>::err(make_error(errors::kMalformedContainer,
-                        "prproj: unterminated gzip FNAME field"));
+      return qcore::result<std::string>::err(make_error(
+          errors::kMalformedContainer,
+          "prproj: unterminated gzip FNAME field"));
     }
     ++pos;
   }
 
-  // FCOMMENT (zero-terminated)
   if ((flg & 0x10U) != 0U) {
     while (pos < trailer_start && gz[pos] != 0U) {
       ++pos;
     }
     if (pos >= trailer_start) {
-      return qcore::result<std::string>::err(make_error(errors::kMalformedContainer,
-                        "prproj: unterminated gzip FCOMMENT field"));
+      return qcore::result<std::string>::err(make_error(
+          errors::kMalformedContainer,
+          "prproj: unterminated gzip FCOMMENT field"));
     }
     ++pos;
   }
 
-  // FHCRC
   if ((flg & 0x02U) != 0U) {
     if (pos + 2 > trailer_start) {
-      return qcore::result<std::string>::err(make_error(errors::kMalformedContainer,
-                        "prproj: truncated gzip FHCRC field"));
+      return qcore::result<std::string>::err(make_error(
+          errors::kMalformedContainer,
+          "prproj: truncated gzip FHCRC field"));
     }
     pos += 2;
   }
 
   if (pos >= trailer_start) {
-    return qcore::result<std::string>::err(make_error(errors::kMalformedContainer,
-                      "prproj: empty deflate payload in gzip container"));
+    return qcore::result<std::string>::err(make_error(
+        errors::kMalformedContainer,
+        "prproj: empty deflate payload in gzip container"));
   }
 
   z_stream zs{};
   if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
-    return qcore::result<std::string>::err(make_error(errors::kInternal,
-                      "prproj: zlib inflateInit2 failed"));
+    return qcore::result<std::string>::err(make_error(
+        errors::kInternal, "prproj: zlib inflateInit2 failed"));
   }
 
   std::string out;
@@ -140,7 +175,8 @@ using qcore::interchange::errors::make_error;
 
   const std::size_t compressed_len = trailer_start - pos;
   std::size_t input_offset = 0;
-  std::uint8_t chunk[16384];
+  // Heap-allocated scratch buffer keeps stack usage well below MSVC C6262.
+  std::vector<std::uint8_t> chunk(16384);
   int zret = Z_OK;
 
   while (zret != Z_STREAM_END) {
@@ -148,8 +184,9 @@ using qcore::interchange::errors::make_error;
       const std::size_t remaining = compressed_len - input_offset;
       if (remaining == 0) {
         inflateEnd(&zs);
-        return qcore::result<std::string>::err(make_error(errors::kMalformedContainer,
-                          "prproj: truncated deflate stream before Z_STREAM_END"));
+        return qcore::result<std::string>::err(make_error(
+            errors::kMalformedContainer,
+            "prproj: truncated deflate stream before Z_STREAM_END"));
       }
       const std::size_t feed = std::min<std::size_t>(
           remaining, static_cast<std::size_t>(0x40000000U));
@@ -159,62 +196,107 @@ using qcore::interchange::errors::make_error;
       input_offset += feed;
     }
 
-    zs.next_out = chunk;
-    zs.avail_out = static_cast<uInt>(sizeof(chunk));
+    zs.next_out = chunk.data();
+    zs.avail_out = static_cast<uInt>(chunk.size());
     zret = inflate(&zs, Z_NO_FLUSH);
     if (zret != Z_OK && zret != Z_STREAM_END) {
       inflateEnd(&zs);
-      return qcore::result<std::string>::err(make_error(errors::kMalformedContainer,
-                        "prproj: zlib inflate failed with code " +
-                            std::to_string(zret)));
+      return qcore::result<std::string>::err(make_error(
+          errors::kMalformedContainer,
+          "prproj: zlib inflate failed with code " + std::to_string(zret)));
     }
-    const std::size_t produced = sizeof(chunk) - zs.avail_out;
+    const std::size_t produced = chunk.size() - zs.avail_out;
     if (out.size() + produced > kMaxPrprojUncompressedBytes) {
       inflateEnd(&zs);
-      return qcore::result<std::string>::err(make_error(errors::kLimitExceeded,
-                        "prproj: uncompressed payload exceeds limit of " +
-                            std::to_string(kMaxPrprojUncompressedBytes) +
-                            " bytes"));
+      return qcore::result<std::string>::err(make_error(
+          errors::kLimitExceeded,
+          "prproj: uncompressed payload exceeds limit of " +
+              std::to_string(kMaxPrprojUncompressedBytes) + " bytes"));
     }
-    out.append(reinterpret_cast<const char*>(chunk), produced);
+    out.append(reinterpret_cast<const char*>(chunk.data()), produced);
   }
 
   inflateEnd(&zs);
 
-  // Verify CRC-32 and ISIZE against the 8-byte gzip trailer BEFORE XML parsing.
   const std::uint32_t expected_crc = read_le32(gz, trailer_start);
   const std::uint32_t expected_isize = read_le32(gz, trailer_start + 4);
-
-  uLong computed_crc = crc32(0L, Z_NULL, 0);
-  std::size_t crc_off = 0;
-  while (crc_off < out.size()) {
-    const std::size_t step = std::min<std::size_t>(
-        out.size() - crc_off, static_cast<std::size_t>(0x40000000U));
-    computed_crc = crc32(
-        computed_crc,
-        reinterpret_cast<const Bytef*>(out.data() + crc_off),
-        static_cast<uInt>(step));
-    crc_off += step;
-  }
-
-  if (static_cast<std::uint32_t>(computed_crc) != expected_crc) {
-    return qcore::result<std::string>::err(make_error(errors::kCrcMismatch,
-                      "prproj: gzip CRC-32 mismatch (expected 0x" +
-                          std::to_string(expected_crc) + ", computed 0x" +
-                          std::to_string(static_cast<std::uint32_t>(computed_crc)) +
-                          ")"));
+  const std::uint32_t computed_crc = compute_crc32(out);
+  if (computed_crc != expected_crc) {
+    return qcore::result<std::string>::err(make_error(
+        errors::kCrcMismatch,
+        "prproj: gzip CRC-32 mismatch (expected " +
+            std::to_string(expected_crc) + ", computed " +
+            std::to_string(computed_crc) + ")"));
   }
 
   const auto computed_isize =
       static_cast<std::uint32_t>(out.size() & 0xFFFFFFFFULL);
   if (computed_isize != expected_isize) {
-    return qcore::result<std::string>::err(make_error(errors::kSizeMismatch,
-                      "prproj: gzip uncompressed ISIZE mismatch (expected " +
-                          std::to_string(expected_isize) + ", got " +
-                          std::to_string(computed_isize) + ")"));
+    return qcore::result<std::string>::err(make_error(
+        errors::kSizeMismatch,
+        "prproj: gzip uncompressed ISIZE mismatch (expected " +
+            std::to_string(expected_isize) + ", got " +
+            std::to_string(computed_isize) + ")"));
   }
 
   return qcore::result<std::string>::ok(std::move(out));
+}
+
+[[nodiscard]] qcore::result<std::vector<std::uint8_t>> gzip_compress(
+    std::string_view data) {
+  if (data.size() > kMaxPrprojUncompressedBytes) {
+    return qcore::result<std::vector<std::uint8_t>>::err(make_error(
+        errors::kLimitExceeded,
+        "prproj: payload to compress exceeds kMaxPrprojUncompressedBytes"));
+  }
+
+  z_stream zs{};
+  if (deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8,
+                   Z_DEFAULT_STRATEGY) != Z_OK) {
+    return qcore::result<std::vector<std::uint8_t>>::err(make_error(
+        errors::kInternal, "prproj: zlib deflateInit2 failed"));
+  }
+
+  std::vector<std::uint8_t> out;
+  out.reserve(data.size() / 4 + 64);
+  // RFC-1952 10-byte gzip header: magic, CM=8 (deflate), FLG=0, MTIME=0,
+  // XFL=0, OS=255 (unknown).
+  const std::uint8_t header[10] = {0x1FU, 0x8BU, 8U, 0U, 0U,
+                                   0U,    0U,    0U, 0U, 255U};
+  out.insert(out.end(), std::begin(header), std::end(header));
+
+  std::vector<std::uint8_t> chunk(16384);
+  std::size_t input_offset = 0;
+  int zret = Z_OK;
+
+  while (zret != Z_STREAM_END) {
+    if (zs.avail_in == 0 && input_offset < data.size()) {
+      const std::size_t feed = std::min<std::size_t>(
+          data.size() - input_offset, static_cast<std::size_t>(0x40000000U));
+      zs.next_in = const_cast<Bytef*>(
+          reinterpret_cast<const Bytef*>(data.data() + input_offset));
+      zs.avail_in = static_cast<uInt>(feed);
+      input_offset += feed;
+    }
+    const int flush = (input_offset >= data.size()) ? Z_FINISH : Z_NO_FLUSH;
+    zs.next_out = chunk.data();
+    zs.avail_out = static_cast<uInt>(chunk.size());
+    zret = deflate(&zs, flush);
+    if (zret != Z_OK && zret != Z_STREAM_END && zret != Z_BUF_ERROR) {
+      deflateEnd(&zs);
+      return qcore::result<std::vector<std::uint8_t>>::err(make_error(
+          errors::kInternal,
+          "prproj: zlib deflate failed with code " + std::to_string(zret)));
+    }
+    const std::size_t produced = chunk.size() - zs.avail_out;
+    out.insert(out.end(), chunk.data(), chunk.data() + produced);
+  }
+
+  deflateEnd(&zs);
+
+  append_le32(out, compute_crc32(data));
+  append_le32(out, static_cast<std::uint32_t>(data.size() & 0xFFFFFFFFULL));
+  return qcore::result<std::vector<std::uint8_t>>::ok(std::move(out));
 }
 
 [[nodiscard]] bool parse_i64(std::string_view sv, std::int64_t& out) noexcept {
@@ -240,10 +322,6 @@ using qcore::interchange::errors::make_error;
   if (ticks_per_frame <= 0) {
     return rational_rate{24, 1};
   }
-  // Exact Premiere standard frame durations:
-  // 23.976 = 10594584000, 24 = 10584000000, 25 = 10160640000,
-  // 29.97 = 8475667200, 30 = 8467200000, 50 = 5080320000,
-  // 59.94 = 4237833600, 60 = 4233600000
   if (ticks_per_frame == 10594584000LL) {
     return rational_rate{24000, 1001};
   }
@@ -257,6 +335,14 @@ using qcore::interchange::errors::make_error;
     return rational_rate{kTicksPerSecond / ticks_per_frame, 1};
   }
   return rational_rate{kTicksPerSecond, ticks_per_frame};
+}
+
+[[nodiscard]] std::int64_t frame_duration_ticks_from_fps(
+    rational_rate fps) noexcept {
+  if (fps.num <= 0 || fps.den <= 0) {
+    return 10584000000LL;  // 24 fps
+  }
+  return (kTicksPerSecond * fps.den) / fps.num;
 }
 
 struct object_index {
@@ -279,8 +365,133 @@ struct object_index {
   }
 };
 
-// Recursively collect numeric AudioComponentParam / VideoComponentParam
-// objects referenced from a clip track item's ComponentOwner chain.
+struct mutable_object_index {
+  std::unordered_map<std::string, xml_node*> by_id;
+  std::unordered_map<std::string, xml_node*> by_uid;
+
+  [[nodiscard]] xml_node* resolve(const xml_node* ref_node) const {
+    if (ref_node == nullptr) {
+      return nullptr;
+    }
+    if (const std::string* id = ref_node->attr("ObjectRef"); id != nullptr) {
+      const auto it = by_id.find(*id);
+      return it != by_id.end() ? it->second : nullptr;
+    }
+    if (const std::string* uid = ref_node->attr("ObjectURef"); uid != nullptr) {
+      const auto it = by_uid.find(*uid);
+      return it != by_uid.end() ? it->second : nullptr;
+    }
+    return nullptr;
+  }
+};
+
+// Maps known Premiere Lumetri Color numeric parameters on a clip's effects
+// into a valid qcore-color JSON preset attached to clip.color_preset_json.
+void build_color_preset_from_clip_effects(clip_item& clip) {
+  using qcore::json::value;
+  if (!clip.color_preset_json.empty()) {
+    return;
+  }
+
+  value::object_type exp_params;
+  value::object_type con_params;
+  value::object_type tr_params;
+  value::object_type wb_params;
+  value::object_type ci_params;
+  value::object_type vig_params;
+  value::object_type shp_params;
+
+  auto clamp_d = [](double v, double lo, double hi) {
+    return std::max(lo, std::min(hi, v));
+  };
+
+  for (const effect_ref& eff : clip.effects) {
+    if (!eff.enabled) {
+      continue;
+    }
+    for (const effect_param_ref& ep : eff.numeric_params) {
+      if (ep.name == "Exposure") {
+        exp_params.emplace_back("stops",
+                                value::number(clamp_d(ep.value, -5.0, 5.0)));
+      } else if (ep.name == "Contrast") {
+        con_params.emplace_back("amount",
+                                value::number(clamp_d(ep.value, -100.0, 100.0)));
+      } else if (ep.name == "Highlights") {
+        tr_params.emplace_back("highlights",
+                               value::number(clamp_d(ep.value, -100.0, 100.0)));
+      } else if (ep.name == "Shadows") {
+        tr_params.emplace_back("shadows",
+                               value::number(clamp_d(ep.value, -100.0, 100.0)));
+      } else if (ep.name == "Whites") {
+        tr_params.emplace_back("whites",
+                               value::number(clamp_d(ep.value, -100.0, 100.0)));
+      } else if (ep.name == "Blacks") {
+        tr_params.emplace_back("blacks",
+                               value::number(clamp_d(ep.value, -100.0, 100.0)));
+      } else if (ep.name == "Temperature") {
+        wb_params.emplace_back("temperature",
+                               value::number(clamp_d(ep.value, -100.0, 100.0)));
+      } else if (ep.name == "Tint") {
+        wb_params.emplace_back("tint",
+                               value::number(clamp_d(ep.value, -100.0, 100.0)));
+      } else if (ep.name == "Saturation") {
+        ci_params.emplace_back("saturation",
+                               value::number(clamp_d(ep.value, 0.0, 200.0)));
+      } else if (ep.name == "Vibrance") {
+        ci_params.emplace_back("vibrance",
+                               value::number(clamp_d(ep.value, -100.0, 100.0)));
+      } else if (ep.name == "Vignette Amount") {
+        vig_params.emplace_back("amount",
+                                value::number(clamp_d(ep.value, -5.0, 5.0)));
+      } else if (ep.name == "Sharpen") {
+        shp_params.emplace_back("amount",
+                                value::number(clamp_d(ep.value, 0.0, 100.0)));
+      }
+    }
+  }
+
+  value::array_type effects_arr;
+  auto push_fx = [&](const char* id, value::object_type& params) {
+    if (params.empty()) {
+      return;
+    }
+    value::object_type fx;
+    fx.emplace_back("id", value::string(id));
+    fx.emplace_back("enabled", value::boolean(true));
+    fx.emplace_back("params", value::object(std::move(params)));
+    effects_arr.push_back(value::object(std::move(fx)));
+  };
+
+  push_fx("exposure", exp_params);
+  push_fx("contrast", con_params);
+  push_fx("tone_range", tr_params);
+  push_fx("white_balance", wb_params);
+  push_fx("colour_intensity", ci_params);
+  push_fx("vignette", vig_params);
+  push_fx("sharpen", shp_params);
+
+  if (effects_arr.empty()) {
+    return;
+  }
+
+  value::object_type out_desc;
+  out_desc.emplace_back("format", value::string("png16"));
+  out_desc.emplace_back("working_space", value::string("rec709"));
+  out_desc.emplace_back("jpeg_quality", value::unsigned_integer(95));
+
+  value::object_type preset_obj;
+  preset_obj.emplace_back("schema_version", value::unsigned_integer(1));
+  preset_obj.emplace_back("id", value::string("prproj_" + clip.id));
+  preset_obj.emplace_back("name", value::string("Premiere Lumetri (" + clip.name + ")"));
+  preset_obj.emplace_back("family", value::string("imported_prproj"));
+  preset_obj.emplace_back("rationale",
+                          value::string("Mapped from Premiere Lumetri Color parameters"));
+  preset_obj.emplace_back("working_space", value::string("rec709"));
+  preset_obj.emplace_back("effects", value::array(std::move(effects_arr)));
+  preset_obj.emplace_back("output", value::object(std::move(out_desc)));
+  clip.color_preset_json = value::object(std::move(preset_obj)).to_string();
+}
+
 void collect_clip_effects(const xml_node& item_node,
                           const object_index& index,
                           clip_item& clip,
@@ -352,6 +563,7 @@ void collect_clip_effects(const xml_node& item_node,
       report.record_understood();
     }
   }
+  build_color_preset_from_clip_effects(clip);
 }
 
 void resolve_subclip_media(const xml_node& cti,
@@ -412,6 +624,353 @@ void resolve_subclip_media(const xml_node& cti,
          tag == "AudioComponentParam" || tag == "VideoComponentParam";
 }
 
+// Patches a preserved PremiereData XML DOM in-place from edits made in
+// `project`, keeping all unknown classes and opaque base64 blobs verbatim.
+void patch_preserved_prproj_dom(xml_node& root,
+                                const timeline_project& project) {
+  mutable_object_index index;
+  index.by_id.reserve(root.children.size());
+  index.by_uid.reserve(root.children.size());
+  for (xml_node& child : root.children) {
+    if (const std::string* oid = child.attr("ObjectID"); oid != nullptr) {
+      index.by_id[*oid] = &child;
+    }
+    if (const std::string* ouid = child.attr("ObjectUID"); ouid != nullptr) {
+      index.by_uid[*ouid] = &child;
+    }
+  }
+
+  auto lookup = [&](const std::string& id) -> xml_node* {
+    if (const auto it = index.by_uid.find(id); it != index.by_uid.end()) {
+      return it->second;
+    }
+    if (const auto it = index.by_id.find(id); it != index.by_id.end()) {
+      return it->second;
+    }
+    return nullptr;
+  };
+
+  // Patch Media items
+  for (const media_ref& m : project.media) {
+    if (xml_node* m_node = lookup(m.id); m_node != nullptr && m_node->tag == "Media") {
+      if (!m.name.empty()) {
+        m_node->set_child_text("Title", m.name);
+      }
+      if (!m.path.empty()) {
+        m_node->set_child_text("ActualMediaFilePath", m.path);
+        m_node->set_child_text("FilePath", m.path);
+      }
+    }
+  }
+
+  // Patch Sequences, ClipTrackItems, SubClips, and numeric effect params
+  for (const sequence& seq : project.sequences) {
+    if (xml_node* seq_node = lookup(seq.id);
+        seq_node != nullptr && seq_node->tag == "Sequence") {
+      seq_node->set_child_text("Name", seq.name);
+    }
+
+    for (const track& trk : seq.tracks) {
+      for (const clip_item& clip : trk.clips) {
+        xml_node* item_node = lookup(clip.id);
+        if (item_node == nullptr) {
+          continue;
+        }
+        xml_node* cti = item_node->find_child_mut("ClipTrackItem");
+        if (cti == nullptr) {
+          continue;
+        }
+        if (xml_node* ti = cti->find_child_mut("TrackItem"); ti != nullptr) {
+          ti->set_child_text("Start", std::to_string(clip.start_ticks));
+          ti->set_child_text("End", std::to_string(clip.end_ticks));
+        }
+        if (xml_node* subclip_node = index.resolve(cti->find_child("SubClip"));
+            subclip_node != nullptr) {
+          if (!clip.name.empty()) {
+            subclip_node->set_child_text("Name", clip.name);
+          }
+          if (xml_node* clip_node =
+                  index.resolve(subclip_node->find_child("Clip"));
+              clip_node != nullptr) {
+            if (xml_node* base_clip = clip_node->find_child_mut("Clip");
+                base_clip != nullptr) {
+              base_clip->set_child_text("InPoint",
+                                        std::to_string(clip.in_ticks));
+              base_clip->set_child_text("OutPoint",
+                                        std::to_string(clip.out_ticks));
+            }
+          }
+        }
+
+        // Patch numeric parameters on existing components by effect ID + param name
+        for (const effect_ref& eff : clip.effects) {
+          xml_node* comp_obj = lookup(eff.id);
+          if (comp_obj == nullptr) {
+            continue;
+          }
+          xml_node* comp_base = comp_obj->find_child_mut("Component");
+          if (comp_base == nullptr) {
+            continue;
+          }
+          comp_base->set_child_text("Bypass", eff.enabled ? "false" : "true");
+          if (xml_node* params = comp_base->find_child_mut("Params");
+              params != nullptr) {
+            for (const xml_node& p_entry : params->children) {
+              xml_node* p_obj = index.resolve(&p_entry);
+              if (p_obj == nullptr) {
+                continue;
+              }
+              const std::string pname = p_obj->child_text("Name");
+              for (const effect_param_ref& ep : eff.numeric_params) {
+                if (ep.name == pname) {
+                  std::ostringstream oss;
+                  oss << ep.value;
+                  p_obj->set_child_text("CurrentValue", oss.str());
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// Builds a fresh, self-consistent <PremiereData Version="3"> XML string from a
+// timeline_project that was not originally loaded from .prproj.
+[[nodiscard]] std::string build_fresh_prproj_xml(
+    const timeline_project& project) {
+  std::ostringstream out;
+  out << "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n";
+  out << "<PremiereData Version=\"3\">\n";
+
+  std::size_t next_id = 10;
+  auto alloc_id = [&]() -> std::string { return std::to_string(next_id++); };
+
+  // Emit Media objects
+  std::unordered_map<std::string, std::string> media_uid_map;
+  for (std::size_t mi = 0; mi < project.media.size(); ++mi) {
+    const media_ref& m = project.media[mi];
+    const std::string uid = m.id.empty() ? ("media-" + std::to_string(mi + 1)) : m.id;
+    media_uid_map[m.id] = uid;
+    out << "  <Media ObjectUID=\"" << escape_xml(uid) << "\" Version=\"27\">\n";
+    out << "    <Title>" << escape_xml(m.name) << "</Title>\n";
+    out << "    <FilePath>" << escape_xml(m.path) << "</FilePath>\n";
+    out << "    <ActualMediaFilePath>" << escape_xml(m.path)
+        << "</ActualMediaFilePath>\n";
+    out << "  </Media>\n";
+  }
+
+  for (std::size_t si = 0; si < project.sequences.size(); ++si) {
+    const sequence& seq = project.sequences[si];
+    const std::string seq_uid =
+        seq.id.empty() ? ("seq-" + std::to_string(si + 1)) : seq.id;
+    const std::string vtg_id = alloc_id();
+    const std::string atg_id = alloc_id();
+
+    std::vector<std::string> video_track_uids;
+    std::vector<std::string> audio_track_uids;
+    std::ostringstream track_objects;
+    std::ostringstream item_objects;
+
+    for (std::size_t ti = 0; ti < seq.tracks.size(); ++ti) {
+      const track& trk = seq.tracks[ti];
+      const bool is_audio = (trk.kind == track_kind::audio);
+      const std::string trk_uid =
+          (is_audio ? "atrk-" : "vtrk-") + std::to_string(si + 1) + "-" +
+          std::to_string(ti + 1);
+      if (is_audio) {
+        audio_track_uids.push_back(trk_uid);
+      } else {
+        video_track_uids.push_back(trk_uid);
+      }
+
+      std::vector<std::string> item_ids;
+      for (const clip_item& clip : trk.clips) {
+        const std::string item_id = alloc_id();
+        const std::string subclip_id = alloc_id();
+        const std::string clip_obj_id = alloc_id();
+        const std::string source_id = alloc_id();
+        item_ids.push_back(item_id);
+
+        // Optional ComponentChain for numeric effects
+        std::string chain_id;
+        if (!clip.effects.empty()) {
+          chain_id = alloc_id();
+          std::vector<std::string> comp_ids;
+          for (const effect_ref& eff : clip.effects) {
+            const std::string comp_id = alloc_id();
+            comp_ids.push_back(comp_id);
+            std::vector<std::string> param_ids;
+            for (const effect_param_ref& ep : eff.numeric_params) {
+              const std::string pid = alloc_id();
+              param_ids.push_back(pid);
+              item_objects
+                  << "  <"
+                  << (is_audio ? "AudioComponentParam" : "VideoComponentParam")
+                  << " ObjectID=\"" << pid << "\" Version=\"9\">\n"
+                  << "    <Name>" << escape_xml(ep.name) << "</Name>\n"
+                  << "    <CurrentValue>" << ep.value << "</CurrentValue>\n"
+                  << "  </"
+                  << (is_audio ? "AudioComponentParam" : "VideoComponentParam")
+                  << ">\n";
+            }
+            item_objects
+                << "  <"
+                << (is_audio ? "AudioFilterComponent" : "VideoFilterComponent")
+                << " ObjectID=\"" << comp_id << "\" Version=\"3\">\n"
+                << "    <Component Version=\"6\">\n"
+                << "      <DisplayName>" << escape_xml(eff.name)
+                << "</DisplayName>\n"
+                << "      <Bypass>" << (eff.enabled ? "false" : "true")
+                << "</Bypass>\n"
+                << "      <Params Version=\"1\">\n";
+            for (std::size_t pi = 0; pi < param_ids.size(); ++pi) {
+              item_objects << "        <Param Index=\"" << pi
+                           << "\" ObjectRef=\"" << param_ids[pi] << "\"/>\n";
+            }
+            item_objects
+                << "      </Params>\n"
+                << "    </Component>\n"
+                << "  </"
+                << (is_audio ? "AudioFilterComponent" : "VideoFilterComponent")
+                << ">\n";
+          }
+          item_objects
+              << "  <"
+              << (is_audio ? "AudioComponentChain" : "VideoComponentChain")
+              << " ObjectID=\"" << chain_id << "\" Version=\"2\">\n"
+              << "    <ComponentChain Version=\"2\">\n"
+              << "      <Components Version=\"1\">\n";
+          for (std::size_t ci = 0; ci < comp_ids.size(); ++ci) {
+            item_objects << "        <Component Index=\"" << ci
+                         << "\" ObjectRef=\"" << comp_ids[ci] << "\"/>\n";
+          }
+          item_objects
+              << "      </Components>\n"
+              << "    </ComponentChain>\n"
+              << "  </"
+              << (is_audio ? "AudioComponentChain" : "VideoComponentChain")
+              << ">\n";
+        }
+
+        const auto mit = media_uid_map.find(clip.media_id);
+        const std::string resolved_media =
+            (mit != media_uid_map.end()) ? mit->second : clip.media_id;
+
+        item_objects
+            << "  <" << (is_audio ? "AudioMediaSource" : "VideoMediaSource")
+            << " ObjectID=\"" << source_id << "\" Version=\"2\">\n"
+            << "    <MediaSource Version=\"3\">\n"
+            << "      <Media ObjectURef=\"" << escape_xml(resolved_media)
+            << "\"/>\n"
+            << "    </MediaSource>\n"
+            << "  </" << (is_audio ? "AudioMediaSource" : "VideoMediaSource")
+            << ">\n";
+
+        item_objects
+            << "  <" << (is_audio ? "AudioClip" : "VideoClip")
+            << " ObjectID=\"" << clip_obj_id << "\" Version=\"6\">\n"
+            << "    <Clip Version=\"18\">\n"
+            << "      <InPoint>" << clip.in_ticks << "</InPoint>\n"
+            << "      <OutPoint>" << clip.out_ticks << "</OutPoint>\n"
+            << "      <Source ObjectRef=\"" << source_id << "\"/>\n"
+            << "    </Clip>\n"
+            << "  </" << (is_audio ? "AudioClip" : "VideoClip") << ">\n";
+
+        item_objects
+            << "  <SubClip ObjectID=\"" << subclip_id << "\" Version=\"4\">\n"
+            << "    <Name>" << escape_xml(clip.name) << "</Name>\n"
+            << "    <Clip ObjectRef=\"" << clip_obj_id << "\"/>\n"
+            << "  </SubClip>\n";
+
+        item_objects
+            << "  <" << (is_audio ? "AudioClipTrackItem" : "VideoClipTrackItem")
+            << " ObjectID=\"" << item_id << "\" Version=\"6\">\n"
+            << "    <ClipTrackItem Version=\"8\">\n";
+        if (!chain_id.empty()) {
+          item_objects << "      <ComponentOwner Version=\"1\">\n"
+                       << "        <Components ObjectRef=\"" << chain_id
+                       << "\"/>\n"
+                       << "      </ComponentOwner>\n";
+        }
+        item_objects
+            << "      <TrackItem Version=\"3\">\n"
+            << "        <Start>" << clip.start_ticks << "</Start>\n"
+            << "        <End>" << clip.end_ticks << "</End>\n"
+            << "      </TrackItem>\n"
+            << "      <SubClip ObjectRef=\"" << subclip_id << "\"/>\n"
+            << "    </ClipTrackItem>\n"
+            << "  </" << (is_audio ? "AudioClipTrackItem" : "VideoClipTrackItem")
+            << ">\n";
+      }
+
+      track_objects
+          << "  <" << (is_audio ? "AudioClipTrack" : "VideoClipTrack")
+          << " ObjectUID=\"" << escape_xml(trk_uid) << "\" Version=\"1\">\n"
+          << "    <ClipTrack Version=\"2\">\n"
+          << "      <ClipItems Version=\"3\">\n"
+          << "        <TrackItems Version=\"1\">\n";
+      for (std::size_t ii = 0; ii < item_ids.size(); ++ii) {
+        track_objects << "          <TrackItem Index=\"" << ii
+                      << "\" ObjectRef=\"" << item_ids[ii] << "\"/>\n";
+      }
+      track_objects
+          << "        </TrackItems>\n"
+          << "      </ClipItems>\n"
+          << "    </ClipTrack>\n"
+          << "  </" << (is_audio ? "AudioClipTrack" : "VideoClipTrack")
+          << ">\n";
+    }
+
+    // VideoTrackGroup
+    out << "  <VideoTrackGroup ObjectID=\"" << vtg_id << "\" Version=\"12\">\n"
+        << "    <TrackGroup Version=\"1\">\n"
+        << "      <Tracks Version=\"1\">\n";
+    for (std::size_t vi = 0; vi < video_track_uids.size(); ++vi) {
+      out << "        <Track Index=\"" << vi << "\" ObjectURef=\""
+          << escape_xml(video_track_uids[vi]) << "\"/>\n";
+    }
+    out << "      </Tracks>\n"
+        << "      <FrameRate>" << frame_duration_ticks_from_fps(seq.fps)
+        << "</FrameRate>\n"
+        << "    </TrackGroup>\n"
+        << "  </VideoTrackGroup>\n";
+
+    // AudioTrackGroup
+    out << "  <AudioTrackGroup ObjectID=\"" << atg_id << "\" Version=\"6\">\n"
+        << "    <TrackGroup Version=\"1\">\n"
+        << "      <Tracks Version=\"1\">\n";
+    for (std::size_t ai = 0; ai < audio_track_uids.size(); ++ai) {
+      out << "        <Track Index=\"" << ai << "\" ObjectURef=\""
+          << escape_xml(audio_track_uids[ai]) << "\"/>\n";
+    }
+    out << "      </Tracks>\n"
+        << "      <FrameRate>5292000</FrameRate>\n"
+        << "    </TrackGroup>\n"
+        << "  </AudioTrackGroup>\n";
+
+    out << track_objects.str();
+    out << item_objects.str();
+
+    // Sequence
+    out << "  <Sequence ObjectUID=\"" << escape_xml(seq_uid)
+        << "\" Version=\"11\">\n"
+        << "    <Name>" << escape_xml(seq.name) << "</Name>\n"
+        << "    <TrackGroups Version=\"1\">\n"
+        << "      <TrackGroup Version=\"1\" Index=\"0\"><Second ObjectRef=\""
+        << vtg_id << "\"/></TrackGroup>\n"
+        << "      <TrackGroup Version=\"1\" Index=\"1\"><Second ObjectRef=\""
+        << atg_id << "\"/></TrackGroup>\n"
+        << "    </TrackGroups>\n"
+        << "  </Sequence>\n";
+  }
+
+  out << "</PremiereData>\n";
+  return out.str();
+}
+
 }  // namespace
 
 qcore::result<timeline_project> read_prproj(
@@ -428,34 +987,37 @@ qcore::result<timeline_project> read_prproj(
 
   const xml_node& root = parsed_xml.value();
   if (root.tag != "PremiereData") {
-    return qcore::result<timeline_project>::err(make_error(errors::kMalformedXml,
-                      "prproj: expected root <PremiereData>, got <" + root.tag +
-                          ">"));
+    return qcore::result<timeline_project>::err(make_error(
+        errors::kMalformedXml,
+        "prproj: expected root <PremiereData>, got <" + root.tag + ">"));
   }
 
   const std::string* ver_attr = root.attr("Version");
   if (ver_attr == nullptr || ver_attr->empty()) {
-    return qcore::result<timeline_project>::err(make_error(errors::kMissingField,
-                      "prproj: <PremiereData> missing Version attribute"));
+    return qcore::result<timeline_project>::err(make_error(
+        errors::kMissingField,
+        "prproj: <PremiereData> missing Version attribute"));
   }
   std::int64_t ver_num = 0;
   if (!parse_i64(*ver_attr, ver_num) || ver_num < 1) {
-    return qcore::result<timeline_project>::err(make_error(errors::kUnsupportedVersion,
-                      "prproj: invalid PremiereData Version '" + *ver_attr + "'"));
+    return qcore::result<timeline_project>::err(make_error(
+        errors::kUnsupportedVersion,
+        "prproj: invalid PremiereData Version '" + *ver_attr + "'"));
   }
   if (static_cast<std::uint32_t>(ver_num) > kMaxSupportedPrprojVersion) {
-    return qcore::result<timeline_project>::err(make_error(errors::kUnsupportedVersion,
-                      "prproj: PremiereData Version " + *ver_attr +
-                          " is newer than supported version " +
-                          std::to_string(kMaxSupportedPrprojVersion)));
+    return qcore::result<timeline_project>::err(make_error(
+        errors::kUnsupportedVersion,
+        "prproj: PremiereData Version " + *ver_attr +
+            " is newer than supported version " +
+            std::to_string(kMaxSupportedPrprojVersion)));
   }
 
   timeline_project project;
   project.source_format = "prproj";
   project.source_version = *ver_attr;
+  project.preserved_prproj_xml = xml_str.value();
   project.report.record_understood();
 
-  // Build flat ObjectID / ObjectUID index across root children.
   object_index index;
   index.by_id.reserve(root.children.size());
   index.by_uid.reserve(root.children.size());
@@ -480,20 +1042,18 @@ qcore::result<timeline_project> read_prproj(
       }
     }
 
-    // Report opaque base64/binary blobs carried inside root objects.
     for (const xml_node& sub : child.children) {
       if (const std::string* enc = sub.attr("Encoding");
           enc != nullptr && *enc == "base64") {
         project.report.record_dropped(import_finding{
             .kind = "prproj_opaque_blob",
             .location = child.tag + "/" + sub.tag,
-            .detail = "opaque base64 Premiere blob is not decoded",
+            .detail = "opaque base64 Premiere blob preserved verbatim",
         });
       }
     }
   }
 
-  // Extract Media objects.
   for (const xml_node& child : root.children) {
     if (child.tag != "Media") {
       continue;
@@ -513,7 +1073,6 @@ qcore::result<timeline_project> read_prproj(
     project.report.record_understood();
   }
 
-  // Extract Sequences and resolve TrackGroups -> Tracks -> ClipTrackItems.
   for (const xml_node& seq_node : root.children) {
     if (seq_node.tag != "Sequence") {
       continue;
@@ -637,6 +1196,29 @@ qcore::result<timeline_project> read_prproj(
   }
 
   return qcore::result<timeline_project>::ok(std::move(project));
+}
+
+qcore::result<std::vector<std::uint8_t>> write_prproj(
+    const timeline_project& project) {
+  std::string xml_payload;
+  if (!project.preserved_prproj_xml.empty()) {
+    auto parsed = parse_xml(project.preserved_prproj_xml);
+    if (!parsed.has_value()) {
+      return qcore::result<std::vector<std::uint8_t>>::err(parsed.error());
+    }
+    xml_node root = std::move(parsed).take_value();
+    patch_preserved_prproj_dom(root, project);
+    xml_payload = serialize_xml(root);
+  } else {
+    if (project.sequences.empty()) {
+      return qcore::result<std::vector<std::uint8_t>>::err(make_error(
+          errors::kMissingField,
+          "prproj: cannot write fresh .prproj with zero sequences"));
+    }
+    xml_payload = build_fresh_prproj_xml(project);
+  }
+
+  return gzip_compress(xml_payload);
 }
 
 }  // namespace qcore::interchange
