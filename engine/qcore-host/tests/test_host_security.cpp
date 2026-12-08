@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "qcore/host/activation.hpp"
 #include "qcore/host/host.hpp"
 #include "qcore/host/security.hpp"
 
@@ -334,8 +335,9 @@ TEST(StartupExitCode, MissingAndTooOldRuntimeExitThree) {
       qcore::host::kErrorWebView2RuntimeTooOld, "too old", "host.webview");
   EXPECT_EQ(qcore::host::exit_code_for_startup_error(too_old),
             qcore::host::kExitRuntimeMissing);
-  // Colliding numeric codes from other categories (e.g. IPC 1001/1002) must
-  // not be misclassified as missing WebView2 Runtime.
+  // The same numeric code under another category (qcore.ipc) must not be
+  // misclassified as a missing WebView2 Runtime: classification is by
+  // category and code together, never by the number alone.
   const qcore::error ipc_collision = qcore::make_error(
       qcore::host::kErrorWebView2RuntimeMissing, "ipc error", "qcore.ipc");
   EXPECT_EQ(qcore::host::exit_code_for_startup_error(ipc_collision),
@@ -352,7 +354,7 @@ TEST(StartupExitCode, EveryOtherStartupErrorExitsOne) {
                                   qcore::errors::kIoError,
                                   qcore::errors::kUnsupported,
                                   qcore::errors::kInternal,
-                                  1003};
+                                  qcore::host::kActivationBadRecord};
   for (const int code : codes) {
     const qcore::error error = qcore::make_error(code, "x", "test");
     EXPECT_EQ(qcore::host::exit_code_for_startup_error(error),
