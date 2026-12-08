@@ -189,7 +189,8 @@ qcore::result<std::uint32_t> bad_json_u32(const std::string& detail) {
 
 class parser {
  public:
-  explicit parser(std::string_view text) : text_(text) {}
+  explicit parser(std::string_view text, parse_options options = {})
+      : text_(text), options_(options) {}
 
   qcore::result<value> parse() {
     qcore::result<value> value = parse_value(0);
@@ -240,7 +241,10 @@ class parser {
       return qcore::result<qcore::json::value>::ok(qcore::json::value::string(parsed.value()));
     }
     if (c == '[') {
-      return bad_json("arrays are not supported");
+      if (!options_.allow_arrays) {
+        return bad_json("arrays are not supported");
+      }
+      return parse_array(depth);
     }
     if (c == 't') {
       if (!consume_literal("true")) {
@@ -264,6 +268,41 @@ class parser {
       return parse_number();
     }
     return bad_json("unexpected character in JSON");
+  }
+
+  qcore::result<value> parse_array(std::size_t depth) {
+    // text_[pos_] == '['.
+    ++pos_;
+    skip_whitespace();
+    value::array_type elements;
+    if (pos_ < text_.size() && text_[pos_] == ']') {
+      ++pos_;
+      return qcore::result<value>::ok(value::array(std::move(elements)));
+    }
+    while (true) {
+      skip_whitespace();
+      if (pos_ >= text_.size()) {
+        return bad_json("unexpected end of input in array");
+      }
+      qcore::result<value> elem = parse_value(depth + 1);
+      if (!elem.has_value()) {
+        return elem;
+      }
+      elements.push_back(std::move(elem).take_value());
+      skip_whitespace();
+      if (pos_ >= text_.size()) {
+        return bad_json("unexpected end of input in array");
+      }
+      if (text_[pos_] == ',') {
+        ++pos_;
+        continue;
+      }
+      if (text_[pos_] == ']') {
+        ++pos_;
+        return qcore::result<value>::ok(value::array(std::move(elements)));
+      }
+      return bad_json("expected ',' or ']' in array");
+    }
   }
 
   qcore::result<value> parse_object(std::size_t depth) {
@@ -494,6 +533,7 @@ class parser {
 
   std::string_view text_;
   std::size_t pos_ = 0;
+  parse_options options_;
 };
 
 }  // namespace
@@ -556,6 +596,13 @@ value value::object(object_type v) {
   value result;
   result.kind_ = kind::object;
   result.object_ = std::move(v);
+  return result;
+}
+
+value value::array(array_type v) {
+  value result;
+  result.kind_ = kind::array;
+  result.array_ = std::move(v);
   return result;
 }
 
@@ -646,6 +693,11 @@ const value::object_type& value::as_object() const {
   return object_;
 }
 
+const value::array_type& value::as_array() const {
+  QCORE_VERIFY(kind_ == kind::array);
+  return array_;
+}
+
 const value* value::find(std::string_view key) const {
   if (kind_ != kind::object) {
     return nullptr;
@@ -690,6 +742,20 @@ std::string value::to_string() const {
       out.push_back('}');
       return out;
     }
+    case kind::array: {
+      std::string out;
+      out.push_back('[');
+      bool first = true;
+      for (const auto& elem : array_) {
+        if (!first) {
+          out.push_back(',');
+        }
+        first = false;
+        out += elem.to_string();
+      }
+      out.push_back(']');
+      return out;
+    }
   }
   return "null";  // Unreachable: every kind is handled above.
 }
@@ -699,7 +765,11 @@ std::string value::to_string() const {
 // ---------------------------------------------------------------------------
 
 qcore::result<value> parse(const std::string& text) {
-  parser p(text);
+  return parse(text, parse_options{});
+}
+
+qcore::result<value> parse(const std::string& text, parse_options options) {
+  parser p(text, options);
   return p.parse();
 }
 
