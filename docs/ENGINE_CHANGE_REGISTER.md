@@ -78,6 +78,7 @@
 | REG-053 | 2026-12-07 | PR #80 (`14dda26`) | `feat/single-instance-handoff` | ORDER 54 Stage 1 PR 2: app-side command-line parser (Stage 1C) and single-instance handoff (Stage 1B) in `apps/qassimz-host`, startup sweep + read-only no-reparse open, portable + Win32 two-process handoff tests; instance lock unchanged |
 | REG-054 | 2026-12-07 | PR #81 | `feat/activation-ui-bridge` | ORDER 54 Stage 1 PR 3: pending-activation state in `qcore-host`, dedicated activation poll timer (`kActivationTimerId = 2`, 200 ms) + teardown, `host.document_open` event + `host.get_pending_document`/`host.ack_document_open` handlers, UI listener + `check_document_open.js` |
 | REG-150 | 2026-12-07 | PR (ORDER 55 Part 2 PR 1) | `feat/image-core` | ORDER 55 Part 2 PR 1 (rule 37): new `qcore-image` module core — seven pixel formats with named conversion, canonical 16-bit premultiplied working format, portable ICC profile reader (v2+v4, bounded 4 MiB), six-step XYZ D50 colour transform with bit-exact identity, image error codes 4000-4011; portable tests only, no decoders, no Win32 backend yet |
+| REG-152 | 2026-12-08 | PR (ORDER 55 Part 3 PR 5) | `feat/doc-stack` | ORDER 55 Part 3 PR 5 (rules 46, 47, 49): new `qcore-doc` module — `qcore::doc::command` + `undo_stack` (push executes redo, merge, macros, clean state, undo limit; 47a-h), doc error codes 8000-8008, 10,000-step fixed-seed property gate; portable tests only, no document/save (PR 6), no Win32 paths |
 
 ---
 
@@ -701,6 +702,19 @@
 - **Revert**: revert this PR's commits; nothing outside `qcore-image` consumes the new API yet, so no call site breaks.
 - **Notes**: no new third-party dependency and no `vcpkg.json` change; no new suppressions. The error-range table row for 4000-4099 is added to `docs/ENGINE_API.md` in this PR under ORDER 55 rule 20 and the Parallel Run Protocol amendment of 2026-12-07 23:22 EET, which made that file the fifth shared file (append-only, merge `origin/main` first); the row text is also quoted in the PR body. The ORDER 55 research appendix was received (36,189 bytes, three files in the pinned thread); PR 1's requirements are complete in the order text (rules 32-37), and the appendix is available as reference for later PRs.
 
+### REG-152 · Document command stack (ORDER 55, Part 3, PR 5)
+
+- **Date**: 2026-12-08
+- **PR/commit**: branch `feat/doc-stack`, base `main` at `3a70f70` (PR #83 merge)
+- **REG-151**: reserved by owner decision for an ORDER 57 PR; not used here.
+- **What changed**: new `qcore-doc` module (`qcore::doc`): the `command` interface (`redo`/`undo`/`merge_with`/`merge_id`, `kNoMergeId` = 0 sentinel) and `undo_stack` implementing rule 47a-h — push runs `redo()` and records only on success (a failed redo refuses the push and leaves the stack, redo tail included, untouched); merge into the top command only at the top with equal nonzero merge ids, depth unchanged; macros as one undo step (nested macro refused with `kDocNestedMacro`, end without begin with `kDocMacroNotOpen`, empty macro discarded, undo/redo during an open macro refused with `kDocMacroOpen`, a mid-macro child failure restores the already-reversed children and the index does not move); clean state via `set_clean`/`is_clean`/`clean_changed` listeners with snapshot iteration (a listener removed during a callback is not called again); undo limit dropping the oldest history and losing the clean state permanently when it drops past it; undo/redo past the ends refused with `kDocNothingToUndo`/`kDocNothingToRedo`; command errors propagate unchanged (no doc wrapper code). Doc error codes 8000-8008 in category `qcore.doc`; `kDocJobInFlight` (8004) is allocated now, reserved for the Part 5 jobs integration (rule 69), and is not returned by the PR 5 stack.
+- **Why**: ORDER 55 Part 3 PR 5 (rules 46, 47, 49): the undoable command stack that the document layer (PR 6) and every later editing feature build on. `document.hpp` and save/load are PR 6 and are not created here.
+- **Files**: `engine/qcore-doc/include/qcore/doc/command.hpp`, `engine/qcore-doc/include/qcore/doc/stack.hpp`, `engine/qcore-doc/include/qcore/doc/errors.hpp`, `engine/qcore-doc/src/command.cpp`, `engine/qcore-doc/src/stack.cpp`, `engine/qcore-doc/CMakeLists.txt`, `engine/qcore-doc/tests/test_doc_stack.cpp`, `engine/qcore-doc/tests/test_doc_stack_property.cpp`; shared files: root `CMakeLists.txt` (one `add_subdirectory(engine/qcore-doc)` entry), `docs/ENGINE_API.md` (append-only: qcore-doc library row, 8000-8099 codes row and paragraph), `.github/scripts/expected_counts.json` (measured counts, `DocStack`/`DocStackProperty` added to `_portable_suites`).
+- **Constants**: doc error codes 8000-8008 (`engine/qcore-doc/include/qcore/doc/errors.hpp:18`, first symbol `kDocNothingToUndo`); `command::kNoMergeId` = 0 (`engine/qcore-doc/include/qcore/doc/command.hpp:32`); property-test seed `kSeed` = 0x51AB3C9D77E20419 and `kSteps` = 10000 (`engine/qcore-doc/tests/test_doc_stack_property.cpp:28`).
+- **Verification**: rule 49 gate — the 10,000-step fixed-seed property sequence undoes in full to its exact starting FNV-1a state hash and redoes in full to the recorded final hash, a merge does not grow the stack, and the clean state survives an undo-limit drop as rule 47e defines it. Linux GCC Debug and GCC ASan/UBSan local builds: ctest 649/649 (baseline 609 at `3a70f70`, +40 new portable tests, measured from the ctest JUnit output). Windows counts are measured from the CI JUnit of this head in a follow-up commit.
+- **Revert**: delete `engine/qcore-doc/`, remove the root CMake entry, the three `ENGINE_API.md` additions, and the counts/suites additions in `expected_counts.json`; no other module depends on `qcore-doc` yet.
+- **Notes**: `engine/qcore-image` is untouched by this PR. Dependency direction: base <- logging <- doc; no storage dependency in PR 5. The stack is single-threaded (the document's thread, PR 6); macros are unlabeled in PR 5 (labels are presentation state for PR 6).
+
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
 
 القيم كلها من `main` عند `78d7b8c`. عمود "مصدره" يشير إلى القيد الذي أدخله أو غيّره.
@@ -839,6 +853,13 @@
 | `kDisplayFormat` | `rgba8_unorm_premul` | `image/pixel.hpp:84` | REG-150 |
 | `kIccMaxProfileBytes` | 4194304 (4 MiB) | `image/colour.hpp:180` | REG-150 |
 | `kIccHeaderBytes` | 128 | `image/colour.hpp:182` | REG-150 |
+
+### 3.9 المستندات (qcore-doc)
+
+| الثابت | القيمة | الموضع | مصدره |
+|---|---|---|---|
+| أكواد أخطاء المستندات | 8000..8008 | `doc/errors.hpp:18` | REG-152 |
+| `command::kNoMergeId` | 0 | `doc/command.hpp:32` | REG-152 |
 
 ---
 

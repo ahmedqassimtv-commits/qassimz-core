@@ -1,6 +1,6 @@
 {
-  "junit-linux-gcc-asan.xml": 609,
-  "junit-linux-gcc-debug.xml": 609,
+  "junit-linux-gcc-asan.xml": 649,
+  "junit-linux-gcc-debug.xml": 649,
   "junit-windows-msvc-analyze.xml": 1008,
   "junit-windows-msvc-asan.xml": 1006,
   "junit-windows-msvc-debug.xml": 1008,
@@ -37,6 +37,8 @@
     "CrashSchemaParity",
     "DatabaseTest",
     "DefaultAuthorizer",
+    "DocStack",
+    "DocStackProperty",
     "DocumentRouterStub",
     "DumpRetention",
     "Error",
