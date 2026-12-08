@@ -79,7 +79,7 @@
 | REG-054 | 2026-12-07 | PR #81 | `feat/activation-ui-bridge` | ORDER 54 Stage 1 PR 3: pending-activation state in `qcore-host`, dedicated activation poll timer (`kActivationTimerId = 2`, 200 ms) + teardown, `host.document_open` event + `host.get_pending_document`/`host.ack_document_open` handlers, UI listener + `check_document_open.js` |
 | REG-055 | 2026-12-08 | PR #86 | `feat/layered-image-port` | ORDER 56: layered engine document model, pinned `zlib` 1.4, PNG, from-scratch JPEG, PSD/PSB (Phases A–C, float 32-bit, merged composite), Photoshop-layered TIFF, ORA/PDN, KRA/XCF, bounded SVG shapes/paths renderer, PDF structural reader & minimal export, and magic-byte identification/preservation for EPS/AI/INDD/RAW |
 | REG-150 | 2026-12-07 | PR (ORDER 55 Part 2 PR 1) | `feat/image-core` | ORDER 55 Part 2 PR 1 (rule 37): new `qcore-image` module core — seven pixel formats with named conversion, canonical 16-bit premultiplied working format, portable ICC profile reader (v2+v4, bounded 4 MiB), six-step XYZ D50 colour transform with bit-exact identity, image error codes 4000-4011; portable tests only, no decoders, no Win32 backend yet |
-| REG-151 | 2026-12-08 | PR (ORDER 57) | `feat/open-layered-document` | ORDER 57: open a layered document from the app — production worker handler `image.open_document` (portable flat metadata encoder, 256 MiB file limit, 60 KiB reply cap), `qcore::host::host::call_worker_sync`, bridge handler `host.open_document` (5000 ms sync wait), UI layer tree and read-only warning rendering, portable and Win32 tests |
+| REG-151 | 2026-12-08 | PR #87 (`4196f58`) | `feat/open-layered-document` | ORDER 57: open a layered document from the app — production worker handler `image.open_document` (portable flat metadata encoder, 256 MiB file limit, 60 KiB reply cap), `qcore::host::host::call_worker_sync`, bridge handler `host.open_document` (5000 ms sync wait), UI layer tree and read-only warning rendering, portable and Win32 tests. `zlib` is built static through an overlay triplet so the worker keeps `SYSTEM32_ONLY`. |
 
 ---
 
@@ -724,7 +724,6 @@
 - **Verification**: Linux `linux-gcc-debug` and `linux-gcc-asan` builds + 651 tests green locally (5 new worker document payload tests including `psd_groups.psd` real fixture, 3 new host validator tests); local UI checks (`check_ui_events.js`, `check_crash_dialog.js`, `check_document_open.js`), `clang-tidy`, `check_suppressions.py`, `check_engine_register.py`, `check_timeouts.py`, and `check_junit_counts.py` green locally; Win32-only paths (`host.cpp`, `main.cpp`, `test_worker_supervisor.cpp`) dry-reviewed for `/W4 /permissive- /analyze` and `clang-tidy` and verified on Windows CI (1052/1050 tests).
 - **Revert**: revert this PR's merge commit; no on-disk schema, `vcpkg.json`, or `engine/qcore-image` files changed.
 - **Notes**: Known limitation (ORDER 57 section 4.3): this version answers the `host.open_document` UI request synchronously on the UI thread via `call_worker_sync`, bounded by the 5000 ms timeout; an asynchronous path is out of scope for ORDER 57. No new third-party dependency, no new suppressions, no changes inside `engine/qcore-image`.
->>>>>>> origin/main
 
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
 
