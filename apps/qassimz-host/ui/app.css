@@ -28,3 +28,4 @@ button {
   cursor: pointer;
 }
 button:disabled { opacity: 0.5; cursor: default; }
+#document-layers { white-space: pre-line; }

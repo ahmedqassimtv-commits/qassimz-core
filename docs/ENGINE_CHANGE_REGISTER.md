@@ -79,6 +79,7 @@
 | REG-054 | 2026-12-07 | PR #81 | `feat/activation-ui-bridge` | ORDER 54 Stage 1 PR 3: pending-activation state in `qcore-host`, dedicated activation poll timer (`kActivationTimerId = 2`, 200 ms) + teardown, `host.document_open` event + `host.get_pending_document`/`host.ack_document_open` handlers, UI listener + `check_document_open.js` |
 | REG-055 | 2026-12-08 | PR #86 | `feat/layered-image-port` | ORDER 56: layered engine document model, pinned `zlib` 1.4, PNG, from-scratch JPEG, PSD/PSB (Phases A–C, float 32-bit, merged composite), Photoshop-layered TIFF, ORA/PDN, KRA/XCF, bounded SVG shapes/paths renderer, PDF structural reader & minimal export, and magic-byte identification/preservation for EPS/AI/INDD/RAW |
 | REG-150 | 2026-12-07 | PR (ORDER 55 Part 2 PR 1) | `feat/image-core` | ORDER 55 Part 2 PR 1 (rule 37): new `qcore-image` module core — seven pixel formats with named conversion, canonical 16-bit premultiplied working format, portable ICC profile reader (v2+v4, bounded 4 MiB), six-step XYZ D50 colour transform with bit-exact identity, image error codes 4000-4011; portable tests only, no decoders, no Win32 backend yet |
+| REG-151 | 2026-12-08 | PR (ORDER 57) | `feat/open-layered-document` | ORDER 57: open a layered document from the app — production worker handler `image.open_document` (portable flat metadata encoder, 256 MiB file limit, 60 KiB reply cap), `qcore::host::host::call_worker_sync`, bridge handler `host.open_document` (5000 ms sync wait), UI layer tree and read-only warning rendering, portable and Win32 tests |
 
 ---
 
@@ -711,6 +712,18 @@
 - **Verification**: Linux build + 51 new portable tests green locally (GCC, C++20 and C++23 compiles, ASan+UBSan run clean); clang-tidy 22.1.8 (the CI-pinned version) clean on the touched C++ files against a Linux compile database; gate scripts (`check_suppressions.py`, `check_engine_register.py`, `check_test_seams.py`) green locally. No Win32 code path exists in this PR, so there is no Win32 coverage to declare; Windows execution of the portable suite is proven by this PR's Windows CI jobs. Expected counts move from the merged baseline (Linux 558, Windows 956, Windows ASan 954 after PR #82 merged) by the 51 portable tests on every report, plus one MSVC PDB-exists test on the five Windows reports (Linux 609, Windows 1008, Windows ASan 1006).
 - **Revert**: revert this PR's commits; nothing outside `qcore-image` consumes the new API yet, so no call site breaks.
 - **Notes**: no new third-party dependency and no `vcpkg.json` change; no new suppressions. The error-range table row for 4000-4099 is added to `docs/ENGINE_API.md` in this PR under ORDER 55 rule 20 and the Parallel Run Protocol amendment of 2026-12-07 23:22 EET, which made that file the fifth shared file (append-only, merge `origin/main` first); the row text is also quoted in the PR body. The ORDER 55 research appendix was received (36,189 bytes, three files in the pinned thread); PR 1's requirements are complete in the order text (rules 32-37), and the appendix is available as reference for later PRs.
+
+### REG-151 · Open a layered document from the app (ORDER 57)
+
+- **Date**: 2026-12-08.
+- **PR/commit**: branch `feat/open-layered-document`, base `origin/main` at `d6a46f87563a85671ccfc5cc614e41b07ee0ee3e` (PR #86 merge).
+- **What changed**: Wired `qcore-image` into the production worker, host, bridge, and UI so a layered document can be opened from the app without pixel transfer. Added portable `apps/qassimz-ipc-worker/src/document_payload.{hpp,cpp}` implementing the `image.open_document` production request handler and strict payload validator (`{"path": "<absolute UTF-8 path>"}` <= 32767 bytes), flat depth-first layer metadata encoding (bounded to 60 KiB, refusing oversize replies with `too_many_layers`), and fixed error-code mapping from `qcore::image::errors`. Added `qcore::host::host::call_worker_sync` in `engine/qcore-host` (UI-thread only, guarded against worker-callback re-entry via `thread_local`, bounded wait on condition variable, returning `kIpcNotConnected` (1011) when disabled/stopped and `kIpcTimeout` (1010) on expiry). Added portable `apps/qassimz-host/src/document_open.{hpp,cpp}` and registered bridge handler `host.open_document` in `apps/qassimz-host/src/main.cpp` forwarding to `image.open_document` with a 5000 ms timeout. Extended `apps/qassimz-host/ui/{index.html,app.js,app.css}` to post `host.open_document` after rendering the opened document and display the document header, indented layer lines, and `read_only_warning` (or failure code/message). Updated `check_ui_events.js`, `check_document_open.js`, `expected_counts.json`, and `docs/ENGINE_API.md`.
+- **Why**: ORDER 57 — connect the existing `qcore-image` layered document model through the worker IPC router and host bridge to the UI.
+- **Files**: `apps/qassimz-ipc-worker/src/document_payload.{hpp,cpp}` (new), `apps/qassimz-ipc-worker/src/production_handlers.hpp`, `apps/qassimz-ipc-worker/CMakeLists.txt`, `apps/qassimz-ipc-worker/tests/CMakeLists.txt`, `apps/qassimz-ipc-worker/tests/test_worker_document_payload.cpp` (new), `engine/qcore-host/include/qcore/host/host.hpp`, `engine/qcore-host/src/host.cpp`, `engine/qcore-host/tests/test_worker_supervisor.cpp`, `apps/qassimz-host/src/document_open.{hpp,cpp}` (new), `apps/qassimz-host/src/main.cpp`, `apps/qassimz-host/CMakeLists.txt`, `apps/qassimz-host/tests/CMakeLists.txt`, `apps/qassimz-host/tests/test_document_open.cpp` (new), `apps/qassimz-host/ui/{index.html,app.js,app.css}`, `.github/scripts/{check_ui_events.js,check_document_open.js,expected_counts.json}`, `docs/{ENGINE_API.md,ENGINE_CHANGE_REGISTER.md}`.
+- **Constants**: `kOpenDocumentRequestType` = `"image.open_document"` (`apps/qassimz-ipc-worker/src/document_payload.hpp:20`); `kMaxDocumentBytes` = `268435456` (256 MiB, `document_payload.hpp:22`); `kMaxReplyBytes` = `61440` (60 KiB, `document_payload.hpp:23`); `kOpenDocumentWorkerTimeout` = `5000 ms` (`apps/qassimz-host/src/document_open.hpp:16`).
+- **Verification**: Linux `linux-gcc-debug` and `linux-gcc-asan` builds + 651 tests green locally (5 new worker document payload tests including `psd_groups.psd` real fixture, 3 new host validator tests); local UI checks (`check_ui_events.js`, `check_crash_dialog.js`, `check_document_open.js`), `clang-tidy`, `check_suppressions.py`, `check_engine_register.py`, `check_timeouts.py`, and `check_junit_counts.py` green locally; Win32-only paths (`host.cpp`, `main.cpp`, `test_worker_supervisor.cpp`) dry-reviewed for `/W4 /permissive- /analyze` and `clang-tidy` and verified on Windows CI (1052/1050 tests).
+- **Revert**: revert this PR's merge commit; no on-disk schema, `vcpkg.json`, or `engine/qcore-image` files changed.
+- **Notes**: Known limitation (ORDER 57 section 4.3): this version answers the `host.open_document` UI request synchronously on the UI thread via `call_worker_sync`, bounded by the 5000 ms timeout; an asynchronous path is out of scope for ORDER 57. No new third-party dependency, no new suppressions, no changes inside `engine/qcore-image`.
 >>>>>>> origin/main
 
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
@@ -752,6 +765,9 @@
 | `reconnect_stability_period` | 5000 ms | `channel.hpp:109` | REG-007 |
 | `max_inbound_frames_per_second` | 10000 | `channel.hpp:129` | REG-023 |
 | `kSessionTokenBytes` | 32 | `protocol.hpp:55` | REG-008 |
+| `kOpenDocumentRequestType` | `"image.open_document"` | `apps/qassimz-ipc-worker/src/document_payload.hpp:20` | REG-151 |
+| `kMaxDocumentBytes` | 268435456 (256 MiB) | `apps/qassimz-ipc-worker/src/document_payload.hpp:22` | REG-151 |
+| `kMaxReplyBytes` | 61440 (60 KiB) | `apps/qassimz-ipc-worker/src/document_payload.hpp:23` | REG-151 |
 
 ### 3.3 الـ host والاسترداد والإيقاف
 
@@ -778,6 +794,7 @@
 | `restart_max_delay` | 5000 ms | `worker_supervisor.hpp:107` | REG-027 |
 | `stability_period` | 10000 ms | `worker_supervisor.hpp:109` | REG-027 |
 | `kStopDeadline` | 10000 ms | `worker_supervisor.hpp:264` | REG-024 |
+| `kOpenDocumentWorkerTimeout` | 5000 ms | `apps/qassimz-host/src/document_open.hpp:16` | REG-151 |
 | `kMinVisibleIntersection` | 100 بكسل | `qcore-host/src/detail/window_geometry.hpp:52` | REG-005 |
 | سر هوية الـ host | 32 بايت | `qcore-host/src/storage_runtime.cpp:514` | REG-027 |
 | ملفات البيانات | `instance.lock`، `recovery.journal`، `settings.json`، `rollback-state.qsec`، `qassimz.db` | `storage_runtime.cpp:250-328` | REG-027 |

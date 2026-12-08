@@ -15,13 +15,16 @@
 add_executable(qassimz-ipc-worker src/main.cpp)
 add_executable(qassimz-ipc-worker-test
   src/main.cpp
+  src/document_payload.cpp
   src/registration.cpp
   src/token_load.cpp
 )
 
 foreach(worker_target qassimz-ipc-worker qassimz-ipc-worker-test)
   target_link_libraries(${worker_target} PRIVATE
+    qcore-image
     qcore-ipc
+    qcore-json
     qcore-security
   )
   # The worker uses the ipc detail helpers (hex token decode, env
@@ -87,11 +90,14 @@ add_custom_target(qassimz-worker-digest
 # production test exercises the shipped registration code rather
 # than a header-only stand-in. Compiled without QASSIMZ_TESTING.
 add_library(qassimz-ipc-worker-prod-objects OBJECT
+  src/document_payload.cpp
   src/registration.cpp
   src/token_load.cpp
 )
 target_link_libraries(qassimz-ipc-worker-prod-objects PUBLIC
+  qcore-image
   qcore-ipc
+  qcore-json
   qcore-security
 )
 target_include_directories(qassimz-ipc-worker-prod-objects PUBLIC

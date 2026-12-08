@@ -44,6 +44,8 @@ const elements = {
   "worker-status": makeEl("worker-status"),
   degradation: makeEl("degradation"),
   "document-open": makeEl("document-open"),
+  "document-layers": makeEl("document-layers"),
+  "document-readonly": makeEl("document-readonly"),
 };
 
 let listener = null;
@@ -118,7 +120,7 @@ setTimeout(() => {
   );
 
   // 3. Inbound host.document_open with present=true renders first, then
-  //    posts host.ack_document_open.
+  //    posts host.ack_document_open and host.open_document.
   timeline.length = 0;
   dispatch({
     v: 1,
@@ -138,11 +140,18 @@ setTimeout(() => {
   );
   const ackCalls = posted.filter((m) => m.type === "host.ack_document_open");
   check("ack_document_open posted after render", ackCalls.length === 1);
+  const openCalls = posted.filter((m) => m.type === "host.open_document");
+  check("open_document posted once after render", openCalls.length === 1);
   const renderIdx = timeline.findIndex((e) => e.startsWith("render:"));
   const ackIdx = timeline.indexOf("post:host.ack_document_open");
+  const openIdx = timeline.indexOf("post:host.open_document");
   check(
     "render ran strictly before ack_document_open",
     renderIdx >= 0 && ackIdx > renderIdx
+  );
+  check(
+    "render ran strictly before open_document",
+    renderIdx >= 0 && openIdx > renderIdx
   );
 
   if (ackCalls.length > 0) {
@@ -154,9 +163,107 @@ setTimeout(() => {
     });
   }
 
-  if (failures > 0) {
-    console.error(failures + " document-open UI check(s) failed");
-    process.exit(1);
+  // 4. Respond to host.open_document with nested layers + read-only warning.
+  if (openCalls.length > 0) {
+    check(
+      "open_document carries path",
+      openCalls[0].payload && openCalls[0].payload.path === "C:\\Docs\\sample.qdt"
+    );
+    dispatch({
+      v: 1,
+      id: openCalls[0].id,
+      ok: true,
+      result: {
+        ok: true,
+        width: 200,
+        height: 200,
+        colour_mode: "rgb",
+        bit_depth: 8,
+        source_format: "psd",
+        read_only: true,
+        read_only_warning: "SVG opened read-only",
+        layer_count: 2,
+        "layer.0.name": "Group 1",
+        "layer.0.kind": "group",
+        "layer.0.visible": true,
+        "layer.0.opacity": 255,
+        "layer.0.blend": "pass_through",
+        "layer.0.depth": 0,
+        "layer.1.name": "Layer 1",
+        "layer.1.kind": "raster",
+        "layer.1.visible": false,
+        "layer.1.opacity": 128,
+        "layer.1.blend": "multiply",
+        "layer.1.depth": 1,
+      },
+    });
   }
-  console.log("document-open UI check: all passed");
+
+  setTimeout(() => {
+    const layersText = elements["document-layers"].textContent;
+    check(
+      "layers rendered parent line",
+      layersText.includes("Group 1 (group, opacity 255, pass_through)")
+    );
+    check(
+      "layers rendered indented hidden child line",
+      layersText.includes("  Layer 1 (raster, opacity 128, multiply) hidden")
+    );
+    check(
+      "readonly warning rendered",
+      elements["document-readonly"].textContent === "SVG opened read-only"
+    );
+
+    // 5. Failure reply renders code + message and clears readonly warning.
+    dispatch({
+      v: 1,
+      type: "host.document_open",
+      payload: {
+        present: true,
+        path: "C:\\Docs\\missing.psd",
+        doc_type: "",
+        origin: "shell",
+        reason: "",
+      },
+    });
+    const allOpenCalls = posted.filter((m) => m.type === "host.open_document");
+    const allAckCalls = posted.filter((m) => m.type === "host.ack_document_open");
+    if (allAckCalls.length > 1) {
+      dispatch({
+        v: 1,
+        id: allAckCalls[1].id,
+        ok: true,
+        result: { acknowledged: true },
+      });
+    }
+    if (allOpenCalls.length > 1) {
+      dispatch({
+        v: 1,
+        id: allOpenCalls[1].id,
+        ok: true,
+        result: {
+          ok: false,
+          code: "file_not_found",
+          message: "document file does not exist",
+        },
+      });
+    }
+    setTimeout(() => {
+      check(
+        "failure reply rendered code and message",
+        elements["document-layers"].textContent.includes("file_not_found") &&
+          elements["document-layers"].textContent.includes("document file does not exist")
+      );
+      check(
+        "failure reply clears readonly element",
+        elements["document-readonly"].textContent === ""
+      );
+
+      if (failures > 0) {
+        console.error(failures + " document-open UI check(s) failed");
+        process.exit(1);
+      }
+      console.log("document-open UI check: all passed");
+    }, 50);
+  }, 50);
 }, 50);
