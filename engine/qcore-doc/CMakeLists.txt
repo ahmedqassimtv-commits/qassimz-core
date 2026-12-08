@@ -13,6 +13,14 @@ target_include_directories(qcore-doc PUBLIC
 qassimz_configure_target(qcore-doc)
 target_link_libraries(qcore-doc PUBLIC qcore-base qcore-logging)
 
+# Test seam (audit fix): the allocation-failure hook the two recording
+# tests use is declared in stack.hpp and defined in stack.cpp under
+# QASSIMZ_TESTING, so shipped builds never see the symbol. Keep the
+# define PRIVATE for the same reason qcore-host does.
+if(QASSIMZ_BUILD_TESTS)
+  target_compile_definitions(qcore-doc PRIVATE QASSIMZ_TESTING)
+endif()
+
 # --- Tests -------------------------------------------------------------------
 if(QASSIMZ_BUILD_TESTS)
     find_package(GTest CONFIG REQUIRED)

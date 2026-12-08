@@ -3,7 +3,6 @@
 // each test's comment. Deterministic: no wall clock, no I/O.
 #include <gtest/gtest.h>
 
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -13,6 +12,7 @@
 #include "qcore/doc/command.hpp"
 #include "qcore/doc/errors.hpp"
 #include "qcore/doc/stack.hpp"
+#include "qcore/error.hpp"
 #include "qcore/verify.hpp"
 
 namespace {
@@ -751,6 +751,53 @@ TEST(DocStack, FailedMacroRedoRestoresChildren) {
 }
 
 // Rule 47a: a null command is refused by name.
+// qcore-doc defect: push() executed the command before recording it, so
+// a bad_alloc in the recording step left the document changed with no
+// undo entry. The slot is reserved before redo() now: the push is
+// refused, the document never changes, and no history entry exists.
+TEST(DocStack, PushRefusedWhenRecordingCannotAllocate) {
+    undo_stack stack;
+    model document;
+    // The command is allocated before the failure is armed, so the first
+    // allocation inside push() is the stack's recording reservation.
+    auto cmd = std::make_unique<add_command>(document, 5);
+    qcore::doc::detail::set_allocation_failure_for_test(true);
+    auto pushed = stack.push(std::move(cmd));
+    qcore::doc::detail::set_allocation_failure_for_test(false);
+    ASSERT_FALSE(pushed.has_value());
+    EXPECT_EQ(pushed.error().code, qcore::errors::kInternal);
+    EXPECT_EQ(document.accumulator, 0);  // the command never ran
+    EXPECT_EQ(stack.count(), 0u);
+    EXPECT_FALSE(stack.can_undo());
+    EXPECT_TRUE(stack.is_clean());
+}
+
+// The same failure at the macro boundary: end_macro() reserves its step
+// before the macro closes, so a failed allocation leaves the macro open
+// with its executed children and the call can be repeated.
+TEST(DocStack, EndMacroRefusedWhenRecordingCannotAllocate) {
+    undo_stack stack;
+    model document;
+    ASSERT_TRUE(stack.begin_macro().has_value());
+    ASSERT_TRUE(
+        stack.push(std::make_unique<add_command>(document, 2)).has_value());
+    ASSERT_TRUE(
+        stack.push(std::make_unique<add_command>(document, 3)).has_value());
+    EXPECT_EQ(document.accumulator, 5);
+    qcore::doc::detail::set_allocation_failure_for_test(true);
+    auto ended = stack.end_macro();
+    qcore::doc::detail::set_allocation_failure_for_test(false);
+    ASSERT_FALSE(ended.has_value());
+    EXPECT_EQ(ended.error().code, qcore::errors::kInternal);
+    EXPECT_TRUE(stack.macro_open());
+    EXPECT_EQ(stack.count(), 0u);
+    ASSERT_TRUE(stack.end_macro().has_value());
+    EXPECT_FALSE(stack.macro_open());
+    EXPECT_EQ(stack.count(), 1u);
+    ASSERT_TRUE(stack.undo().has_value());
+    EXPECT_EQ(document.accumulator, 0);
+}
+
 TEST(DocStack, PushNullCommandRefused) {
     undo_stack stack;
     expect_doc_error(stack.push(nullptr), expected_error_code{errors::kDocNullCommand});

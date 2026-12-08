@@ -16,6 +16,12 @@
 // clean state -- is untouched. A successful push clears the redo
 // tail and makes the pushed command the top (index() == count()).
 //
+// Recording is allocation-safe: the slot the push may record is
+// reserved before redo() runs, so an allocation failure refuses
+// the push with kInternal ("out of memory recording the command")
+// while the document and the stack are untouched. The command never
+// runs without a history entry to pair with it.
+//
 // Undo/redo (47b, 47g, 47h): undo() calls undo() on the command
 // below the index and moves the index back on success; redo()
 // calls redo() on the command at the index and moves forward.
@@ -36,7 +42,10 @@
 // Macros (47d): begin_macro() opens a macro; pushes while it is
 // open execute immediately and collect as children instead of
 // stack entries. end_macro() records the children as one undo
-// step: undone in reverse order, redone in order. Macros do not
+// step: undone in reverse order, redone in order. end_macro()
+// reserves that step before it closes the macro, so an allocation
+// failure returns kInternal and leaves the macro open with its
+// children intact (the call can be repeated). Macros do not
 // nest: begin_macro() while a macro is open returns
 // kDocNestedMacro and the open macro is unaffected. end_macro()
 // with no macro open returns kDocMacroNotOpen. An empty macro
@@ -178,4 +187,18 @@ private:
     bool notifying_ = false;
 };
 
+
+#if defined(QASSIMZ_TESTING)
+namespace detail {
+
+// Visible for testing; not supported for any other use (ENGINE_API).
+// Arms exactly one allocation failure for the next history reservation,
+// so push() and end_macro() can be shown to refuse instead of leaving
+// the document changed with no undo entry. Unarmed it does nothing and
+// the production path has no branch at all.
+void set_allocation_failure_for_test(bool armed);
+bool fail_next_reservation_for_test();
+
+}  // namespace detail
+#endif
 }  // namespace qcore::doc
