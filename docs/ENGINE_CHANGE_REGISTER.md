@@ -81,7 +81,7 @@
 | REG-150 | 2026-12-07 | PR (ORDER 55 Part 2 PR 1) | `feat/image-core` | ORDER 55 Part 2 PR 1 (rule 37): new `qcore-image` module core — seven pixel formats with named conversion, canonical 16-bit premultiplied working format, portable ICC profile reader (v2+v4, bounded 4 MiB), six-step XYZ D50 colour transform with bit-exact identity, image error codes 4000-4011; portable tests only, no decoders, no Win32 backend yet |
 | REG-151 | 2026-12-08 | PR (ORDER 57) | `feat/open-layered-document` | ORDER 57: open a layered document from the app — production worker handler `image.open_document` (portable flat metadata encoder, 256 MiB file limit, 60 KiB reply cap), `qcore::host::host::call_worker_sync`, bridge handler `host.open_document` (5000 ms sync wait), UI layer tree and read-only warning rendering, portable and Win32 tests |
 | REG-152 | 2026-12-08 | PR (ORDER 55 Part 3 PR 5) | `feat/doc-stack` | ORDER 55 Part 3 PR 5 (rules 46, 47, 49): new `qcore-doc` module — `qcore::doc::command` + `undo_stack` (push executes redo, merge, macros, clean state, undo limit; 47a-h), doc error codes 8000-8008, 10,000-step fixed-seed property gate; portable tests only, no document/save (PR 6), no Win32 paths |
-| REG-153 | 2026-12-08 | PR (TIFF decoder hardening) | `fix/tiff-ifd-offset-overflow` | TIFF baseline header check computed `ifd_off + 2U` in 32-bit arithmetic, so offset `0xFFFFFFFF` wrapped to 1, passed the size guard, and the entry-count read went out of bounds; cast the offset to `std::size_t` first, plus one portable regression test |
+| REG-158 | 2026-12-08 | PR (TIFF decoder hardening) | `fix/tiff-ifd-offset-overflow` | TIFF baseline header check computed `ifd_off + 2U` in 32-bit arithmetic, so offset `0xFFFFFFFF` wrapped to 1, passed the size guard, and the entry-count read went out of bounds; cast the offset to `std::size_t` first, plus one portable regression test |
 
 ---
 
@@ -741,7 +741,7 @@
 - **Revert**: delete `engine/qcore-doc/`, remove the root CMake entry, the three `ENGINE_API.md` additions, and the counts/suites additions in `expected_counts.json`; no other module depends on `qcore-doc` yet.
 - **Notes**: `engine/qcore-image` is untouched by this PR. Dependency direction: base <- logging <- doc; no storage dependency in PR 5. The stack is single-threaded (the document's thread, PR 6); macros are unlabeled in PR 5 (labels are presentation state for PR 6).
 
-### REG-153 · TIFF decoder: cast the IFD offset to std::size_t before the range check
+### REG-158 · TIFF decoder: cast the IFD offset to std::size_t before the range check
 
 - **Date**: 2026-12-08.
 - **PR/commit**: branch `fix/tiff-ifd-offset-overflow`, base `main` at `3d192b3dfe55750099913320a58825ad0b8aaec0` (PR #92 merge); commits `4cd47184` (source), `e66cb979` (test), then the counts update and this entry.
