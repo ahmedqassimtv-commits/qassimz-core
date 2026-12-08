@@ -26,7 +26,7 @@ Dependency direction: base <- logging <- diagnostics; base <- json; base <- secu
 ### What is internal
 
 - Anything under `engine/<lib>/src/`, including `engine/qcore-host/src/detail/*.hpp` and `engine/qcore-ipc/src/detail/*.hpp`. These are not on the include path of consumers. Do not include them.
-- Anything in a `detail` namespace inside a public header (for example `qcore::storage::detail::io_backend`, `qcore::diagnostics::detail::prune_old_dumps`, `qcore::security::detail::*`, `qcore::ipc::detail::next_free_id_from`). They are visible for testing, not supported.
+- Anything in a `detail` namespace inside a public header (for example `qcore::storage::detail::io_backend`, `qcore::diagnostics::detail::prune_old_dumps`, `qcore::security::detail::*`, `qcore::ipc::detail::next_free_id_from`, `qcore::doc::detail::set_allocation_failure_for_test`). They are visible for testing, not supported.
 - Anything in an `#ifdef QASSIMZ_TESTING` block and every member named `*_for_test` (for example `host::storage_for_test()`, `host::worker_for_test()`, `deterministic_token_source`). Production builds do not define `QASSIMZ_TESTING`.
 - Private members of any class. Several classes are pimpls (`job_object`, `child_process`, `named_pipe_transport`, `statement`).
 
@@ -116,8 +116,8 @@ Two specifics worth knowing: a DPAPI envelope written by another Windows user fa
 
 ### qcore-json
 
-- `json::value`: null, boolean, number, string, object. Factories `boolean`, `number`, `integer`, `unsigned_integer`, `string`, `object`; accessors `as_boolean/as_number/as_string/as_object` abort on the wrong kind, so check `kind_of()` or `is_*()` first. `find(key)` returns a pointer or null. `to_string()` is compact JSON.
-- `json::parse(text)`: strict. Rejects duplicate keys, trailing data and depth over `kMaxJsonDepth` (32), and rejects arrays unless the caller passes `parse_options{.allow_arrays = true}` (see Opt-In Array Support below). Failure messages start with `bad_json: `.
+- `json::value`: null, boolean, number, string, object. Factories `boolean`, `number`, `integer`, `unsigned_integer`, `string`, `object`; accessors `as_boolean/as_number/as_string/as_object` abort on the wrong kind, so check `kind_of()` or `is_*()` first. `integer()` and `unsigned_integer()` keep the exact 64-bit value they were given: `is_integer()` says one is stored, and `as_integer()`/`as_unsigned_integer()` return it exactly or fail with `kInvalidArgument` (wrong kind, fractional, or out of range). `as_number()` is the double view and is exact only to 2^53; `to_string()` prints the exact integer digits, so a value above 2^53 survives a write. `find(key)` returns a pointer or null. `to_string()` is compact JSON.
+- `json::parse(text)`: strict. Rejects duplicate keys, trailing data and depth over `kMaxJsonDepth` (32), and rejects arrays unless the caller passes `parse_options{.allow_arrays = true}` (see Opt-In Array Support below). Failure messages start with `bad_json: `. An integer literal with no fraction and no exponent that fits `int64`/`uint64` becomes an exact integer value, so `9007199254740993` round-trips unchanged; every other number is a double.
 
 ### qcore-security
 
