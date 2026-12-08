@@ -1,7 +1,7 @@
 # Adobe & Raster/Vector Format Coverage Study (ORDER 54, Stage 3, PR 8)
 
-> [!IMPORTANT]
-> **Gate status (ORDER 54 Rule 167):** Owner acceptance of this revised table — including every row marked `never` and the strict no-silent-loss rule — is **OWED**. No Stage 3 PR 9 code (identifier layer, carry round-trip proof, or PNG read/write with pinned `zlib`) may start until the owner explicitly accepts this table.
+> [!NOTE]
+> **Gate status (ORDER 54 Rule 167):** Owner acceptance was given on **2026-12-08** (recorded in Section 2.1 below and in `engine/qcore-image/third_party/ATTRIBUTION.md:3`). It covers the coverage table (Section 1), the `never` rows (EPS, AI, INDD, Camera RAW), the strict no-silent-loss rule (Section 3), and the porting posture and Apache-2.0 election (Section 2.1). It does **not** cover adopting an external binary corpus source (Section 4 remains an open question), adding any third-party dependency beyond pinned `zlib` (Section 5), or claiming support beyond `carry` + `identify` for any `never` format.
 
 ## 1. Normative Coverage Table (Rule 128, Rule 133, Rule 135, Rule 156, Rule 159)
 
