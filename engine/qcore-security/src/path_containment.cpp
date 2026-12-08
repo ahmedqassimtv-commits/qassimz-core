@@ -11,6 +11,8 @@
 #include <string_view>
 #include <vector>
 
+#include "qcore/path_text.hpp"
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -135,7 +137,14 @@ bool is_path_within(const path_containment_query& query) {
   const std::filesystem::path clean_candidate =
       strip_win32_extended_prefix(query.candidate);
 
-  if (!clean_root.is_absolute() || !clean_candidate.is_absolute()) {
+  // One absolute-path rule for the whole tree: qcore::is_absolute_path_utf8
+  // (qcore/path_text.hpp). std::filesystem::path::is_absolute answers by
+  // platform -- "/x" is not absolute on Windows, "C:/x" is not absolute on
+  // POSIX -- so containment used to disagree with the host's activation
+  // check about the same text. The component comparison below is unchanged
+  // and still decides the answer.
+  if (!qcore::is_absolute_path_utf8(qcore::path_to_utf8(clean_root)) ||
+      !qcore::is_absolute_path_utf8(qcore::path_to_utf8(clean_candidate))) {
     return false;
   }
 

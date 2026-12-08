@@ -61,13 +61,10 @@ struct activation_request {
 
 // --- Pure validation helpers (no I/O, deterministic) ---------------------
 
-// True when `path` is absolute under either platform's rules: POSIX
-// (starts with '/'), a Windows drive-letter path ("C:\\..." or
-// "C:/..."), or a UNC path ("\\\\server\\share\\..."). This is a pure
-// check over the UTF-8 text so both forms are testable on any platform.
-// A drive-relative path ("C:foo") and a rooted-but-driveless path
-// ("\\foo") are not absolute here.
-[[nodiscard]] bool is_absolute_path_utf8(std::string_view path) noexcept;
+// The absolute-path rule lives in one place for the whole tree:
+// qcore::is_absolute_path_utf8 (qcore/path_text.hpp). The host's own copy
+// was removed so activation, path containment and the worker cannot drift
+// apart again.
 
 // Reverse-DNS doc-type grammar: 3-6 dot-separated segments, total length
 // at most 96 characters. Each segment is non-empty, uses only lowercase

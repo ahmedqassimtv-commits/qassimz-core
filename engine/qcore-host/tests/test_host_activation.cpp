@@ -20,6 +20,7 @@
 
 #include "qcore/host/activation.hpp"
 #include "qcore/logging.hpp"
+#include "qcore/path_text.hpp"
 
 #if defined(_WIN32)
 #include "detail/utf8.hpp"
@@ -38,7 +39,7 @@ using qcore::host::deliver_activation;
 using qcore::host::document_open_payload;
 using qcore::host::format_iso8601_utc;
 using qcore::host::generate_activation_nonce;
-using qcore::host::is_absolute_path_utf8;
+using qcore::is_absolute_path_utf8;
 using qcore::host::is_activation_record_file_name;
 using qcore::host::is_valid_doc_type;
 using qcore::host::is_valid_nonce;

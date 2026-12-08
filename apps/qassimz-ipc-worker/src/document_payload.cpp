@@ -247,9 +247,13 @@ qcore::result<std::vector<std::uint8_t>> handle_open_document(
         encode_document_error({"internal", "missing path field"}));
   }
 
-  const std::filesystem::path fs_path =
-      qcore::path_from_utf8(path_val->as_string());
-  if (!fs_path.is_absolute()) {
+  const std::string& requested_path = path_val->as_string();
+  const std::filesystem::path fs_path = qcore::path_from_utf8(requested_path);
+  // One absolute-path rule for the whole tree (qcore::is_absolute_path_utf8):
+  // std::filesystem::path::is_absolute would refuse a Windows drive path on
+  // POSIX and a rooted "/x" path on Windows, which is not what the host and
+  // the containment check next to it mean by "absolute".
+  if (!qcore::is_absolute_path_utf8(requested_path)) {
     return qcore::result<std::vector<std::uint8_t>>::ok(
         encode_document_error({"file_unreadable", "path must be absolute"}));
   }
