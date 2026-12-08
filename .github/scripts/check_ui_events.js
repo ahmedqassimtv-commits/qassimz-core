@@ -16,6 +16,9 @@ const elements = {
   "storage-status": makeEl(),
   "worker-status": makeEl(),
   degradation: makeEl(),
+  "document-open": makeEl(),
+  "document-layers": makeEl(),
+  "document-readonly": makeEl(),
 };
 let listener = null;
 const posted = [];
@@ -69,6 +72,48 @@ const ping = posted.find((m) => m.type === "host.ping");
 check("ping posted", !!ping);
 dispatch({ v: 1, id: ping.id, ok: true, result: { pong: true } });
 
+const pendingDoc = posted.find((m) => m.type === "host.get_pending_document");
+if (pendingDoc) {
+  dispatch({ v: 1, id: pendingDoc.id, ok: true, result: { present: false } });
+}
+
+// Document open triggers host.open_document and renders layers + read-only warning.
+dispatch({
+  v: 1,
+  type: "host.document_open",
+  payload: { present: true, path: "/docs/a.psd", doc_type: "", origin: "shell", reason: "" },
+});
+const openDoc = posted.find((m) => m.type === "host.open_document");
+check("open_document posted from document_open", !!openDoc);
+if (openDoc) {
+  dispatch({
+    v: 1,
+    id: openDoc.id,
+    ok: true,
+    result: {
+      ok: true,
+      width: 200,
+      height: 200,
+      colour_mode: "rgb",
+      bit_depth: 8,
+      source_format: "psd",
+      read_only: true,
+      read_only_warning: "read-only test warning",
+      layer_count: 1,
+      "layer.0.name": "Layer 1",
+      "layer.0.kind": "raster",
+      "layer.0.visible": true,
+      "layer.0.opacity": 255,
+      "layer.0.blend": "normal",
+      "layer.0.depth": 0,
+    },
+  });
+}
+const ackDoc = posted.find((m) => m.type === "host.ack_document_open");
+if (ackDoc) {
+  dispatch({ v: 1, id: ackDoc.id, ok: true, result: { acknowledged: true } });
+}
+
 setTimeout(() => {
   const version = posted.find((m) => m.type === "host.get_version");
   check("version call followed ping", !!version);
@@ -77,6 +122,8 @@ setTimeout(() => {
   }
   setTimeout(() => {
     check("version rendered", elements.version.textContent.includes("0.0.0"));
+    check("document layers rendered", elements["document-layers"].textContent.includes("Layer 1 (raster, opacity 255, normal)"));
+    check("document readonly rendered", elements["document-readonly"].textContent === "read-only test warning");
     if (failures > 0) {
       console.error(failures + " UI check(s) failed");
       process.exit(1);

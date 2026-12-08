@@ -327,6 +327,17 @@ class host {
   // callback into the UI thread).
   host_worker_status worker_status() const;
 
+  // Sends one request to the worker supervisor and blocks until the
+  // reply arrives or `timeout` expires (ORDER 57). UI-thread only:
+  // refuses a call made from inside a worker callback with
+  // kInvalidArgument. Returns err(kIpcNotConnected, 1011) when the
+  // worker was not enabled or the supervisor is stopped, and
+  // err(kIpcTimeout, 1010) if `timeout` expires first. Never waits
+  // longer than `timeout`.
+  qcore::result<std::vector<std::uint8_t>> call_worker_sync(
+      std::string type, std::vector<std::uint8_t> payload,
+      std::chrono::milliseconds timeout);
+
   // App-layer extensibility (Wave 2, item 4) — the two methods through
   // which a future app customizes the host WITHOUT modifying qcore-host.
   // Both are UI-thread-only (the bridge registry and the WebView2

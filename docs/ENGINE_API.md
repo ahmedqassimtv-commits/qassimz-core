@@ -275,7 +275,7 @@ int run_app(const std::filesystem::path& data_root,
 
 Notes on the example:
 
-- `worker.ping` and `worker.shutdown` are the two request types the production worker answers. `demo.*` types exist only in `QASSIMZ_TESTING` builds and answer `unknown_type` otherwise. Any other worker request type needs a handler registered in the worker app (`apps/qassimz-ipc-worker`).
+- `worker.ping`, `worker.shutdown`, and `image.open_document` are the three request types the production worker answers. `image.open_document` takes a strict UTF-8 JSON object payload `{"path": "<absolute path, UTF-8>"}` (path <= 32767 bytes) and returns a flat UTF-8 JSON object carrying either the document header and depth-first layer metadata (`ok: true`, bounded to 60 KiB) or a named error (`ok: false`, `code`, `message`). `demo.*` types exist only in `QASSIMZ_TESTING` builds and answer `unknown_type` otherwise. Any other worker request type needs a handler registered in the worker app (`apps/qassimz-ipc-worker`).
 - The supervisor delivers the per-launch session token and the host PID to the worker through its environment, never on the command line. You do not pass either.
 - To run with the shipped host instead: fill `host_options` (`app_id`, `window.title`, `storage_root`, `enable_worker = true`, `on_degraded`), call `host::host::create`, then `run()`. See `apps/qassimz-host/src/main.cpp`.
 
