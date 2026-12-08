@@ -111,4 +111,16 @@ TEST(ImageTiff, RoundTripBaselineStrippedAndTiledWithDeflate) {
   }
 }
 
+TEST(ImageTiff, RejectsWrappedIfdOffsetWithoutReading) {
+  // IFD offset 0xFFFFFFFF: adding two to it in 32-bit arithmetic wraps to one,
+  // which a size guard can accept, and the entry-count read that follows then
+  // lands out of bounds. The decoder must refuse the file as a format error.
+  const std::vector<std::uint8_t> bytes{0x49, 0x49, 0x2A, 0x00, 0xFF,
+                                       0xFF, 0xFF, 0xFF};
+  const auto opened = decode_tiff(bytes);
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code, qcore::image::errors::kBadFormat);
+}
+
 }  // namespace
+
