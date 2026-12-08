@@ -301,16 +301,6 @@ Headers under `engine/qcore-image/include/qcore/image/`:
 
 ---
 
-## `qcore-json` Opt-In Array Support (REG-152)
-
-Header: `engine/qcore-json/include/qcore/json/json.hpp`.
-
-- `value::kind::array`, `value::array_type`, `value::array(...)`, `value::is_array()`, `value::as_array()`.
-- `parse_options { bool allow_arrays = false; }` and `parse(const std::string& text, parse_options options)`.
-- Default `parse(text)` keeps `allow_arrays = false` and continues rejecting JSON arrays with `"bad_json: arrays are not supported"` so `qcore-host` bridge protocol v1 and `qcore-storage` settings remain 100% backwards-compatible.
-
----
-
 ## `qcore-color` (Linear-Light Colour Pipeline, Presets & Still Encoders — ORDER 64 & 65, REG-154)
 
 Headers under `engine/qcore-color/include/qcore/color/`:
