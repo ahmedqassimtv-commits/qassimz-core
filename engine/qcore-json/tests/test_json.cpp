@@ -2,6 +2,7 @@
 // the bridge's strict behavior — these tests pin it at the new home.
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <limits>
 #include <string>
 
@@ -33,6 +34,45 @@ TEST(Json, RejectsArrays) {
   auto parsed = parse("[1,2,3]");
   ASSERT_FALSE(parsed.has_value());
   EXPECT_NE(parsed.error().message.find("bad_json:"), std::string::npos);
+}
+
+TEST(Json, ParsesArraysWhenEnabled) {
+  const qcore::json::parse_options opts{.allow_arrays = true};
+  const auto parsed = parse("[1,\"two\",true,null,[]]", opts);
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().to_string();
+  ASSERT_TRUE(parsed.value().is_array());
+  const auto& elems = parsed.value().as_array();
+  ASSERT_EQ(elems.size(), 5U);
+  EXPECT_EQ(elems[0].as_number(), 1.0);
+  EXPECT_EQ(elems[1].as_string(), "two");
+  EXPECT_TRUE(elems[2].as_boolean());
+  EXPECT_TRUE(elems[3].is_null());
+  EXPECT_TRUE(elems[4].is_array());
+  EXPECT_TRUE(elems[4].as_array().empty());
+  EXPECT_EQ(parsed.value().to_string(), "[1,\"two\",true,null,[]]");
+}
+
+TEST(Json, NestedArraysAndObjectsRoundTrip) {
+  const qcore::json::parse_options opts{.allow_arrays = true};
+  const std::string text = "{\"effects\":[{\"id\":\"exposure\",\"stops\":1.5}]}";
+  const auto parsed = parse(text, opts);
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().to_string();
+  EXPECT_EQ(parsed.value().to_string(), text);
+}
+
+TEST(Json, RejectsMalformedAndDeepArrays) {
+  const qcore::json::parse_options opts{.allow_arrays = true};
+  EXPECT_FALSE(parse("[1,]", opts).has_value());
+  EXPECT_FALSE(parse("[1 2]", opts).has_value());
+  EXPECT_FALSE(parse("[", opts).has_value());
+  std::string deep;
+  for (int i = 0; i < 40; ++i) {
+    deep.push_back('[');
+  }
+  for (int i = 0; i < 40; ++i) {
+    deep.push_back(']');
+  }
+  EXPECT_FALSE(parse(deep, opts).has_value());
 }
 
 TEST(Json, RejectsDuplicateKeys) {
@@ -156,6 +196,69 @@ TEST(Json, F17_NumberParsingIgnoresDecimalSeparatorLocale) {
 TEST(Json, ParseRejectsOverflowingNumber) {
   EXPECT_FALSE(parse("1e999").has_value());
   EXPECT_FALSE(parse("-1e999").has_value());
+}
+
+// qcore-json integer defect: integer()/unsigned_integer() cast int64 to
+// double, so a value above 2^53 came back rounded. The exact value is
+// kept, printed and readable; as_number() stays the documented lossy
+// double view.
+TEST(Json, IntegerAboveTwoToTheFiftyThreeKeepsEveryDigit) {
+  constexpr std::int64_t kAbove = 9007199254740993;  // 2^53 + 1
+  const value built = value::integer(kAbove);
+  ASSERT_TRUE(built.is_integer());
+  EXPECT_EQ(built.to_string(), "9007199254740993");
+  const auto exact = built.as_integer();
+  ASSERT_TRUE(exact.has_value()) << exact.error().to_string();
+  EXPECT_EQ(exact.value(), kAbove);
+  // The double view is the documented lossy accessor, not the value.
+  EXPECT_EQ(built.as_number(), 9007199254740992.0);
+}
+
+TEST(Json, UnsignedIntegerAboveTwoToTheFiftyThreeKeepsEveryDigit) {
+  constexpr std::uint64_t kMax = 18446744073709551615ULL;
+  const value built = value::unsigned_integer(kMax);
+  EXPECT_EQ(built.to_string(), "18446744073709551615");
+  const auto exact = built.as_unsigned_integer();
+  ASSERT_TRUE(exact.has_value()) << exact.error().to_string();
+  EXPECT_EQ(exact.value(), kMax);
+  // Wider than int64: reported, never wrapped or rounded.
+  EXPECT_FALSE(built.as_integer().has_value());
+}
+
+TEST(Json, ParsedIntegerLiteralKeepsEveryDigit) {
+  auto parsed = parse(
+      "{\"signed\":9007199254740993,"
+      "\"unsigned\":18446744073709551615}");
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().to_string();
+  const value* signed_field = parsed.value().find("signed");
+  ASSERT_NE(signed_field, nullptr);
+  EXPECT_TRUE(signed_field->is_integer());
+  EXPECT_EQ(signed_field->to_string(), "9007199254740993");
+  const auto signed_exact = signed_field->as_integer();
+  ASSERT_TRUE(signed_exact.has_value()) << signed_exact.error().to_string();
+  EXPECT_EQ(signed_exact.value(), 9007199254740993LL);
+  const value* unsigned_field = parsed.value().find("unsigned");
+  ASSERT_NE(unsigned_field, nullptr);
+  EXPECT_EQ(unsigned_field->to_string(), "18446744073709551615");
+  const auto unsigned_exact = unsigned_field->as_unsigned_integer();
+  ASSERT_TRUE(unsigned_exact.has_value())
+      << unsigned_exact.error().to_string();
+  EXPECT_EQ(unsigned_exact.value(), 18446744073709551615ULL);
+}
+
+TEST(Json, AsIntegerRejectsFractionalAndOutOfRangeValues) {
+  EXPECT_FALSE(value::number(1.5).as_integer().has_value());
+  EXPECT_FALSE(value::number(-0.5).as_unsigned_integer().has_value());
+  EXPECT_FALSE(value::number(1e300).as_integer().has_value());
+  EXPECT_FALSE(value::integer(-1).as_unsigned_integer().has_value());
+  const auto whole = value::number(2.0).as_integer();
+  ASSERT_TRUE(whole.has_value()) << whole.error().to_string();
+  EXPECT_EQ(whole.value(), 2);
+  // A fractional literal keeps the double path and prints as before.
+  auto fractional = parse("1.5");
+  ASSERT_TRUE(fractional.has_value());
+  EXPECT_FALSE(fractional.value().is_integer());
+  EXPECT_EQ(fractional.value().to_string(), "1.5");
 }
 
 }  // namespace

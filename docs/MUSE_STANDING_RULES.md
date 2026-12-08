@@ -171,3 +171,19 @@ with no run that describes its final state.
 what was wrong in the next commit message rather than pushing a stream of small corrections. When you
 report a run, report the run whose head commit is the current head of the branch; a green run on an
 older commit is not a green branch.
+
+## 8. Run the local gate before every push
+
+Before every push, run `python tools/local_gate.py` on Windows from a clean working tree (use `--full`
+for ASan, C++23, `/analyze`, unsigned-worker, and crash-test; `--tidy` when local `clang-tidy` is
+`22.1.8`; and `python3 tools/local_gate.py --linux` inside WSL2 or on Linux for the portable half).
+Paste the summary written to `out/local-gate/summary-<short-sha>.txt` into the pull request body.
+A `CI-ONLY` line in the summary is a gap to report, never a pass: every `CI-ONLY` check remains
+unverified until GitHub Actions passes it on the branch head.
+
+## 9. Tests ship with the change; exploratory work lives in `experiments/`
+
+1. **Tests ship with the change.** A change that alters behaviour carries its tests in the same PR. There is no later test pass and no "tests later" branch.
+2. **Exploratory work lives in `experiments/`.** A spike, a benchmark harness, a measurement, a prototype: anything whose job is to answer a question rather than to hold a behaviour. It is not a test, it is not counted, and it does not gate a merge.
+3. **Nothing moves from `experiments/` into the gated tree without a test.** If an experiment becomes real behaviour, it enters as product code with its own tests in a normal PR, and the experiment is deleted in that same PR.
+4. **`experiments/` never weakens a gate.** No expected count changes because of anything in `experiments/`. If a change there moves a single gate number, the change is wrong.

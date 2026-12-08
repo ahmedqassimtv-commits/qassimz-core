@@ -13,6 +13,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
+#include <optional>
 #if !defined(_WIN32)
 #include <locale.h>
 #endif
@@ -146,6 +148,33 @@ std::string format_number(double value) {
   return std::string(buffer, converted.ptr);
 }
 
+// Exact integer literals: a JSON number with no fraction and no
+// exponent is parsed as an integer when it fits int64 or uint64, so a
+// value above 2^53 keeps every digit instead of being rounded through
+// a double (the qcore-json integer defect). Anything else -- a
+// fractional or exponent literal, or an integer wider than 64 bits --
+// returns std::nullopt and takes the double path unchanged.
+std::optional<value> integer_value_from_token(std::string_view token) {
+  const char* begin = token.data();
+  const char* end = begin + token.size();
+  if (begin == end) {
+    return std::nullopt;
+  }
+  std::int64_t signed_value = 0;
+  const std::from_chars_result signed_result =
+      std::from_chars(begin, end, signed_value);
+  if (signed_result.ec == std::errc{} && signed_result.ptr == end) {
+    return value::integer(signed_value);
+  }
+  std::uint64_t unsigned_value = 0;
+  const std::from_chars_result unsigned_result =
+      std::from_chars(begin, end, unsigned_value);
+  if (unsigned_result.ec == std::errc{} && unsigned_result.ptr == end) {
+    return value::unsigned_integer(unsigned_value);
+  }
+  return std::nullopt;
+}
+
 qcore::result<value> bad_json(const std::string& detail) {
   return qcore::result<value>::err(json_error("bad_json: " + detail));
 }
@@ -160,7 +189,8 @@ qcore::result<std::uint32_t> bad_json_u32(const std::string& detail) {
 
 class parser {
  public:
-  explicit parser(std::string_view text) : text_(text) {}
+  explicit parser(std::string_view text, parse_options options = {})
+      : text_(text), options_(options) {}
 
   qcore::result<value> parse() {
     qcore::result<value> value = parse_value(0);
@@ -211,7 +241,10 @@ class parser {
       return qcore::result<qcore::json::value>::ok(qcore::json::value::string(parsed.value()));
     }
     if (c == '[') {
-      return bad_json("arrays are not supported");
+      if (!options_.allow_arrays) {
+        return bad_json("arrays are not supported");
+      }
+      return parse_array(depth);
     }
     if (c == 't') {
       if (!consume_literal("true")) {
@@ -235,6 +268,41 @@ class parser {
       return parse_number();
     }
     return bad_json("unexpected character in JSON");
+  }
+
+  qcore::result<value> parse_array(std::size_t depth) {
+    // text_[pos_] == '['.
+    ++pos_;
+    skip_whitespace();
+    value::array_type elements;
+    if (pos_ < text_.size() && text_[pos_] == ']') {
+      ++pos_;
+      return qcore::result<value>::ok(value::array(std::move(elements)));
+    }
+    while (true) {
+      skip_whitespace();
+      if (pos_ >= text_.size()) {
+        return bad_json("unexpected end of input in array");
+      }
+      qcore::result<value> elem = parse_value(depth + 1);
+      if (!elem.has_value()) {
+        return elem;
+      }
+      elements.push_back(std::move(elem).take_value());
+      skip_whitespace();
+      if (pos_ >= text_.size()) {
+        return bad_json("unexpected end of input in array");
+      }
+      if (text_[pos_] == ',') {
+        ++pos_;
+        continue;
+      }
+      if (text_[pos_] == ']') {
+        ++pos_;
+        return qcore::result<value>::ok(value::array(std::move(elements)));
+      }
+      return bad_json("expected ',' or ']' in array");
+    }
   }
 
   qcore::result<value> parse_object(std::size_t depth) {
@@ -442,6 +510,16 @@ class parser {
     // on underflow), decimal separator pinned to '.'. Grammar is
     // unchanged (validated above).
     const std::string token(text_.substr(start, pos_ - start));
+    // JSON-01: an integer literal keeps its exact value; only a
+    // literal that does not fit int64/uint64, or that carries a
+    // fraction or exponent, is converted through a double.
+    if (token.find_first_of(".eE") == std::string::npos) {
+      std::optional<qcore::json::value> exact =
+          integer_value_from_token(token);
+      if (exact.has_value()) {
+        return qcore::result<qcore::json::value>::ok(std::move(*exact));
+      }
+    }
     char* end = nullptr;
     const double value = strtod_c_locale(token.c_str(), &end);
     if (end != token.c_str() + token.size()) {
@@ -455,6 +533,7 @@ class parser {
 
   std::string_view text_;
   std::size_t pos_ = 0;
+  parse_options options_;
 };
 
 }  // namespace
@@ -485,11 +564,25 @@ value value::number(double v) {
 }
 
 value value::integer(std::int64_t v) {
-  return number(static_cast<double>(v));
+  // The exact value is stored beside the double view: v above 2^53
+  // does not survive static_cast<double>, and a caller that serializes
+  // this value must get the digits it supplied (qcore-json integer
+  // defect).
+  value result;
+  result.kind_ = kind::number;
+  result.number_ = static_cast<double>(v);
+  result.integral_ = integral_kind::signed_value;
+  result.signed_integer_ = v;
+  return result;
 }
 
 value value::unsigned_integer(std::uint64_t v) {
-  return number(static_cast<double>(v));
+  value result;
+  result.kind_ = kind::number;
+  result.number_ = static_cast<double>(v);
+  result.integral_ = integral_kind::unsigned_value;
+  result.unsigned_integer_ = v;
+  return result;
 }
 
 value value::string(std::string v) {
@@ -506,6 +599,13 @@ value value::object(object_type v) {
   return result;
 }
 
+value value::array(array_type v) {
+  value result;
+  result.kind_ = kind::array;
+  result.array_ = std::move(v);
+  return result;
+}
+
 bool value::as_boolean() const {
   QCORE_VERIFY(kind_ == kind::boolean);
   return boolean_;
@@ -516,6 +616,73 @@ double value::as_number() const {
   return number_;
 }
 
+qcore::result<std::int64_t> value::as_integer() const {
+  QCORE_VERIFY(kind_ == kind::number);
+  switch (integral_) {
+    case integral_kind::signed_value:
+      return qcore::result<std::int64_t>::ok(signed_integer_);
+    case integral_kind::unsigned_value:
+      if (unsigned_integer_ >
+          static_cast<std::uint64_t>(
+              std::numeric_limits<std::int64_t>::max())) {
+        return qcore::result<std::int64_t>::err(
+            json_error("as_integer: value does not fit int64"));
+      }
+      return qcore::result<std::int64_t>::ok(
+          static_cast<std::int64_t>(unsigned_integer_));
+    case integral_kind::none:
+      break;
+  }
+  // A plain double is an exact int64 only when it is integral and in
+  // range; 2^53 is the largest value at which every integer is
+  // representable, so anything above it that is not already an exact
+  // integer here is reported rather than rounded.
+  if (!std::isfinite(number_) || number_ != std::trunc(number_) ||
+      number_ < -9223372036854775808.0 ||
+      number_ >= 9223372036854775808.0) {
+    return qcore::result<std::int64_t>::err(
+        json_error("as_integer: value is not an exact int64"));
+  }
+  return qcore::result<std::int64_t>::ok(
+      static_cast<std::int64_t>(number_));
+}
+
+qcore::result<std::uint64_t> value::as_unsigned_integer() const {
+  QCORE_VERIFY(kind_ == kind::number);
+  switch (integral_) {
+    case integral_kind::unsigned_value:
+      return qcore::result<std::uint64_t>::ok(unsigned_integer_);
+    case integral_kind::signed_value:
+      if (signed_integer_ < 0) {
+        return qcore::result<std::uint64_t>::err(
+            json_error("as_unsigned_integer: value is negative"));
+      }
+      return qcore::result<std::uint64_t>::ok(
+          static_cast<std::uint64_t>(signed_integer_));
+    case integral_kind::none:
+      break;
+  }
+  if (!std::isfinite(number_) || number_ != std::trunc(number_) ||
+      number_ < 0.0 || number_ >= 18446744073709551616.0) {
+    return qcore::result<std::uint64_t>::err(
+        json_error("as_unsigned_integer: value is not an exact uint64"));
+  }
+  return qcore::result<std::uint64_t>::ok(
+      static_cast<std::uint64_t>(number_));
+}
+
+std::string value::format_exact_integer() const {
+  char buffer[32];
+  if (integral_ == integral_kind::signed_value) {
+    const auto converted =
+        std::to_chars(buffer, buffer + sizeof(buffer), signed_integer_);
+    return std::string(buffer, converted.ptr);
+  }
+  const auto converted =
+      std::to_chars(buffer, buffer + sizeof(buffer), unsigned_integer_);
+  return std::string(buffer, converted.ptr);
+}
+
 const std::string& value::as_string() const {
   QCORE_VERIFY(kind_ == kind::string);
   return string_;
@@ -524,6 +691,11 @@ const std::string& value::as_string() const {
 const value::object_type& value::as_object() const {
   QCORE_VERIFY(kind_ == kind::object);
   return object_;
+}
+
+const value::array_type& value::as_array() const {
+  QCORE_VERIFY(kind_ == kind::array);
+  return array_;
 }
 
 const value* value::find(std::string_view key) const {
@@ -545,6 +717,9 @@ std::string value::to_string() const {
     case kind::boolean:
       return boolean_ ? "true" : "false";
     case kind::number:
+      if (integral_ != integral_kind::none) {
+        return format_exact_integer();
+      }
       return format_number(number_);
     case kind::string: {
       std::string out;
@@ -567,6 +742,20 @@ std::string value::to_string() const {
       out.push_back('}');
       return out;
     }
+    case kind::array: {
+      std::string out;
+      out.push_back('[');
+      bool first = true;
+      for (const auto& elem : array_) {
+        if (!first) {
+          out.push_back(',');
+        }
+        first = false;
+        out += elem.to_string();
+      }
+      out.push_back(']');
+      return out;
+    }
   }
   return "null";  // Unreachable: every kind is handled above.
 }
@@ -576,7 +765,11 @@ std::string value::to_string() const {
 // ---------------------------------------------------------------------------
 
 qcore::result<value> parse(const std::string& text) {
-  parser p(text);
+  return parse(text, parse_options{});
+}
+
+qcore::result<value> parse(const std::string& text, parse_options options) {
+  parser p(text, options);
   return p.parse();
 }
 

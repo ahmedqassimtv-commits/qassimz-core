@@ -25,17 +25,18 @@
 
 namespace qcore::host {
 
-// Error codes for activation records, in the host range (1000s). The
-// WebView host errors already use 1001-1002 (see webview.hpp); activation
-// takes the next free codes, 1003-1010.
-inline constexpr int kActivationBadRecord = 1003;
-inline constexpr int kActivationRecordTooLarge = 1004;
-inline constexpr int kActivationTooOld = 1005;
-inline constexpr int kActivationBadNonce = 1006;
-inline constexpr int kActivationBadPath = 1007;
-inline constexpr int kActivationBadOrigin = 1008;
-inline constexpr int kActivationUnsupportedVersion = 1009;
-inline constexpr int kActivationDeliveryTimeout = 1010;
+// Error codes for activation records, in the host's own block 9000-9099
+// (docs/ENGINE_API.md section 2). The WebView host errors take 9001-9002
+// (webview.hpp); activation takes the next codes, 9003-9010. These were
+// 1003-1010, inside the range the IPC codes had already claimed.
+inline constexpr int kActivationBadRecord = 9003;
+inline constexpr int kActivationRecordTooLarge = 9004;
+inline constexpr int kActivationTooOld = 9005;
+inline constexpr int kActivationBadNonce = 9006;
+inline constexpr int kActivationBadPath = 9007;
+inline constexpr int kActivationBadOrigin = 9008;
+inline constexpr int kActivationUnsupportedVersion = 9009;
+inline constexpr int kActivationDeliveryTimeout = 9010;
 
 inline constexpr int kActivationSchemaVersion = 1;
 inline constexpr std::size_t kActivationMaxRecordBytes = 4096;
@@ -61,13 +62,10 @@ struct activation_request {
 
 // --- Pure validation helpers (no I/O, deterministic) ---------------------
 
-// True when `path` is absolute under either platform's rules: POSIX
-// (starts with '/'), a Windows drive-letter path ("C:\\..." or
-// "C:/..."), or a UNC path ("\\\\server\\share\\..."). This is a pure
-// check over the UTF-8 text so both forms are testable on any platform.
-// A drive-relative path ("C:foo") and a rooted-but-driveless path
-// ("\\foo") are not absolute here.
-[[nodiscard]] bool is_absolute_path_utf8(std::string_view path) noexcept;
+// The absolute-path rule lives in one place for the whole tree:
+// qcore::is_absolute_path_utf8 (qcore/path_text.hpp). The host's own copy
+// was removed so activation, path containment and the worker cannot drift
+// apart again.
 
 // Reverse-DNS doc-type grammar: 3-6 dot-separated segments, total length
 // at most 96 characters. Each segment is non-empty, uses only lowercase

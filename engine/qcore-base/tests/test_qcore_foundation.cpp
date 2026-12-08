@@ -1235,4 +1235,46 @@ TEST(ResultVariantTest, ValuelessAfterThrowingCrossAssignAbortsOnAccess) {
   EXPECT_DEATH(static_cast<void>(target.value()), "QCORE_VERIFY");
 }
 
+// ---------------------------------------------------------------------------
+// path_text: the one absolute-path rule (qcore::is_absolute_path_utf8)
+// ---------------------------------------------------------------------------
+
+TEST(PathText, AcceptsPosixDriveLetterAndUncForms) {
+  EXPECT_TRUE(qcore::is_absolute_path_utf8("/"));
+  EXPECT_TRUE(qcore::is_absolute_path_utf8("/home/user/docs/report.qdoc"));
+  EXPECT_TRUE(qcore::is_absolute_path_utf8("C:\\docs\\report.qdoc"));
+  EXPECT_TRUE(qcore::is_absolute_path_utf8("c:/docs/report.qdoc"));
+  EXPECT_TRUE(qcore::is_absolute_path_utf8("Z:\\report.qdoc"));
+  EXPECT_TRUE(qcore::is_absolute_path_utf8("\\\\server\\share\\report.qdoc"));
+  EXPECT_TRUE(qcore::is_absolute_path_utf8("\\\\?\\C:\\docs\\report.qdoc"));
+}
+
+TEST(PathText, RejectsRelativeDriveRelativeAndRootedForms) {
+  EXPECT_FALSE(qcore::is_absolute_path_utf8(""));
+  EXPECT_FALSE(qcore::is_absolute_path_utf8("docs/report.qdoc"));
+  EXPECT_FALSE(qcore::is_absolute_path_utf8("./report.qdoc"));
+  EXPECT_FALSE(qcore::is_absolute_path_utf8("../report.qdoc"));
+  EXPECT_FALSE(qcore::is_absolute_path_utf8("report.qdoc"));
+  EXPECT_FALSE(qcore::is_absolute_path_utf8("C:docs\\report.qdoc"));
+  EXPECT_FALSE(qcore::is_absolute_path_utf8("C:"));
+  EXPECT_FALSE(qcore::is_absolute_path_utf8("\\docs\\report.qdoc"));
+  EXPECT_FALSE(qcore::is_absolute_path_utf8("\\\\server"));
+  EXPECT_FALSE(qcore::is_absolute_path_utf8("\\\\"));
+}
+
+// The behaviour change, pinned: the unified rule answers the same way on
+// every platform, while std::filesystem::path::is_absolute (the rule the
+// worker and the containment check used before) answers by platform. On
+// Windows "/x" is a root-directory-relative path, not an absolute one; on
+// POSIX a drive path is just a file name. One rule means one answer.
+TEST(PathText, RootedPosixPathIsAbsoluteOnEveryPlatform) {
+  EXPECT_TRUE(qcore::is_absolute_path_utf8("/x"));
+  EXPECT_TRUE(qcore::is_absolute_path_utf8("C:/x"));
+#ifdef _WIN32
+  EXPECT_FALSE(std::filesystem::path("/x").is_absolute());
+#else
+  EXPECT_FALSE(std::filesystem::path("C:/x").is_absolute());
+#endif
+}
+
 }  // namespace

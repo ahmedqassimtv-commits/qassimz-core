@@ -12,6 +12,7 @@
 #include "qcore/error.hpp"
 #include "qcore/json/json.hpp"
 #include "qcore/logging.hpp"
+#include "qcore/path_text.hpp"
 #include "qcore/storage/atomic_file.hpp"
 
 #if defined(_WIN32)
@@ -52,10 +53,6 @@ struct activation_err {
 
 [[nodiscard]] bool is_lower_hex(char ch) noexcept {
   return is_digit(ch) || (ch >= 'a' && ch <= 'f');
-}
-
-[[nodiscard]] bool is_drive_letter(char ch) noexcept {
-  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
 }
 
 struct civil_date {
@@ -187,24 +184,6 @@ void log_rejected_record(std::string_view file_name, int error_code) {
 
 }  // namespace
 
-bool is_absolute_path_utf8(std::string_view path) noexcept {
-  if (path.empty()) {
-    return false;
-  }
-  if (path.front() == '/') {
-    return true;
-  }
-  if (path.size() >= 3 && is_drive_letter(path[0]) && path[1] == ':' &&
-      (path[2] == '\\' || path[2] == '/')) {
-    return true;
-  }
-  if (path.size() > 4 && path[0] == '\\' && path[1] == '\\' &&
-      path[2] != '\\') {
-    return path.find('\\', 2) != std::string_view::npos;
-  }
-  return false;
-}
-
 bool is_valid_doc_type(std::string_view doc_type) noexcept {
   if (doc_type.empty() || doc_type.size() > 96) {
     return false;
@@ -335,7 +314,8 @@ result<void> validate_activation_request(
     return err(make_error(kActivationBadRecord, "unsupported activation action",
                       "host"));
   }
-  if (request.path.empty() || !is_absolute_path_utf8(request.path)) {
+  if (request.path.empty() ||
+      !qcore::is_absolute_path_utf8(request.path)) {
     return err(make_error(kActivationBadPath,
                       "activation path is empty or not absolute", "host"));
   }
