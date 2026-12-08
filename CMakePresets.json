@@ -45,6 +45,9 @@
   "configurePresets": [
     {
       "binaryDir": "out/build/${presetName}",
+      "cacheVariables": {
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/vcpkg-triplets"
+      },
       "generator": "Ninja",
       "hidden": true,
       "name": "windows-base",
