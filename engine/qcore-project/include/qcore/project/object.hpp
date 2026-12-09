@@ -54,7 +54,7 @@ struct object {  // NOLINT(bugprone-exception-escape) -- the implicit default co
 
 // Objects in insertion order, with a numeric index and a GUID index over the
 // same rows. Rows are never removed in this stage, so an index stays valid.
-class object_table {
+class object_table {  // NOLINT(bugprone-exception-escape) -- the pinned 22.1.8 reports the implicit default constructor at this class line: constructing the unordered_map index can allocate (unordered_map -> _Hash -> _Assign_grow -> allocate -> _Throw_bad_array_new_length), and the implicit constructor is treated as noexcept because the MSVC STL marks those constructors noexcept, so a bad_alloc here would terminate; an explicit noexcept(false) declaration was tried on CI (PR #118) and did not clear it, because the check reports the class's implicit constructor whatever the explicit exception specification says (REG-170; the same false positive as REG-165's object and property_set, BASE_AUDIT rows 1 and 5)
  public:
   using index = std::size_t;
 
