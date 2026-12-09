@@ -34,7 +34,7 @@ constexpr std::string_view kCategory = "fontdraft.ui";
 // A panel asset is a page, a script or a stylesheet. The largest thing in the
 // panel is a few kilobytes; the cap only exists so a surprise file cannot be
 // read whole into memory.
-constexpr std::uintmax_t kMaxAssetBytes = 4u * 1024u * 1024u;
+constexpr std::uintmax_t kMaxAssetBytes = 4ULL * 1024ULL * 1024ULL;
 
 qcore::error ui_error(int code, std::string message) {
   return qcore::make_error(code, std::move(message), std::string(kCategory));
@@ -121,7 +121,7 @@ qcore::result<void> write_whole_file(const fs::path& file,
 
 std::string path_to_utf8(const fs::path& value) {
 #if defined(_WIN32)
-  const std::wstring wide = value.native();
+  const std::wstring& wide = value.native();
   if (wide.empty()) {
     return {};
   }
@@ -358,27 +358,29 @@ qcore::result<staged_ui> stage_ui_assets(const fs::path& source,
 
   // A page this build no longer ships must not survive in the served folder:
   // the virtual host serves whatever is there, so a stale fallback page would
-  // be served as if it were current.
-  try {
-    std::vector<fs::path> stale;
-    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(
-             destination, fs::directory_options::skip_permission_denied)) {
-      if (!entry.is_regular_file()) {
-        continue;
-      }
-      const fs::path relative = entry.path().lexically_relative(destination);
-      if (std::find(relatives.begin(), relatives.end(), relative) ==
-          relatives.end()) {
-        stale.push_back(entry.path());
-      }
+  // be served as if it were current. The error_code overloads are used
+  // throughout: pruning is housekeeping, and a folder that cannot be listed
+  // must not fail a start that otherwise has a complete, verified copy (the
+  // readability check above is what decides whether the panel is usable).
+  std::error_code prune_error;
+  std::vector<fs::path> stale;
+  for (fs::recursive_directory_iterator entry(
+           destination, fs::directory_options::skip_permission_denied,
+           prune_error),
+       end;
+       !prune_error && entry != end; entry.increment(prune_error)) {
+    std::error_code entry_error;
+    if (!entry->is_regular_file(entry_error) || entry_error) {
+      continue;
     }
-    for (const fs::path& file : stale) {
-      fs::remove(file, ec);
+    const fs::path relative = entry->path().lexically_relative(destination);
+    if (std::find(relatives.begin(), relatives.end(), relative) ==
+        relatives.end()) {
+      stale.push_back(entry->path());
     }
-  } catch (const fs::filesystem_error&) {
-    // Pruning is housekeeping: a file that cannot be listed or removed is
-    // reported by the readability check below if it matters, and it must not
-    // fail a start that otherwise has a complete, verified copy.
+  }
+  for (const fs::path& file : stale) {
+    fs::remove(file, ec);
   }
 
   return qcore::result<staged_ui>::ok(staged);

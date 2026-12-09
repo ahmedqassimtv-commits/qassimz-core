@@ -11,6 +11,7 @@
 //
 // Portable on purpose: these run on the Linux leg as well, which is where the
 // non-ASCII and symlink cases can be built without a display.
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -30,30 +31,58 @@ namespace fontdraft = qassimz::fontdraft;
 // with escapes so this file's encoding cannot change what the test builds.
 // char8_t, so std::filesystem::path reads it as UTF-8 on Windows as well as
 // on Linux; a plain narrow literal would go through the ANSI codepage there.
-const std::u8string kArabicDocuments =
+// A constexpr array rather than a std::u8string: a static std::u8string would
+// be a throwing static initialisation, which this repository's clang-tidy
+// rejects (bugprone-throwing-static-initialization).
+constexpr char8_t kArabicDocuments[] =
     u8"\u0627\u0644\u0645\u0633\u062A\u0646\u062F\u0627\u062A";
 
-std::string as_utf8(const std::u8string& text) {
-  return std::string(text.begin(), text.end());
+std::string as_utf8() {
+  std::string out;
+  for (const char8_t unit : kArabicDocuments) {
+    if (unit == u8'\0') {
+      break;
+    }
+    out.push_back(static_cast<char>(unit));
+  }
+  return out;
+}
+
+std::filesystem::path arabic_documents_path() {
+  return std::filesystem::path(kArabicDocuments);
 }
 
 class temp_folder {
  public:
   temp_folder() {
+    // A counter and a clock reading, rather than a process id: the POSIX
+    // getpid is deprecated under MSVC (/W4 /WX rejects it) and this suite
+    // builds on both platforms.
     static int counter = 0;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch();
     std::error_code ec;
     path_ = fs::temp_directory_path(ec) /
-            ("fontdraft-ui-staging-" + std::to_string(::getpid()) + "-" +
-             std::to_string(++counter));
+            ("fontdraft-ui-staging-" +
+             std::to_string(
+                 std::chrono::duration_cast<std::chrono::microseconds>(stamp)
+                     .count()) +
+             "-" + std::to_string(++counter));
     fs::remove_all(path_, ec);
     fs::create_directories(path_, ec);
   }
-  ~temp_folder() {
-    std::error_code ec;
-    fs::remove_all(path_, ec);
+  ~temp_folder() noexcept {
+    try {
+      std::error_code ec;
+      fs::remove_all(path_, ec);
+    } catch (...) {
+      // A destructor that throws would take the test process with it, and a
+      // leftover folder under the temp directory is harmless.
+    }
   }
   temp_folder(const temp_folder&) = delete;
   temp_folder& operator=(const temp_folder&) = delete;
+  temp_folder(temp_folder&&) = delete;
+  temp_folder& operator=(temp_folder&&) = delete;
 
   const fs::path& path() const { return path_; }
 
@@ -111,7 +140,7 @@ TEST(UiStaging, AsciiFolderClassifiesAsLocalAscii) {
 TEST(UiStaging, NonAsciiComponentIsNamedInTheVerdict) {
   const temp_folder temp;
   const fs::path folder =
-      temp.path() / fs::path(kArabicDocuments) / "fontdraft-windows-x64" / "ui";
+      temp.path() / arabic_documents_path() / "fontdraft-windows-x64" / "ui";
   fs::create_directories(folder);
 
   const fontdraft::ui_path_report report = fontdraft::classify_ui_path(folder);
@@ -119,10 +148,10 @@ TEST(UiStaging, NonAsciiComponentIsNamedInTheVerdict) {
   EXPECT_TRUE(report.has_non_ascii);
   // The verdict names the component, so the log line and the dialog say which
   // part of the path is not ASCII instead of only saying that something is not.
-  EXPECT_EQ(report.non_ascii_component, as_utf8(kArabicDocuments));
+  EXPECT_EQ(report.non_ascii_component, as_utf8());
   const std::string verdict = fontdraft::ui_path_verdict(report);
   EXPECT_NE(verdict.find("non-ascii"), std::string::npos);
-  EXPECT_NE(verdict.find(as_utf8(kArabicDocuments)), std::string::npos);
+  EXPECT_NE(verdict.find(as_utf8()), std::string::npos);
 }
 
 TEST(UiStaging, MissingFolderClassifiesAsMissing) {
