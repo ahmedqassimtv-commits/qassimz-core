@@ -3,7 +3,6 @@
 #include "qcore/plugin/loader.hpp"
 
 #include <cstddef>
-#include <cstring>
 #include <cstdint>
 #include <fstream>
 #include <string>
@@ -64,25 +63,20 @@ void close_module(void* module) noexcept {
 #endif
 }
 
-// A module's entry point comes back as a function pointer, and the standard
-// gives no conversion between a function pointer and a data pointer. Both
-// platforms hand the symbol back through a data pointer, so the bits are
-// copied rather than cast: memcpy between same-size trivially copyable types
-// is defined, while the cast is only a Microsoft extension and the pinned
-// clang-diagnostic-microsoft-cast rejects it.
+// A module's entry point comes back as a function pointer. Both platforms hand
+// the symbol back through their own pointer type, so it is converted straight to
+// the function-pointer type the caller wants, the way engine/qcore-host/src/
+// window.cpp resolves GetProcAddress: one conversion between function pointers,
+// never a function pointer to void* and back, which is only a Microsoft
+// extension and which the pinned tidy rejects either as a cast or as a memcpy.
 template <typename Fn>
 Fn module_symbol(void* module, const char* name) noexcept {
 #if defined(_WIN32)
-  const FARPROC symbol = ::GetProcAddress(static_cast<HMODULE>(module), name);
+  return reinterpret_cast<Fn>(
+      ::GetProcAddress(static_cast<HMODULE>(module), name));
 #else
-  void* const symbol = ::dlsym(module, name);
+  return reinterpret_cast<Fn>(::dlsym(module, name));
 #endif
-  static_assert(sizeof(Fn) == sizeof(symbol),
-                "a function pointer and a data pointer must be the same size "
-                "on this platform");
-  Fn fn = nullptr;
-  std::memcpy(&fn, &symbol, sizeof(fn));
-  return fn;
 }
 
 std::string platform_reason() {
