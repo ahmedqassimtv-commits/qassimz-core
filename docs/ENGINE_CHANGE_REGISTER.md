@@ -936,6 +936,8 @@
 - **Revert**: revert this PR; the `src/aex/` sources, the `qcore/plugin/aex/` headers, the three suites and the fixture target come out, `qcore-plugin` returns to its own sources, and the counts return to 866 and 1275.
 - **Notes**: the entry was first written as REG-162, then REG-166, and is REG-169 because the ids 162 to 168 were assigned on `main` while this branch waited its turn; the id follows the merge order, not the branch's first choice. The three fixtures are local only; `docs/AEX_FIXTURES.md` records their hashes, their exports and what they do not contain. No Adobe binary, header, SDK file or excerpt is in this PR, and no test asserts that a render matches another application.
 
+10. **فرع متعارض مع `main` لا يشغّل CI إطلاقًا (اكتُشف 2026-12-09).** في هذا الريبو لا يُسجَّل أي `workflow run` لـ PR متعارض: GitHub لا يبني `refs/pull/N/merge` عند وجود تعارض، وworkflows الـ `pull_request` تعمل على ذلك الـ ref، فلا يُرسَل أي حدث ويظهر الـ PR كأنه "بانتظار CI" بينما لا شيء في الطابور. الشاهد وقت الاكتشاف: PR #114 (`order66-aex-adapter` عند `de5e531`) وPR #113 (`fix/image-audit-stage2` عند `666b014`) كلاهما `mergeable_state = dirty` و`merge_commit_sha = null`، و`GET /git/ref/pull/N/merge` يعيد 404، و`/actions/runs?head_sha=...` يعيد `total_count = 0`؛ بينما PR #111 (`mergeable = true`) وPR #112 (له `merge_commit_sha`) وصلهما تشغيل في نفس الفترة. أي أن غياب التشغيل ليس دليلًا على سلامة الـ PR ولا على أنه بطيء، وهو ما يجعل الانتظار عليه مضيعة وقت. **غير مُصلَح، ومقترح فقط:** workflow يعمل على `pull_request` بلا اعتماد على merge ref، و/أو فحص مجدول يعلّم الـ PRs المتعارضة صراحةً.
+
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
 
 القيم كلها من `main` عند `78d7b8c`. عمود "مصدره" يشير إلى القيد الذي أدخله أو غيّره.
