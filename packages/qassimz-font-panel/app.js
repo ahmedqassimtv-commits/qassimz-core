@@ -31,7 +31,9 @@
       toggle: "English",
       designer: "المصمّم",
       languages: "اللغات",
-      files: "الملفات"
+      files: "الملفات",
+      notServed: "غير مخدوم",
+      nothingServed: "لم يُخدَّم أي وزن لهذه العائلة."
     },
     en: {
       title: "FontDraft",
@@ -50,7 +52,9 @@
       toggle: "العربية",
       designer: "Designer",
       languages: "Languages",
-      files: "Files"
+      files: "Files",
+      notServed: "not served",
+      nothingServed: "No weight of this family could be served."
     }
   };
 
@@ -58,11 +62,29 @@
     language: "ar",
     families: [],
     detail: null,
-    status: null
+    status: null,
+    faces: null
   };
 
   var pending = {};
   var nextId = 1;
+
+  // The panel ships under a CSP with style-src 'self', so an inline style
+  // attribute or a <style> element is refused by the page's own policy. The
+  // dynamic rules (@font-face for the served faces, the specimen size) go
+  // through a constructed stylesheet instead, which the policy allows.
+  var dynamicSheet = null;
+  if (typeof CSSStyleSheet === "function") {
+    dynamicSheet = new CSSStyleSheet();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.concat([dynamicSheet]);
+  }
+
+  function setDynamicRules(rules) {
+    if (!dynamicSheet) {
+      return;
+    }
+    dynamicSheet.replaceSync(rules.join("\n"));
+  }
 
   function t(key) {
     return strings[state.language][key] || key;
@@ -188,6 +210,23 @@
     });
   }
 
+  // The faces the host actually served for this family, by font id.
+  function servedFace(fontId) {
+    var faces = (state.faces && state.faces.faces) || {};
+    var count = (state.faces && state.faces.face_count) || 0;
+    for (var i = 0; i < count; i += 1) {
+      var face = faces[String(i)];
+      if (face && face.font_id === fontId) {
+        return face;
+      }
+    }
+    return null;
+  }
+
+  function faceFamilyName(fontId) {
+    return "fd-" + fontId;
+  }
+
   function renderSpecimens() {
     var family = state.detail;
     if (!family) {
@@ -196,25 +235,61 @@
     var text = el("specimen-text").value || "";
     var size = el("specimen-size").value;
     el("specimen-size-value").textContent = size;
+    var rules = [".specimen-text { font-size: " + size + "px; }"];
     var box = el("specimens");
     box.textContent = "";
     listOf(family.weights, "weight_count").forEach(function (slot) {
       var row = document.createElement("div");
       row.className = "specimen";
+      var face = servedFace(slot.font_id);
       if (slot.deprecated || !slot.usable) {
         row.className += " specimen-unavailable";
+      } else if (!face) {
+        row.className += " specimen-unserved";
+      }
+      if (face) {
+        // @font-face for the served file: the page fetches it from the mapped
+        // fonts host, which is the whole point of Stage C.
+        rules.push(
+          "@font-face { font-family: \"" + faceFamilyName(slot.font_id) +
+          "\"; src: url(\"" + face.url + "\") format(\"" +
+          (face.format === "otf" ? "opentype" : "truetype") +
+          "\"); font-weight: " + (slot.weight || 400) + "; font-style: " +
+          (slot.style === "italic" ? "italic" : "normal") + "; }");
+        rules.push(
+          ".face-" + slot.font_id + " { font-family: \"" +
+          faceFamilyName(slot.font_id) + "\", inherit; }");
       }
       var sample = document.createElement("p");
-      sample.className = "specimen-text";
-      sample.style.fontSize = size + "px";
+      sample.className = "specimen-text" + (face ? " face-" + slot.font_id : "");
       sample.textContent = text;
       var label = document.createElement("span");
       label.className = "specimen-label";
       label.textContent = (slot.weight || "") + " · " + (slot.style || "") +
-        (slot.deprecated ? " · " + t("deprecated") : "");
+        (slot.deprecated ? " · " + t("deprecated") : "") +
+        (!face && !slot.deprecated ? " · " + t("notServed") : "");
       row.appendChild(sample);
       row.appendChild(label);
       box.appendChild(row);
+    });
+    setDynamicRules(rules);
+  }
+
+  // Ask the host to materialise this family's faces and serve them.
+  function activate(family) {
+    state.faces = null;
+    return call("fonts.activate", { family_id: family.id }).then(function (reply) {
+      if (reply.error) {
+        showError(reply.error);
+        return;
+      }
+      state.faces = reply;
+      if (!reply.face_count) {
+        showError(t("nothingServed"));
+      }
+      renderSpecimens();
+    }).catch(function (error) {
+      showError(String(error && error.message ? error.message : error));
     });
   }
 
@@ -254,6 +329,7 @@
     ].filter(Boolean).join(" · ");
     renderSpecimens();
     renderLicence();
+    activate(family);
   }
 
   function applyLanguage() {
