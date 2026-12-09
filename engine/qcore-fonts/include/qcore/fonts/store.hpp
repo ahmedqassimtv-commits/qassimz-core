@@ -31,7 +31,7 @@ namespace qcore::fonts {
 // The two formats the index may name (ORDER 66 section 2.1). A real type
 // rather than a bare string, so a call cannot pass the hash where the format
 // belongs and the compiler says so instead of the reader.
-enum class font_format { ttf, otf };
+enum class font_format : std::uint8_t { ttf, otf };
 
 // "ttf" or "otf", the spelling the index uses and the served path carries.
 [[nodiscard]] std::string_view to_string(font_format format) noexcept;

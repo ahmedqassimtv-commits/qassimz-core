@@ -385,7 +385,10 @@ the index published, because `qcore-storage`'s own headers expose no hashing.
   path. It reads no clock and no file mtime: an index a host downloaded is
   parsed on content alone. The document must contain no JSON array anywhere,
   which is what `qcore-json`'s strict parser enforces for every other engine
-  format too.
+  format too. The tables live behind one pointer inside `index_snapshot` and are
+  reached through const accessors (`families()`, `fonts()`, `excluded()`,
+  `schema()`, `library()`, ...), so a snapshot moves by moving a pointer and
+  copying one copies the whole library: take a `const&`.
 - `qcore/fonts/source.hpp` - `source`, the transport interface, and
   `file_source`, a directory on this machine. There is no HTTP client in the
   engine (ORDER 66 section 6.2): the host fetches the index over https from

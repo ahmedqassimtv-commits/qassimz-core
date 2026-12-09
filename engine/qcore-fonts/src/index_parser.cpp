@@ -282,18 +282,30 @@ using qcore::result;
 
 }  // namespace
 
+index_snapshot::index_snapshot() noexcept(false) : data_(std::make_unique<index_data>()) {}
+
+index_snapshot::index_snapshot(index_data data) : data_(std::make_unique<index_data>(std::move(data))) {}
+
+index_snapshot::index_snapshot(const index_snapshot& other)
+    : data_(std::make_unique<index_data>(*other.data_)) {}
+
+index_snapshot& index_snapshot::operator=(const index_snapshot& other) {
+  if (this != &other) data_ = std::make_unique<index_data>(*other.data_);
+  return *this;
+}
+
 std::vector<std::string> index_snapshot::fonts_for_family(std::string_view family_id) const {
   std::vector<std::string> ids;
-  const auto family = families.find(std::string(family_id));
-  if (family == families.end()) return ids;
+  const auto family = data_->families.find(std::string(family_id));
+  if (family == data_->families.end()) return ids;
   ids.reserve(family->second.weights.size());
   for (const weight_slot& slot : family->second.weights) ids.push_back(slot.font_id);
   return ids;
 }
 
 bool index_snapshot::is_usable(std::string_view id) const {
-  const auto font = fonts.find(std::string(id));
-  return font != fonts.end() && !font->second.deprecated;
+  const auto font = data_->fonts.find(std::string(id));
+  return font != data_->fonts.end() && !font->second.deprecated;
 }
 
 result<index_snapshot> parse_index(std::string_view text) {
@@ -321,28 +333,28 @@ result<index_snapshot> parse_index(std::string_view text) {
     return result<index_snapshot>::err(invalid("$.schema", "not a supported schema number"));
   }
 
-  index_snapshot snapshot;
-  snapshot.schema = static_cast<int>(schema.value());
+  index_data data;
+  data.schema = static_cast<int>(schema.value());
 
   auto library = required_string(root, "library", "$");
   if (!library.has_value()) return result<index_snapshot>::err(library.error());
-  snapshot.library = library.value();
+  data.library = library.value();
   auto version = required_string(root, "library_version", "$");
   if (!version.has_value()) return result<index_snapshot>::err(version.error());
-  snapshot.library_version = version.value();
+  data.library_version = version.value();
   auto generated = required_string(root, "generated_at", "$");
   if (!generated.has_value()) return result<index_snapshot>::err(generated.error());
-  snapshot.generated_at = generated.value();
+  data.generated_at = generated.value();
   auto notice = optional_string(root, "notice", "$");
   if (!notice.has_value()) return result<index_snapshot>::err(notice.error());
-  snapshot.notice = notice.value();
+  data.notice = notice.value();
 
   auto families = required_object(root, "families", "$");
   if (!families.has_value()) return result<index_snapshot>::err(families.error());
   for (const auto& [id, value] : families.value()->as_object()) {
     auto family = parse_family(id, value, "$.families." + id);
     if (!family.has_value()) return result<index_snapshot>::err(family.error());
-    snapshot.families.emplace(id, std::move(family).take_value());
+    data.families.emplace(id, std::move(family).take_value());
   }
 
   auto fonts = required_object(root, "fonts", "$");
@@ -351,22 +363,22 @@ result<index_snapshot> parse_index(std::string_view text) {
     auto font = parse_font(id, value, "$.fonts." + id);
     if (!font.has_value()) return result<index_snapshot>::err(font.error());
     font_entry entry = std::move(font).take_value();
-    if (snapshot.fonts.count(id) != 0) {
+    if (data.fonts.count(id) != 0) {
       return result<index_snapshot>::err(make_error(errors::kFontsDuplicateId, "duplicate font id: " + id,
                                                     errors::kCategory));
     }
-    if (snapshot.families.count(entry.family) == 0) {
+    if (data.families.count(entry.family) == 0) {
       return result<index_snapshot>::err(invalid(child(child("$.fonts", id), "family"), "names no family in this index"));
     }
-    snapshot.fonts.emplace(id, std::move(entry));
+    data.fonts.emplace(id, std::move(entry));
   }
 
   // Every weight must resolve to a font of that family with that weight: the
   // index is only useful if the two halves agree.
-  for (const auto& [family_id, family] : snapshot.families) {
+  for (const auto& [family_id, family] : data.families) {
     for (const weight_slot& slot : family.weights) {
-      const auto font = snapshot.fonts.find(slot.font_id);
-      if (font == snapshot.fonts.end()) {
+      const auto font = data.fonts.find(slot.font_id);
+      if (font == data.fonts.end()) {
         return result<index_snapshot>::err(invalid(weight_path(family_id, slot.weight),
                                                    "names no font in this index"));
       }
@@ -386,20 +398,20 @@ result<index_snapshot> parse_index(std::string_view text) {
     for (const auto& [id, value] : excluded->as_object()) {
       auto entry = parse_excluded(id, value, "$.excluded." + id);
       if (!entry.has_value()) return result<index_snapshot>::err(entry.error());
-      snapshot.excluded.emplace(id, std::move(entry).take_value());
+      data.excluded.emplace(id, std::move(entry).take_value());
     }
   }
 
-  return result<index_snapshot>::ok(std::move(snapshot));
+  return result<index_snapshot>::ok(index_snapshot(std::move(data)));
 }
 
 result<family_page> page_families(const index_snapshot& snapshot, std::string_view cursor, std::size_t limit) {
   if (limit == 0) limit = kDefaultPageSize;
 
-  auto begin = snapshot.families.begin();
+  auto begin = snapshot.families().begin();
   if (!cursor.empty()) {
-    const auto found = snapshot.families.find(std::string(cursor));
-    if (found == snapshot.families.end()) {
+    const auto found = snapshot.families().find(std::string(cursor));
+    if (found == snapshot.families().end()) {
       std::string message = "cursor names no family: ";
       message.append(cursor);
       return result<family_page>::err(
@@ -409,7 +421,7 @@ result<family_page> page_families(const index_snapshot& snapshot, std::string_vi
   }
 
   family_page page;
-  for (auto it = begin; it != snapshot.families.end(); ++it) {
+  for (auto it = begin; it != snapshot.families().end(); ++it) {
     if (page.families.size() == limit) {
       page.has_more = true;
       page.next_cursor = page.families.back().id;

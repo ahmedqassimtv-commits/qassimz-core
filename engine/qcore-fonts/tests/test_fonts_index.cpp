@@ -93,19 +93,19 @@ void write_file(const std::filesystem::path& path, const std::string& contents) 
 
 TEST(FontsIndex, FixtureLoads) {
   const index_snapshot snapshot = parse_fixture();
-  EXPECT_EQ(snapshot.schema, 1);
-  EXPECT_EQ(snapshot.library, "qassimz-fonts");
-  EXPECT_EQ(snapshot.library_version, "2026.12.1");
-  EXPECT_EQ(snapshot.generated_at, "2026-12-09T18:00:00Z");
-  EXPECT_EQ(snapshot.families.size(), 2U);
-  EXPECT_EQ(snapshot.fonts.size(), 3U);
-  EXPECT_EQ(snapshot.excluded.size(), 1U);
-  EXPECT_EQ(snapshot.excluded.at("gamma-display").name, "Gamma Display");
+  EXPECT_EQ(snapshot.schema(), 1);
+  EXPECT_EQ(snapshot.library(), "qassimz-fonts");
+  EXPECT_EQ(snapshot.library_version(), "2026.12.1");
+  EXPECT_EQ(snapshot.generated_at(), "2026-12-09T18:00:00Z");
+  EXPECT_EQ(snapshot.families().size(), 2U);
+  EXPECT_EQ(snapshot.fonts().size(), 3U);
+  EXPECT_EQ(snapshot.excluded().size(), 1U);
+  EXPECT_EQ(snapshot.excluded().at("gamma-display").name, "Gamma Display");
 }
 
 TEST(FontsIndex, FamilyCarriesItsLicenceAndNames) {
   const index_snapshot snapshot = parse_fixture();
-  const auto& family = snapshot.families.at("alpha-sans");
+  const auto& family = snapshot.families().at("alpha-sans");
   EXPECT_EQ(family.name, "Alpha Sans");
   EXPECT_EQ(family.name_ar, std::string("\xd8\xa7\xd9\x84\xd9\x81\xd8\xa7"));
   EXPECT_EQ(family.lic.spdx, "OFL-1.1");
@@ -115,7 +115,7 @@ TEST(FontsIndex, FamilyCarriesItsLicenceAndNames) {
 
 TEST(FontsIndex, WeightsAreSortedAndResolved) {
   const index_snapshot snapshot = parse_fixture();
-  const auto& family = snapshot.families.at("alpha-sans");
+  const auto& family = snapshot.families().at("alpha-sans");
   ASSERT_EQ(family.weights.size(), 2U);
   EXPECT_EQ(family.weights[0].weight, 400);
   EXPECT_EQ(family.weights[1].weight, 700);
@@ -127,7 +127,7 @@ TEST(FontsIndex, WeightsAreSortedAndResolved) {
 
 TEST(FontsIndex, FontKeepsTheMetadataTheClientVerifies) {
   const index_snapshot snapshot = parse_fixture();
-  const auto& font = snapshot.fonts.at("alpha-sans-700");
+  const auto& font = snapshot.fonts().at("alpha-sans-700");
   EXPECT_EQ(font.family, "alpha-sans");
   EXPECT_EQ(font.weight, 700);
   EXPECT_EQ(font.width, 100);
@@ -167,8 +167,8 @@ TEST(FontsIndex, IndexFromADownloadedFileNeedsNoTimestamps) {
   auto b = parse_index(second_text);
   ASSERT_TRUE(a.has_value());
   ASSERT_TRUE(b.has_value());
-  EXPECT_EQ(a.value().library_version, b.value().library_version);
-  EXPECT_EQ(a.value().fonts.size(), b.value().fonts.size());
+  EXPECT_EQ(a.value().library_version(), b.value().library_version());
+  EXPECT_EQ(a.value().fonts().size(), b.value().fonts().size());
 }
 
 TEST(FontsIndexRefusal, HigherSchemaIsRefusedByName) {
