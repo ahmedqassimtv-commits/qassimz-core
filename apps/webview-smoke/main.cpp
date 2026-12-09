@@ -293,9 +293,10 @@ void print_runtime_version() {
   }
 }
 
-}  // namespace
-
-int main() {
+// The body of main, inside the anonymous namespace: main itself only
+// wraps it, so the one place that can throw (a std::filesystem path built
+// from a narrow string, bugprone-exception-escape) is contained there.
+int run_smoke() {
   const HRESULT com = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   if (FAILED(com)) {
     std::printf("webview-smoke: CoInitializeEx failed 0x%08lX\n",
@@ -412,4 +413,15 @@ int main() {
   }
   std::printf("webview-smoke: OK\n");
   return 0;
+}
+
+}  // namespace
+
+int main() {
+  try {
+    return run_smoke();
+  } catch (...) {
+    std::printf("webview-smoke: FAILED - unexpected exception\n");
+    return 30;
+  }
 }
