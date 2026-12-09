@@ -5,7 +5,7 @@
 // font payload handlers -> host.run().
 //
 // The https side lives HERE, not in the engine (ORDER 66 section 6.2): this
-// process fetches the published index from files.qassimz.com with WinHTTP,
+// process fetches the published index from the library base URL with WinHTTP,
 // writes it into the app's cache directory, and hands qcore-fonts a local
 // path through the ordinary file_source. An https URL is not fetchable from
 // inside the engine, and the engine has no HTTP client on purpose.
@@ -49,15 +49,18 @@ namespace fs = std::filesystem;
 namespace json = qcore::json;
 namespace fontdraft = qassimz::fontdraft;
 
-constexpr const wchar_t* kIndexUrl =
-    L"https://files.qassimz.com/fonts/index.json";
+// The library base URL. The index and every face are addressed from this one
+// constant, so the app has exactly one place that names the host. This is the
+// interim host (GitHub Pages serving the built library); moving the library to
+// files.qassimz.com later is a change to this constant alone.
+constexpr const wchar_t* kLibraryBaseUrl =
+    L"https://ahmedqassimtv-commits.github.io/qassimz-fonts-library/fonts/";
 constexpr const char* kIndexFileName = "index.json";
 // The virtual host the font faces are fetched from. The page loads at the UI
 // host and pulls each face from here; both are local mappings, and the engine
 // carries no HTTP client (ORDER 66 section 6.2).
 constexpr const char* kFontsHostUtf8 = "fonts.qassimz.local";
 constexpr const char* kFontsBaseUrl = "https://fonts.qassimz.local";
-constexpr const wchar_t* kFilesBaseUrl = L"https://files.qassimz.com/";
 
 // Downloads `url` into `target` through a temporary file, so a half-written
 // index can never be parsed as a complete one. Returns the HTTP status code,
@@ -160,7 +163,7 @@ bool ensure_font_cached(qcore::fonts::font_store& store,
   }
   const fs::path temporary = cache_directory / (font.sha256 + ".download");
   const std::wstring url =
-      std::wstring(kFilesBaseUrl) + std::wstring(font.file.begin(), font.file.end());
+      std::wstring(kLibraryBaseUrl) + std::wstring(font.file.begin(), font.file.end());
   const unsigned long status = download_index(url, temporary);
   bool stored = false;
   if (status == 200) {
@@ -285,7 +288,8 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // Fetch first, then load: a stale cache is better than nothing, so a failed
   // download leaves the previous index in place and the app still opens.
   auto state = std::make_shared<library_state>();
-  const unsigned long status = download_index(kIndexUrl, cached_index);
+  const unsigned long status =
+      download_index(std::wstring(kLibraryBaseUrl) + L"index.json", cached_index);
   if (status != 200) {
     qcore::logging::logger::instance().warning(
         "index download did not return 200 (status " + std::to_string(status) +

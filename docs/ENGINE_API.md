@@ -394,8 +394,9 @@ the index published, because `qcore-storage`'s own headers expose no hashing.
 - `qcore/fonts/source.hpp` - `source`, the transport interface, and
   `file_source`, a directory on this machine. There is no HTTP client in the
   engine (ORDER 66 section 6.2): the host fetches the index over https from
-  `files.qassimz.com`, writes it into the app cache, and hands this module a
-  path. `http_source` arrives with `qcore-net` (ORDER 67) and changes nothing
+  the library base URL (`kLibraryBaseUrl` in `apps/fontdraft/src/main.cpp`,
+  today the interim GitHub Pages host), writes it into the app cache, and
+  hands this module a path. `http_source` arrives with `qcore-net` (ORDER 67) and changes nothing
   above the interface. A path that escapes the root, or is absolute, is
   refused (11011) before the filesystem is touched.
 - `qcore/fonts/store.hpp` - `font_store`, the local font store. The bytes live in
