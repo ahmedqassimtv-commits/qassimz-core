@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="788">
+<rect x="0" y="0" width="900" height="788" rx="6" fill="#ffffff" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="24" y="34" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#12202f" font-weight="bold" text-anchor="start">Internal modules by number of dependent binaries (fan-in)</text>
+<rect x="300" y="56" width="430" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="69" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">vcruntime140.dll</text>
+<text x="736" y="69" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">962</text>
+<rect x="300" y="82" width="390" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="95" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">vcruntime140_1.dll</text>
+<text x="696" y="95" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">874</text>
+<rect x="300" y="108" width="365" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="121" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">msvcp140.dll</text>
+<text x="671" y="121" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">818</text>
+<rect x="300" y="134" width="257" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="147" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">dvacore.dll</text>
+<text x="563" y="147" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">576</text>
+<rect x="300" y="160" width="117" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="173" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">mediafoundation.dll</text>
+<text x="423" y="173" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">262</text>
+<rect x="300" y="186" width="88" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="199" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">dvamediatypes.dll</text>
+<text x="394" y="199" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">199</text>
+<rect x="300" y="212" width="85" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="225" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">videoframe.dll</text>
+<text x="391" y="225" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">191</text>
+<rect x="300" y="238" width="85" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="251" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">dvaui.dll</text>
+<text x="391" y="251" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">191</text>
+<rect x="300" y="264" width="72" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="277" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">gpufoundation.dll</text>
+<text x="378" y="277" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">162</text>
+<rect x="300" y="290" width="68" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="303" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">aslfoundation.dll</text>
+<text x="374" y="303" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">154</text>
+<rect x="300" y="316" width="64" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="329" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">u.dll</text>
+<text x="370" y="329" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">145</text>
+<rect x="300" y="342" width="64" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="355" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">dvaappsupport.dll</text>
+<text x="370" y="355" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">144</text>
+<rect x="300" y="368" width="43" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="381" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">imagerenderer.dll</text>
+<text x="349" y="381" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">98</text>
+<rect x="300" y="394" width="41" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="407" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">backend.dll</text>
+<text x="347" y="407" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">93</text>
+<rect x="300" y="420" width="38" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="433" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">prm.dll</text>
+<text x="344" y="433" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">86</text>
+<rect x="300" y="446" width="34" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="459" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">dvaworkspace.dll</text>
+<text x="340" y="459" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">77</text>
+<rect x="300" y="472" width="31" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="485" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">pf.dll</text>
+<text x="337" y="485" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">71</text>
+<rect x="300" y="498" width="28" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="511" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">colorspaceconverter.dll</text>
+<text x="334" y="511" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">63</text>
+<rect x="300" y="524" width="27" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="537" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">memory.dll</text>
+<text x="333" y="537" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">62</text>
+<rect x="300" y="550" width="25" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="563" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">qt5core.dll</text>
+<text x="331" y="563" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">58</text>
+<rect x="300" y="576" width="24" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="589" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">dvascripting.dll</text>
+<text x="330" y="589" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">54</text>
+<rect x="300" y="602" width="21" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="615" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">ippcore.dll</text>
+<text x="327" y="615" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">48</text>
+<rect x="300" y="628" width="18" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="641" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">videorenderer.dll</text>
+<text x="324" y="641" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">42</text>
+<rect x="300" y="654" width="17" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="667" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">uiframework.dll</text>
+<text x="323" y="667" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">40</text>
+<rect x="300" y="680" width="17" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="693" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">dvanet.dll</text>
+<text x="323" y="693" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">40</text>
+<rect x="300" y="706" width="16" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="719" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">pluginsupport.dll</text>
+<text x="322" y="719" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">38</text>
+<rect x="300" y="732" width="16" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="745" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">importerhost.dll</text>
+<text x="322" y="745" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">38</text>
+<rect x="300" y="758" width="16" height="16" rx="3" fill="#4c7fd4" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="292" y="771" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#12202f" font-weight="normal" text-anchor="end">qt5gui.dll</text>
+<text x="322" y="771" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#33415c" font-weight="normal" text-anchor="start">37</text>
+</svg>

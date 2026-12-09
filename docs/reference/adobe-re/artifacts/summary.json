@@ -1,0 +1,78 @@
+{
+ "plugins": 557,
+ "plugins_by_ext": {
+  ".8bx": 4,
+  ".8bi": 1,
+  ".prm": 73,
+  ".8bf": 1,
+  ".vst3": 1,
+  ".aex": 477
+ },
+ "entrypoint_histogram": [
+  [
+   "PluginDataEntryFunction",
+   393
+  ],
+  [
+   "EffectMainExtra",
+   151
+  ],
+  [
+   "EffectMain",
+   149
+  ],
+  [
+   "FilterMain",
+   120
+  ],
+  [
+   "MainEntry",
+   76
+  ],
+  [
+   "PluginDataEntryFunction2",
+   76
+  ],
+  [
+   "xGPUFilterEntry",
+   52
+  ],
+  [
+   "xImportEntry",
+   39
+  ],
+  [
+   "xSDKExport",
+   23
+  ],
+  [
+   "EffectMainExtra2",
+   15
+  ],
+  [
+   "xTransmitEntry",
+   6
+  ],
+  [
+   "xProjectConverterEntry",
+   5
+  ],
+  [
+   "xProjectConverterEntryWithAAFSupport",
+   1
+  ],
+  [
+   "xPlayEntry",
+   1
+  ],
+  [
+   "xRendererEntry",
+   1
+  ]
+ ],
+ "es_symbols": 868,
+ "switches": 115,
+ "registry_keys": 8,
+ "urls": 148,
+ "models": 57
+}

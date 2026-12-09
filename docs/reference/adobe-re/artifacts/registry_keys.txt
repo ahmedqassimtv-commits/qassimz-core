@@ -1,0 +1,8 @@
+SOFTWARE\Adobe
+SOFTWARE\Adobe\Vulcan\5.0
+Software\Adobe\
+Software\Adobe\CSXS.12
+Software\Adobe\CommonFiles\Usage
+Software\Adobe\CommonFiles\Usage\CC
+Software\Adobe\CommonFiles\Usage\CCHeadlights
+Software\Adobe\IAC

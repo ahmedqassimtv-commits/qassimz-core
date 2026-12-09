@@ -1,0 +1,558 @@
+﻿name,ext,path,size,entrypoints,other_exports,export_count,imports,build_utc,description,company
+Standard Multiplugin.8BF,.8bf,PlugIns\(AfterEffectsLib)\Format\Standard Multiplugin.8BF,11218888,,EntryAIFF;EntryBMP;EntryColorHalftone;EntryCropPhotos;EntryCrystallize,31,22,2023-03-17T05:52:46,Standard MultiPlugin,Adobe Inc.
+Radiance.8BI,.8bi,PlugIns\(AfterEffectsLib)\Format\Radiance.8BI,65480,,PluginMain,1,8,2023-03-17T05:47:07,Radiance File Format,Adobe
+FastCore.8BX,.8bx,PlugIns\(AfterEffectsLib)\(AdobePSL)\extensions\FastCore.8BX,75720,,PluginMain,1,3,2023-03-17T05:47:12,Adobe Photoshop,Adobe
+HalideBottlenecks.8BX,.8bx,PlugIns\(AfterEffectsLib)\(AdobePSL)\extensions\HalideBottlenecks.8BX,8200136,,PluginMain,1,9,2023-03-17T05:53:26,Adobe Photoshop,Adobe
+MMXCore.8BX,.8bx,PlugIns\(AfterEffectsLib)\(AdobePSL)\extensions\MMXCore.8BX,493000,,PluginMain,1,10,2023-03-17T05:47:15,Adobe Photoshop,Adobe
+MultiProcessor Support.8BX,.8bx,PlugIns\(AfterEffectsLib)\(AdobePSL)\extensions\MultiProcessor Support.8BX,753096,,PluginMain,1,13,2023-03-17T05:47:14,Adobe Photoshop,Adobe
+3D Camera Tracker.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\3D Camera Tracker.aex,1994184,EffectMainExtra;PluginDataEntryFunction,,7,24,2024-11-19T12:34:22,Adobe DVA 2025,Adobe
+3DGlasses.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\3DGlasses.aex,78280,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,4,7,2024-11-19T12:26:33,Adobe DVA 2025,Adobe
+AddGrain.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\AddGrain.aex,661448,FilterMain;PluginDataEntryFunction,,2,13,2024-11-19T12:26:51,Adobe DVA 2025,Adobe
+Advanced3D.aex,.aex,PlugIns\(AfterEffectsLib)\Required\Advanced3D.aex,544200,PluginDataEntryFunction,GPMain_Escher,2,16,2024-11-19T12:36:38,After Effects Plug-in,Adobe Systems Incorporated 
+AEAutoColor.aex,.aex,PlugIns\Common\AEAutoColor.aex,146376,EffectMain;PluginDataEntryFunction,,2,9,2024-11-19T12:27:38,Adobe DVA 2025,Adobe
+AEAutoContrast.aex,.aex,PlugIns\Common\AEAutoContrast.aex,145864,EffectMain;PluginDataEntryFunction,,2,9,2024-11-19T12:27:38,Adobe DVA 2025,Adobe
+AEAutoLevels.aex,.aex,PlugIns\Common\AEAutoLevels.aex,145864,EffectMain;PluginDataEntryFunction,,2,9,2024-11-19T12:27:38,Adobe DVA 2025,Adobe
+AEFilterAlphaAdjust.aex,.aex,PlugIns\Common\AEFilterAlphaAdjust.aex,38856,EffectMain;PluginDataEntryFunction,,2,9,2024-11-19T12:27:35,Adobe DVA 2025,Adobe
+AEFilterAlphaGlow.aex,.aex,PlugIns\Common\AEFilterAlphaGlow.aex,129992,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,12,2024-11-19T12:29:45,Adobe DVA 2025,Adobe
+AEFilterArithmetic.aex,.aex,PlugIns\Common\AEFilterArithmetic.aex,41416,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:48,Adobe DVA 2025,Adobe
+AEFilterASCCDL.aex,.aex,PlugIns\Common\AEFilterASCCDL.aex,108488,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,11,2024-11-19T12:31:52,Adobe DVA 2025,Adobe
+AEFilterAutoReframe.aex,.aex,PlugIns\Common\AEFilterAutoReframe.aex,113096,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,11,2024-11-19T12:30:45,Adobe DVA 2025,Adobe
+AEFilterB-C-2.aex,.aex,PlugIns\Common\AEFilterB-C-2.aex,47048,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:24:49,Adobe DVA 2025,Adobe
+AEFilterBarnDoors.aex,.aex,PlugIns\Common\AEFilterBarnDoors.aex,161224,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,9,2024-11-19T12:29:36,Adobe DVA 2025,Adobe
+AEFilterBasic_3D.aex,.aex,PlugIns\Common\AEFilterBasic_3D.aex,61896,FilterMain;PluginDataEntryFunction,,2,8,2024-11-19T12:27:09,Adobe DVA 2025,Adobe
+AEFilterBevel_Alpha.aex,.aex,PlugIns\Common\AEFilterBevel_Alpha.aex,49096,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:24:49,Adobe DVA 2025,Adobe
+AEFilterBevel_Edges.aex,.aex,PlugIns\Common\AEFilterBevel_Edges.aex,41416,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:49,Adobe DVA 2025,Adobe
+AEFilterBlackAndWhite.aex,.aex,PlugIns\Common\AEFilterBlackAndWhite.aex,112072,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:30:06,Adobe DVA 2025,Adobe
+AEFilterBlend.aex,.aex,PlugIns\Common\AEFilterBlend.aex,43464,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:49,Adobe DVA 2025,Adobe
+AEFilterBlock_Dissolve.aex,.aex,PlugIns\Common\AEFilterBlock_Dissolve.aex,163272,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:37,Adobe DVA 2025,Adobe
+AEFilterBlueScreen.aex,.aex,PlugIns\Common\AEFilterBlueScreen.aex,41416,EffectMain;PluginDataEntryFunction,,2,8,2024-11-19T12:30:45,Adobe DVA 2025,Adobe
+AEFilterBroadcast_Colors.aex,.aex,PlugIns\Common\AEFilterBroadcast_Colors.aex,43976,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:49,Adobe DVA 2025,Adobe
+AEFilterBrush_Strokes.aex,.aex,PlugIns\Common\AEFilterBrush_Strokes.aex,45000,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:49,Adobe DVA 2025,Adobe
+AEFilterCalculations.aex,.aex,PlugIns\Common\AEFilterCalculations.aex,43976,FilterMain;PluginDataEntryFunction,,2,8,2024-11-19T12:24:50,Adobe DVA 2025,Adobe
+AEFilterCellPattern.aex,.aex,PlugIns\Common\AEFilterCellPattern.aex,64968,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:51,Adobe DVA 2025,Adobe
+AEFilterCenterSplit.aex,.aex,PlugIns\Common\AEFilterCenterSplit.aex,159176,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,9,2024-11-19T12:31:01,Adobe DVA 2025,Adobe
+AEFilterChange_Color.aex,.aex,PlugIns\Common\AEFilterChange_Color.aex,106952,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:29:50,Adobe DVA 2025,Adobe
+AEFilterChangeToColor.aex,.aex,PlugIns\Common\AEFilterChangeToColor.aex,51656,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:51,Adobe DVA 2025,Adobe
+AEFilterChannel_Blur.aex,.aex,PlugIns\Common\AEFilterChannel_Blur.aex,50632,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:24:51,Adobe DVA 2025,Adobe
+AEFilterChannel_Mixer.aex,.aex,PlugIns\Common\AEFilterChannel_Mixer.aex,42440,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:51,Adobe DVA 2025,Adobe
+AEFilterCheckerboard.aex,.aex,PlugIns\Common\AEFilterCheckerboard.aex,45512,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:52,Adobe DVA 2025,Adobe
+AEFilterChromaKey.aex,.aex,PlugIns\Common\AEFilterChromaKey.aex,43976,EffectMain;PluginDataEntryFunction,,2,8,2024-11-19T12:30:45,Adobe DVA 2025,Adobe
+AEFilterCineonEffect.aex,.aex,PlugIns\Common\AEFilterCineonEffect.aex,135624,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,3,10,2024-11-19T12:31:51,Adobe DVA 2025,Adobe
+AEFilterCircle.aex,.aex,PlugIns\Common\AEFilterCircle.aex,47048,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:52,Adobe DVA 2025,Adobe
+AEFilterClipName.aex,.aex,PlugIns\Common\AEFilterClipName.aex,50632,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:27:39,Adobe DVA 2025,Adobe
+AEFilterColor_Balance_2.aex,.aex,PlugIns\Common\AEFilterColor_Balance_2.aex,52168,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:24:50,Adobe DVA 2025,Adobe
+AEFilterColor_Emboss.aex,.aex,PlugIns\Common\AEFilterColor_Emboss.aex,158664,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:42,Adobe DVA 2025,Adobe
+AEFilterColor_HLS.aex,.aex,PlugIns\Common\AEFilterColor_HLS.aex,103368,EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:31:01,Adobe DVA 2025,Adobe
+AEFilterColor_Key.aex,.aex,PlugIns\Common\AEFilterColor_Key.aex,148424,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:30:35,Adobe DVA 2025,Adobe
+AEFilterColorAndContrast.aex,.aex,PlugIns\Common\AEFilterColorAndContrast.aex,624584,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,16,2024-11-19T12:31:33,Adobe DVA 2025,Adobe
+AEFilterColorFast.aex,.aex,PlugIns\Common\AEFilterColorFast.aex,166856,EffectMain;PluginDataEntryFunction,,2,13,2024-11-19T12:27:37,Adobe DVA 2025,Adobe
+AEFilterColorRGBCorrector.aex,.aex,PlugIns\Common\AEFilterColorRGBCorrector.aex,142792,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:27:37,Adobe DVA 2025,Adobe
+AEFilterColorShift.aex,.aex,PlugIns\Common\AEFilterColorShift.aex,4718536,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,31,2024-11-19T12:30:11,Adobe DVA 2025,Adobe
+AEFilterColorSpaceTransform.aex,.aex,PlugIns\Common\AEFilterColorSpaceTransform.aex,176584,EffectMainExtra;PluginDataEntryFunction;xGPUFilterEntry,,3,12,2024-11-19T12:30:33,Adobe DVA 2025,Adobe
+AEFilterColorsQuad.aex,.aex,PlugIns\Common\AEFilterColorsQuad.aex,163784,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:49,Adobe DVA 2025,Adobe
+AEFilterColorTexture.aex,.aex,PlugIns\Common\AEFilterColorTexture.aex,340936,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,13,2024-11-19T12:30:20,Adobe DVA 2025,Adobe
+AEFilterColorThreeWay.aex,.aex,PlugIns\Common\AEFilterColorThreeWay.aex,190408,EffectMain;PluginDataEntryFunction,,2,13,2024-11-19T12:27:37,Adobe DVA 2025,Adobe
+AEFilterCompound_Arith.aex,.aex,PlugIns\Common\AEFilterCompound_Arith.aex,43464,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:52,Adobe DVA 2025,Adobe
+AEFilterCompound_Blur.aex,.aex,PlugIns\Common\AEFilterCompound_Blur.aex,56264,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:53,Adobe DVA 2025,Adobe
+AEFilterCorner_Pin.aex,.aex,PlugIns\Common\AEFilterCorner_Pin.aex,153544,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:29:46,Adobe DVA 2025,Adobe
+AEFilterCrop.aex,.aex,PlugIns\Common\AEFilterCrop.aex,76744,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:30:30,Adobe DVA 2025,Adobe
+AEFilterCrossDissolve.aex,.aex,PlugIns\Common\AEFilterCrossDissolve.aex,78280,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:27:39,Adobe DVA 2025,Adobe
+AEFilterDifference.aex,.aex,PlugIns\Common\AEFilterDifference.aex,42952,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:59,Adobe DVA 2025,Adobe
+AEFilterDigitalVideoLimiter.aex,.aex,PlugIns\Common\AEFilterDigitalVideoLimiter.aex,165320,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,12,2024-11-19T12:29:56,Adobe DVA 2025,Adobe
+AEFilterDipToBlack.aex,.aex,PlugIns\Common\AEFilterDipToBlack.aex,113608,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:30:59,Adobe DVA 2025,Adobe
+AEFilterDipToWhite.aex,.aex,PlugIns\Common\AEFilterDipToWhite.aex,113608,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:31:00,Adobe DVA 2025,Adobe
+AEFilterDirectionalBlur.aex,.aex,PlugIns\Common\AEFilterDirectionalBlur.aex,51144,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:24:53,Adobe DVA 2025,Adobe
+AEFilterDrop_Shadow.aex,.aex,PlugIns\Common\AEFilterDrop_Shadow.aex,97736,EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:32:52,Adobe DVA 2025,Adobe
+AEFilterDust.aex,.aex,PlugIns\Common\AEFilterDust.aex,91592,EffectMain;PluginDataEntryFunction,,3,7,2024-11-19T12:24:53,Adobe DVA 2025,Adobe
+AEFilterEcho.aex,.aex,PlugIns\Common\AEFilterEcho.aex,49608,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:24:53,Adobe DVA 2025,Adobe
+AEFilterEdgeFeather.aex,.aex,PlugIns\Common\AEFilterEdgeFeather.aex,35272,EffectMain;PluginDataEntryFunction,,2,8,2024-11-19T12:30:30,Adobe DVA 2025,Adobe
+AEFilterEllipse.aex,.aex,PlugIns\Common\AEFilterEllipse.aex,145352,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:32:50,Adobe DVA 2025,Adobe
+AEFilterEmboss.aex,.aex,PlugIns\Common\AEFilterEmboss.aex,47560,EffectMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:54,Adobe DVA 2025,Adobe
+AEFilterEqualize.aex,.aex,PlugIns\Common\AEFilterEqualize.aex,40904,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:53,Adobe DVA 2025,Adobe
+AEFilterEyedropperFill.aex,.aex,PlugIns\Common\AEFilterEyedropperFill.aex,41928,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:53,Adobe DVA 2025,Adobe
+AEFilterFast_Blur.aex,.aex,PlugIns\Common\AEFilterFast_Blur.aex,100808,EffectMain;EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,4,9,2024-11-19T12:30:34,Adobe DVA 2025,Adobe
+AEFilterFind_Edges.aex,.aex,PlugIns\Common\AEFilterFind_Edges.aex,47048,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:24:54,Adobe DVA 2025,Adobe
+AEFilterGarbageMatte.aex,.aex,PlugIns\Common\AEFilterGarbageMatte.aex,41416,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:30:30,Adobe DVA 2025,Adobe
+AEFilterGarbageMatte16.aex,.aex,PlugIns\Common\AEFilterGarbageMatte16.aex,47048,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:30:31,Adobe DVA 2025,Adobe
+AEFilterGarbageMatte8.aex,.aex,PlugIns\Common\AEFilterGarbageMatte8.aex,43976,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:30:29,Adobe DVA 2025,Adobe
+AEFilterGaussianBlur.aex,.aex,PlugIns\Common\AEFilterGaussianBlur.aex,82376,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:27:39,Adobe DVA 2025,Adobe
+AEFilterGradient_Wipe.aex,.aex,PlugIns\Common\AEFilterGradient_Wipe.aex,125384,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:54,Adobe DVA 2025,Adobe
+AEFilterGraphicGroup.aex,.aex,PlugIns\Common\AEFilterGraphicGroup.aex,108488,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,12,2024-11-19T12:32:03,Adobe DVA 2025,Adobe
+AEFilterGraphicSubGroup.aex,.aex,PlugIns\Common\AEFilterGraphicSubGroup.aex,54728,EffectMain;PluginDataEntryFunction,,2,8,2024-11-19T12:32:01,Adobe DVA 2025,Adobe
+AEFilterGrid.aex,.aex,PlugIns\Common\AEFilterGrid.aex,46024,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:54,Adobe DVA 2025,Adobe
+AEFilterHorizontalFlip.aex,.aex,PlugIns\Common\AEFilterHorizontalFlip.aex,69064,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:27:39,Adobe DVA 2025,Adobe
+AEFilterImageMatteKey.aex,.aex,PlugIns\Common\AEFilterImageMatteKey.aex,85960,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:30:30,Adobe DVA 2025,Adobe
+AEFilterInset.aex,.aex,PlugIns\Common\AEFilterInset.aex,159688,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,9,2024-11-19T12:29:39,Adobe DVA 2025,Adobe
+AEFilterInvert.aex,.aex,PlugIns\Common\AEFilterInvert.aex,55240,EffectMainExtra;PluginDataEntryFunction,,2,6,2024-11-19T12:24:55,Adobe DVA 2025,Adobe
+AEFilterLeave_Color.aex,.aex,PlugIns\Common\AEFilterLeave_Color.aex,40392,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:54,Adobe DVA 2025,Adobe
+AEFilterLens_Flare.aex,.aex,PlugIns\Common\AEFilterLens_Flare.aex,75720,FilterMain;PluginDataEntryFunction,ADBE_Lens_Flare_G_zref,3,9,2024-11-19T12:24:55,Adobe DVA 2025,Adobe
+AEFilterLightingEffect.aex,.aex,PlugIns\Common\AEFilterLightingEffect.aex,100808,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:30:48,Adobe DVA 2025,Adobe
+AEFilterLightning.aex,.aex,PlugIns\Common\AEFilterLightning.aex,64456,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:54,Adobe DVA 2025,Adobe
+AEFilterLinear_Wipe.aex,.aex,PlugIns\Common\AEFilterLinear_Wipe.aex,219080,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:31:01,Adobe DVA 2025,Adobe
+AEFilterLumaCorrector.aex,.aex,PlugIns\Common\AEFilterLumaCorrector.aex,128968,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:27:38,Adobe DVA 2025,Adobe
+AEFilterLumaCurve.aex,.aex,PlugIns\Common\AEFilterLumaCurve.aex,120264,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:27:38,Adobe DVA 2025,Adobe
+AEFilterLumaKey.aex,.aex,PlugIns\Common\AEFilterLumaKey.aex,80840,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:30:48,Adobe DVA 2025,Adobe
+AEFilterLumetri.aex,.aex,PlugIns\Common\AEFilterLumetri.aex,5798856,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,40,2024-11-19T12:33:36,Adobe DVA 2025,Adobe
+AEFilterMagnify.aex,.aex,PlugIns\Common\AEFilterMagnify.aex,166856,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:31:08,Adobe DVA 2025,Adobe
+AEFilterMask.aex,.aex,PlugIns\Common\AEFilterMask.aex,1002440,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,23,2024-11-19T12:32:08,Adobe DVA 2025,Adobe
+AEFilterMask2.aex,.aex,PlugIns\Common\AEFilterMask2.aex,1141704,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,26,2024-11-19T12:32:08,Adobe DVA 2025,Adobe
+AEFilterMedian.aex,.aex,PlugIns\Common\AEFilterMedian.aex,69064,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:47,Adobe DVA 2025,Adobe
+AEFilterMetadata.aex,.aex,PlugIns\Common\AEFilterMetadata.aex,757192,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,23,2024-11-19T12:31:04,Adobe DVA 2025,Adobe
+AEFilterMirror.aex,.aex,PlugIns\Common\AEFilterMirror.aex,112584,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:36,Adobe DVA 2025,Adobe
+AEFilterMorphCut.aex,.aex,PlugIns\Common\AEFilterMorphCut.aex,16783816,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,38,27,2024-11-19T12:33:12,Adobe DVA 2025,Adobe
+AEFilterMosaic.aex,.aex,PlugIns\Common\AEFilterMosaic.aex,40392,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:55,Adobe DVA 2025,Adobe
+AEFilterNoise.aex,.aex,PlugIns\Common\AEFilterNoise.aex,138696,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,3,8,2024-11-19T12:30:21,Adobe DVA 2025,Adobe
+AEFilterNoiseAlpha.aex,.aex,PlugIns\Common\AEFilterNoiseAlpha.aex,50120,FilterMain;PluginDataEntryFunction,main_new,3,6,2024-11-19T12:24:55,Adobe DVA 2025,Adobe
+AEFilterNoiseHLS.aex,.aex,PlugIns\Common\AEFilterNoiseHLS.aex,61896,FilterMain;PluginDataEntryFunction,main_new,3,7,2024-11-19T12:24:55,Adobe DVA 2025,Adobe
+AEFilterNoiseHLSAuto.aex,.aex,PlugIns\Common\AEFilterNoiseHLSAuto.aex,62408,FilterMain;PluginDataEntryFunction,main_new,3,7,2024-11-19T12:24:56,Adobe DVA 2025,Adobe
+AEFilterNonAdditiveDissolve.aex,.aex,PlugIns\Common\AEFilterNonAdditiveDissolve.aex,113608,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,9,2024-11-19T12:29:54,Adobe DVA 2025,Adobe
+AEFilterNonRedKey.aex,.aex,PlugIns\Common\AEFilterNonRedKey.aex,41416,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:30:54,Adobe DVA 2025,Adobe
+AEFilterOffset.aex,.aex,PlugIns\Common\AEFilterOffset.aex,42440,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:56,Adobe DVA 2025,Adobe
+AEFilterPaintBucket.aex,.aex,PlugIns\Common\AEFilterPaintBucket.aex,56264,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:56,Adobe DVA 2025,Adobe
+AEFilterPosterize.aex,.aex,PlugIns\Common\AEFilterPosterize.aex,119240,EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:30:29,Adobe DVA 2025,Adobe
+AEFilterPosterize_Time.aex,.aex,PlugIns\Common\AEFilterPosterize_Time.aex,139720,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:29:30,Adobe DVA 2025,Adobe
+AEFilterProcAmp.aex,.aex,PlugIns\Common\AEFilterProcAmp.aex,77768,EffectMain;PluginDataEntryFunction,,2,12,2024-11-19T12:29:30,Adobe DVA 2025,Adobe
+AEFilterRadial_Wipe.aex,.aex,PlugIns\Common\AEFilterRadial_Wipe.aex,54728,EffectMainExtra;PluginDataEntryFunction,,2,6,2024-11-19T12:30:27,Adobe DVA 2025,Adobe
+AEFilterRadialShadow.aex,.aex,PlugIns\Common\AEFilterRadialShadow.aex,46024,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:56,Adobe DVA 2025,Adobe
+AEFilterRamp.aex,.aex,PlugIns\Common\AEFilterRamp.aex,101320,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:29:29,Adobe DVA 2025,Adobe
+AEFilterRemoveMatte.aex,.aex,PlugIns\Common\AEFilterRemoveMatte.aex,34760,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:30:55,Adobe DVA 2025,Adobe
+AEFilterReplicate.aex,.aex,PlugIns\Common\AEFilterReplicate.aex,117704,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,9,2024-11-19T12:29:35,Adobe DVA 2025,Adobe
+AEFilterRGBCurves.aex,.aex,PlugIns\Common\AEFilterRGBCurves.aex,138184,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:27:35,Adobe DVA 2025,Adobe
+AEFilterRGBDifferenceKey.aex,.aex,PlugIns\Common\AEFilterRGBDifferenceKey.aex,39880,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:27:39,Adobe DVA 2025,Adobe
+AEFilterRollingShutter.aex,.aex,PlugIns\Common\AEFilterRollingShutter.aex,1095112,PluginDataEntryFunction,MotionBlurMain;RollingShutterMain;TimewarpMain,5,11,2024-11-19T12:32:14,Adobe DVA 2025,Adobe
+AEFilterRoughenEdges.aex,.aex,PlugIns\Common\AEFilterRoughenEdges.aex,237512,EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:50,Adobe DVA 2025,Adobe
+AEFilterSDRConform.aex,.aex,PlugIns\Common\AEFilterSDRConform.aex,105928,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,11,2024-11-19T12:29:31,Adobe DVA 2025,Adobe
+AEFilterSet_Matte.aex,.aex,PlugIns\Common\AEFilterSet_Matte.aex,62920,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,7,2024-11-19T12:29:09,Adobe DVA 2025,Adobe
+AEFilterShape.aex,.aex,PlugIns\Common\AEFilterShape.aex,866248,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,24,2024-11-19T12:32:16,Adobe DVA 2025,Adobe
+AEFilterSharpen.aex,.aex,PlugIns\Common\AEFilterSharpen.aex,41928,EffectMainExtra;PluginDataEntryFunction,,2,6,2024-11-19T12:24:57,Adobe DVA 2025,Adobe
+AEFilterSimpleText.aex,.aex,PlugIns\Common\AEFilterSimpleText.aex,88520,EffectMain;PluginDataEntryFunction,,2,12,2024-11-19T12:27:55,Adobe DVA 2025,Adobe
+AEFilterSolidComposite.aex,.aex,PlugIns\Common\AEFilterSolidComposite.aex,45000,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:57,Adobe DVA 2025,Adobe
+AEFilterSpherize.aex,.aex,PlugIns\Common\AEFilterSpherize.aex,113096,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:43,Adobe DVA 2025,Adobe
+AEFilterSplit.aex,.aex,PlugIns\Common\AEFilterSplit.aex,159688,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,9,2024-11-19T12:31:07,Adobe DVA 2025,Adobe
+AEFilterStabilizer.aex,.aex,PlugIns\Common\AEFilterStabilizer.aex,1251272,EffectMainExtra;PluginDataEntryFunction,allowCUDARendering;getAEVarVector;getCropWindow;getStabilizerData,6,20,2024-11-19T12:33:08,Adobe DVA 2025,Adobe
+AEFilterStrobe_Light.aex,.aex,PlugIns\Common\AEFilterStrobe_Light.aex,152520,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:42,Adobe DVA 2025,Adobe
+AEFilterText.aex,.aex,PlugIns\Common\AEFilterText.aex,847304,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,23,2024-11-19T12:32:15,Adobe DVA 2025,Adobe
+AEFilterTexturize.aex,.aex,PlugIns\Common\AEFilterTexturize.aex,41416,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:56,Adobe DVA 2025,Adobe
+AEFilterThreshold.aex,.aex,PlugIns\Common\AEFilterThreshold.aex,49608,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,4,6,2024-11-19T12:24:57,Adobe DVA 2025,Adobe
+AEFilterTimecode.aex,.aex,PlugIns\Common\AEFilterTimecode.aex,64456,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:30:29,Adobe DVA 2025,Adobe
+AEFilterTint.aex,.aex,PlugIns\Common\AEFilterTint.aex,137672,EffectMainExtra;PluginDataEntryFunction,,3,10,2024-11-19T12:31:01,Adobe DVA 2025,Adobe
+AEFilterTrackMatteKey.aex,.aex,PlugIns\Common\AEFilterTrackMatteKey.aex,82376,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:30:57,Adobe DVA 2025,Adobe
+AEFilterTransform.aex,.aex,PlugIns\Common\AEFilterTransform.aex,257480,FilterMain;PluginDataEntryFunction;xGPUFilterEntry,T_AddTime;T_ConvTime;T_FpLong2Time;T_FrameRate2Duration;T_MulTime,13,16,2024-11-19T12:30:10,Adobe DVA 2025,Adobe
+AEFilterTurbulentDisplace.aex,.aex,PlugIns\Common\AEFilterTurbulentDisplace.aex,105416,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:58,Adobe DVA 2025,Adobe
+AEFilterTwirl.aex,.aex,PlugIns\Common\AEFilterTwirl.aex,208840,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:31:35,Adobe DVA 2025,Adobe
+AEFilterUltraKey.aex,.aex,PlugIns\Common\AEFilterUltraKey.aex,120776,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:30:59,Adobe DVA 2025,Adobe
+AEFilterUnsharp_Mask.aex,.aex,PlugIns\Common\AEFilterUnsharp_Mask.aex,179144,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,3,11,2024-11-19T12:29:50,Adobe DVA 2025,Adobe
+AEFilterVenetian_Blinds.aex,.aex,PlugIns\Common\AEFilterVenetian_Blinds.aex,53192,EffectMainExtra;PluginDataEntryFunction,,2,6,2024-11-19T12:30:25,Adobe DVA 2025,Adobe
+AEFilterVerticalFlip.aex,.aex,PlugIns\Common\AEFilterVerticalFlip.aex,41416,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:27:32,Adobe DVA 2025,Adobe
+AEFilterVideoLimiter.aex,.aex,PlugIns\Common\AEFilterVideoLimiter.aex,92104,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:30:59,Adobe DVA 2025,Adobe
+AEFilterVRChromaLeaks.aex,.aex,PlugIns\Common\AEFilterVRChromaLeaks.aex,237512,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,14,2024-11-19T12:31:44,Adobe DVA 2025,Adobe
+AEFilterVRChromaticAberration.aex,.aex,PlugIns\Common\AEFilterVRChromaticAberration.aex,235464,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:31:06,Adobe DVA 2025,Adobe
+AEFilterVRColorGradient.aex,.aex,PlugIns\Common\AEFilterVRColorGradient.aex,239560,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:31:38,Adobe DVA 2025,Adobe
+AEFilterVRDenoise.aex,.aex,PlugIns\Common\AEFilterVRDenoise.aex,232904,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:31:09,Adobe DVA 2025,Adobe
+AEFilterVRDigitalGlitch.aex,.aex,PlugIns\Common\AEFilterVRDigitalGlitch.aex,259016,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:31:45,Adobe DVA 2025,Adobe
+AEFilterVRFractalNoise.aex,.aex,PlugIns\Common\AEFilterVRFractalNoise.aex,242120,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:31:10,Adobe DVA 2025,Adobe
+AEFilterVRGaussianBlur.aex,.aex,PlugIns\Common\AEFilterVRGaussianBlur.aex,240584,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:30:35,Adobe DVA 2025,Adobe
+AEFilterVRGlow.aex,.aex,PlugIns\Common\AEFilterVRGlow.aex,248264,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:31:10,Adobe DVA 2025,Adobe
+AEFilterVRGradientWipe.aex,.aex,PlugIns\Common\AEFilterVRGradientWipe.aex,1521608,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,18,2024-11-19T12:33:56,Adobe DVA 2025,Adobe
+AEFilterVRIrisWipe.aex,.aex,PlugIns\Common\AEFilterVRIrisWipe.aex,229320,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:31:50,Adobe DVA 2025,Adobe
+AEFilterVRLightLeaks.aex,.aex,PlugIns\Common\AEFilterVRLightLeaks.aex,241096,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:31:55,Adobe DVA 2025,Adobe
+AEFilterVRLightRays.aex,.aex,PlugIns\Common\AEFilterVRLightRays.aex,241096,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,14,2024-11-19T12:31:45,Adobe DVA 2025,Adobe
+AEFilterVRMobius.aex,.aex,PlugIns\Common\AEFilterVRMobius.aex,231880,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:31:55,Adobe DVA 2025,Adobe
+AEFilterVRProject2D.aex,.aex,PlugIns\Common\AEFilterVRProject2D.aex,243656,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:31:54,Adobe DVA 2025,Adobe
+AEFilterVRProjection.aex,.aex,PlugIns\Common\AEFilterVRProjection.aex,74184,EffectMain;PluginDataEntryFunction,,2,9,2024-11-19T12:30:46,Adobe DVA 2025,Adobe
+AEFilterVRRandomBlocks.aex,.aex,PlugIns\Common\AEFilterVRRandomBlocks.aex,239560,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,14,2024-11-19T12:31:40,Adobe DVA 2025,Adobe
+AEFilterVRRotateSphere.aex,.aex,PlugIns\Common\AEFilterVRRotateSphere.aex,234440,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:31:37,Adobe DVA 2025,Adobe
+AEFilterVRSharpen.aex,.aex,PlugIns\Common\AEFilterVRSharpen.aex,231880,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:31:48,Adobe DVA 2025,Adobe
+AEFilterVRSphericalBlur.aex,.aex,PlugIns\Common\AEFilterVRSphericalBlur.aex,240584,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,15,2024-11-19T12:32:03,Adobe DVA 2025,Adobe
+AEFilterWave_Warp.aex,.aex,PlugIns\Common\AEFilterWave_Warp.aex,201672,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:38,Adobe DVA 2025,Adobe
+AEFilterWhip.aex,.aex,PlugIns\Common\AEFilterWhip.aex,51656,EffectMain;PluginDataEntryFunction,,2,8,2024-11-19T12:27:40,Adobe DVA 2025,Adobe
+AEFilterWrite_on.aex,.aex,PlugIns\Common\AEFilterWrite_on.aex,50120,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:58,Adobe DVA 2025,Adobe
+AEShadowHighlight.aex,.aex,PlugIns\Common\AEShadowHighlight.aex,149960,EffectMain;PluginDataEntryFunction,,2,8,2024-11-19T12:27:38,Adobe DVA 2025,Adobe
+AIFF.aex,.aex,PlugIns\(AfterEffectsLib)\Format\AIFF.aex,65992,FilterMain,,1,6,2024-11-19T12:24:11,After Effects Plug-in,Adobe Systems Incorporated 
+Alpha_Levels.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Alpha_Levels.aex,50632,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,3,6,2024-11-19T12:26:34,Adobe DVA 2025,Adobe
+ApplyColorLUT.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ApplyColorLUT.aex,550344,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,8,16,2024-11-19T12:33:35,Adobe DVA 2025,Adobe
+Arithmetic.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Arithmetic.aex,41416,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:21,Adobe DVA 2025,Adobe
+ArriRawMXFSourceSettings.aex,.aex,PlugIns\Common\ArriRawMXFSourceSettings.aex,61384,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:31:21,Adobe DVA 2025,Adobe
+ArriRawSourceSettings.aex,.aex,PlugIns\Common\ArriRawSourceSettings.aex,61384,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:31:24,Adobe DVA 2025,Adobe
+Aud_BT.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Aud_BT.aex,50120,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:38,Adobe DVA 2025,Adobe
+Aud_Delay.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Aud_Delay.aex,51656,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:29,Adobe DVA 2025,Adobe
+Aud_Flange.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Aud_Flange.aex,51656,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:22,Adobe DVA 2025,Adobe
+Aud_HiLo.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Aud_HiLo.aex,52168,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:17,Adobe DVA 2025,Adobe
+Aud_Mixer.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Aud_Mixer.aex,40904,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:24,Adobe DVA 2025,Adobe
+Aud_Modulator.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Aud_Modulator.aex,45512,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:18,Adobe DVA 2025,Adobe
+Aud_ParamEQ.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Aud_ParamEQ.aex,72136,FilterMain;PluginDataEntryFunction,,2,10,2024-11-19T12:26:36,Adobe DVA 2025,Adobe
+Aud_Reverb.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Aud_Reverb.aex,62920,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:24,Adobe DVA 2025,Adobe
+Aud_Reverse.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Aud_Reverse.aex,39880,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:18,Adobe DVA 2025,Adobe
+Aud_Tone.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Aud_Tone.aex,57288,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:17,Adobe DVA 2025,Adobe
+AudSpect.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\AudSpect.aex,220104,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:32:52,Adobe DVA 2025,Adobe
+AudWave.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\AudWave.aex,171976,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:32:53,Adobe DVA 2025,Adobe
+AutoColor.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\AutoColor.aex,155080,FilterMain;PluginDataEntryFunction,,2,9,2024-11-19T12:26:49,Adobe DVA 2025,Adobe
+AutoContrast.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\AutoContrast.aex,155080,FilterMain;PluginDataEntryFunction,,2,9,2024-11-19T12:26:49,Adobe DVA 2025,Adobe
+AutoLevels.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\AutoLevels.aex,155080,FilterMain;PluginDataEntryFunction,,2,9,2024-11-19T12:26:49,Adobe DVA 2025,Adobe
+Aux_Channel_Extract.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Aux_Channel_Extract.aex,60872,FilterMain;PluginDataEntryFunction,,2,8,2024-11-19T12:24:22,Adobe DVA 2025,Adobe
+B-C.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\B-C.aex,38856,EffectMainExtra;PluginDataEntryFunction,,2,6,2024-11-19T12:24:27,Adobe DVA 2025,Adobe
+BallAction.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\BallAction.aex,84424,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:30,,
+Basic_3D.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Basic_3D.aex,60360,FilterMain;PluginDataEntryFunction,,2,8,2024-11-19T12:26:37,Adobe DVA 2025,Adobe
+Basic_Text.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Basic_Text.aex,577992,EffectMainExtra;PluginDataEntryFunction,,2,15,2024-11-19T12:33:34,Adobe DVA 2025,Adobe
+Beam.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Beam.aex,155080,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:33:12,Adobe DVA 2025,Adobe
+Bender.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Bender.aex,50632,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:24,,
+BendIt.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\BendIt.aex,43976,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:23,,
+Bevel_Alpha.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Bevel_Alpha.aex,49096,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:26:36,Adobe DVA 2025,Adobe
+Bevel_Edges.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Bevel_Edges.aex,42440,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:25,Adobe DVA 2025,Adobe
+BezWarp_New.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\BezWarp_New.aex,147912,FilterMain;PluginDataEntryFunction,,2,11,2024-11-19T12:32:53,Adobe DVA 2025,Adobe
+Bilateral.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Bilateral.aex,665032,EffectMainExtra;PluginDataEntryFunction;xGPUFilterEntry,,821,17,2024-11-19T12:30:24,Adobe DVA 2025,Adobe
+Blend.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Blend.aex,43464,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:27,Adobe DVA 2025,Adobe
+Blobbylize.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Blobbylize.aex,72648,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:27,,
+Block_Dissolve.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Block_Dissolve.aex,151496,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:36,Adobe DVA 2025,Adobe
+BlockLoad.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\BlockLoad.aex,46024,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:31,,
+Box_Blur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Box_Blur.aex,167368,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction;xGPUFilterEntry,,4,11,2024-11-19T12:33:03,Adobe DVA 2025,Adobe
+Broadcast_Colors.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Broadcast_Colors.aex,43976,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:20,Adobe DVA 2025,Adobe
+Brush_Strokes.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Brush_Strokes.aex,44488,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:18,Adobe DVA 2025,Adobe
+Bubbles.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Bubbles.aex,56776,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:20,,
+Bulge.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Bulge.aex,59848,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:26:42,Adobe DVA 2025,Adobe
+BurnFilm.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\BurnFilm.aex,48584,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:17,,
+Calculations.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Calculations.aex,43976,FilterMain;PluginDataEntryFunction,,2,8,2024-11-19T12:24:16,Adobe DVA 2025,Adobe
+CannedWarp.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CannedWarp.aex,175048,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:33:02,Adobe DVA 2025,Adobe
+CanonRawSourceSettings.aex,.aex,PlugIns\Common\CanonRawSourceSettings.aex,55752,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:31:13,Adobe DVA 2025,Adobe
+Card Dance.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Card Dance.aex,219592,FilterMain;PluginDataEntryFunction,,2,12,2024-11-19T12:26:42,Adobe DVA 2025,Adobe
+Card Wipe.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Card Wipe.aex,219080,FilterMain;PluginDataEntryFunction,,2,12,2024-11-19T12:26:42,Adobe DVA 2025,Adobe
+Cartoon.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Cartoon.aex,92616,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,3,9,2024-11-19T12:33:03,Adobe DVA 2025,Adobe
+Caustics.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Caustics.aex,233416,FilterMain;PluginDataEntryFunction,,2,12,2024-11-19T12:26:43,Adobe DVA 2025,Adobe
+CellPattern.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CellPattern.aex,64968,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:24,Adobe DVA 2025,Adobe
+Change_Color.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Change_Color.aex,132552,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:33:07,Adobe DVA 2025,Adobe
+ChangeToColor.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ChangeToColor.aex,52168,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:20,Adobe DVA 2025,Adobe
+Channel_Blur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Channel_Blur.aex,50632,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:26:45,Adobe DVA 2025,Adobe
+Channel_Mixer.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Channel_Mixer.aex,50632,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:26:45,Adobe DVA 2025,Adobe
+ChannelCombiner.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ChannelCombiner.aex,190920,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:33:22,Adobe DVA 2025,Adobe
+Checkerboard.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Checkerboard.aex,45512,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:14,Adobe DVA 2025,Adobe
+CinemaDNGSourceSettings.aex,.aex,PlugIns\Common\CinemaDNGSourceSettings.aex,39880,EffectMain;PluginDataEntryFunction,,2,8,2024-11-19T12:27:39,Adobe DVA 2025,Adobe
+CineonEffect.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CineonEffect.aex,123336,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,3,9,2024-11-19T12:30:31,Adobe DVA 2025,Adobe
+Circle.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Circle.aex,47560,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:17,Adobe DVA 2025,Adobe
+Color_Balance.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Color_Balance.aex,38344,EffectMainExtra;PluginDataEntryFunction,,2,6,2024-11-19T12:24:17,Adobe DVA 2025,Adobe
+Color_Balance_2.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Color_Balance_2.aex,50632,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:26:45,Adobe DVA 2025,Adobe
+Color_Diff.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Color_Diff.aex,102856,FilterMain;PluginDataEntryFunction,,2,10,2024-11-19T12:33:02,Adobe DVA 2025,Adobe
+Color_Emboss.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Color_Emboss.aex,157128,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:41,Adobe DVA 2025,Adobe
+Color_HLS.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Color_HLS.aex,119240,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:33:12,Adobe DVA 2025,Adobe
+Color_Key.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Color_Key.aex,45000,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:26:45,Adobe DVA 2025,Adobe
+Color_Range.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Color_Range.aex,98248,FilterMain;PluginDataEntryFunction,,2,9,2024-11-19T12:33:13,Adobe DVA 2025,Adobe
+Colorama.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Colorama.aex,155080,FilterMain;PluginDataEntryFunction,,2,11,2024-11-19T12:26:46,Adobe DVA 2025,Adobe
+ColorAndContrast.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ColorAndContrast.aex,623560,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,16,2024-11-19T12:31:38,Adobe DVA 2025,Adobe
+ColorLink.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ColorLink.aex,46024,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:16,Adobe DVA 2025,Adobe
+ColorNeutralizer.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\ColorNeutralizer.aex,61384,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:14,,
+ColorOffset.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\ColorOffset.aex,40904,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:17,,
+ColorShift.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ColorShift.aex,4720072,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,31,2024-11-19T12:30:17,Adobe DVA 2025,Adobe
+ColorsQuad.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ColorsQuad.aex,152008,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:49,Adobe DVA 2025,Adobe
+ColorTexture.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ColorTexture.aex,338376,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,14,2024-11-19T12:30:21,Adobe DVA 2025,Adobe
+Composite.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Composite.aex,46536,MainEntry;PluginDataEntryFunction2,,2,8,2024-08-01T08:49:14,,
+CompositeObsolete.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\CompositeObsolete.aex,40904,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:03,,
+Compound_Arith.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Compound_Arith.aex,45512,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:21,Adobe DVA 2025,Adobe
+Compound_Blur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Compound_Blur.aex,56264,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:15,Adobe DVA 2025,Adobe
+Corner_Pin.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Corner_Pin.aex,141768,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:29:48,Adobe DVA 2025,Adobe
+CrossBlur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\CrossBlur.aex,43976,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:29,,
+Cryptomatte.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Cryptomatte.aex,226760,,PluginMain,1,11,2024-08-15T22:10:56,Cryptomatte,
+Curves.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Curves.aex,980936,EffectMainExtra;PluginDataEntryFunction,M_RoundDouble,3,13,2024-11-19T12:33:39,Adobe DVA 2025,Adobe
+Cylinder.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Cylinder.aex,68552,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:15,,
+Deflicker.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Deflicker.aex,58824,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:26:45,Adobe DVA 2025,Adobe
+Depth_Field.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Depth_Field.aex,52680,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:24:15,Adobe DVA 2025,Adobe
+Depth_Matte.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Depth_Matte.aex,48072,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:24:27,Adobe DVA 2025,Adobe
+Difference.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Difference.aex,42952,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:20,Adobe DVA 2025,Adobe
+Difference2.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Difference2.aex,41416,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:22,Adobe DVA 2025,Adobe
+DirectionalBlur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\DirectionalBlur.aex,139208,EffectMainExtra;PluginDataEntryFunction;xGPUFilterEntry,,3,12,2024-11-19T12:30:13,Adobe DVA 2025,Adobe
+Displacement.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Displacement.aex,59848,EffectMainExtra;PluginDataEntryFunction,ADBE_Displacement_Map_G_zref,3,6,2024-11-19T12:26:45,Adobe DVA 2025,Adobe
+DPXSourceSettings.aex,.aex,PlugIns\Common\DPXSourceSettings.aex,46024,EffectMain;PluginDataEntryFunction,,2,8,2024-11-19T12:27:43,Adobe DVA 2025,Adobe
+Drizzle.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Drizzle.aex,77256,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:11,,
+Drop_Shadow.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Drop_Shadow.aex,138184,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:33:15,Adobe DVA 2025,Adobe
+Dust.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Dust.aex,91592,EffectMain;PluginDataEntryFunction,,3,7,2024-11-19T12:24:18,Adobe DVA 2025,Adobe
+Echo.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Echo.aex,53192,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:33:06,Adobe DVA 2025,Adobe
+Ellipse.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Ellipse.aex,149448,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:33:06,Adobe DVA 2025,Adobe
+Emboss.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Emboss.aex,47560,EffectMain;PluginDataEntryFunction,,2,6,2024-11-19T12:26:48,Adobe DVA 2025,Adobe
+Environment.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Environment.aex,99784,MainEntry;PluginDataEntryFunction2,,2,8,2024-08-01T08:47:15,,
+Equalize.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Equalize.aex,40904,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:15,Adobe DVA 2025,Adobe
+Exposure.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Exposure.aex,141768,EffectMainExtra;PluginDataEntryFunction,CompanderMain;ExposureMainObsolete,4,12,2024-11-19T12:36:56,Adobe DVA 2025,Adobe
+ExpressionControls.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ExpressionControls.aex,47048,FilterMain;PluginDataEntryFunction,MainAngle;MainCheckbox;MainColor;MainDropdown;MainLayer,10,6,2024-11-19T12:24:26,Adobe DVA 2025,Adobe
+Extract.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Extract.aex,79304,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:26:51,Adobe DVA 2025,Adobe
+EXtractoR.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\EXtractoR.aex,361416,,PluginMain,1,8,2024-08-15T22:10:53,,
+EyedropperFill.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\EyedropperFill.aex,41928,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:21,Adobe DVA 2025,Adobe
+F65SourceSettings.aex,.aex,PlugIns\Common\F65SourceSettings.aex,49608,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:31:16,Adobe DVA 2025,Adobe
+Fast_Blur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Fast_Blur.aex,99784,EffectMain;EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,4,9,2024-11-19T12:29:30,Adobe DVA 2025,Adobe
+Fill.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Fill.aex,137672,EffectMainExtra;PluginDataEntryFunction,,2,13,2024-11-19T12:33:57,Adobe DVA 2025,Adobe
+Find_Edges.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Find_Edges.aex,45512,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:33:09,Adobe DVA 2025,Adobe
+FloMotion.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\FloMotion.aex,49096,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:08,,
+Foam.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Foam.aex,465352,FilterMain;PluginDataEntryFunction,,2,12,2024-11-19T12:26:48,Adobe DVA 2025,Adobe
+Fog_3d.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Fog_3d.aex,53704,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:24:15,Adobe DVA 2025,Adobe
+ForceMB.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\ForceMB.aex,46536,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:02,,
+Fractal.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Fractal.aex,72136,FilterMain;PluginDataEntryFunction,,3,9,2024-11-19T12:26:49,Adobe DVA 2025,Adobe
+FractalNoise.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\FractalNoise.aex,313800,EffectMainExtra;PluginDataEntryFunction;xGPUFilterEntry,,3,14,2024-11-19T12:31:47,Adobe DVA 2025,Adobe
+Gaussian_Blur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Gaussian_Blur.aex,47048,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:26:51,Adobe DVA 2025,Adobe
+Gaussian_Blur_MC.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Gaussian_Blur_MC.aex,86984,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:33:27,After Effects Plug-in,Adobe Systems Incorporated 
+Glass.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Glass.aex,72136,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:05,,
+GlassWipe.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\GlassWipe.aex,50632,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:03,,
+Glow.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Glow.aex,89544,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:29:28,Adobe DVA 2025,Adobe
+GlueGun.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\GlueGun.aex,80328,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:49:02,,
+Gpg.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Gpg.aex,41416,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:19,Adobe DVA 2025,Adobe
+Gradient_Wipe.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Gradient_Wipe.aex,113608,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:53,Adobe DVA 2025,Adobe
+Grid.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Grid.aex,46024,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:26,Adobe DVA 2025,Adobe
+Griddler.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Griddler.aex,50632,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:55,,
+GridWipe.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\GridWipe.aex,55752,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:52,,
+Grow_Bounds.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Grow_Bounds.aex,37320,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:26:51,Adobe DVA 2025,Adobe
+Hair.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Hair.aex,60360,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:55,,
+HashIO.aex,.aex,PlugIns\(AfterEffectsLib)\Format\HashIO.aex,93640,,GPMain_HashIO,2,9,2024-11-19T12:27:08,After Effects Plug-in,Adobe Systems Incorporated 
+HexTile.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\HexTile.aex,505288,MainEntry;PluginDataEntryFunction2,,2,2,2024-08-01T08:47:03,,
+Hue_Sat.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Hue_Sat.aex,95176,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:26:53,Adobe DVA 2025,Adobe
+ID_Matte.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ID_Matte.aex,50632,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:24:22,Adobe DVA 2025,Adobe
+IDentifier.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\IDentifier.aex,104392,,PluginMain,1,7,2024-08-15T22:10:49,,
+ImageWipe.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\ImageWipe.aex,50632,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:53,,
+Inner-Outer-Key.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Inner-Outer-Key.aex,88008,FilterMain;PluginDataEntryFunction,,2,8,2024-11-19T12:24:25,Adobe DVA 2025,Adobe
+Invert.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Invert.aex,56776,EffectMainExtra;PluginDataEntryFunction,,2,6,2024-11-19T12:26:53,Adobe DVA 2025,Adobe
+Iris_Wipe.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Iris_Wipe.aex,52680,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:33:23,Adobe DVA 2025,Adobe
+Jaws.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Jaws.aex,53704,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:49,,
+JPEG.aex,.aex,PlugIns\(AfterEffectsLib)\Format\JPEG.aex,166856,FilterMain,,6,12,2024-11-19T12:27:32,After Effects Plug-in,Adobe Systems Incorporated 
+Kaleida.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Kaleida.aex,54728,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:46,,
+Kernel.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Kernel.aex,50632,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:26,,
+KeylightPro.AEX,.aex,PlugIns\(AfterEffectsLib)\Effects\Keylight\KeylightPro.AEX,3041224,,main,1,7,2021-09-08T17:40:15,,
+Leave_Color.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Leave_Color.aex,40392,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:16,Adobe DVA 2025,Adobe
+Lens.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Lens.aex,45512,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:46,,
+Lens_Flare.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Lens_Flare.aex,74696,FilterMain;PluginDataEntryFunction,ADBE_Lens_Flare_G_zref,3,10,2024-11-19T12:26:52,Adobe DVA 2025,Adobe
+Levels2.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Levels2.aex,324040,PluginDataEntryFunction;xGPUFilterEntry,MainArbCheckbox;MainArbPopup;MainIndCheckbox;MainIndPopup,6,17,2024-11-19T12:37:01,Adobe DVA 2025,Adobe
+LightBurst.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\LightBurst.aex,80328,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:44,,
+Lightning.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Lightning.aex,63944,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:16,Adobe DVA 2025,Adobe
+Lightning2.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Lightning2.aex,60360,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:19,Adobe DVA 2025,Adobe
+LightRays.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\LightRays.aex,61384,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:42,,
+LightSweep.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\LightSweep.aex,48584,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:39,,
+LightWipe.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\LightWipe.aex,53704,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:39,,
+Linear_CK.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Linear_CK.aex,103368,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:33:16,Adobe DVA 2025,Adobe
+Linear_Wipe.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Linear_Wipe.aex,198088,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:33:25,Adobe DVA 2025,Adobe
+LineSweep.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\LineSweep.aex,48584,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:21,,
+Liquify.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Liquify.aex,298952,EffectMainExtra;PluginDataEntryFunction,,2,16,2024-11-19T12:33:25,Adobe DVA 2025,Adobe
+Luma_Key.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Luma_Key.aex,44488,EffectMainExtra;PluginDataEntryFunction,,2,6,2024-11-19T12:26:52,Adobe DVA 2025,Adobe
+Lumetri.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Lumetri.aex,5396936,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,40,2024-11-19T12:36:40,Adobe DVA 2025,Adobe
+Magnify.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Magnify.aex,164808,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:31:40,Adobe DVA 2025,Adobe
+MatchGrain.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\MatchGrain.aex,264136,FilterMain;PluginDataEntryFunction,,2,8,2024-11-19T12:26:53,Adobe DVA 2025,Adobe
+Matte_Choker.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Matte_Choker.aex,44488,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:27,Adobe DVA 2025,Adobe
+Median.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Median.aex,69064,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:19,Adobe DVA 2025,Adobe
+Minimax.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Minimax.aex,194504,EffectMainExtra;PluginDataEntryFunction,,2,11,2024-11-19T12:33:35,Adobe DVA 2025,Adobe
+Mirror.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Mirror.aex,102344,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:37,Adobe DVA 2025,Adobe
+MochaAE.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\MochaAE.aex,610248,EffectMain,AEGPEntryPointFunc,2,15,2024-10-08T08:53:49,,
+mochashape4ae_adobe.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\mochaAE\mochashape4ae_adobe.aex,41439688,,EntryPointFunc;jcopy_block_row;jcopy_sample_rows;jdiv_round_up;jinit_1pass_quantizer,158,30,2023-06-05T19:59:35,,Boris FX
+mochashapeconverter4ae.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\mochaAE\mochashapeconverter4ae.aex,40832968,,EntryPointFunc;jcopy_block_row;jcopy_sample_rows;jdiv_round_up;jinit_1pass_quantizer,158,30,2023-06-05T14:30:58,,Boris FX
+Mosaic.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Mosaic.aex,40392,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:14,Adobe DVA 2025,Adobe
+Motion.aex,.aex,PlugIns\Common\Motion.aex,41928,EffectMain;PluginDataEntryFunction,,2,9,2024-11-19T12:29:27,Adobe DVA 2025,Adobe
+MPEGSourceSettings.aex,.aex,PlugIns\Common\MPEGSourceSettings.aex,35272,EffectMain;PluginDataEntryFunction,,2,8,2024-11-19T12:27:43,Adobe DVA 2025,Adobe
+MrMercury.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\MrMercury.aex,99272,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:37,,
+MrSmoothie.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\MrSmoothie.aex,55752,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:33,,
+MshWrp_New.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\MshWrp_New.aex,180680,EffectMainExtra;PluginDataEntryFunction,,2,12,2024-11-19T12:33:18,Adobe DVA 2025,Adobe
+Noise.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Noise.aex,174024,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,3,8,2024-11-19T12:33:23,Adobe DVA 2025,Adobe
+NoiseAlpha.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\NoiseAlpha.aex,50632,FilterMain;PluginDataEntryFunction,main_new,3,6,2024-11-19T12:24:19,Adobe DVA 2025,Adobe
+NoiseHLS.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\NoiseHLS.aex,61896,FilterMain;PluginDataEntryFunction,main_new,3,7,2024-11-19T12:24:25,Adobe DVA 2025,Adobe
+NoiseHLSAuto.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\NoiseHLSAuto.aex,62920,FilterMain;PluginDataEntryFunction,main_new,3,7,2024-11-19T12:24:16,Adobe DVA 2025,Adobe
+Numbers.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Numbers.aex,580040,EffectMainExtra;PluginDataEntryFunction,,2,15,2024-11-19T12:33:37,Adobe DVA 2025,Adobe
+OCIOCDLTransform.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\OCIOCDLTransform.aex,231368,EffectMainExtra;PluginDataEntryFunction,,2,18,2024-11-19T12:36:46,Adobe DVA 2025,Adobe
+OCIOColorSpaceTransform.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\OCIOColorSpaceTransform.aex,328136,EffectMainExtra;PluginDataEntryFunction,,2,17,2024-11-19T12:36:46,Adobe DVA 2025,Adobe
+OCIODisplayTransform.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\OCIODisplayTransform.aex,336328,EffectMainExtra;PluginDataEntryFunction,,2,17,2024-11-19T12:36:46,Adobe DVA 2025,Adobe
+OCIOFileTransform.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\OCIOFileTransform.aex,223176,EffectMainExtra;PluginDataEntryFunction,,2,18,2024-11-19T12:36:50,Adobe DVA 2025,Adobe
+OCIOLookTransform.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\OCIOLookTransform.aex,334792,EffectMainExtra;PluginDataEntryFunction,,2,18,2024-11-19T12:36:40,Adobe DVA 2025,Adobe
+Offset.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Offset.aex,43976,FilterMain;PluginDataEntryFunction,,2,8,2024-11-19T12:26:54,Adobe DVA 2025,Adobe
+Opacity.aex,.aex,PlugIns\Common\Opacity.aex,77768,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:29:33,Adobe DVA 2025,Adobe
+OpenEXR.aex,.aex,PlugIns\(AfterEffectsLib)\Format\OpenEXR.aex,4873160,,GPMain_IO,1,17,2024-08-15T22:10:42,ProEXR,
+OpticsComp.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\OpticsComp.aex,61384,FilterMain;PluginDataEntryFunction,,2,8,2024-11-19T12:33:18,Adobe DVA 2025,Adobe
+Overbrights.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Overbrights.aex,51656,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:13,,
+PageTurn.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\PageTurn.aex,61896,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:33,,
+PaintBucket.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\PaintBucket.aex,57288,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:21,Adobe DVA 2025,Adobe
+Particle_Playground.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Particle_Playground.aex,831432,EffectMainExtra;PluginDataEntryFunction,BM_Birth;BM_ClearWorldToLong;BM_ClearWorldToZeros;BM_ClipPixelF;BM_Death,19,25,2024-11-19T12:33:39,Adobe DVA 2025,Adobe
+ParticleSystems.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\ParticleSystems.aex,75208,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:27,,
+ParticleSystemsII.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\ParticleSystemsII.aex,183240,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:24,,
+ParticleSystemsLE.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\ParticleSystemsLE.aex,72648,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:23,,
+Path_Text.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Path_Text.aex,631240,EffectMainExtra;PluginDataEntryFunction,,2,18,2024-11-19T12:33:39,Adobe DVA 2025,Adobe
+Photo Filter.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Photo Filter.aex,46024,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:26:57,Adobe DVA 2025,Adobe
+PixelPolly.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\PixelPolly.aex,83912,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:16,,
+Plastic.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Plastic.aex,72648,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:25,,
+PNGIO.aex,.aex,PlugIns\(AfterEffectsLib)\Format\PNGIO.aex,339400,,GPMain_PNGIO,2,17,2024-11-19T12:35:38,After Effects Plug-in,Adobe Systems Incorporated 
+Polar.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Polar.aex,50632,EffectMainExtra;PluginDataEntryFunction,,2,6,2024-11-19T12:24:15,Adobe DVA 2025,Adobe
+Posterize.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Posterize.aex,118216,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:29:50,Adobe DVA 2025,Adobe
+Posterize_Time.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Posterize_Time.aex,138184,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:29:27,Adobe DVA 2025,Adobe
+PowerPin.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\PowerPin.aex,130504,MainEntry;PluginDataEntryFunction2,,2,8,2024-08-01T08:48:20,,
+ProfileToProfile.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ProfileToProfile.aex,565704,EffectMainExtra;PluginDataEntryFunction,ToneMapMain,8,16,2024-11-19T12:36:37,Adobe DVA 2025,Adobe
+ProResRawSourceSettings.aex,.aex,PlugIns\Common\ProResRawSourceSettings.aex,48584,EffectMain;PluginDataEntryFunction,,2,11,2024-11-19T12:31:19,Adobe DVA 2025,Adobe
+PS_Arb_Map.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\PS_Arb_Map.aex,49096,FilterMain;PluginDataEntryFunction,,2,9,2024-11-19T12:26:48,Adobe DVA 2025,Adobe
+PSL_Adjustments.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\PSL_Adjustments.aex,746952,PluginDataEntryFunction,EffectMainBLACK_WHITE;EffectMainBRIGHTNESS_CONTRAST;EffectMainMEDIAN;EffectMainPHOTO_FILTER;EffectMainSELECTIVE,7,20,2024-11-19T12:36:48,Adobe DVA 2025,Adobe
+PSL_Bevel_Emboss.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\PSL_Bevel_Emboss.aex,75720,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:14,Adobe DVA 2025,Adobe
+PSL_Drop_Shadow.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\PSL_Drop_Shadow.aex,77768,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:15,Adobe DVA 2025,Adobe
+PSL_Inner_Glow.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\PSL_Inner_Glow.aex,77768,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:19,Adobe DVA 2025,Adobe
+PSL_Inner_Shadow.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\PSL_Inner_Shadow.aex,77768,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:20,Adobe DVA 2025,Adobe
+PSL_Outer_Glow.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\PSL_Outer_Glow.aex,77256,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:19,Adobe DVA 2025,Adobe
+PSL_Solid_Fill.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\PSL_Solid_Fill.aex,37320,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:12,Adobe DVA 2025,Adobe
+Puppet.aex,.aex,PlugIns\(AfterEffectsLib)\Required\Puppet.aex,176072,EffectMainExtra;PluginDataEntryFunction,,7,14,2024-11-19T12:35:52,Adobe DVA 2025,Adobe
+PW.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\PW.aex,239560,MainEntry;PluginDataEntryFunction2,,2,9,2024-08-01T08:48:35,,
+Radial_Blur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Radial_Blur.aex,72648,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:26:55,Adobe DVA 2025,Adobe
+Radial_Wipe.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Radial_Wipe.aex,133576,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:33:22,Adobe DVA 2025,Adobe
+RadialBlur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\RadialBlur.aex,66504,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:16,,
+RadialFastBlur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\RadialFastBlur.aex,48072,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:15,,
+RadialScaleWipe.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\RadialScaleWipe.aex,43976,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:10,,
+RadialShadow.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\RadialShadow.aex,46024,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:18,Adobe DVA 2025,Adobe
+Radio_Waves.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Radio_Waves.aex,177608,FilterMain;PluginDataEntryFunction,,2,12,2024-11-19T12:26:56,Adobe DVA 2025,Adobe
+Rain.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Rain.aex,45000,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:10,,
+Rainfall.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Rainfall.aex,72648,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:12,,
+Ramp.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Ramp.aex,138696,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:33:03,Adobe DVA 2025,Adobe
+REDSourceSettings.aex,.aex,PlugIns\Common\REDSourceSettings.aex,231880,EffectMain;PluginDataEntryFunction,,2,15,2024-11-19T12:31:23,Adobe DVA 2025,Adobe
+RemoveGrain.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\RemoveGrain.aex,259016,FilterMain;PluginDataEntryFunction,,2,9,2024-11-19T12:26:55,Adobe DVA 2025,Adobe
+RepeTile.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\RepeTile.aex,49608,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:10,,
+Reshape_New.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Reshape_New.aex,89544,FilterMain;PluginDataEntryFunction,,2,11,2024-11-19T12:33:25,Adobe DVA 2025,Adobe
+Ripple.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Ripple.aex,55752,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:15,Adobe DVA 2025,Adobe
+RipplePulse.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\RipplePulse.aex,53704,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:08,,
+RollingShutter.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\RollingShutter.aex,1095624,PluginDataEntryFunction,MotionBlurMain;RollingShutterMain;TimewarpMain,5,12,2024-11-19T12:33:31,Adobe DVA 2025,Adobe
+RoughenEdges.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\RoughenEdges.aex,235464,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:29:49,Adobe DVA 2025,Adobe
+ScaleWipe.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\ScaleWipe.aex,42440,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:04,,
+Scatter.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Scatter.aex,48072,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:24,Adobe DVA 2025,Adobe
+Scatterize.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Scatterize.aex,50120,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:04,,
+Scribble.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Scribble.aex,775112,FilterMain;PluginDataEntryFunction,,2,17,2024-11-19T12:33:39,Adobe DVA 2025,Adobe
+SDK_Tester.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\SDK_Tester.aex,188360,PluginDataEntryFunction,EffectMainExtra_NotSmart_MFR_NotSlower;EffectMainExtra_NotSmart_MFR_Slower;EffectMainExtra_NotSmart_NotMFR_NotSlower;EffectMainExtra_Smart_MFR_NotSlower;EffectMainExtra_Smart_MFR_Slower,7,12,2024-11-19T12:33:50,Adobe DVA 2025,Adobe
+Set_Channels.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Set_Channels.aex,133064,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:33:55,Adobe DVA 2025,Adobe
+Set_Matte.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Set_Matte.aex,136648,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,9,2024-11-19T12:32:54,Adobe DVA 2025,Adobe
+SGI.aex,.aex,PlugIns\(AfterEffectsLib)\Format\SGI.aex,52680,FilterMain,,6,10,2024-11-19T12:27:09,After Effects Plug-in,Adobe Systems Incorporated 
+ShadowHighlight.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ShadowHighlight.aex,177608,FilterMain;PluginDataEntryFunction,,2,11,2024-11-19T12:26:56,Adobe DVA 2025,Adobe
+ShapeBlur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\ShapeBlur.aex,75208,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:36:33,Adobe DVA 2025,Adobe
+Sharpen.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Sharpen.aex,40904,EffectMainExtra;PluginDataEntryFunction,,2,6,2024-11-19T12:27:03,Adobe DVA 2025,Adobe
+Shatter.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Shatter.aex,362952,FilterMain;PluginDataEntryFunction,,2,12,2024-11-19T12:27:06,Adobe DVA 2025,Adobe
+Shift_Channels.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Shift_Channels.aex,129480,EffectMainExtra;PluginDataEntryFunction,,2,9,2024-11-19T12:33:48,Adobe DVA 2025,Adobe
+Simple_Choker.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Simple_Choker.aex,55752,EffectMainExtra;PluginDataEntryFunction,,2,6,2024-11-19T12:27:07,Adobe DVA 2025,Adobe
+SimpleWireRemove.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\SimpleWireRemove.aex,52168,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:04,,
+Slant.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Slant.aex,45512,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:48:01,,
+SmartBlur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\SmartBlur.aex,51656,EffectMain;PluginDataEntryFunction,,2,8,2024-11-19T12:32:49,Adobe DVA 2025,Adobe
+Smear.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Smear.aex,49608,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:58,,
+Smear_New.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Smear_New.aex,67016,FilterMain;PluginDataEntryFunction,,2,10,2024-11-19T12:33:25,Adobe DVA 2025,Adobe
+Snow.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Snow.aex,46536,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:55,,
+Snowfall.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Snowfall.aex,77256,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:04,,
+SolidComposite.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\SolidComposite.aex,46024,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:20,Adobe DVA 2025,Adobe
+SonyRawMXFSourceSettings.aex,.aex,PlugIns\Common\SonyRawMXFSourceSettings.aex,48584,EffectMain;PluginDataEntryFunction,,2,10,2024-11-19T12:31:20,Adobe DVA 2025,Adobe
+Sphere.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Sphere.aex,90056,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:58,,
+Spherize.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Spherize.aex,101320,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:42,Adobe DVA 2025,Adobe
+Spill.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Spill.aex,49608,EffectMainExtra;PluginDataEntryFunction,,2,7,2024-11-19T12:27:03,Adobe DVA 2025,Adobe
+Split.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Split.aex,39880,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:52,,
+Split2.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Split2.aex,70600,MainEntry;PluginDataEntryFunction2,,2,11,2024-08-01T08:47:56,,
+Spotlight.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Spotlight.aex,58312,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:50,,
+Stabilizer.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Stabilizer.aex,1034184,EffectMainExtra;PluginDataEntryFunction,,7,20,2024-11-19T12:28:13,Adobe DVA 2025,Adobe
+Standard3D.aex,.aex,PlugIns\(AfterEffectsLib)\Required\Standard3D.aex,39880,PluginDataEntryFunction,GPMain_Durer,2,6,2024-11-19T12:26:43,After Effects Plug-in,Adobe Systems Incorporated 
+StarBurst.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\StarBurst.aex,55240,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:49,,
+Strobe_Light.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Strobe_Light.aex,140744,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:41,Adobe DVA 2025,Adobe
+Stroke.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Stroke.aex,53704,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:19,Adobe DVA 2025,Adobe
+Targa (AE).aex,.aex,PlugIns\(AfterEffectsLib)\Format\Targa (AE).aex,90568,FilterMain,,6,13,2024-11-19T12:27:30,After Effects Plug-in,Adobe Systems Incorporated 
+Texturize.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Texturize.aex,41416,FilterMain;PluginDataEntryFunction,,2,6,2024-11-19T12:24:12,Adobe DVA 2025,Adobe
+Threads.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Threads.aex,49096,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:19,,
+Three_Way_Color_Corrector.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Three_Way_Color_Corrector.aex,120264,EffectMainExtra;PluginDataEntryFunction,,3,14,2024-11-19T12:29:26,Adobe DVA 2025,Adobe
+Threshold.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Threshold.aex,42440,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:46,,
+Threshold.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Threshold.aex,50120,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,3,7,2024-11-19T12:27:05,Adobe DVA 2025,Adobe
+ThresholdRGB.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\ThresholdRGB.aex,41928,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:43,,
+Tile.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Tile.aex,54216,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:27:01,Adobe DVA 2025,Adobe
+Tiler.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Tiler.aex,45512,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:44,,
+Time_Displace.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Time_Displace.aex,48072,EffectMain;PluginDataEntryFunction,,2,7,2024-11-19T12:27:01,Adobe DVA 2025,Adobe
+TimeBlend.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\TimeBlend.aex,50632,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:41,,
+TimeBlendFX.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\TimeBlendFX.aex,50120,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:39,,
+Timecode.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Timecode.aex,531400,FilterMain;PluginDataEntryFunction,,7,15,2024-11-19T12:36:38,Adobe DVA 2025,Adobe
+Tint.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Tint.aex,201160,EffectMainExtra;PluginDataEntryFunction,,2,13,2024-11-19T12:31:55,Adobe DVA 2025,Adobe
+Toner.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Toner.aex,47560,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:37,,
+Transform.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Transform.aex,254408,FilterMain;PluginDataEntryFunction;xGPUFilterEntry,main_new,4,17,2024-11-19T12:32:53,Adobe DVA 2025,Adobe
+Tritone.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Tritone.aex,121288,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:33:50,Adobe DVA 2025,Adobe
+TurbulentDisplace.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\TurbulentDisplace.aex,103880,FilterMain;PluginDataEntryFunction,,2,8,2024-11-19T12:32:48,Adobe DVA 2025,Adobe
+TurbulentNoise.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\TurbulentNoise.aex,99272,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:27:06,Adobe DVA 2025,Adobe
+Twirl.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Twirl.aex,206792,EffectMainExtra;PluginDataEntryFunction,,2,10,2024-11-19T12:31:34,Adobe DVA 2025,Adobe
+Twister.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Twister.aex,45000,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:37,,
+Unmultiply.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Unmultiply.aex,46024,EffectMainExtra;PluginDataEntryFunction,,2,6,2024-11-19T12:27:06,Adobe DVA 2025,Adobe
+Unsharp_Mask.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Unsharp_Mask.aex,178632,EffectMainExtra;EffectMainExtra2;PluginDataEntryFunction,,3,12,2024-11-19T12:33:02,Adobe DVA 2025,Adobe
+Upscale.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Upscale.aex,207304,FilterMain;PluginDataEntryFunction,,2,11,2024-11-19T12:32:49,Adobe DVA 2025,Adobe
+VectorBlur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\VectorBlur.aex,68552,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:35,,
+VectorPaint.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VectorPaint.aex,120776,FilterMain;PluginDataEntryFunction,,2,11,2024-11-19T12:24:17,Adobe DVA 2025,Adobe
+Vegas.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Vegas.aex,161736,FilterMain;PluginDataEntryFunction,,2,13,2024-11-19T12:27:07,Adobe DVA 2025,Adobe
+Venetian_Blinds.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Venetian_Blinds.aex,177096,EffectMainExtra;PluginDataEntryFunction,,2,8,2024-11-19T12:33:51,Adobe DVA 2025,Adobe
+VideoLimiter.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VideoLimiter.aex,164808,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,12,2024-11-19T12:29:56,Adobe DVA 2025,Adobe
+Vignette.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\Vignette.aex,500168,MainEntry;PluginDataEntryFunction2,,2,2,2024-08-01T08:47:03,,
+VRChromaticAberration.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VRChromaticAberration.aex,671176,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,20,2024-11-19T12:33:46,Adobe DVA 2025,Adobe
+VRColorGradient.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VRColorGradient.aex,675784,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,20,2024-11-19T12:33:42,Adobe DVA 2025,Adobe
+VRConverter.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VRConverter.aex,677832,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,20,2024-11-19T12:34:01,Adobe DVA 2025,Adobe
+VRDenoise.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VRDenoise.aex,629192,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,19,2024-11-19T12:33:48,Adobe DVA 2025,Adobe
+VRDigitalGlitch.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VRDigitalGlitch.aex,693704,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,20,2024-11-19T12:33:44,Adobe DVA 2025,Adobe
+VRFractalNoise.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VRFractalNoise.aex,678856,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,20,2024-11-19T12:34:01,Adobe DVA 2025,Adobe
+VRGaussianBlur.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VRGaussianBlur.aex,673736,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,20,2024-11-19T12:33:57,Adobe DVA 2025,Adobe
+VRGlow.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VRGlow.aex,682952,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,20,2024-11-19T12:33:45,Adobe DVA 2025,Adobe
+VRPlaneToSphere.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VRPlaneToSphere.aex,640968,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,20,2024-11-19T12:33:43,Adobe DVA 2025,Adobe
+VRRotateSphere.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VRRotateSphere.aex,670664,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,20,2024-11-19T12:33:43,Adobe DVA 2025,Adobe
+VRSharpen.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VRSharpen.aex,628680,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,19,2024-11-19T12:33:45,Adobe DVA 2025,Adobe
+VRSphereToPlane.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\VRSphereToPlane.aex,707528,EffectMain;PluginDataEntryFunction;xGPUFilterEntry,,3,20,2024-11-19T12:34:04,Adobe DVA 2025,Adobe
+WarpoMatic.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\WarpoMatic.aex,76232,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:24,,
+Wave World.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Wave World.aex,189896,FilterMain;PluginDataEntryFunction,,2,12,2024-11-19T12:27:07,Adobe DVA 2025,Adobe
+Wave_Warp.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Wave_Warp.aex,190920,EffectMain;EffectMainExtra;PluginDataEntryFunction,,3,8,2024-11-19T12:29:38,Adobe DVA 2025,Adobe
+WideTime.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\CycoreFXHD\WideTime.aex,47048,MainEntry;PluginDataEntryFunction2,,2,7,2024-08-01T08:47:33,,
+Write_on.aex,.aex,PlugIns\(AfterEffectsLib)\Effects\Write_on.aex,50120,FilterMain;PluginDataEntryFunction,,2,7,2024-11-19T12:24:24,Adobe DVA 2025,Adobe
+AAF.prm,.prm,PlugIns\Common\AAF.prm,2931656,xProjectConverterEntry,,1,24,2024-11-19T12:36:55,Adobe DVA 2025,Adobe
+ALEProjectConverter.prm,.prm,PlugIns\Common\ALEProjectConverter.prm,242632,xProjectConverterEntry,,1,14,2024-11-19T12:30:29,Adobe DVA 2025,Adobe
+ExporterAIFF.prm,.prm,PlugIns\Common\ExporterAIFF.prm,112072,xSDKExport,,1,10,2024-11-19T12:27:34,Adobe DVA 2025,Adobe
+ExporterAVI.prm,.prm,PlugIns\Common\ExporterAVI.prm,303560,xSDKExport,,1,21,2024-11-19T12:30:53,Adobe DVA 2025,Adobe
+ExporterBMP.prm,.prm,PlugIns\Common\ExporterBMP.prm,92616,xSDKExport,,1,10,2024-11-19T12:30:41,Adobe DVA 2025,Adobe
+ExporterDPX.prm,.prm,PlugIns\Common\ExporterDPX.prm,220104,xSDKExport,,1,13,2024-11-19T12:27:34,Adobe DVA 2025,Adobe
+ExporterGIF.prm,.prm,PlugIns\Common\ExporterGIF.prm,137672,xSDKExport,,1,11,2024-11-19T12:30:43,Adobe DVA 2025,Adobe
+ExporterGIFStill.prm,.prm,PlugIns\Common\ExporterGIFStill.prm,131016,xSDKExport,,1,12,2024-11-19T12:30:43,Adobe DVA 2025,Adobe
+ExporterJPEG.prm,.prm,PlugIns\Common\ExporterJPEG.prm,185288,xSDKExport,,1,12,2024-11-19T12:27:36,Adobe DVA 2025,Adobe
+ExporterMP3.prm,.prm,PlugIns\Common\ExporterMP3.prm,132040,xSDKExport,,1,12,2024-11-19T12:27:37,Adobe DVA 2025,Adobe
+ExporterMPEG2.prm,.prm,PlugIns\Common\ExporterMPEG2.prm,740808,xSDKExport,,1,21,2024-11-19T12:29:49,Adobe DVA 2025,Adobe
+ExporterMPEG4.prm,.prm,PlugIns\Common\ExporterMPEG4.prm,1302472,xSDKExport,,1,26,2024-11-19T12:31:17,Adobe DVA 2025,Adobe
+ExporterMPEGPreview.prm,.prm,PlugIns\Common\ExporterMPEGPreview.prm,275400,xSDKExport,,1,19,2024-11-19T12:34:00,Adobe DVA 2025,Adobe
+ExporterMXF.prm,.prm,PlugIns\Common\ExporterMXF.prm,965064,xSDKExport,,1,18,2024-11-19T12:31:21,Adobe DVA 2025,Adobe
+ExporterP2.prm,.prm,PlugIns\Common\ExporterP2.prm,705992,xSDKExport,,1,21,2024-11-19T12:30:55,Adobe DVA 2025,Adobe
+ExporterPNG.prm,.prm,PlugIns\Common\ExporterPNG.prm,349128,xSDKExport,,1,16,2024-11-19T12:27:36,Adobe DVA 2025,Adobe
+ExporterQuickTimeHost.prm,.prm,PlugIns\Common\ExporterQuickTimeHost.prm,1020872,xSDKExport,,1,21,2024-11-19T12:31:23,Adobe DVA 2025,Adobe
+ExporterTarga.prm,.prm,PlugIns\Common\ExporterTarga.prm,100808,xSDKExport,,1,9,2024-11-19T12:27:33,Adobe DVA 2025,Adobe
+ExporterTIFF.prm,.prm,PlugIns\Common\ExporterTIFF.prm,106440,xSDKExport,,1,8,2024-11-19T12:27:54,Adobe DVA 2025,Adobe
+ExporterUncompressed.prm,.prm,PlugIns\Common\ExporterUncompressed.prm,161224,xSDKExport,,1,12,2024-11-19T12:30:44,Adobe DVA 2025,Adobe
+ExporterWave.prm,.prm,PlugIns\Common\ExporterWave.prm,248264,xSDKExport,,1,16,2024-11-19T12:30:44,Adobe DVA 2025,Adobe
+ExporterWindowsMedia.prm,.prm,PlugIns\Common\ExporterWindowsMedia.prm,440776,xSDKExport,,1,14,2024-11-19T12:30:44,Adobe DVA 2025,Adobe
+ExporterXDCAMHD.prm,.prm,PlugIns\Common\ExporterXDCAMHD.prm,2039752,xSDKExport,,1,24,2024-11-19T12:30:56,Adobe DVA 2025,Adobe
+FCPXProjectConverter.prm,.prm,PlugIns\Common\FCPXProjectConverter.prm,6623176,xProjectConverterEntry;xProjectConverterEntryWithAAFSupport,importFCPXML,3,38,2024-11-19T12:30:14,Adobe DVA 2025,Adobe
+IMFProjectConverter.prm,.prm,PlugIns\Common\IMFProjectConverter.prm,255944,xProjectConverterEntry,,1,16,2024-11-19T12:32:08,Adobe DVA 2025,Adobe
+ImporterAIDE.prm,.prm,PlugIns\Common\ImporterAIDE.prm,85960,xImportEntry,,20,12,2024-11-19T12:27:26,Adobe DVA 2025,Adobe
+ImporterAIEPS.prm,.prm,PlugIns\Common\ImporterAIEPS.prm,483784,xImportEntry,,1,15,2024-11-19T12:27:32,Adobe DVA 2025,Adobe
+ImporterAIFF.prm,.prm,PlugIns\Common\ImporterAIFF.prm,180680,xImportEntry,,1,16,2024-11-19T12:28:08,Adobe DVA 2025,Adobe
+ImporterARRIRAW.prm,.prm,PlugIns\Common\ImporterARRIRAW.prm,456648,xImportEntry,,1,20,2024-11-19T12:31:33,Adobe DVA 2025,Adobe
+ImporterAVI.prm,.prm,PlugIns\Common\ImporterAVI.prm,510408,xImportEntry,,1,20,2024-11-19T12:30:33,Adobe DVA 2025,Adobe
+ImporterBarsAndTone.prm,.prm,PlugIns\Common\ImporterBarsAndTone.prm,239048,PluginDataEntryFunction;xImportEntry,,2,17,2024-11-19T12:29:29,Adobe DVA 2025,Adobe
+ImporterBlackMatte.prm,.prm,PlugIns\Common\ImporterBlackMatte.prm,30664,PluginDataEntryFunction;xImportEntry,,2,8,2024-11-19T12:30:33,Adobe DVA 2025,Adobe
+ImporterCaptioning.prm,.prm,PlugIns\Common\ImporterCaptioning.prm,138696,xImportEntry,,1,10,2024-11-19T12:27:36,Adobe DVA 2025,Adobe
+ImporterColorMatte.prm,.prm,PlugIns\Common\ImporterColorMatte.prm,41416,xImportEntry,,1,10,2024-11-19T12:30:33,Adobe DVA 2025,Adobe
+ImporterDirectShow.prm,.prm,PlugIns\Common\ImporterDirectShow.prm,112584,xImportEntry,,1,13,2024-11-19T12:30:34,Adobe DVA 2025,Adobe
+ImporterDPX.prm,.prm,PlugIns\Common\ImporterDPX.prm,214472,xImportEntry,,1,17,2024-11-19T12:30:36,Adobe DVA 2025,Adobe
+ImporterF65.prm,.prm,PlugIns\Common\ImporterF65.prm,5983688,xImportEntry,,1,38,2024-11-19T12:31:16,Adobe DVA 2025,Adobe
+ImporterFastMPEG.prm,.prm,PlugIns\Common\ImporterFastMPEG.prm,308680,xImportEntry,,1,17,2024-11-19T12:30:39,Adobe DVA 2025,Adobe
+ImporterFFMPEG.prm,.prm,PlugIns\Common\ImporterFFMPEG.prm,546760,xImportEntry,,1,23,2024-11-19T12:31:11,Adobe DVA 2025,Adobe
+ImporterFrameGen.prm,.prm,PlugIns\Testing\ImporterFrameGen.prm,406472,xImportEntry,,1,18,2024-11-19T12:29:30,Adobe DVA 2025,Adobe
+ImporterGraphics.prm,.prm,PlugIns\Common\ImporterGraphics.prm,30664,PluginDataEntryFunction;xImportEntry,,2,8,2024-11-19T12:30:35,Adobe DVA 2025,Adobe
+ImporterJPEG.prm,.prm,PlugIns\Common\ImporterJPEG.prm,691656,xImportEntry,,47,16,2024-11-19T12:31:09,Adobe DVA 2025,Adobe
+ImporterLeader.prm,.prm,PlugIns\Common\ImporterLeader.prm,1768904,xImportEntry,,1,17,2024-11-19T12:30:38,Adobe DVA 2025,Adobe
+ImporterLumetri.prm,.prm,PlugIns\Common\ImporterLumetri.prm,4255688,xImportEntry,,1,33,2024-11-19T12:30:36,Adobe DVA 2025,Adobe
+ImporterMP3.prm,.prm,PlugIns\Common\ImporterMP3.prm,125384,xImportEntry,,1,14,2024-11-19T12:28:08,Adobe DVA 2025,Adobe
+ImporterMP4.prm,.prm,PlugIns\Common\ImporterMP4.prm,2108872,xImportEntry,,1,31,2024-11-19T12:31:24,Adobe DVA 2025,Adobe
+ImporterMPEG.prm,.prm,PlugIns\Common\ImporterMPEG.prm,1592776,xImportEntry,,1,33,2024-11-19T12:31:28,Adobe DVA 2025,Adobe
+ImporterMultiStill.prm,.prm,PlugIns\Common\ImporterMultiStill.prm,65480,xImportEntry,,1,16,2024-11-19T12:30:36,Adobe DVA 2025,Adobe
+ImporterMXF.prm,.prm,PlugIns\Common\ImporterMXF.prm,9673672,xImportEntry,,1,42,2024-11-19T12:31:34,Adobe DVA 2025,Adobe
+ImporterPhotoshopProxy.prm,.prm,PlugIns\Common\ImporterPhotoshopProxy.prm,217544,xImportEntry,,1,15,2024-11-19T12:30:36,Adobe DVA 2025,Adobe
+ImporterPNG.prm,.prm,PlugIns\Common\ImporterPNG.prm,299976,xImportEntry,,1,18,2024-11-19T12:31:11,Adobe DVA 2025,Adobe
+ImporterQuickTime.prm,.prm,PlugIns\Common\ImporterQuickTime.prm,2771912,xImportEntry,,1,41,2024-11-19T12:31:25,Adobe DVA 2025,Adobe
+ImporterRED.prm,.prm,PlugIns\Common\ImporterRED.prm,3111880,xImportEntry,,1,24,2024-11-19T12:31:23,Adobe DVA 2025,Adobe
+ImporterSensorManager.prm,.prm,PlugIns\Common\ImporterSensorManager.prm,161736,xImportEntry,,1,13,2024-11-19T12:27:54,Adobe DVA 2025,Adobe
+ImporterSVG.prm,.prm,PlugIns\Common\ImporterSVG.prm,470472,xImportEntry,,1,13,2024-11-19T12:27:30,Adobe DVA 2025,Adobe
+ImporterSyntheticCaption.prm,.prm,PlugIns\Common\ImporterSyntheticCaption.prm,29640,PluginDataEntryFunction;xImportEntry,,2,7,2024-11-19T12:27:25,Adobe DVA 2025,Adobe
+ImporterSyntheticTranscript.prm,.prm,PlugIns\Common\ImporterSyntheticTranscript.prm,29640,PluginDataEntryFunction;xImportEntry,,2,7,2024-11-19T12:27:32,Adobe DVA 2025,Adobe
+ImporterTarga.prm,.prm,PlugIns\Common\ImporterTarga.prm,63432,xImportEntry,,1,11,2024-11-19T12:30:36,Adobe DVA 2025,Adobe
+ImporterTiff.prm,.prm,PlugIns\Common\ImporterTiff.prm,70600,xImportEntry,,1,12,2024-11-19T12:30:38,Adobe DVA 2025,Adobe
+ImporterTransparentMatte.prm,.prm,PlugIns\Common\ImporterTransparentMatte.prm,30664,PluginDataEntryFunction;xImportEntry,,2,8,2024-11-19T12:30:38,Adobe DVA 2025,Adobe
+ImporterWave.prm,.prm,PlugIns\Common\ImporterWave.prm,207304,xImportEntry,,1,17,2024-11-19T12:30:40,Adobe DVA 2025,Adobe
+ImporterWindowsMedia.prm,.prm,PlugIns\Common\ImporterWindowsMedia.prm,203208,xImportEntry,,1,15,2024-11-19T12:30:43,Adobe DVA 2025,Adobe
+ImporterXDCAMEX.prm,.prm,PlugIns\Common\ImporterXDCAMEX.prm,442312,xImportEntry,,1,19,2024-11-19T12:31:39,Adobe DVA 2025,Adobe
+OpenEXR.prm,.prm,PlugIns\Common\OpenEXR.prm,3199944,xImportEntry;xSDKExport,,2,12,2023-12-07T23:06:57,,
+OTIOProjectConverter.prm,.prm,PlugIns\Common\OTIOProjectConverter.prm,833992,xProjectConverterEntry,,1,22,2024-11-19T12:36:49,Adobe DVA 2025,Adobe
+PlayerMediaCore.prm,.prm,PlugIns\Common\PlayerMediaCore.prm,1204168,xPlayEntry;xRendererEntry,,2,28,2024-11-19T12:33:31,Adobe DVA 2025,Adobe
+TransmitDesktopAudio.prm,.prm,PlugIns\Common\TransmitDesktopAudio.prm,37320,xTransmitEntry,,1,8,2024-11-19T12:27:35,Adobe DVA 2025,Adobe
+TransmitFullScreen.prm,.prm,PlugIns\Common\TransmitFullScreen.prm,133064,xTransmitEntry,,1,11,2024-11-19T12:31:39,Adobe DVA 2025,Adobe
+TransmitHeadsUpDisplay.prm,.prm,PlugIns\Common\TransmitHeadsUpDisplay.prm,3014600,xTransmitEntry,,1,29,2024-11-19T12:31:43,Adobe DVA 2025,Adobe
+TransmitScopes.prm,.prm,PlugIns\Common\TransmitScopes.prm,3034568,xTransmitEntry,,1,28,2024-11-19T12:31:43,Adobe DVA 2025,Adobe
+TransmitSRT.prm,.prm,PlugIns\Common\TransmitSRT.prm,5791176,xTransmitEntry,,1,34,2024-11-19T12:30:12,Adobe DVA 2025,Adobe
+TransmitTest.prm,.prm,PlugIns\Testing\TransmitTest.prm,188360,xTransmitEntry,,1,15,2024-11-19T12:31:29,Adobe DVA 2025,Adobe
+Wraptor.prm,.prm,PlugIns\Common\Wraptor.prm,4055496,xSDKExport,,296,4,2014-11-06T21:35:20,,
+Radar.vst3,.vst3,PlugIns\Common\VST3\Radar.vst3,2248648,,ExitDll;GetPluginFactory;InitDll,3,13,2019-05-03T05:30:43,"Loudness Radar""",TC Electronic

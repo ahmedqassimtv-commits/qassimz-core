@@ -1,0 +1,953 @@
+﻿path,size,description,company,product,file_version,original,copyright
+AAFCOAPI.dll,4549576,Advanced Authoring Format API,AAF Association,AAF-SDK,1.2.0.0,AAFCOAPI.dll,Copyright Â© 1998-2018
+ACE.dll,1302984,Adobe Color Engine,Adobe Systems Incorporated,ACE 2024/10/30-09:32:47,6.0.0.55855,ACE.dll,Copyright 1987 Adobe Inc. All rights reserved.
+ACEWrapper.dll,149448,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ACEWrapper.dll,Copyright 1991-2024 Adobe. All rights reserved.
+AGM.dll,7081928,Adobe Graphics Manager,Adobe Systems Incorporated,AGM 2024/10/30-09:32:47,7.0.1.55855,AGM.dll,Copyright 1987 Adobe Inc. All rights reserved.
+AID.dll,2867656,AID DLL,Adobe Inc.,AID DLL,1.0.0.33,AID.dll,© 2021 Adobe. All rights reserved.
+AIDE.dll,11130824,Adobe Image Decode Encode Library,Adobe Inc,AIDE 2023/02/17-10:44:58,5.2.0.52558,AIDE.dll,Copyright 1987 Adobe Inc. All Rights Reserved.
+AMEAppFoundation.dll,412104,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AMEAppFoundation.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ARE.dll,350664,Adobe Raster Express,Adobe Systems Incorporated,ARE 2024/10/30-09:32:47,4.0.0.55855,ARE.dll,Copyright 1987 Adobe Inc. All rights reserved.
+ASLFoundation.dll,294344,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ASLFoundation.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ATEWrapper.dll,6052296,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ATEWrapper.dll,Copyright 1991-2024 Adobe. All rights reserved.
+AVCIntraEncoder.dll,965576,AVC-Intra Encoder Dynamic Link Library,"Panasonic Co.,Ltd",AVC-Intra Encoder Dynamic Link Library,"1, 51, 9, 824",AVCIntraEncoder.dll,"(C) Panasonic Co.,Ltd. All rights reserved."
+AVIWriter.dll,72648,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AVIWriter.dll,Copyright 1991-2024 Adobe. All rights reserved.
+AXE16SharedExpat.dll,170952,AXE Shared EXPAT (UTF-16 native),Adobe Systems Incorporated,AXE16SharedExpat 2022/12/13-13:20:11,6.0.0.52225,AXE16SharedExpat.dll,Copyright 1987 Adobe Inc. All rights reserved.
+AXE8SharedExpat.dll,168904,AXE Shared EXPAT (UTF-8 native),Adobe Systems Incorporated,AXE8SharedExpat 2022/12/13-13:20:11,6.0.0.52225,AXE8SharedExpat.dll,Copyright 1987 Adobe Inc. All rights reserved.
+AXEDOMCore.dll,744904,Adobe XML Engine: DOM Core,Adobe Systems Incorporated,AXEDOMCore 2022/12/13-13:20:11,6.0.0.52225,AXEDOMCore.dll,Copyright 1987 Adobe Inc. All rights reserved.
+AdbePM.dll,3637192,Adobe PatchMatch,Adobe Systems Incorporated,PatchMatch 2021/06/11:21:35:30,5.8.00,AdbePM.dll,© 2012-2014 Adobe Systems Incorporated
+Adobe Premiere Pro.exe,7632328,Adobe Premiere Pro 2025,Adobe,Adobe Premiere Pro 2025,25.1.0.73,Adobe Premiere Pro.exe,Copyright 1991-2024 Adobe. All rights reserved.
+AdobePDFL.dll,10358728,Adobe PDF Library,Adobe Inc,PDFL 2024/06/04-05:40:51,17.0.0.55020,AdobePDFL.dll,Copyright 1987 Adobe Inc. All rights reserved.
+AdobeSVGAGM.dll,390600,Adobe SVG AGM Library,Adobe Inc,AdobeSVGAGM,4.0.52545,AdobeSVGAGM.dll,Copyright 1987 Adobe Inc. All Rights Reserved.
+AdobeSensorManager.dll,987592,Adobe Sensor Manager5.0-s000 ( 64 bit ),Adobe Inc,Adobe Sensor Manager 2024/09/12-12:50:41,5.0.0.55593,AdobeSensorManager.dll,"Copyright 1987, Adobe Inc. All Rights Reserved."
+AdobeXMP.dll,1262024,Adobe XMP Core 9.0-c001 ( 64 bit ),Adobe Inc,Adobe XMP Core 2024/02/06-08:36:10,9.0.1.54382,AdobeXMP.dll,Copyright 1987 Adobe Inc. All rights reserved.
+AdobeXMPCompareAndMerge.dll,773064,Adobe XMP CompareAndMerge 5.0-m000 ( 64 bit ),Adobe Inc,Adobe XMP CompareAndMerge 2024/02/06-08:36:10,5.0.0.54382,AdobeXMPCompareAndMerge.dll,Copyright 1987 Adobe Inc. All rights reserved.
+AdobeXMPFiles.dll,1380808,Adobe XMP Files 9.1-f000 ( 64 bit ),Adobe Inc,Adobe XMP Files 2024/02/06-08:36:10,9.1.0.54382,AdobeXMPFiles.dll,Copyright 1987 Adobe Inc. All rights reserved.
+AdobeXMPScript.dll,141256,Adobe XMP Script 8.0-s000 ( 64 bit ),Adobe Inc,Adobe XMP Script 2024/02/06-08:36:10,8.0.0.54382,AdobeXMPScript.dll,Copyright 1987 Adobe Inc. All rights reserved.
+ArriImageSdk.7.dll,15784392,ARRI Image Software Development Kit,,ArriImageSdk,7.1.1,,
+AudioFilterHost.dll,408008,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AudioFilterHost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+AudioRenderer.dll,1183176,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AudioRenderer.dll,Copyright 1991-2024 Adobe. All rights reserved.
+AudioSupport.dll,591304,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AudioSupport.dll,Copyright 1991-2024 Adobe. All rights reserved.
+BEE.dll,22925256,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,BEE.dll,Copyright 1991-2024 Adobe. All rights reserved.
+BEZ.dll,96200,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,BEZ.dll,Copyright 1991-2024 Adobe. All rights reserved.
+BIB.dll,139720,Bravo Interface Binder,Adobe Systems Incorporated,BIB 2024/10/30-09:32:47,4.0.0.55855,BIB.dll,Copyright 1987 Adobe Inc. All rights reserved.
+BIBUtils.dll,170952,Bravo Interface Binder Utilities,Adobe Systems Incorporated,BIBUtils 2024/10/30-09:32:47,4.0.0.55855,BIBUtils.dll,Copyright 1987 Adobe Inc. All rights reserved.
+Backend.dll,33338312,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Backend.dll,Copyright 1991-2024 Adobe. All rights reserved.
+Batch.dll,3608008,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Batch.dll,Copyright 1991-2024 Adobe. All rights reserved.
+CCLibrariesSupport.dll,121800,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,CCLibrariesSupport.dll,Copyright 1991-2024 Adobe. All rights reserved.
+CEPHtmlEngine\CEPHtmlEngine.exe,4860872,Adobe CEP HTML Engine,Adobe Inc,Adobe CEP HTML Engine,12.0.1,CEPHtmlEngine.exe,"Copyright 2019, Adobe Inc"
+CEPHtmlEngine\chrome_elf.dll,826312,Chromium,The Chromium Authors,Chromium,99.0.4844.84,chrome_elf.dll,Copyright 2022 The Chromium Authors. All rights reserved.
+CEPHtmlEngine\d3dcompiler_47.dll,4895184,Direct3D HLSL Compiler for Redistribution,Microsoft Corporation,Microsoft® Windows® Operating System,10.0.22000.194 (WinBuild.160101.0800),d3dcompiler_47.dll,© Microsoft Corporation. All rights reserved.
+CEPHtmlEngine\libEGL.dll,210376,ANGLE libEGL Dynamic Link Library,,ANGLE libEGL Dynamic Link Library,2.1.17747 git hash: 29b222a3c07c,libEGL.dll,Copyright (C) 2015 Google Inc.
+CEPHtmlEngine\libGLESv2.dll,6026696,ANGLE libGLESv2 Dynamic Link Library,,ANGLE libGLESv2 Dynamic Link Library,2.1.17747 git hash: 29b222a3c07c,libGLESv2.dll,Copyright (C) 2015 Google Inc.
+CEPHtmlEngine\libcef.dll,169632200,Chromium Embedded Framework (CEF) Dynamic Link Library,,Chromium Embedded Framework (CEF) Dynamic Link Library,99.2.15+g71e9523+chromium-99.0.4844.84,libcef.dll,Copyright (C) 2022 The Chromium Embedded Framework Authors
+CEPHtmlEngine\node.dll,15866312,Node.js build for NW.js,The NW.js Community,nwjs,0.63.2,node.dll,"Copyright 2018, The NW.js community and The Chromium Authors. All rights reserve"
+CEPHtmlEngine\swiftshader\libEGL.dll,225736,SwiftShader libEGL 32-bit Dynamic Link Library,,SwiftShader libEGL Dynamic Link Library,4.6.6.6,libEGL.dll,Copyright (C) 2016 Google Inc.
+CEPHtmlEngine\swiftshader\libGLESv2.dll,2460616,SwiftShader libGLESv2 32-bit Dynamic Link Library,,SwiftShader libGLESv2 Dynamic Link Library,4.6.6.6,libGLESv2.dll,Copyright (C) 2016 Google Inc.
+CESScalingLib.dll,8830408,CINEMA EOS,CANON INC.,CESScalingLib.dll,1.0.0.1,CESScalingLib.dll,(c)Copyright CANON INC. 2012-2022
+CFHDDecoder64.dll,1496008,CineForm Decoder DLL,CineForm Inc.,GoProCSPro,"9, 0, 5, 682",CFHDDecoder.dll,Copyright © 2001-2014 GoPro Inc.
+CFHDEncoder64.dll,1788872,CineForm Encoder DLL,CineForm Inc.,GoProCSPro,"9, 0, 5, 682",CFHDEncoder.dll,Copyright © 2001-2014 GoPro Inc.
+COR.dll,848840,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,COR.dll,Copyright 1991-2024 Adobe. All rights reserved.
+CRClient.dll,478152,Adobe Crash Reporter Client DLL,Adobe Inc.,Adobe Crash Reporter Client DLL,4.7.0.0,CRClient.dll,Copyright 2020 Adobe.All Rights Reserved.
+CRWindowsClientService.exe,362440,Adobe Crash Reporter Service,Adobe Inc.,Adobe Crash Reporter Service,4.7.0.0,CRWindowsClientService.exe,Copyright 2020 Adobe.All Rights Reserved.
+CloudServices.dll,175560,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,CloudServices.dll,Copyright 1991-2024 Adobe. All rights reserved.
+CodecSupport.dll,3988936,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,CodecSupport.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ColorSpaceConverter.dll,1446856,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ColorSpaceConverter.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ControlSurface.dll,890824,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ControlSurface.dll,Copyright 1991-2024 Adobe. All rights reserved.
+CoolType.dll,4246984,CoolType Typography Engine,Adobe Systems Incorporated,CoolType 2024/10/30-09:32:47,8.2.0.55855,CoolType.dll,Copyright 1987 Adobe Inc. All rights reserved. 
+CrmSdk.dll,7246280,CINEMA EOS,CANON INC.,CrmSdk.dll,2.9.0.4,CrmSdk.dll,© CANON INC. 2012-2024
+DNxHR.dll,5647816,[manual dev build],"Avid Technology, Inc.",DNx Codec,2.7.0.10,DNxHR.dll,"Copyright © 2021 by Avid Technology, Inc."
+DQomfToolkit64.dll,901576,omfToolkitd,Diaquest Products LLC.,Diaquest omfToolkitd,"8, 0, 11, 1013",omfToolkitd.dll,Copyright © 2001 Avid and Copyright © 2008 Diaquest Products LLC.
+DStorage.dll,564168,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,DStorage.dll,Copyright 1991-2024 Adobe. All rights reserved.
+Dialogs.dll,8924104,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Dialogs.dll,Copyright 1991-2024 Adobe. All rights reserved.
+DirectML.dll,18527688,DirectML Library,Microsoft Corporation,DirectML Redistributable Library,1.15.2+240822-1847.1.1.15.2.2b1544e,DirectML.dll,© Microsoft Corporation. All rights reserved.
+DirectManipulation.dll,2233288,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,DirectManipulation.dll,Copyright 1991-2024 Adobe. All rights reserved.
+DisplaySurface.dll,1879496,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,DisplaySurface.dll,Copyright 1991-2024 Adobe. All rights reserved.
+DynamicLinkMedia.dll,865736,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,DynamicLinkMedia.dll,Copyright 1991-2024 Adobe. All rights reserved.
+EAClient.dll,11004360,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,EAClient.dll,Copyright 1991-2024 Adobe. All rights reserved.
+EAMedia.dll,1544648,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,EAMedia.dll,Copyright 1991-2024 Adobe. All rights reserved.
+EAPrBridge.dll,2113992,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,EAPrBridge.dll,Copyright 1991-2024 Adobe. All rights reserved.
+EAProjectBridge.dll,6662088,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,EAProjectBridge.dll,Copyright 1991-2024 Adobe. All rights reserved.
+EncoderHost.dll,3367368,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,EncoderHost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ExportSettings.dll,3161032,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExportSettings.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ExporterHost.dll,1976264,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterHost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+FILE.dll,283080,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,FILE.dll,Copyright 1991-2024 Adobe. All rights reserved.
+FLO.dll,301000,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,FLO.dll,Copyright 1991-2024 Adobe. All rights reserved.
+FLT.dll,1422280,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,FLT.dll,Copyright 1991-2024 Adobe. All rights reserved.
+FRP.dll,1618376,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,FRP.dll,Copyright 1991-2024 Adobe. All rights reserved.
+Frontend.dll,14793672,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Frontend.dll,Copyright 1991-2024 Adobe. All rights reserved.
+GPUAnalytics.dll,167880,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,GPUAnalytics.dll,Copyright 1991-2024 Adobe. All rights reserved.
+GPUFoundation.dll,2194888,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,GPUFoundation.dll,Copyright 1991-2024 Adobe. All rights reserved.
+GPUKernels.dll,127944,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,GPUKernels.dll,Copyright 1991-2024 Adobe. All rights reserved.
+GPUSniffer.exe,118216,Adobe GPUSniffer 2025,Adobe,Adobe GPUSniffer 2025,25.1.0.73,GPUSniffer.exe,Copyright 1991-2024 Adobe. All rights reserved.
+HSL.dll,20127176,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HSL.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerAudioClipMixer.dll,874440,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerAudioClipMixer.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerAudioMiniMixer.dll,145864,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerAudioMiniMixer.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerAudioMixer.dll,1330632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerAudioMixer.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerCSXS.dll,233928,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerCSXS.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerColor.dll,2658760,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerColor.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerEffectControls.dll,4447176,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerEffectControls.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerEffects.dll,1247176,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerEffects.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerEssentialSound.dll,735176,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerEssentialSound.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerEvents.dll,178632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerEvents.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerGetProperties.dll,248776,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerGetProperties.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerGraphics.dll,87496,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerGraphics.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerHistory.dll,597448,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerHistory.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerInfo.dll,486344,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerInfo.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerMarkerList.dll,662472,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerMarkerList.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerMediaBrowser.dll,1214408,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerMediaBrowser.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerMetadataEditor.dll,403400,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerMetadataEditor.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerProgramMonitor.dll,2735048,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerProgramMonitor.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerProject.dll,3912648,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerProject.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerProperties.dll,219080,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerProperties.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerScopes.dll,373704,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerScopes.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerSearch.dll,61896,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerSearch.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerSharedProjects.dll,1600968,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerSharedProjects.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerSourceMonitor.dll,2917832,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerSourceMonitor.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerTimecode.dll,465352,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerTimecode.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerTimeline.dll,5024200,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerTimeline.dll,Copyright 1991-2024 Adobe. All rights reserved.
+HandlerTools.dll,946632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,HandlerTools.dll,Copyright 1991-2024 Adobe. All rights reserved.
+IPPMPEGDecoder.dll,859592,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,IPPMPEGDecoder.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ImageRenderer.dll,2326984,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImageRenderer.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ImmersiveVideo.dll,486856,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImmersiveVideo.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ImporterHost.dll,4257736,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterHost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ImporterREDServer.exe,143816,Adobe ImporterREDServer 2025,Adobe,Adobe ImporterREDServer 2025,25.1.0.73,ImporterREDServer.exe,Copyright 1991-2024 Adobe. All rights reserved.
+IngestCore.dll,3024328,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,IngestCore.dll,Copyright 1991-2024 Adobe. All rights reserved.
+IngestDialog.dll,2629576,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,IngestDialog.dll,Copyright 1991-2024 Adobe. All rights reserved.
+IngestGlue.dll,394184,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,IngestGlue.dll,Copyright 1991-2024 Adobe. All rights reserved.
+JP2KLib.dll,672712,Adobe JPEG2000 Core Library,Adobe Inc,JP2KLib 2023/02/06-19:10:37,4.0.0.52498,JP2KLib.dll,Copyright 1987 Adobe Inc. All Rights Reserved.
+LIST.dll,61896,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,LIST.dll,Copyright 1991-2024 Adobe. All rights reserved.
+LUTEngine.dll,4686280,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,LUTEngine.dll,Copyright 1991-2024 Adobe. All rights reserved.
+LUTManager.dll,205768,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,LUTManager.dll,Copyright 1991-2024 Adobe. All rights reserved.
+LibLTCWrapper.dll,51144,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,LibLTCWrapper.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MBCProvider.dll,1585608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MBCProvider.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MC.dll,400840,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MC.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MCSpeechToText.dll,2564552,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MCSpeechToText.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MCSupport.dll,342984,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MCSupport.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MEE.dll,1590216,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MEE.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MLAnalyzerHost.dll,1144264,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MLAnalyzerHost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MLFeatureWrappers.dll,3139016,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MLFeatureWrappers.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MLFoundation.dll,8373192,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MLFoundation.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MOG_Framework_1.1.12.dll,305096,MOG_Framework,MOG,MOG_Framework,"1,1,12",,Copyright (C) MOG 2003
+MPS.dll,4921800,Modular Parsing System,Adobe Systems Incorporated,MPS 2023/02/16-16:16:44,9.0.0.52553,MPS.dll,Copyright 1987 Adobe Inc. All rights reserved.
+MSDK_Pro_1.1.12.dll,8527304,mSDK,MOG Technologies,mSDK,"1,1,12",,Copyright (C) MOG Technologies 2021
+MSK.dll,741320,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MSK.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MachineLearningUtilities.dll,880584,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MachineLearningUtilities.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MediaCoreUI.dll,354248,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MediaCoreUI.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MediaFoundation.dll,2175944,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MediaFoundation.dll,Copyright 1991-2024 Adobe. All rights reserved.
+MediaUtils.dll,230856,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MediaUtils.dll,Copyright 1991-2024 Adobe. All rights reserved.
+Memory.dll,29640,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Memory.dll,Copyright 1991-2024 Adobe. All rights reserved.
+Mezzanine.dll,28967368,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Mezzanine.dll,Copyright 1991-2024 Adobe. All rights reserved.
+OCIOAPIProvider.dll,30664,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,OCIOAPIProvider.dll,Copyright 1991-2024 Adobe. All rights reserved.
+OM.dll,640968,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,OM.dll,Copyright 1991-2024 Adobe. All rights reserved.
+OpticalFlow.dll,1043400,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,OpticalFlow.dll,Copyright 1991-2024 Adobe. All rights reserved.
+P.dll,192968,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,P.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PF.dll,4666824,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PF.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PIN.dll,4526536,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PIN.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PLUG.dll,150472,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PLUG.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PProDynamicLinkServer.dll,1570248,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PProDynamicLinkServer.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PProHeadless.exe,214472,Adobe PProHeadless 2025,Adobe,Adobe PProHeadless 2025,25.1.0.73,PProHeadless.exe,Copyright 1991-2024 Adobe. All rights reserved.
+PR.dll,160712,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PR.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PREF.dll,159176,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PREF.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PREM.dll,397768,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PREM.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PRM.dll,38344,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PRM.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PlatformAudioCodecs.dll,586184,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PlatformAudioCodecs.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PlayerHost.dll,1583560,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PlayerHost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\(AdobePSL)\extensions\FastCore.8BX,75720,Adobe Photoshop,Adobe,Adobe Photoshop 2023,24.4,FastCore.8BX,Copyright 1992-2023 Adobe.
+PlugIns\(AfterEffectsLib)\(AdobePSL)\extensions\HalideBottlenecks.8BX,8200136,Adobe Photoshop,Adobe,Adobe Photoshop 2023,24.4,HalideBottlenecks.8BX,Copyright 2017-2023 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\(AdobePSL)\extensions\MMXCore.8BX,493000,Adobe Photoshop,Adobe,Adobe Photoshop 2023,24.4,MMXCore.8BX,© 1996-2023 Adobe Systems Incorporated.
+PlugIns\(AfterEffectsLib)\(AdobePSL)\extensions\MultiProcessor Support.8BX,753096,Adobe Photoshop,Adobe,Adobe Photoshop 2023,24.4,Multiprocessor Support.8BX,Copyright 1992-2023 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\3D Camera Tracker.aex,1994184,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,3D Camera Tracker.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\3DGlasses.aex,78280,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,3DGlasses.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\AddGrain.aex,661448,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AddGrain.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Alpha_Levels.aex,50632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Alpha_Levels.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ApplyColorLUT.aex,550344,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ApplyColorLUT.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Arithmetic.aex,41416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Arithmetic.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\AudSpect.aex,220104,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AudSpect.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\AudWave.aex,171976,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AudWave.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Aud_BT.aex,50120,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Aud_BT.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Aud_Delay.aex,51656,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Aud_Delay.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Aud_Flange.aex,51656,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Aud_Flange.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Aud_HiLo.aex,52168,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Aud_HiLo.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Aud_Mixer.aex,40904,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Aud_Mixer.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Aud_Modulator.aex,45512,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Aud_Modulator.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Aud_ParamEQ.aex,72136,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Aud_ParamEQ.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Aud_Reverb.aex,62920,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Aud_Reverb.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Aud_Reverse.aex,39880,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Aud_Reverse.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Aud_Tone.aex,57288,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Aud_Tone.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\AutoColor.aex,155080,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AutoColor.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\AutoContrast.aex,155080,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AutoContrast.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\AutoLevels.aex,155080,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AutoLevels.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Aux_Channel_Extract.aex,60872,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Aux_Channel_Extract.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\B-C.aex,38856,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,B-C.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Basic_3D.aex,60360,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Basic_3D.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Basic_Text.aex,577992,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Basic_Text.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Beam.aex,155080,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Beam.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Bevel_Alpha.aex,49096,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Bevel_Alpha.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Bevel_Edges.aex,42440,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Bevel_Edges.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\BezWarp_New.aex,147912,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,BezWarp_New.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Bilateral.aex,665032,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Bilateral.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Blend.aex,43464,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Blend.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Block_Dissolve.aex,151496,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Block_Dissolve.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Box_Blur.aex,167368,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Box_Blur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Broadcast_Colors.aex,43976,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Broadcast_Colors.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Brush_Strokes.aex,44488,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Brush_Strokes.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Bulge.aex,59848,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Bulge.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Calculations.aex,43976,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Calculations.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\CannedWarp.aex,175048,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,CannedWarp.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Card Dance.aex,219592,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Card Dance.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Card Wipe.aex,219080,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Card Wipe.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Cartoon.aex,92616,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Cartoon.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Caustics.aex,233416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Caustics.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\CellPattern.aex,64968,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,CellPattern.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ChangeToColor.aex,52168,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ChangeToColor.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Change_Color.aex,132552,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Change_Color.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ChannelCombiner.aex,190920,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ChannelCombiner.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Channel_Blur.aex,50632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Channel_Blur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Channel_Mixer.aex,50632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Channel_Mixer.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Checkerboard.aex,45512,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Checkerboard.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\CineonEffect.aex,123336,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,CineonEffect.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Circle.aex,47560,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Circle.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ColorAndContrast.aex,623560,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ColorAndContrast.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ColorLink.aex,46024,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ColorLink.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ColorShift.aex,4720072,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ColorShift.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ColorTexture.aex,338376,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ColorTexture.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Color_Balance.aex,38344,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Color_Balance.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Color_Balance_2.aex,50632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Color_Balance_2.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Color_Diff.aex,102856,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Color_Diff.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Color_Emboss.aex,157128,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Color_Emboss.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Color_HLS.aex,119240,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Color_HLS.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Color_Key.aex,45000,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Color_Key.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Color_Range.aex,98248,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Color_Range.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Colorama.aex,155080,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Colorama.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ColorsQuad.aex,152008,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ColorsQuad.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Compound_Arith.aex,45512,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Compound_Arith.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Compound_Blur.aex,56264,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Compound_Blur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Corner_Pin.aex,141768,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Corner_Pin.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Cryptomatte.aex,226760,Cryptomatte,,Cryptomatte,2.0,Cryptomatte_AE.rc,Copyright (C) 2018
+PlugIns\(AfterEffectsLib)\Effects\Curves.aex,980936,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Curves.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Deflicker.aex,58824,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Deflicker.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Depth_Field.aex,52680,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Depth_Field.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Depth_Matte.aex,48072,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Depth_Matte.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Difference.aex,42952,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Difference.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Difference2.aex,41416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Difference2.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\DirectionalBlur.aex,139208,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,DirectionalBlur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Displacement.aex,59848,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Displacement.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Drop_Shadow.aex,138184,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Drop_Shadow.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Dust.aex,91592,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Dust.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Echo.aex,53192,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Echo.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Ellipse.aex,149448,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Ellipse.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Emboss.aex,47560,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Emboss.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Equalize.aex,40904,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Equalize.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Exposure.aex,141768,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Exposure.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ExpressionControls.aex,47048,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExpressionControls.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Extract.aex,79304,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Extract.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\EyedropperFill.aex,41928,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,EyedropperFill.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Fast_Blur.aex,99784,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Fast_Blur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Fill.aex,137672,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Fill.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Find_Edges.aex,45512,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Find_Edges.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Foam.aex,465352,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Foam.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Fog_3d.aex,53704,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Fog_3d.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Fractal.aex,72136,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Fractal.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\FractalNoise.aex,313800,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,FractalNoise.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Gaussian_Blur.aex,47048,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Gaussian_Blur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Gaussian_Blur_MC.aex,86984,After Effects Plug-in,Adobe Systems Incorporated ,Adobe After Effects,25.1,Gaussian_Blur_MC.AEX,Copyright (c) 1992-2012 Adobe Systems Incorporated
+PlugIns\(AfterEffectsLib)\Effects\Glow.aex,89544,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Glow.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Gpg.aex,41416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Gpg.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Gradient_Wipe.aex,113608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Gradient_Wipe.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Grid.aex,46024,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Grid.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Grow_Bounds.aex,37320,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Grow_Bounds.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Hue_Sat.aex,95176,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Hue_Sat.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ID_Matte.aex,50632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ID_Matte.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Inner-Outer-Key.aex,88008,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Inner-Outer-Key.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Invert.aex,56776,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Invert.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Iris_Wipe.aex,52680,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Iris_Wipe.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Leave_Color.aex,40392,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Leave_Color.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Lens_Flare.aex,74696,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Lens_Flare.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Levels2.aex,324040,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Levels2.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Lightning.aex,63944,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Lightning.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Lightning2.aex,60360,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Lightning2.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Linear_CK.aex,103368,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Linear_CK.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Linear_Wipe.aex,198088,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Linear_Wipe.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Liquify.aex,298952,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Liquify.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Luma_Key.aex,44488,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Luma_Key.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Lumetri.aex,5396936,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Lumetri.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Magnify.aex,164808,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Magnify.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\MatchGrain.aex,264136,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MatchGrain.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Matte_Choker.aex,44488,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Matte_Choker.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Median.aex,69064,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Median.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Minimax.aex,194504,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Minimax.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Mirror.aex,102344,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Mirror.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Mosaic.aex,40392,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Mosaic.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\MshWrp_New.aex,180680,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MshWrp_New.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Noise.aex,174024,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Noise.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\NoiseAlpha.aex,50632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,NoiseAlpha.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\NoiseHLS.aex,61896,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,NoiseHLS.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\NoiseHLSAuto.aex,62920,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,NoiseHLSAuto.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Numbers.aex,580040,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Numbers.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\OCIOCDLTransform.aex,231368,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,OCIOCDLTransform.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\OCIOColorSpaceTransform.aex,328136,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,OCIOColorSpaceTransform.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\OCIODisplayTransform.aex,336328,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,OCIODisplayTransform.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\OCIOFileTransform.aex,223176,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,OCIOFileTransform.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\OCIOLookTransform.aex,334792,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,OCIOLookTransform.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Offset.aex,43976,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Offset.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\OpticsComp.aex,61384,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,OpticsComp.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\PSL_Adjustments.aex,746952,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PSL_Adjustments.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\PSL_Bevel_Emboss.aex,75720,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PSL_Bevel_Emboss.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\PSL_Drop_Shadow.aex,77768,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PSL_Drop_Shadow.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\PSL_Inner_Glow.aex,77768,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PSL_Inner_Glow.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\PSL_Inner_Shadow.aex,77768,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PSL_Inner_Shadow.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\PSL_Outer_Glow.aex,77256,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PSL_Outer_Glow.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\PSL_Solid_Fill.aex,37320,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PSL_Solid_Fill.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\PS_Arb_Map.aex,49096,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PS_Arb_Map.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\PaintBucket.aex,57288,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PaintBucket.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Particle_Playground.aex,831432,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Particle_Playground.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Path_Text.aex,631240,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Path_Text.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Photo Filter.aex,46024,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Photo Filter.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Polar.aex,50632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Polar.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Posterize.aex,118216,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Posterize.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Posterize_Time.aex,138184,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Posterize_Time.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ProfileToProfile.aex,565704,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ProfileToProfile.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\RadialShadow.aex,46024,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,RadialShadow.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Radial_Blur.aex,72648,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Radial_Blur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Radial_Wipe.aex,133576,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Radial_Wipe.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Radio_Waves.aex,177608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Radio_Waves.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Ramp.aex,138696,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Ramp.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\RemoveGrain.aex,259016,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,RemoveGrain.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Reshape_New.aex,89544,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Reshape_New.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Ripple.aex,55752,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Ripple.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\RollingShutter.aex,1095624,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,RollingShutter.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\RoughenEdges.aex,235464,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,RoughenEdges.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\SDK_Tester.aex,188360,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,SDK_Tester.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Scatter.aex,48072,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Scatter.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Scribble.aex,775112,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Scribble.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Set_Channels.aex,133064,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Set_Channels.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Set_Matte.aex,136648,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Set_Matte.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ShadowHighlight.aex,177608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ShadowHighlight.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\ShapeBlur.aex,75208,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ShapeBlur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Sharpen.aex,40904,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Sharpen.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Shatter.aex,362952,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Shatter.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Shift_Channels.aex,129480,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Shift_Channels.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Simple_Choker.aex,55752,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Simple_Choker.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\SmartBlur.aex,51656,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,SmartBlur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Smear_New.aex,67016,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Smear_New.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\SolidComposite.aex,46024,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,SolidComposite.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Spherize.aex,101320,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Spherize.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Spill.aex,49608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Spill.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Stabilizer.aex,1034184,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Stabilizer.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Strobe_Light.aex,140744,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Strobe_Light.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Stroke.aex,53704,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Stroke.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Texturize.aex,41416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Texturize.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Three_Way_Color_Corrector.aex,120264,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Three_Way_Color_Corrector.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Threshold.aex,50120,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Threshold.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Tile.aex,54216,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Tile.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Time_Displace.aex,48072,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Time_Displace.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Timecode.aex,531400,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Timecode.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Tint.aex,201160,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Tint.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Transform.aex,254408,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Transform.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Tritone.aex,121288,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Tritone.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\TurbulentDisplace.aex,103880,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TurbulentDisplace.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\TurbulentNoise.aex,99272,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TurbulentNoise.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Twirl.aex,206792,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Twirl.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Unmultiply.aex,46024,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Unmultiply.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Unsharp_Mask.aex,178632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Unsharp_Mask.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Upscale.aex,207304,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Upscale.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VRChromaticAberration.aex,671176,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VRChromaticAberration.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VRColorGradient.aex,675784,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VRColorGradient.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VRConverter.aex,677832,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VRConverter.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VRDenoise.aex,629192,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VRDenoise.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VRDigitalGlitch.aex,693704,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VRDigitalGlitch.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VRFractalNoise.aex,678856,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VRFractalNoise.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VRGaussianBlur.aex,673736,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VRGaussianBlur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VRGlow.aex,682952,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VRGlow.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VRPlaneToSphere.aex,640968,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VRPlaneToSphere.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VRRotateSphere.aex,670664,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VRRotateSphere.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VRSharpen.aex,628680,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VRSharpen.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VRSphereToPlane.aex,707528,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VRSphereToPlane.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VectorPaint.aex,120776,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VectorPaint.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Vegas.aex,161736,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Vegas.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Venetian_Blinds.aex,177096,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Venetian_Blinds.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\VideoLimiter.aex,164808,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VideoLimiter.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Wave World.aex,189896,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Wave World.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Wave_Warp.aex,190920,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Wave_Warp.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\Write_on.aex,50120,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Write_on.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5Concurrent.dll,37320,C++ Application Development Framework,The Qt Company Ltd.,Qt5Concurrent.dll,5.15.15.5121,Qt5Concurrent.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5Core.dll,6087112,C++ Application Development Framework,The Qt Company Ltd.,Qt5Core.dll,5.15.15.5121,Qt5Core.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5Gui.dll,6578120,C++ Application Development Framework,The Qt Company Ltd.,Qt5Gui.dll,5.15.15.5121,Qt5Gui.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5Multimedia.dll,765896,C++ Application Development Framework,The Qt Company Ltd.,Qt5Multimedia.dll,5.15.15.5121,Qt5Multimedia.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5MultimediaQuick.dll,129480,C++ Application Development Framework,The Qt Company Ltd.,Qt5MultimediaQuick.dll,5.15.15.5121,Qt5MultimediaQuick.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5MultimediaWidgets.dll,115144,C++ Application Development Framework,The Qt Company Ltd.,Qt5MultimediaWidgets.dll,5.15.15.5121,Qt5MultimediaWidgets.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5Network.dll,1328072,C++ Application Development Framework,The Qt Company Ltd.,Qt5Network.dll,5.15.15.5121,Qt5Network.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5OpenGL.dll,335304,C++ Application Development Framework,The Qt Company Ltd.,Qt5OpenGL.dll,5.15.15.5121,Qt5OpenGL.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5Qml.dll,3611592,C++ Application Development Framework,The Qt Company Ltd.,Qt5Qml.dll,5.15.15.5121,Qt5Qml.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5QmlModels.dll,446920,C++ Application Development Framework,The Qt Company Ltd.,Qt5QmlModels.dll,5.15.15.5121,Qt5QmlModels.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5QmlWorkerScript.dll,63432,C++ Application Development Framework,The Qt Company Ltd.,Qt5QmlWorkerScript.dll,5.15.15.5121,Qt5QmlWorkerScript.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5Quick.dll,4247496,C++ Application Development Framework,The Qt Company Ltd.,Qt5Quick.dll,5.15.15.5121,Qt5Quick.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5QuickControls2.dll,182728,C++ Application Development Framework,The Qt Company Ltd.,Qt5QuickControls2.dll,5.15.15.5121,Qt5QuickControls2.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5QuickParticles.dll,489928,C++ Application Development Framework,The Qt Company Ltd.,Qt5QuickParticles.dll,5.15.15.5121,Qt5QuickParticles.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5QuickShapes.dll,221640,C++ Application Development Framework,The Qt Company Ltd.,Qt5QuickShapes.dll,5.15.15.5121,Qt5QuickShapes.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5QuickTemplates2.dll,1160648,C++ Application Development Framework,The Qt Company Ltd.,Qt5QuickTemplates2.dll,5.15.15.5121,Qt5QuickTemplates2.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5QuickWidgets.dll,87496,C++ Application Development Framework,The Qt Company Ltd.,Qt5QuickWidgets.dll,5.15.15.5121,Qt5QuickWidgets.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5Widgets.dll,5607368,C++ Application Development Framework,The Qt Company Ltd.,Qt5Widgets.dll,5.15.15.5121,Qt5Widgets.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\Qt5Xml.dll,218568,C++ Application Development Framework,The Qt Company Ltd.,Qt5Xml.dll,5.15.15.5121,Qt5Xml.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\libcrypto-3-x64.dll,6364104,OpenSSL library,"The OpenSSL Project, https://www.openssl.org/",The OpenSSL Toolkit,3.2.1,libcrypto,Copyright 1998-2024 The OpenSSL Authors. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\libssl-3-x64.dll,1182152,OpenSSL library,"The OpenSSL Project, https://www.openssl.org/",The OpenSSL Toolkit,3.2.1,libssl,Copyright 1998-2024 The OpenSSL Authors. All rights reserved.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\mocha.dll,59015112,,Boris FX,mochaAE_plugin.dll,11.5.2.35,,Copyright (C) Boris Fx.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\mocha4ae_adobe.exe,134088,,Boris FX,mocha4ae_adobe.exe,11.5.2.35,,Copyright (C) Boris Fx.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\opencl.dll,103368,OpenCL Client DLL,Khronos Group,Khronos OpenCL ICD Loader,3.0.1.0,OpenCL.dll,Copyright © The Khronos Group Inc 2016-2020
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\opencv_calib3d455.dll,3266504,OpenCV module: Camera Calibration and 3D Reconstruction,,OpenCV library,4.5.5,opencv_calib3d455.dll,
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\opencv_core455.dll,17508808,OpenCV module: The Core Functionality,,OpenCV library,4.5.5,opencv_core455.dll,
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\opencv_features2d455.dll,951752,OpenCV module: 2D Features Framework,,OpenCV library,4.5.5,opencv_features2d455.dll,
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\opencv_flann455.dll,667592,OpenCV module: Clustering and Search in Multi-Dimensional Spaces,,OpenCV library,4.5.5,opencv_flann455.dll,
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\opencv_imgcodecs455.dll,2614216,OpenCV module: Image I/O,,OpenCV library,4.5.5,opencv_imgcodecs455.dll,
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\opencv_imgproc455.dll,29413320,OpenCV module: Image Processing,,OpenCV library,4.5.5,opencv_imgproc455.dll,
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\opencv_optflow455.dll,728520,OpenCV module: Optical Flow Algorithms,,OpenCV library,4.5.5,opencv_optflow455.dll,
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\opencv_video455.dll,753608,OpenCV module: Video Analysis,,OpenCV library,4.5.5,opencv_video455.dll,
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\opencv_ximgproc455.dll,1632200,OpenCV module: Extended image processing module. It includes edge-aware filters and etc.,,OpenCV library,4.5.5,opencv_ximgproc455.dll,
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\bin\zlib.dll,146888,zlib data compression library,,zlib,1.3.1,zlib1.dll,(C) 1995-2022 Jean-loup Gailly & Mark Adler
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\plugins\imageformats\qjpeg.dll,51656,C++ Application Development Framework,The Qt Company Ltd.,qjpeg.dll,5.15.15.5121,qjpeg.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\plugins\platforms\qwindows.dll,1396680,C++ Application Development Framework,The Qt Company Ltd.,qwindows.dll,5.15.15.5121,qwindows.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\plugins\styles\qplastiquestyle.dll,180680,C++ Application Development Framework,The Qt Company Ltd.,qplastiquestyle.dll,5.15.15.5121,qplastiquestyle.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtGraphicalEffects\private\qtgraphicaleffectsprivate.dll,67528,C++ Application Development Framework,The Qt Company Ltd.,qtgraphicaleffectsprivate.dll,5.15.15.5121,qtgraphicaleffectsprivate.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtGraphicalEffects\qtgraphicaleffectsplugin.dll,70600,C++ Application Development Framework,The Qt Company Ltd.,qtgraphicaleffectsplugin.dll,5.15.15.5121,qtgraphicaleffectsplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtMultimedia\declarative_multimedia.dll,286664,C++ Application Development Framework,The Qt Company Ltd.,declarative_multimedia.dll,5.15.15.5121,declarative_multimedia.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQml\Models.2\modelsplugin.dll,28104,C++ Application Development Framework,The Qt Company Ltd.,modelsplugin.dll,5.15.15.5121,modelsplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQml\StateMachine\qtqmlstatemachine.dll,81352,C++ Application Development Framework,The Qt Company Ltd.,qtqmlstatemachine.dll,5.15.15.5121,qtqmlstatemachine.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQml\qmlplugin.dll,28616,C++ Application Development Framework,The Qt Company Ltd.,qmlplugin.dll,5.15.15.5121,qmlplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick.2\qtquick2plugin.dll,28616,C++ Application Development Framework,The Qt Company Ltd.,qtquick2plugin.dll,5.15.15.5121,qtquick2plugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Controls.2\Fusion\qtquickcontrols2fusionstyleplugin.dll,225736,C++ Application Development Framework,The Qt Company Ltd.,qtquickcontrols2fusionstyleplugin.dll,5.15.15.5121,qtquickcontrols2fusionstyleplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Controls.2\Imagine\qtquickcontrols2imaginestyleplugin.dll,1175496,C++ Application Development Framework,The Qt Company Ltd.,qtquickcontrols2imaginestyleplugin.dll,5.15.15.5121,qtquickcontrols2imaginestyleplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Controls.2\Material\qqc2materialstyleplugin.dll,294344,C++ Application Development Framework,The Qt Company Ltd.,qqc2materialstyleplugin.dll,5.15.15.5121,qqc2materialstyleplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Controls.2\Universal\qtquickcontrols2universalstyleplugin.dll,235464,C++ Application Development Framework,The Qt Company Ltd.,qtquickcontrols2universalstyleplugin.dll,5.15.15.5121,qtquickcontrols2universalstyleplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Controls.2\qtquickcontrols2plugin.dll,301512,C++ Application Development Framework,The Qt Company Ltd.,qtquickcontrols2plugin.dll,5.15.15.5121,qtquickcontrols2plugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Controls\Styles\Flat\qtquickextrasflatplugin.dll,835016,C++ Application Development Framework,The Qt Company Ltd.,qtquickextrasflatplugin.dll,5.15.15.5121,qtquickextrasflatplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Controls\qtquickcontrolsplugin.dll,347080,C++ Application Development Framework,The Qt Company Ltd.,qtquickcontrolsplugin.dll,5.15.15.5121,qtquickcontrolsplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Dialogs\Private\dialogsprivateplugin.dll,56776,C++ Application Development Framework,The Qt Company Ltd.,dialogsprivateplugin.dll,5.15.15.5121,dialogsprivateplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Dialogs\dialogplugin.dll,147912,C++ Application Development Framework,The Qt Company Ltd.,dialogplugin.dll,5.15.15.5121,dialogplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Extras\qtquickextrasplugin.dll,83400,C++ Application Development Framework,The Qt Company Ltd.,qtquickextrasplugin.dll,5.15.15.5121,qtquickextrasplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Layouts\qquicklayoutsplugin.dll,117704,C++ Application Development Framework,The Qt Company Ltd.,qquicklayoutsplugin.dll,5.15.15.5121,qquicklayoutsplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\LocalStorage\qmllocalstorageplugin.dll,59848,C++ Application Development Framework,The Qt Company Ltd.,qmllocalstorageplugin.dll,5.15.15.5121,qmllocalstorageplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Particles.2\particlesplugin.dll,28616,C++ Application Development Framework,The Qt Company Ltd.,particlesplugin.dll,5.15.15.5121,particlesplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\PrivateWidgets\widgetsplugin.dll,135624,C++ Application Development Framework,The Qt Company Ltd.,widgetsplugin.dll,5.15.15.5121,widgetsplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Shapes\qmlshapesplugin.dll,28616,C++ Application Development Framework,The Qt Company Ltd.,qmlshapesplugin.dll,5.15.15.5121,qmlshapesplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Templates.2\qtquicktemplates2plugin.dll,368072,C++ Application Development Framework,The Qt Company Ltd.,qtquicktemplates2plugin.dll,5.15.15.5121,qtquicktemplates2plugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\Window.2\windowplugin.dll,57288,C++ Application Development Framework,The Qt Company Ltd.,windowplugin.dll,5.15.15.5121,windowplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\MochaAE.bundle\Contents\Win64\mochaui\qml\QtQuick\XmlListModel\qmlxmllistmodelplugin.dll,90056,C++ Application Development Framework,The Qt Company Ltd.,qmlxmllistmodelplugin.dll,5.15.15.5121,qmlxmllistmodelplugin.dll,Copyright (C) 2023 The Qt Company Ltd.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\mochashape4ae_adobe.aex,41439688,,Boris FX,mochashape4ae_adobe.aex,9.5.7.45,,Copyright (C) Boris Fx.
+PlugIns\(AfterEffectsLib)\Effects\mochaAE\mochashapeconverter4ae.aex,40832968,,Boris FX,mochashapeconverter4ae.aex,9.5.7.45,,Copyright (C) Boris Fx.
+PlugIns\(AfterEffectsLib)\Format\AIFF.aex,65992,After Effects Plug-in,Adobe Systems Incorporated ,Adobe After Effects,25.1,AIFF.AEX,Copyright (c) 1992-2012 Adobe Systems Incorporated
+PlugIns\(AfterEffectsLib)\Format\HashIO.aex,93640,After Effects Plug-in,Adobe Systems Incorporated ,Adobe After Effects,25.1,HashIO.AEX,Copyright (c) 1992-2012 Adobe Systems Incorporated
+PlugIns\(AfterEffectsLib)\Format\JPEG.aex,166856,After Effects Plug-in,Adobe Systems Incorporated ,Adobe After Effects,25.1,JPEG.AEX,Copyright (c) 1992-2012 Adobe Systems Incorporated
+PlugIns\(AfterEffectsLib)\Format\OpenEXR.aex,4873160,ProEXR,,ProEXR,2.5,ProEXR_Dialogs.rc,Copyright (C) 2007-2019
+PlugIns\(AfterEffectsLib)\Format\PNGIO.aex,339400,After Effects Plug-in,Adobe Systems Incorporated ,Adobe After Effects,25.1,PNGIO.AEX,Copyright (c) 1992-2012 Adobe Systems Incorporated
+PlugIns\(AfterEffectsLib)\Format\Radiance.8BI,65480,Radiance File Format,Adobe,Adobe Photoshop 2023,24.4,Radiance Format.8BX,Copyright 1990-2023 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Format\SGI.aex,52680,After Effects Plug-in,Adobe Systems Incorporated ,Adobe After Effects,25.1,SGI.AEX,Copyright (c) 1992-2012 Adobe Systems Incorporated
+PlugIns\(AfterEffectsLib)\Format\Standard Multiplugin.8BF,11218888,Standard MultiPlugin,Adobe Inc.,Adobe Photoshop,24.4,Standard MultiPlugin.8bf,Copyright 2003-2023 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Format\Targa (AE).aex,90568,After Effects Plug-in,Adobe Systems Incorporated ,Adobe After Effects,25.1,Targa.AEX,Copyright (c) 1992-2012 Adobe Systems Incorporated
+PlugIns\(AfterEffectsLib)\Required\Advanced3D.aex,544200,After Effects Plug-in,Adobe Systems Incorporated ,Adobe After Effects,25.1,Escher.AEX,Copyright (c) 1992-2012 Adobe Systems Incorporated
+PlugIns\(AfterEffectsLib)\Required\Puppet.aex,176072,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Puppet.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\(AfterEffectsLib)\Required\Standard3D.aex,39880,After Effects Plug-in,Adobe Systems Incorporated ,Adobe After Effects,25.1,Durer.AEX,Copyright (c) 1992-2012 Adobe Systems Incorporated
+PlugIns\Common\AAF.prm,2931656,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AAF.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEAutoColor.aex,146376,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEAutoColor.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEAutoContrast.aex,145864,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEAutoContrast.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEAutoLevels.aex,145864,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEAutoLevels.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterASCCDL.aex,108488,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterASCCDL.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterAlphaAdjust.aex,38856,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterAlphaAdjust.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterAlphaGlow.aex,129992,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterAlphaGlow.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterArithmetic.aex,41416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterArithmetic.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterAutoReframe.aex,113096,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterAutoReframe.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterB-C-2.aex,47048,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterB-C-2.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterBarnDoors.aex,161224,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterBarnDoors.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterBasic_3D.aex,61896,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterBasic_3D.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterBevel_Alpha.aex,49096,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterBevel_Alpha.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterBevel_Edges.aex,41416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterBevel_Edges.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterBlackAndWhite.aex,112072,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterBlackAndWhite.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterBlend.aex,43464,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterBlend.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterBlock_Dissolve.aex,163272,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterBlock_Dissolve.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterBlueScreen.aex,41416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterBlueScreen.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterBroadcast_Colors.aex,43976,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterBroadcast_Colors.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterBrush_Strokes.aex,45000,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterBrush_Strokes.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterCalculations.aex,43976,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterCalculations.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterCellPattern.aex,64968,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterCellPattern.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterCenterSplit.aex,159176,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterCenterSplit.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterChangeToColor.aex,51656,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterChangeToColor.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterChange_Color.aex,106952,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterChange_Color.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterChannel_Blur.aex,50632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterChannel_Blur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterChannel_Mixer.aex,42440,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterChannel_Mixer.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterCheckerboard.aex,45512,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterCheckerboard.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterChromaKey.aex,43976,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterChromaKey.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterCineonEffect.aex,135624,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterCineonEffect.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterCircle.aex,47048,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterCircle.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterClipName.aex,50632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterClipName.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterColorAndContrast.aex,624584,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterColorAndContrast.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterColorFast.aex,166856,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterColorFast.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterColorRGBCorrector.aex,142792,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterColorRGBCorrector.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterColorShift.aex,4718536,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterColorShift.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterColorSpaceTransform.aex,176584,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterColorSpaceTransform.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterColorTexture.aex,340936,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterColorTexture.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterColorThreeWay.aex,190408,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterColorThreeWay.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterColor_Balance_2.aex,52168,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterColor_Balance_2.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterColor_Emboss.aex,158664,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterColor_Emboss.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterColor_HLS.aex,103368,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterColor_HLS.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterColor_Key.aex,148424,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterColor_Key.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterColorsQuad.aex,163784,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterColorsQuad.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterCompound_Arith.aex,43464,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterCompound_Arith.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterCompound_Blur.aex,56264,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterCompound_Blur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterCorner_Pin.aex,153544,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterCorner_Pin.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterCrop.aex,76744,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterCrop.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterCrossDissolve.aex,78280,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterCrossDissolve.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterDifference.aex,42952,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterDifference.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterDigitalVideoLimiter.aex,165320,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterDigitalVideoLimiter.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterDipToBlack.aex,113608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterDipToBlack.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterDipToWhite.aex,113608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterDipToWhite.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterDirectionalBlur.aex,51144,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterDirectionalBlur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterDrop_Shadow.aex,97736,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterDrop_Shadow.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterDust.aex,91592,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterDust.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterEcho.aex,49608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterEcho.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterEdgeFeather.aex,35272,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterEdgeFeather.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterEllipse.aex,145352,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterEllipse.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterEmboss.aex,47560,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterEmboss.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterEqualize.aex,40904,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterEqualize.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterEyedropperFill.aex,41928,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterEyedropperFill.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterFast_Blur.aex,100808,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterFast_Blur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterFind_Edges.aex,47048,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterFind_Edges.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterGarbageMatte.aex,41416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterGarbageMatte.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterGarbageMatte16.aex,47048,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterGarbageMatte16.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterGarbageMatte8.aex,43976,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterGarbageMatte8.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterGaussianBlur.aex,82376,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterGaussianBlur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterGradient_Wipe.aex,125384,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterGradient_Wipe.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterGraphicGroup.aex,108488,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterGraphicGroup.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterGraphicSubGroup.aex,54728,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterGraphicSubGroup.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterGrid.aex,46024,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterGrid.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterHorizontalFlip.aex,69064,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterHorizontalFlip.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterImageMatteKey.aex,85960,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterImageMatteKey.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterInset.aex,159688,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterInset.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterInvert.aex,55240,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterInvert.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterLeave_Color.aex,40392,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterLeave_Color.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterLens_Flare.aex,75720,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterLens_Flare.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterLightingEffect.aex,100808,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterLightingEffect.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterLightning.aex,64456,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterLightning.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterLinear_Wipe.aex,219080,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterLinear_Wipe.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterLumaCorrector.aex,128968,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterLumaCorrector.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterLumaCurve.aex,120264,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterLumaCurve.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterLumaKey.aex,80840,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterLumaKey.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterLumetri.aex,5798856,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterLumetri.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterMagnify.aex,166856,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterMagnify.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterMask.aex,1002440,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterMask.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterMask2.aex,1141704,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterMask2.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterMedian.aex,69064,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterMedian.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterMetadata.aex,757192,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterMetadata.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterMirror.aex,112584,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterMirror.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterMorphCut.aex,16783816,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterMorphCut.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterMosaic.aex,40392,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterMosaic.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterNoise.aex,138696,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterNoise.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterNoiseAlpha.aex,50120,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterNoiseAlpha.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterNoiseHLS.aex,61896,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterNoiseHLS.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterNoiseHLSAuto.aex,62408,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterNoiseHLSAuto.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterNonAdditiveDissolve.aex,113608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterNonAdditiveDissolve.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterNonRedKey.aex,41416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterNonRedKey.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterOffset.aex,42440,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterOffset.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterPaintBucket.aex,56264,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterPaintBucket.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterPosterize.aex,119240,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterPosterize.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterPosterize_Time.aex,139720,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterPosterize_Time.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterProcAmp.aex,77768,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterProcAmp.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterRGBCurves.aex,138184,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterRGBCurves.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterRGBDifferenceKey.aex,39880,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterRGBDifferenceKey.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterRadialShadow.aex,46024,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterRadialShadow.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterRadial_Wipe.aex,54728,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterRadial_Wipe.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterRamp.aex,101320,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterRamp.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterRemoveMatte.aex,34760,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterRemoveMatte.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterReplicate.aex,117704,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterReplicate.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterRollingShutter.aex,1095112,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterRollingShutter.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterRoughenEdges.aex,237512,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterRoughenEdges.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterSDRConform.aex,105928,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterSDRConform.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterSet_Matte.aex,62920,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterSet_Matte.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterShape.aex,866248,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterShape.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterSharpen.aex,41928,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterSharpen.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterSimpleText.aex,88520,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterSimpleText.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterSolidComposite.aex,45000,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterSolidComposite.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterSpherize.aex,113096,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterSpherize.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterSplit.aex,159688,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterSplit.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterStabilizer.aex,1251272,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterStabilizer.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterStrobe_Light.aex,152520,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterStrobe_Light.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterText.aex,847304,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterText.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterTexturize.aex,41416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterTexturize.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterThreshold.aex,49608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterThreshold.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterTimecode.aex,64456,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterTimecode.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterTint.aex,137672,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterTint.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterTrackMatteKey.aex,82376,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterTrackMatteKey.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterTransform.aex,257480,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterTransform.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterTurbulentDisplace.aex,105416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterTurbulentDisplace.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterTwirl.aex,208840,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterTwirl.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterUltraKey.aex,120776,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterUltraKey.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterUnsharp_Mask.aex,179144,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterUnsharp_Mask.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRChromaLeaks.aex,237512,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRChromaLeaks.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRChromaticAberration.aex,235464,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRChromaticAberration.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRColorGradient.aex,239560,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRColorGradient.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRDenoise.aex,232904,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRDenoise.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRDigitalGlitch.aex,259016,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRDigitalGlitch.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRFractalNoise.aex,242120,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRFractalNoise.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRGaussianBlur.aex,240584,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRGaussianBlur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRGlow.aex,248264,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRGlow.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRGradientWipe.aex,1521608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRGradientWipe.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRIrisWipe.aex,229320,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRIrisWipe.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRLightLeaks.aex,241096,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRLightLeaks.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRLightRays.aex,241096,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRLightRays.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRMobius.aex,231880,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRMobius.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRProject2D.aex,243656,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRProject2D.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRProjection.aex,74184,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRProjection.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRRandomBlocks.aex,239560,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRRandomBlocks.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRRotateSphere.aex,234440,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRRotateSphere.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRSharpen.aex,231880,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRSharpen.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVRSphericalBlur.aex,240584,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVRSphericalBlur.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVenetian_Blinds.aex,53192,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVenetian_Blinds.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVerticalFlip.aex,41416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVerticalFlip.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterVideoLimiter.aex,92104,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterVideoLimiter.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterWave_Warp.aex,201672,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterWave_Warp.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterWhip.aex,51656,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterWhip.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEFilterWrite_on.aex,50120,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEFilterWrite_on.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\AEShadowHighlight.aex,149960,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,AEShadowHighlight.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ALEProjectConverter.prm,242632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ALEProjectConverter.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ArriRawMXFSourceSettings.aex,61384,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ArriRawMXFSourceSettings.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ArriRawSourceSettings.aex,61384,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ArriRawSourceSettings.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\CanonRawSourceSettings.aex,55752,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,CanonRawSourceSettings.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\CinemaDNGSourceSettings.aex,39880,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,CinemaDNGSourceSettings.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\DPXSourceSettings.aex,46024,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,DPXSourceSettings.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterAIFF.prm,112072,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterAIFF.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterAVI.prm,303560,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterAVI.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterBMP.prm,92616,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterBMP.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterDPX.prm,220104,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterDPX.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterGIF.prm,137672,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterGIF.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterGIFStill.prm,131016,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterGIFStill.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterJPEG.prm,185288,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterJPEG.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterMP3.prm,132040,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterMP3.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterMPEG2.prm,740808,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterMPEG2.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterMPEG4.prm,1302472,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterMPEG4.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterMPEGPreview.prm,275400,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterMPEGPreview.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterMXF.prm,965064,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterMXF.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterP2.prm,705992,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterP2.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterPNG.prm,349128,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterPNG.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterQuickTimeHost.prm,1020872,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterQuickTimeHost.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterTIFF.prm,106440,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterTIFF.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterTarga.prm,100808,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterTarga.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterUncompressed.prm,161224,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterUncompressed.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterWave.prm,248264,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterWave.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterWindowsMedia.prm,440776,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterWindowsMedia.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ExporterXDCAMHD.prm,2039752,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ExporterXDCAMHD.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\F65SourceSettings.aex,49608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,F65SourceSettings.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\FCPXProjectConverter.prm,6623176,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,FCPXProjectConverter.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\IMFProjectConverter.prm,255944,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,IMFProjectConverter.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterAIDE.prm,85960,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterAIDE.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterAIEPS.prm,483784,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterAIEPS.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterAIFF.prm,180680,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterAIFF.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterARRIRAW.prm,456648,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterARRIRAW.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterAVI.prm,510408,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterAVI.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterBarsAndTone.prm,239048,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterBarsAndTone.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterBlackMatte.prm,30664,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterBlackMatte.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterCaptioning.prm,138696,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterCaptioning.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterColorMatte.prm,41416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterColorMatte.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterDPX.prm,214472,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterDPX.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterDirectShow.prm,112584,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterDirectShow.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterF65.prm,5983688,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterF65.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterFFMPEG.prm,546760,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterFFMPEG.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterFastMPEG.prm,308680,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterFastMPEG.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterGraphics.prm,30664,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterGraphics.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterJPEG.prm,691656,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterJPEG.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterLeader.prm,1768904,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterLeader.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterLumetri.prm,4255688,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterLumetri.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterMP3.prm,125384,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterMP3.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterMP4.prm,2108872,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterMP4.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterMPEG.prm,1592776,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterMPEG.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterMXF.prm,9673672,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterMXF.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterMultiStill.prm,65480,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterMultiStill.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterPNG.prm,299976,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterPNG.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterPhotoshopProxy.prm,217544,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterPhotoshopProxy.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterQuickTime.prm,2771912,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterQuickTime.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterRED.prm,3111880,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterRED.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterSVG.prm,470472,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterSVG.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterSensorManager.prm,161736,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterSensorManager.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterSyntheticCaption.prm,29640,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterSyntheticCaption.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterSyntheticTranscript.prm,29640,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterSyntheticTranscript.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterTarga.prm,63432,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterTarga.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterTiff.prm,70600,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterTiff.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterTransparentMatte.prm,30664,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterTransparentMatte.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterWave.prm,207304,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterWave.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterWindowsMedia.prm,203208,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterWindowsMedia.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ImporterXDCAMEX.prm,442312,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterXDCAMEX.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\MPEGSourceSettings.aex,35272,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,MPEGSourceSettings.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\Motion.aex,41928,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Motion.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\OTIOProjectConverter.prm,833992,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,OTIOProjectConverter.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\Opacity.aex,77768,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Opacity.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\PlayerMediaCore.prm,1204168,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PlayerMediaCore.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\ProResRawSourceSettings.aex,48584,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ProResRawSourceSettings.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\REDSourceSettings.aex,231880,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,REDSourceSettings.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\SonyRawMXFSourceSettings.aex,48584,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,SonyRawMXFSourceSettings.aex,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\TransmitDesktopAudio.prm,37320,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TransmitDesktopAudio.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\TransmitFullScreen.prm,133064,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TransmitFullScreen.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\TransmitHeadsUpDisplay.prm,3014600,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TransmitHeadsUpDisplay.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\TransmitSRT.prm,5791176,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TransmitSRT.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\TransmitScopes.prm,3034568,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TransmitScopes.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Common\VST3\Radar.vst3,2248648,"Loudness Radar""",TC Electronic,"Loudness Radar""","1.0.9.25""","Loudness Radar.vst3""","2018 TC Electronic"""
+PlugIns\Testing\ImporterFrameGen.prm,406472,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ImporterFrameGen.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugIns\Testing\TransmitTest.prm,188360,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TransmitTest.prm,Copyright 1991-2024 Adobe. All rights reserved.
+PlugPlug.dll,4787144,PlugPlug Standard Dll (64 bit),Adobe Inc,Adobe(R) CSXS PlugPlug Standard Dll (64 bit),12.0.1.2,PlugPlug Standard Dll (64 bit),"Copyright 2019, Adobe Inc"
+PlugPlugExternalObject.dll,35784,PlugPlugExternalObject Standard Dll (64 bit),Adobe Inc,Adobe(R) CEP PlugPlugExternalObject Standard Dll (64 bit),12.0.1,PlugPlugExternalObject Standard Dll (64 bit),"Copyright 2019, Adobe Inc"
+Plugin.dll,276424,Photoshop Plugin Utilities,Adobe,Adobe Photoshop 2023,24.4,Plugin.dll,Copyright 1990-2023 Adobe. All rights reserved.
+PluginSupport.dll,1073608,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PluginSupport.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PostProcess.dll,298952,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PostProcess.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PostProcessBehance.dll,358344,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PostProcessBehance.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PostProcessCC.dll,266184,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PostProcessCC.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PostProcessFTP.dll,269256,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PostProcessFTP.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PostProcessFacebook.dll,387528,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PostProcessFacebook.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PostProcessFrameIO.dll,323528,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PostProcessFrameIO.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PostProcessInstagram.dll,381896,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PostProcessInstagram.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PostProcessStock.dll,337352,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PostProcessStock.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PostProcessTikTok.dll,358856,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PostProcessTikTok.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PostProcessTwitter.dll,474568,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PostProcessTwitter.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PostProcessVimeo.dll,380872,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PostProcessVimeo.dll,Copyright 1991-2024 Adobe. All rights reserved.
+PostProcessYouTube.dll,448968,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,PostProcessYouTube.dll,Copyright 1991-2024 Adobe. All rights reserved.
+Pro4OMFdll64.dll,109000,Pro4OMF Dynamic Link Library,Diaquest Products LLC,Pro4OMFd Dynamic Link Library,"1, 6, 0, 1021",Pro4OMFd.dll,Copyright (C) 2008
+ProResOpt.dll,830920,Adobe DVA (Beta),Adobe,Adobe DVA (Beta),23.1.0.1,ProResOpt.dll,Copyright 1991-2023 Adobe. All rights reserved.
+ProjectConverterHost.dll,150984,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ProjectConverterHost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ProjectSupport.dll,235976,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ProjectSupport.dll,Copyright 1991-2024 Adobe. All rights reserved.
+QTParser.dll,720840,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,QTParser.dll,Copyright 1991-2024 Adobe. All rights reserved.
+QTWriter.dll,232392,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,QTWriter.dll,Copyright 1991-2024 Adobe. All rights reserved.
+REDCuda-x64.dll,12425672,RED Cuda,RED Digital Cinema,RED Cuda,"8, 5, 1, 53610",,Copyright (c) 2019 RED Digital Cinema
+REDDecoder-x64.dll,15584712,R3D Decoder,RED Digital Cinema,R3D Decoder,"8, 5, 1, 53610",,Copyright (c) 2019 RED Digital Cinema
+REDOpenCL-x64.dll,5190088,RED OpenCL,RED Digital Cinema,RED OpenCL,"8, 5, 1, 53610",,Copyright (c) 2019 RED Digital Cinema
+REDR3D-x64.dll,4274632,RED R3D Decoder,,RED R3D Decoder,,,Copyright (C) 2024 RED Digital Cinema
+RG.dll,460744,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,RG.dll,Copyright 1991-2024 Adobe. All rights reserved.
+RadialController.dll,731080,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,RadialController.dll,Copyright 1991-2024 Adobe. All rights reserved.
+Registration.dll,15417288,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,Registration.dll,Copyright 1991-2024 Adobe. All rights reserved.
+RendererCPU.dll,661960,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,RendererCPU.dll,Copyright 1991-2024 Adobe. All rights reserved.
+RendererGPU.dll,4448712,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,RendererGPU.dll,Copyright 1991-2024 Adobe. All rights reserved.
+RuntimeInstaller.dll,4495317,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,RuntimeInstaller.dll,Copyright 1991-2024 Adobe. All rights reserved.
+RushSupport.dll,1099720,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,RushSupport.dll,Copyright 1991-2024 Adobe. All rights reserved.
+SLU.dll,321992,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,SLU.dll,Copyright 1991-2024 Adobe. All rights reserved.
+SMDK-VC140-x64-4_24_0.dll,5386184,SMDK Dynamic Link Library,Sony Corporation,Sony MXF Development Kit,"4, 24, 0, 172",SMDK.dll,Copyright © 2002-2023 Sony Corp.
+SND.dll,233416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,SND.dll,Copyright 1991-2024 Adobe. All rights reserved.
+SVGExport.dll,1293256,SVGExport 9.0,Adobe Systems Incorporated,SVGExport,"9, 3, 0, 52545",SVGExport.DLL,Copyright 1987 Adobe Inc. All rights reserved.
+SVGRE.dll,4030920,SVGRE 9.0,Adobe Systems Incorporated,SVGRE,"9, 3, 0, 52545",SVGRE.DLL,Copyright 1987 Adobe Inc. All rights reserved.
+ScriptLayerPPro.dll,4325832,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ScriptLayerPPro.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ScriptLayerPProQE.dll,3974088,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ScriptLayerPProQE.dll,Copyright 1991-2024 Adobe. All rights reserved.
+SelectionFoundation.dll,798152,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,SelectionFoundation.dll,Copyright 1991-2024 Adobe. All rights reserved.
+SettingsUI.dll,3864520,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,SettingsUI.dll,Copyright 1991-2024 Adobe. All rights reserved.
+SolaxClient.dll,4592584,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,SolaxClient.dll,Copyright 1991-2024 Adobe. All rights reserved.
+SonyRawDev.dll,2840008,Sony RawDev Dynamic Link Library,Sony Corporation,Sony Raw Development Kit,5.0.0.0,SonyRawDev.dll,Copyright 2023 Sony Corporation
+SweetPeaSupport.dll,926664,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,SweetPeaSupport.dll,Copyright 1991-2024 Adobe. All rights reserved.
+TDB.dll,632264,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TDB.dll,Copyright 1991-2024 Adobe. All rights reserved.
+TDL.dll,1731528,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TDL.dll,Copyright 1991-2024 Adobe. All rights reserved.
+TXT.dll,6873544,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TXT.dll,Copyright 1991-2024 Adobe. All rights reserved.
+TeamProjectsLocalClient.dll,133576,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TeamProjectsLocalClient.dll,Copyright 1991-2024 Adobe. All rights reserved.
+TeamProjectsLocalHub.exe,7948744,Adobe TeamProjectsLocalHub 2025,Adobe,Adobe TeamProjectsLocalHub 2025,25.1.0.73,TeamProjectsLocalHub.exe,Copyright 1991-2024 Adobe. All rights reserved.
+TimeCarving.dll,336840,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TimeCarving.dll,Copyright 1991-2024 Adobe. All rights reserved.
+TitleCG.dll,714184,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TitleCG.dll,Copyright 1991-2024 Adobe. All rights reserved.
+TitleLayout.dll,1159112,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TitleLayout.dll,Copyright 1991-2024 Adobe. All rights reserved.
+TitleRenderer.dll,381384,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TitleRenderer.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ToneMapEngine.dll,281032,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ToneMapEngine.dll,Copyright 1991-2024 Adobe. All rights reserved.
+TransmitHost.dll,1106888,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,TransmitHost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+U.dll,1234888,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,U.dll,Copyright 1991-2024 Adobe. All rights reserved.
+UIFramework.dll,8919496,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,UIFramework.dll,Copyright 1991-2024 Adobe. All rights reserved.
+UniversalSearch.dll,518600,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,UniversalSearch.dll,Copyright 1991-2024 Adobe. All rights reserved.
+VAL.dll,42440,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VAL.dll,Copyright 1991-2024 Adobe. All rights reserved.
+VectorIndex.dll,916936,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VectorIndex.dll,Copyright 1991-2024 Adobe. All rights reserved.
+VfWFileWriter.dll,50632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VfWFileWriter.dll,Copyright 1991-2024 Adobe. All rights reserved.
+VideoFilterHost.dll,4342216,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VideoFilterHost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+VideoFrame.dll,1232328,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VideoFrame.dll,Copyright 1991-2024 Adobe. All rights reserved.
+VideoRenderer.dll,3771848,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,VideoRenderer.dll,Copyright 1991-2024 Adobe. All rights reserved.
+VulcanControl.dll,3558344,Vulcan Application Control Library,Adobe Inc,Vulcan Application Control Library,7.1.0.44,VulcanControl.dll,"Copyright 2021, Adobe Inc. All rights reserved."
+VulcanMessage5.dll,934344,Vulcan Message Library,Adobe Inc,Vulcan Message Library,7.1.0.44,VulcanMessage.dll,"Copyright 2021, Adobe Inc. All rights reserved."
+WRServices.dll,4303816,WRServices Engine,WinSoft S.A.,WRServices ,17.5.1.0,WRServices.dll,"(c) 1993 - 2012 WinSoft S.A., (c) 2022 Adobe Inc."
+WebView2Loader.dll,160712,Microsoft Edge Embedded Browser WebView Loader,Microsoft Corporation,Microsoft Edge Embedded Browser WebView Loader,1.0.1774.30,WebView2Loader.dll,Copyright Microsoft Corporation. All rights reserved.
+act_tracing.dll,201160,Copyright (c) 2021 Adobe. All Rights Reserved,Adobe Inc.,Copyright (c) 2021 Adobe. All Rights Reserved,1.0.58,Copyright (c) 2021 Adobe. All Rights Reserved,Adobe Common Toolkit
+aedisplay.dll,399304,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,aedisplay.dll,Copyright 1991-2024 Adobe. All rights reserved.
+aelib.dll,4430280,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,aelib.dll,Copyright 1991-2024 Adobe. All rights reserved.
+ahclient.dll,424392,Adobe Help Client Library,Adobe Systems Incorporated, AdobeHelp Dynamic Link Library,4.5.0.0,ahclient.dll,Copyright (C) 2008 Adobe Systems Inc.
+atl_audio.dll,186824,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,atl_audio.dll,Copyright 1991-2024 Adobe. All rights reserved.
+audioprocessinglibrary.dll,288712,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,audioprocessinglibrary.dll,Copyright 1991-2024 Adobe. All rights reserved.
+cclibmanager.dll,3740616,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,cclibmanager.dll,Copyright 1991-2024 Adobe. All rights reserved.
+concrt140.dll,329672,Microsoft® Concurrency Runtime Library,Microsoft Corporation,Microsoft® Visual Studio® 2017,14.23.27820.0 built by: vcwrkspc,concrt140.dll,© Microsoft Corporation. All rights reserved.
+contentauthenticity.dll,182728,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,contentauthenticity.dll,Copyright 1991-2024 Adobe. All rights reserved.
+crxdec.dll,531400,crxdec.dll,CANON INC.,crxdec.dll,2.0.0.11,crxdec.dll,"(c)Copyright, CANON INC. 2018"
+csxsmanager.dll,206280,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,csxsmanager.dll,Copyright 1991-2024 Adobe. All rights reserved.
+cudart64_101.dll,418760,"NVIDIA CUDA Runtime, Version 10.1.105 ",NVIDIA Corporation,NVIDIA CUDA 10.1.105 Runtime,"6,14,11,10010",CUDART64_101_105.DLL,Copyright © NVIDIA Corporation 1993 - 2017
+cudart64_110.dll,412104,"NVIDIA CUDA Runtime, Version 11.0.221 ",NVIDIA Corporation,NVIDIA CUDA 11.0.221 Runtime,"6,14,11,11000",CUDART64_110_221.DLL,Copyright © NVIDIA Corporation 1993 - 2017
+drawbotagm.dll,1304008,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,drawbotagm.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dunamis-ingest.dll,2223560,Dunamis Ingest Library1.45.0+20240731,Adobe Inc.,Dunamis Ingest Library,1.45.0+20240731,dunamis-ingest.dll,Copyright © 2022 Adobe Inc. All rights reserved.
+dvaaccelerate.dll,16950728,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaaccelerate.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaadameve.dll,4367304,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaadameve.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaalgebra.dll,369096,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaalgebra.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaapprelauncher.exe,48072,Adobe dvaapprelauncher 2025,Adobe,Adobe dvaapprelauncher 2025,25.1.0.73,dvaapprelauncher.exe,Copyright 1991-2024 Adobe. All rights reserved.
+dvaappsupport.dll,3189717,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaappsupport.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaaudiodevice.dll,1672648,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaaudiodevice.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaaudiodeviceui.dll,1760712,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaaudiodeviceui.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaaudiofilterhost.dll,543688,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaaudiofilterhost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaaudiofilterhostui.dll,384456,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaaudiofilterhostui.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaaudiofilters.dll,2445768,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaaudiofilters.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaaudiofilterscan.exe,167880,Adobe Audio Filter Enumerator 2025,Adobe,Adobe Audio Filter Enumerator 2025,25.1.0.73,dvaaudiofilterscan.exe,Copyright 1991-2024 Adobe. All rights reserved.
+dvaaudiofiltersnr.dll,397768,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaaudiofiltersnr.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaaudiofiltersnrui.dll,123848,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaaudiofiltersnrui.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaaudiofiltersui.dll,3524552,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaaudiofiltersui.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaaudiopluginhost.dll,418248,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaaudiopluginhost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaaudiopluginhostui.dll,584136,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaaudiopluginhostui.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaaudiotoolkit.dll,2729416,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaaudiotoolkit.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvabravoinitializer.dll,114120,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvabravoinitializer.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvacapsule.dll,851400,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvacapsule.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvacaptioning.dll,1681864,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvacaptioning.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvacloudstorage.dll,610760,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvacloudstorage.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvacontrolsurfacehost.dll,582600,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvacontrolsurfacehost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvacore.dll,4914632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvacore.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvacrashhandler.dll,150984,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvacrashhandler.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvacrashreporter.dll,404936,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvacrashreporter.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvadunamis.dll,161224,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvadunamis.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaeve.dll,1232840,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaeve.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaevefactory.dll,141256,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaevefactory.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvamachinelearning.dll,857544,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvamachinelearning.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvamarshal.dll,175048,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvamarshal.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvamediabrowser.dll,3250632,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvamediabrowser.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvamediatypes.dll,1116616,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvamediatypes.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvamediaui.dll,1194952,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvamediaui.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvametadata.dll,1190856,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvametadata.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvametadataDB.dll,1499080,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvametadataDB.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvametadataui.dll,1584072,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvametadataui.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvamlprocessing.dll,1145800,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvamlprocessing.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvanet.dll,1344456,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvanet.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvanetsync.dll,127944,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvanetsync.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaplayer.dll,697288,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaplayer.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvascriptedworkflow.dll,667080,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvascriptedworkflow.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvascripting.dll,2713032,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvascripting.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvascriptingES.dll,973768,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvascriptingES.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvascriptingNAPI.dll,459208,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvascriptingNAPI.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvastorage.dll,2664904,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvastorage.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvasystemcompatibilityreport.dll,692168,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvasystemcompatibilityreport.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvatemporalxmp.dll,358344,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvatemporalxmp.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvatexteditor.dll,215496,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvatexteditor.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvatransport.dll,473544,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvatransport.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvatypekit.dll,298440,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvatypekit.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaui.dll,34303432,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaui.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaundo.dll,74696,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaundo.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvauxphost.dll,3621832,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvauxphost.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvauxpui.dll,2216904,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvauxpui.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvavulcansupport.dll,362440,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvavulcansupport.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvawhatsnew.dll,266696,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvawhatsnew.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvawhatsnewui.dll,440264,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvawhatsnewui.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dvaworkspace.dll,2799048,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dvaworkspace.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dynamic-torqnative.dll,58837461,Unified Extensibility Platform,"Adobe, Inc.",Unified Extensibility Platform,uxp-8.0.1-local,Unified Extensibility Platform,"Copyright (c) 2020 Adobe, Inc. All Rights Reserved"
+dynamiclink.dll,3122120,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dynamiclink.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dynamiclinkUI.dll,709064,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,dynamiclinkUI.dll,Copyright 1991-2024 Adobe. All rights reserved.
+dynamiclinkmanager.exe,640968,Adobe Dynamic Link Manager 2025,Adobe,Adobe Dynamic Link Manager 2025,25.1.0.73,dynamiclinkmanager.exe,Copyright 1991-2024 Adobe. All rights reserved.
+essentialsound.dll,1807816,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,essentialsound.dll,Copyright 1991-2024 Adobe. All rights reserved.
+essentialsoundui.dll,3029960,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,essentialsoundui.dll,Copyright 1991-2024 Adobe. All rights reserved.
+exo.dll,6974920,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,exo.dll,Copyright 1991-2024 Adobe. All rights reserved.
+extendscript.dll,778184,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,extendscript.dll,Copyright 1991-2024 Adobe. All rights reserved.
+frameioauth.dll,264136,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,frameioauth.dll,Copyright 1991-2024 Adobe. All rights reserved.
+frameioclient.dll,2744264,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,frameioclient.dll,Copyright 1991-2024 Adobe. All rights reserved.
+frameiocommon.dll,153544,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,frameiocommon.dll,Copyright 1991-2024 Adobe. All rights reserved.
+frameiodvaui.dll,1604040,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,frameiodvaui.dll,Copyright 1991-2024 Adobe. All rights reserved.
+frameiosdk.dll,4636616,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,frameiosdk.dll,Copyright 1991-2024 Adobe. All rights reserved.
+git2.dll,1731528,libgit2 - the Git linkable library,,libgit2,1.4.4,git2.dll,Copyright (C) the libgit2 contributors. All rights reserved.
+icucnv71.dll,1414088,ICU Common DLL,The ICU Project,International Components for Unicode,"71, 1, 0, 0",icuuc71.dll," Copyright (C) 2016 and later: Unicode, Inc. and others. License & terms of use:"
+icuin71.dll,2732488,ICU I18N DLL,The ICU Project,International Components for Unicode,"71, 1, 0, 0",icuin71.dll," Copyright (C) 2016 and later: Unicode, Inc. and others. License & terms of use:"
+icuuc71.dll,1842632,ICU Common DLL,The ICU Project,International Components for Unicode,"71, 1, 0, 0",icuuc71.dll," Copyright (C) 2016 and later: Unicode, Inc. and others. License & terms of use:"
+ippcc.dll,116680,ippcc.dll is the ippCC dispatcher,Intel Corporation.,ippCC. Intel(R) Integrated Performance Primitives. Color Conversion.,"2021,3,0,992",ippcc.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippcce9.dll,3995080,ippcce9.dll is an ippCC dynamic library,Intel Corporation.,ippCC. Intel(R) Integrated Performance Primitives. Color Conversion.,"2021,3,0,992",ippcce9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippcck0.dll,4288456,ippcck0.dll is an ippCC dynamic library,Intel Corporation.,ippCC. Intel(R) Integrated Performance Primitives. Color Conversion.,"2021,3,0,992",ippcck0.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippccl9.dll,4106696,ippccl9.dll is an ippCC dynamic library,Intel Corporation.,ippCC. Intel(R) Integrated Performance Primitives. Color Conversion.,"2021,3,0,992",ippccl9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippccm7.dll,3722696,ippccm7.dll is an ippCC dynamic library,Intel Corporation.,ippCC. Intel(R) Integrated Performance Primitives. Color Conversion.,"2021,3,0,992",ippccm7.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippccn8.dll,3757000,ippccn8.dll is an ippCC dynamic library,Intel Corporation.,ippCC. Intel(R) Integrated Performance Primitives. Color Conversion.,"2021,3,0,992",ippccn8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippccy8.dll,3997640,ippccy8.dll is an ippCC dynamic library,Intel Corporation.,ippCC. Intel(R) Integrated Performance Primitives. Color Conversion.,"2021,3,0,992",ippccy8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippch.dll,79816,ippch.dll is the ippCH dispatcher,Intel Corporation.,ippCH. Intel(R) Integrated Performance Primitives. String Manipulations.,"2021,3,0,1016",ippch.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippche9.dll,566728,ippche9.dll is an ippCH dynamic library,Intel Corporation.,ippCH. Intel(R) Integrated Performance Primitives. String Manipulations.,"2021,3,0,1016",ippche9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippchk0.dll,575432,ippchk0.dll is an ippCH dynamic library,Intel Corporation.,ippCH. Intel(R) Integrated Performance Primitives. String Manipulations.,"2021,3,0,1016",ippchk0.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippchl9.dll,566728,ippchl9.dll is an ippCH dynamic library,Intel Corporation.,ippCH. Intel(R) Integrated Performance Primitives. String Manipulations.,"2021,3,0,1016",ippchl9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippchm7.dll,533448,ippchm7.dll is an ippCH dynamic library,Intel Corporation.,ippCH. Intel(R) Integrated Performance Primitives. String Manipulations.,"2021,3,0,1016",ippchm7.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippchn8.dll,544712,ippchn8.dll is an ippCH dynamic library,Intel Corporation.,ippCH. Intel(R) Integrated Performance Primitives. String Manipulations.,"2021,3,0,1016",ippchn8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippchy8.dll,564168,ippchy8.dll is an ippCH dynamic library,Intel Corporation.,ippCH. Intel(R) Integrated Performance Primitives. String Manipulations.,"2021,3,0,1016",ippchy8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippcore.dll,93640,ippcore.dll is the core dynamic library,Intel Corporation.,core. Intel(R) Integrated Performance Primitives. Core Library.,"2021,3,0,1052",ippcore.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippcv.dll,142280,ippcv.dll is the ippCV dispatcher,Intel Corporation.,ippCV. Intel(R) Integrated Performance Primitives. Computer Vision.,"2021,3,0,1069",ippcv.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippcve9.dll,6135240,ippcve9.dll is an ippCV dynamic library,Intel Corporation.,ippCV. Intel(R) Integrated Performance Primitives. Computer Vision.,"2021,3,0,1069",ippcve9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippcvk0.dll,7811528,ippcvk0.dll is an ippCV dynamic library,Intel Corporation.,ippCV. Intel(R) Integrated Performance Primitives. Computer Vision.,"2021,3,0,1069",ippcvk0.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippcvl9.dll,6370760,ippcvl9.dll is an ippCV dynamic library,Intel Corporation.,ippCV. Intel(R) Integrated Performance Primitives. Computer Vision.,"2021,3,0,1069",ippcvl9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippcvm7.dll,5702600,ippcvm7.dll is an ippCV dynamic library,Intel Corporation.,ippCV. Intel(R) Integrated Performance Primitives. Computer Vision.,"2021,3,0,1069",ippcvm7.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippcvn8.dll,6118344,ippcvn8.dll is an ippCV dynamic library,Intel Corporation.,ippCV. Intel(R) Integrated Performance Primitives. Computer Vision.,"2021,3,0,1069",ippcvn8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippcvy8.dll,5963720,ippcvy8.dll is an ippCV dynamic library,Intel Corporation.,ippCV. Intel(R) Integrated Performance Primitives. Computer Vision.,"2021,3,0,1069",ippcvy8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippdc.dll,85448,ippdc.dll is the ippDC dispatcher,Intel Corporation.,ippDC. Intel(R) Integrated Performance Primitives. Data Compression.,"2021,3,0,994",ippdc.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippdce9.dll,507336,ippdce9.dll is an ippDC dynamic library,Intel Corporation.,ippDC. Intel(R) Integrated Performance Primitives. Data Compression.,"2021,3,0,994",ippdce9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippdck0.dll,534984,ippdck0.dll is an ippDC dynamic library,Intel Corporation.,ippDC. Intel(R) Integrated Performance Primitives. Data Compression.,"2021,3,0,994",ippdck0.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippdcl9.dll,524232,ippdcl9.dll is an ippDC dynamic library,Intel Corporation.,ippDC. Intel(R) Integrated Performance Primitives. Data Compression.,"2021,3,0,994",ippdcl9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippdcm7.dll,498632,ippdcm7.dll is an ippDC dynamic library,Intel Corporation.,ippDC. Intel(R) Integrated Performance Primitives. Data Compression.,"2021,3,0,994",ippdcm7.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippdcn8.dll,479688,ippdcn8.dll is an ippDC dynamic library,Intel Corporation.,ippDC. Intel(R) Integrated Performance Primitives. Data Compression.,"2021,3,0,994",ippdcn8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippdcy8.dll,494024,ippdcy8.dll is an ippDC dynamic library,Intel Corporation.,ippDC. Intel(R) Integrated Performance Primitives. Data Compression.,"2021,3,0,994",ippdcy8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippe.dll,77768,ippe.dll is the ippE dispatcher,Intel Corporation.,ippE. Intel(R) Integrated Performance Primitives. Embedded functionality.,"2021,3,0,1",ippe.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippee9.dll,114120,ippee9.dll is an ippE dynamic library,Intel Corporation.,ippE. Intel(R) Integrated Performance Primitives. Embedded functionality.,"2021,3,0,1",ippee9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippek0.dll,118728,ippek0.dll is an ippE dynamic library,Intel Corporation.,ippE. Intel(R) Integrated Performance Primitives. Embedded functionality.,"2021,3,0,1",ippek0.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippel9.dll,116168,ippel9.dll is an ippE dynamic library,Intel Corporation.,ippE. Intel(R) Integrated Performance Primitives. Embedded functionality.,"2021,3,0,1",ippel9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippem7.dll,175048,ippem7.dll is an ippE dynamic library,Intel Corporation.,ippE. Intel(R) Integrated Performance Primitives. Embedded functionality.,"2021,3,0,1",ippem7.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippen8.dll,180168,ippen8.dll is an ippE dynamic library,Intel Corporation.,ippE. Intel(R) Integrated Performance Primitives. Embedded functionality.,"2021,3,0,1",ippen8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippey8.dll,183240,ippey8.dll is an ippE dynamic library,Intel Corporation.,ippE. Intel(R) Integrated Performance Primitives. Embedded functionality.,"2021,3,0,1",ippey8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippi.dll,375752,ippi.dll is the ippIP dispatcher,Intel Corporation.,ippIP. Intel(R) Integrated Performance Primitives. Image Processing.,"2021,3,0,1083",ippi.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippie9.dll,18907592,ippie9.dll is an ippIP dynamic library,Intel Corporation.,ippIP. Intel(R) Integrated Performance Primitives. Image Processing.,"2021,3,0,1083",ippie9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippik0.dll,19260872,ippik0.dll is an ippIP dynamic library,Intel Corporation.,ippIP. Intel(R) Integrated Performance Primitives. Image Processing.,"2021,3,0,1083",ippik0.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippil9.dll,19172296,ippil9.dll is an ippIP dynamic library,Intel Corporation.,ippIP. Intel(R) Integrated Performance Primitives. Image Processing.,"2021,3,0,1083",ippil9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippim7.dll,13414856,ippim7.dll is an ippIP dynamic library,Intel Corporation.,ippIP. Intel(R) Integrated Performance Primitives. Image Processing.,"2021,3,0,1083",ippim7.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippin8.dll,15570888,ippin8.dll is an ippIP dynamic library,Intel Corporation.,ippIP. Intel(R) Integrated Performance Primitives. Image Processing.,"2021,3,0,1083",ippin8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippiy8.dll,17695176,ippiy8.dll is an ippIP dynamic library,Intel Corporation.,ippIP. Intel(R) Integrated Performance Primitives. Image Processing.,"2021,3,0,1083",ippiy8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ipps.dll,189384,ipps.dll is the ippSP dispatcher,Intel Corporation.,ippSP. Intel(R) Integrated Performance Primitives. Signal Processing.,"2021,3,0,1087",ipps.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippse9.dll,6210504,ippse9.dll is an ippSP dynamic library,Intel Corporation.,ippSP. Intel(R) Integrated Performance Primitives. Signal Processing.,"2021,3,0,1087",ippse9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippsk0.dll,6792648,ippsk0.dll is an ippSP dynamic library,Intel Corporation.,ippSP. Intel(R) Integrated Performance Primitives. Signal Processing.,"2021,3,0,1087",ippsk0.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippsl9.dll,5809096,ippsl9.dll is an ippSP dynamic library,Intel Corporation.,ippSP. Intel(R) Integrated Performance Primitives. Signal Processing.,"2021,3,0,1087",ippsl9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippsm7.dll,5452744,ippsm7.dll is an ippSP dynamic library,Intel Corporation.,ippSP. Intel(R) Integrated Performance Primitives. Signal Processing.,"2021,3,0,1087",ippsm7.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippsn8.dll,5799368,ippsn8.dll is an ippSP dynamic library,Intel Corporation.,ippSP. Intel(R) Integrated Performance Primitives. Signal Processing.,"2021,3,0,1087",ippsn8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippsy8.dll,5999560,ippsy8.dll is an ippSP dynamic library,Intel Corporation.,ippSP. Intel(R) Integrated Performance Primitives. Signal Processing.,"2021,3,0,1087",ippsy8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippvm.dll,105416,ippvm.dll is the ippVM dispatcher,Intel Corporation.,ippVM. Intel(R) Integrated Performance Primitives. Vector Math.,"2021,3,0,1004",ippvm.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippvme9.dll,5258696,ippvme9.dll is an ippVM dynamic library,Intel Corporation.,ippVM. Intel(R) Integrated Performance Primitives. Vector Math.,"2021,3,0,1004",ippvme9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippvmk0.dll,5538248,ippvmk0.dll is an ippVM dynamic library,Intel Corporation.,ippVM. Intel(R) Integrated Performance Primitives. Vector Math.,"2021,3,0,1004",ippvmk0.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippvml9.dll,5516744,ippvml9.dll is an ippVM dynamic library,Intel Corporation.,ippVM. Intel(R) Integrated Performance Primitives. Vector Math.,"2021,3,0,1004",ippvml9.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippvmm7.dll,4255176,ippvmm7.dll is an ippVM dynamic library,Intel Corporation.,ippVM. Intel(R) Integrated Performance Primitives. Vector Math.,"2021,3,0,1004",ippvmm7.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippvmn8.dll,5045704,ippvmn8.dll is an ippVM dynamic library,Intel Corporation.,ippVM. Intel(R) Integrated Performance Primitives. Vector Math.,"2021,3,0,1004",ippvmn8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+ippvmy8.dll,4986312,ippvmy8.dll is an ippVM dynamic library,Intel Corporation.,ippVM. Intel(R) Integrated Performance Primitives. Vector Math.,"2021,3,0,1004",ippvmy8.dll,"Copyright (C) 1999-2021, Intel Corporation. All rights reserved."
+kdu_vs81R.dll,1952200,kdu_vs81 -- Kakadu core DLL (speed-pack),"Kakadu Software Pty Ltd, Australia",Kakadu Software Tools for JPEG2000,8.1.0.0,kdu_vs81R.dll,"Copyright © 2001, David Taubman, UNSW"
+libcairo14-64.dll,1131976,Cairo - Multi-platform 2D graphics library,http://cairographics.org,libcairo,1.4.10,libcairo-2.0,Distribution is under the LGPL(2.1) (see COPYING)
+libeay32.dll,2547656,OpenSSL Shared Library,"The OpenSSL Project, http://www.openssl.org/",The OpenSSL Toolkit,1.0.2zg,libeay32.dll,"Copyright  © 1998-2005 The OpenSSL Project. Copyright © 1995-1998 Eric A. Young,"
+libimalloc.dll,13768,Intel® Math Kernel Library,Intel Corporation,Intel® Math Kernel Library,2020.0.2.1,libimalloc.dll,"Copyright 2020, Intel Corporation."
+libiomp5md.dll,1963976,Intel(R) OpenMP* Runtime Library,Intel Corporation,Intel(R) OpenMP* Runtime Library,20200504,libiomp5md.dll,"Copyright (C) 1997-2019, Intel Corporation. All rights reserved."
+libmmd.dll,4493256,Math Library for Intel(r) Compilers (thread-safe),Intel Corporation,Intel(R) C/C++/Fortran Compiler,Mainline,libmmd.dll,Copyright © 1985-2020 Intel Corporation
+libmp3lame.dll,305096,MP3 Encoder.,http://lame.sf.net,L.A.M.E.,3.100,libmp3lame.dll,Copyright (C) 1999-2011 The L.A.M.E. Team
+libxml2.dll,1527752,libxml2 library,,libxml2,2.9.14,libxml2.dll,Copyright (C) Daniel Veillard
+mc_dec_aac.dll,477128,AAC audio decoder,MainConcept GmbH,MainConcept(r) AAC audio decoder,13.2.0.16218,mc_dec_aac.dll,Copyright (c) 2024 MainConcept GmbH
+mc_dec_avc.dll,7979976,AVC/H.264 Decoder,MainConcept GmbH,MainConcept(r) AVC/H.264 Decoder,13.2.0.16218,mc_dec_avc.dll,Copyright(c) 2024 MainConcept GmbH
+mc_dec_dv.dll,4166600,DV Video Codec,MainConcept GmbH,MainConcept(r) DV Video Codec,13.2.0.16218,mc_dec_dv.dll,Copyright(c) 2024 MainConcept GmbH
+mc_dec_mp2v.dll,4592072,MPEG-1/2 Video Decoder,MainConcept GmbH,MainConcept(r) MPEG-1/2 Video Decoder,13.2.0.16218,mc_dec_mp2v.dll,Copyright (c)MainConcept GmbH 2000-2024
+mc_dec_mp4v.dll,4364232,Mpeg-4 Video Decoder Engine,MainConcept GmbH,MainConcept(r) MPEG-4 Video Decoder Engine,13.2.0.16218,mc_dec_mp4v.dll,Copyright(c) MainConcept GmbH 2024
+mc_dec_mpa.dll,306632,MPEG 1/2 Audio Decoder Library,MainConcept GmbH,MainConcept(r) MP3 Audio Decoder Library,13.2.0.16218,mc_dec_mpa.dll,Copyright\(c) Thomson & MainConcept GmbH 2024
+mc_demux_mp2.dll,966600,MPEG Demuxer,MainConcept GmbH,MainConcept(r) MPEG Demuxer,13.2.0.16218,mc_demux_mp2.dll,Copyright(c) 2024 MainConcept GmbH
+mc_demux_mp4.dll,2068936,MP4 Demuxer,MainConcept GmbH,MainConcept(r) MP4 Demultiplexer,13.2.0.16218,mc_demux_mp4.dll,Copyright(c) MainConcept GmbH 2000-2024
+mc_enc_aac.dll,362952,AAC Encoder,MainConcept GmbH,MainConcept(r) AAC Encoder,13.2.0.16218,mc_enc_aac.dll,Copyright (c) 2024 MainConcept GmbH
+mc_enc_avc.dll,9299912,AVC/H.264 Encoder,MainConcept GmbH,MainConcept(r) AVC/H.264 Encoder,13.2.0.16218,mc_enc_avc.dll,Copyright(c) 2024 MainConcept GmbH
+mc_enc_avcsr.dll,237512,AVC SmartRender Wrapper,MainConcept GmbH,MainConcept(r) AVC SmartRender Wrapper,13.2.0.16218,mc_enc_avcsr.dll,Copyright(c) 2024 MainConcept GmbH
+mc_enc_dv.dll,4147656,DV Video Codec,MainConcept GmbH,MainConcept(r) DV Video Codec,13.2.0.16218,mc_enc_dv.dll,Copyright(c) 2024 MainConcept GmbH
+mc_enc_mp2sr.dll,170440,MPEG-1/2 SmartRender Wrapper,MainConcept GmbH,MainConcept(r) MPEG-1/2 SmartRender Wrapper,13.2.0.16218,mc_enc_mp2sr.dll,Copyright (c)2024 MainConcept GmbH
+mc_enc_mp2v.dll,4744648,MPEG-1/2 Video Encoder,MainConcept GmbH,MainConcept(r) MPEG-1/2 Video Encoder,13.2.0.16218,mc_enc_mp2v.dll,Copyright (c)2024 MainConcept GmbH
+mc_enc_mp4v.dll,4267976,MPEG-4 Video Encoder,MainConcept GmbH,MainConcept(r) MPEG-4 Video Encoder,13.2.0.16218,mc_enc_mp4v.dll,Copyright (c) MainConcept GmbH 2024
+mc_enc_mpa.dll,309704,MPEG-1/2 Audio Encoder,MainConcept GmbH,MainConcept(r) MPEG-1/2 Audio Encoder,13.2.0.16218,mc_enc_mpa.dll,Copyright(c) 2024 MainConcept GmbH
+mc_mfimport.dll,1243080,Media Format Importer,MainConcept GmbH,MainConcept(r) Media Format Importer,13.2.0.16218,mc_mfimport.dll,Copyright(c) MainConcept GmbH 2000-2024
+mc_mux_mp2.dll,1095112,MPEG-1/2 Multiplexer,MainConcept GmbH,MainConcept(r) MPEG-1/2 Multiplexer,13.2.0.16218,mc_mux_mp2.dll,Copyright(c) 2024 MainConcept GmbH
+mc_mux_mp4.dll,2034120,MP4 Multiplexer,MainConcept GmbH,MainConcept(r) MP4 Multiplexer,13.2.0.16218,mc_mux_mp4.dll,Copyright(c) 2024 MainConcept GmbH
+mc_trans_video_colorspace.dll,4040648,Universal Color Converter,MainConcept GmbH,MainConcept(r) Universal Color Converter,13.2.0.16218,mc_trans_video_colorspace.dll,Copyright(c) MainConcept GmbH 2024
+mkl_avx.dll,44399560,Intel® Math Kernel Library,Intel Corporation,Intel® Math Kernel Library,2020.0.2.1,mkl_avx.dll,"Copyright 2020, Intel Corporation."
+mkl_core.dll,74929608,Intel® Math Kernel Library,Intel Corporation,Intel® Math Kernel Library,2020.0.2.1,mkl_core.dll,"Copyright 2020, Intel Corporation."
+mkl_def.dll,36437960,Intel® Math Kernel Library,Intel Corporation,Intel® Math Kernel Library,2020.0.2.1,mkl_def.dll,"Copyright 2020, Intel Corporation."
+mkl_mc.dll,42069448,Intel® Math Kernel Library,Intel Corporation,Intel® Math Kernel Library,2020.0.2.1,mkl_mc.dll,"Copyright 2020, Intel Corporation."
+mkl_mc3.dll,43355592,Intel® Math Kernel Library,Intel Corporation,Intel® Math Kernel Library,2020.0.2.1,mkl_mc3.dll,"Copyright 2020, Intel Corporation."
+mkl_sequential.dll,23856584,Intel® Math Kernel Library,Intel Corporation,Intel® Math Kernel Library,2020.0.2.1,mkl_sequential.dll,"Copyright 2020, Intel Corporation."
+msvcp140.dll,620008,Microsoft® C Runtime Library,Microsoft Corporation,Microsoft® Visual Studio® 2017,14.23.27820.0 built by: vcwrkspc,msvcp140.dll,© Microsoft Corporation. All rights reserved.
+msvcp140_1.dll,25544,Microsoft® C Runtime Library _1,Microsoft Corporation,Microsoft® Visual Studio® 2017,14.23.27820.0 built by: vcwrkspc,msvcp140_1.dll,© Microsoft Corporation. All rights reserved.
+msvcp140_2.dll,197576,Microsoft® C Runtime Library _2,Microsoft Corporation,Microsoft® Visual Studio® 2017,14.23.27820.0 built by: vcwrkspc,msvcp140_2.dll,© Microsoft Corporation. All rights reserved.
+onnxruntime.dll,13428168,ONNX Runtime,Microsoft Corporation,Microsoft® Windows® Operating System,1.19.20240814.3.26250ae,onnxruntime.dll,© Microsoft Corporation. All rights reserved.
+opencv_world452.dll,41637320,OpenCV module: All OpenCV modules,,OpenCV library,4.5.2,opencv_world452.dll,
+sccore.dll,788424,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,sccore.dll,Copyright 1991-2024 Adobe. All rights reserved.
+svml_dispmd.dll,18915696,SVML Library for Intel(r) Compilers (thread-safe),Intel Corporation,Intel(R) C/C++/Fortran Compiler,Mainline,svml_dispmd.dll,Copyright © 1985-2020 Intel Corporation
+tbb.dll,403400,Intel(R) Threading Building Blocks library,Intel Corporation,Intel(R) Threading Building Blocks for Windows,"2020, 2, 2020, 0311",tbb.dll,Copyright 2005-2020 Intel Corporation.  All Rights Reserved.
+ubench.dll,102344,Adobe DVA 2025,Adobe,Adobe DVA 2025,25.1.0.73,ubench.dll,Copyright 1991-2024 Adobe. All rights reserved.
+vcruntime140.dll,80328,Microsoft® C Runtime Library,Microsoft Corporation,Microsoft® Visual Studio® 2017,14.23.27820.0 built by: vcwrkspc,vcruntime140.dll,© Microsoft Corporation. All rights reserved.
+vcruntime140_1.dll,37832,Microsoft® C Runtime Library,Microsoft Corporation,Microsoft® Visual Studio® 2017,14.23.27820.0 built by: vcwrkspc,vcruntime140_1.dll,© Microsoft Corporation. All rights reserved.
+xerces.dll,3278280,Xerces-C++ Version 3.2.3,Apache Software Foundation,Xerces-C++ Version 3.2.3,3.2.3.0,xerces.dll,Copyright 1991-2024 Apache Software Foundation. All rights reserved.

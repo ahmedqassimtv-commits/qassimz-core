@@ -1,0 +1,10 @@
+﻿id,files,kb,js,html,css,torq_markers,top_modules,top_api,min_version,version
+com.adobe.ccx.start,475,39403.3,108,2,5,2041,uxp(37);util(10);os(7);cdoHost(6);photoshopAction(3);fs(2),photoshop.adobe.com(1),22.5.0,9.9.9.9
+com.adobe.dva.creative-copilot,11,935.1,1,1,1,0,uxp(8);fs(1),,23.5.0,1.0
+com.adobe.dva.export.queue,9,828.4,1,1,1,0,uxp(3),batch.exportFrameView(1),14.3,0.1
+com.adobe.dva.export.settings,35,1442.4,1,1,1,0,uxp(5);util(1),,22.3,1.0
+com.adobe.dva.importer,14,1149.4,1,1,1,0,uxp(5),,22.3,1.0
+com.adobe.dva.preset.manager,7,1257.3,1,1,1,0,uxp(5),,14.3,0.1
+com.adobe.dva.progress,8,950.2,1,1,1,0,uxp(3);fs(1),,22.3,1.0.0
+com.adobe.dva.quick.export,10,1006.8,1,1,1,0,uxp(3),,22.3,1.0
+com.adobe.dva.text,30,1912.6,1,1,1,0,uxp(5);fs(1),,22.3,2.0.0

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="640">
+<defs><marker id="a" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#4a5b78"/></marker></defs>
+<rect x="0" y="0" width="1120" height="640" rx="6" fill="#fbfcfe" stroke="none" stroke-width="1.2" opacity="1"/>
+<text x="28" y="38" font-family="Segoe UI, Arial, sans-serif" font-size="18" fill="#12202f" font-weight="bold" text-anchor="start">Plugin ABI: host entry points discovered by export-table analysis</text>
+<rect x="40" y="60" width="210" height="64" rx="6" fill="#cfe6ff" stroke="#2b3a55" stroke-width="1.2" opacity="1"/>
+<text x="52" y="86" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="bold" font-weight="normal" text-anchor="start">ImporterHost.dll</text>
+<text x="52" y="106" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#33415c" font-weight="normal" text-anchor="start">resolves: xImportEntry</text>
+<rect x="40" y="170" width="210" height="64" rx="6" fill="#cfe6ff" stroke="#2b3a55" stroke-width="1.2" opacity="1"/>
+<text x="52" y="196" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="bold" font-weight="normal" text-anchor="start">ExporterHost.dll</text>
+<text x="52" y="216" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#33415c" font-weight="normal" text-anchor="start">resolves: xSDKExport</text>
+<rect x="40" y="280" width="210" height="64" rx="6" fill="#cfe6ff" stroke="#2b3a55" stroke-width="1.2" opacity="1"/>
+<text x="52" y="306" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="bold" font-weight="normal" text-anchor="start">VideoFilterHost.dll</text>
+<text x="52" y="326" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#33415c" font-weight="normal" text-anchor="start">resolves: EffectMain / PluginDataEntryFunction</text>
+<rect x="40" y="390" width="210" height="64" rx="6" fill="#cfe6ff" stroke="#2b3a55" stroke-width="1.2" opacity="1"/>
+<text x="52" y="416" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="bold" font-weight="normal" text-anchor="start">AudioFilterHost.dll</text>
+<text x="52" y="436" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#33415c" font-weight="normal" text-anchor="start">resolves: FilterMain / AudioFilterMain</text>
+<rect x="40" y="500" width="210" height="64" rx="6" fill="#cfe6ff" stroke="#2b3a55" stroke-width="1.2" opacity="1"/>
+<text x="52" y="526" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="bold" font-weight="normal" text-anchor="start">PlayerHost.dll</text>
+<text x="52" y="546" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#33415c" font-weight="normal" text-anchor="start">resolves: xPlayEntry / xRendererEntry</text>
+<rect x="560" y="60" width="250" height="56" rx="6" fill="#ffe1ea" stroke="#2b3a55" stroke-width="1.2" opacity="1"/>
+<text x="572" y="84" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="bold" font-weight="normal" text-anchor="start">Importer*.prm  (39)</text>
+<text x="572" y="102" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#33415c" font-weight="normal" text-anchor="start">exports entry point</text>
+<rect x="560" y="150" width="250" height="56" rx="6" fill="#ffe1ea" stroke="#2b3a55" stroke-width="1.2" opacity="1"/>
+<text x="572" y="174" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="bold" font-weight="normal" text-anchor="start">Exporter*.prm  (23)</text>
+<text x="572" y="192" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#33415c" font-weight="normal" text-anchor="start">exports entry point</text>
+<rect x="560" y="240" width="250" height="56" rx="6" fill="#ffe1ea" stroke="#2b3a55" stroke-width="1.2" opacity="1"/>
+<text x="572" y="264" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="bold" font-weight="normal" text-anchor="start">AEFilter*.aex / AEGP (477)</text>
+<text x="572" y="282" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#33415c" font-weight="normal" text-anchor="start">exports entry point</text>
+<rect x="560" y="330" width="250" height="56" rx="6" fill="#ffe1ea" stroke="#2b3a55" stroke-width="1.2" opacity="1"/>
+<text x="572" y="354" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="bold" font-weight="normal" text-anchor="start">Audio .aex / VST3 (1)</text>
+<text x="572" y="372" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#33415c" font-weight="normal" text-anchor="start">exports entry point</text>
+<rect x="560" y="420" width="250" height="56" rx="6" fill="#ffe1ea" stroke="#2b3a55" stroke-width="1.2" opacity="1"/>
+<text x="572" y="444" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="bold" font-weight="normal" text-anchor="start">PlayerMediaCore.prm</text>
+<text x="572" y="462" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#33415c" font-weight="normal" text-anchor="start">exports entry point</text>
+<rect x="560" y="500" width="250" height="56" rx="6" fill="#ffe1ea" stroke="#2b3a55" stroke-width="1.2" opacity="1"/>
+<text x="572" y="524" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="bold" font-weight="normal" text-anchor="start">Transmit*.prm  (6)</text>
+<text x="572" y="542" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#33415c" font-weight="normal" text-anchor="start">exports entry point</text>
+<rect x="870" y="60" width="220" height="210" rx="6" fill="#fff6d6" stroke="#2b3a55" stroke-width="1.2" opacity="1"/>
+<text x="882" y="86" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="bold" font-weight="normal" text-anchor="start">Shared ABI facts</text>
+<text x="882" y="110" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#12202f" font-weight="normal" text-anchor="start">- __cdecl xImportEntry(PrPro*, ...)</text>
+<text x="882" y="132" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#12202f" font-weight="normal" text-anchor="start">- xSDKExport = exporter selector</text>
+<text x="882" y="154" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#12202f" font-weight="normal" text-anchor="start">- PluginDataEntryFunction v1/v2</text>
+<text x="882" y="176" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#12202f" font-weight="normal" text-anchor="start">- EffectMainExtra2 = AE 25 ABI</text>
+<text x="882" y="198" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#12202f" font-weight="normal" text-anchor="start">- Host calls plugin via selector</text>
+<text x="882" y="220" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#12202f" font-weight="normal" text-anchor="start">- except / PiPL metadata</text>
+<line x1="252" y1="92" x2="556" y2="92" stroke="#4a5b78" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="252" y1="182" x2="556" y2="182" stroke="#4a5b78" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="252" y1="272" x2="556" y2="272" stroke="#4a5b78" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="252" y1="362" x2="556" y2="362" stroke="#4a5b78" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="252" y1="452" x2="556" y2="452" stroke="#4a5b78" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="252" y1="532" x2="556" y2="532" stroke="#4a5b78" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="28" y="615" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#5a6b85" font-weight="normal" text-anchor="start">Hosts load plugin DLLs by scanning PlugIns/ and matching the exported selector; AE effects additionally expose xGPUFilterEntry for Mercury GPU paths.</text>
+</svg>

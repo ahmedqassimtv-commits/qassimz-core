@@ -1,0 +1,504 @@
+{
+ "binaries_with_version": 952,
+ "companies": [
+  [
+   "Adobe",
+   703
+  ],
+  [
+   "Intel Corporation.",
+   57
+  ],
+  [
+   "The Qt Company Ltd.",
+   47
+  ],
+  [
+   "",
+   22
+  ],
+  [
+   "MainConcept GmbH",
+   20
+  ],
+  [
+   "Adobe Systems Incorporated",
+   14
+  ],
+  [
+   "Adobe Inc",
+   14
+  ],
+  [
+   "Intel Corporation",
+   11
+  ],
+  [
+   "Microsoft Corporation",
+   10
+  ],
+  [
+   "Adobe Systems Incorporated ",
+   9
+  ]
+ ],
+ "products": [
+  [
+   "Adobe DVA 2025",
+   688
+  ],
+  [
+   "OpenCV library",
+   10
+  ],
+  [
+   "Adobe After Effects",
+   9
+  ],
+  [
+   "ippCC. Intel(R) Integrated Performance Primitives. Color Conversion.",
+   7
+  ],
+  [
+   "ippCH. Intel(R) Integrated Performance Primitives. String Manipulations.",
+   7
+  ],
+  [
+   "ippCV. Intel(R) Integrated Performance Primitives. Computer Vision.",
+   7
+  ],
+  [
+   "ippDC. Intel(R) Integrated Performance Primitives. Data Compression.",
+   7
+  ],
+  [
+   "ippE. Intel(R) Integrated Performance Primitives. Embedded functionality.",
+   7
+  ],
+  [
+   "ippIP. Intel(R) Integrated Performance Primitives. Image Processing.",
+   7
+  ],
+  [
+   "ippSP. Intel(R) Integrated Performance Primitives. Signal Processing.",
+   7
+  ],
+  [
+   "ippVM. Intel(R) Integrated Performance Primitives. Vector Math.",
+   7
+  ],
+  [
+   "Intel® Math Kernel Library",
+   7
+  ],
+  [
+   "Adobe Photoshop 2023",
+   6
+  ],
+  [
+   "Microsoft® Visual Studio® 2017",
+   6
+  ],
+  [
+   "The OpenSSL Toolkit",
+   3
+  ]
+ ],
+ "manifests": [
+  {
+   "exe": "Adobe Premiere Pro.exe",
+   "size": 7632328,
+   "requested_execution_level": "asInvoker",
+   "dpi_aware": "true",
+   "long_path": "",
+   "supported_os": "",
+   "utf8_cp": ""
+  },
+  {
+   "exe": "crashpad_handler.exe",
+   "size": 843208,
+   "requested_execution_level": "",
+   "dpi_aware": "",
+   "long_path": "",
+   "supported_os": "",
+   "utf8_cp": ""
+  },
+  {
+   "exe": "CRWindowsClientService.exe",
+   "size": 362440,
+   "requested_execution_level": "",
+   "dpi_aware": "",
+   "long_path": "",
+   "supported_os": "",
+   "utf8_cp": ""
+  },
+  {
+   "exe": "dvaapprelauncher.exe",
+   "size": 48072,
+   "requested_execution_level": "",
+   "dpi_aware": "",
+   "long_path": "",
+   "supported_os": "",
+   "utf8_cp": ""
+  },
+  {
+   "exe": "dvaaudiofilterscan.exe",
+   "size": 167880,
+   "requested_execution_level": "",
+   "dpi_aware": "",
+   "long_path": "",
+   "supported_os": "",
+   "utf8_cp": ""
+  },
+  {
+   "exe": "dynamiclinkmanager.exe",
+   "size": 640968,
+   "requested_execution_level": "",
+   "dpi_aware": "",
+   "long_path": "",
+   "supported_os": "",
+   "utf8_cp": ""
+  },
+  {
+   "exe": "GPUSniffer.exe",
+   "size": 118216,
+   "requested_execution_level": "",
+   "dpi_aware": "",
+   "long_path": "",
+   "supported_os": "",
+   "utf8_cp": ""
+  },
+  {
+   "exe": "ImporterREDServer.exe",
+   "size": 143816,
+   "requested_execution_level": "",
+   "dpi_aware": "",
+   "long_path": "",
+   "supported_os": "",
+   "utf8_cp": ""
+  },
+  {
+   "exe": "PProHeadless.exe",
+   "size": 214472,
+   "requested_execution_level": "",
+   "dpi_aware": "",
+   "long_path": "",
+   "supported_os": "",
+   "utf8_cp": ""
+  },
+  {
+   "exe": "TeamProjectsLocalHub.exe",
+   "size": 7948744,
+   "requested_execution_level": "",
+   "dpi_aware": "",
+   "long_path": "",
+   "supported_os": "",
+   "utf8_cp": ""
+  },
+  {
+   "exe": "CEPHtmlEngine\\CEPHtmlEngine.exe",
+   "size": 4860872,
+   "requested_execution_level": "",
+   "dpi_aware": "",
+   "long_path": "",
+   "supported_os": "yes",
+   "utf8_cp": ""
+  },
+  {
+   "exe": "PlugIns\\(AfterEffectsLib)\\Effects\\mochaAE\\MochaAE.bundle\\Contents\\Win64\\mochaui\\bin\\crashpad_handler.exe",
+   "size": 674248,
+   "requested_execution_level": "",
+   "dpi_aware": "",
+   "long_path": "",
+   "supported_os": "",
+   "utf8_cp": ""
+  },
+  {
+   "exe": "PlugIns\\(AfterEffectsLib)\\Effects\\mochaAE\\MochaAE.bundle\\Contents\\Win64\\mochaui\\bin\\mocha4ae_adobe.exe",
+   "size": 134088,
+   "requested_execution_level": "",
+   "dpi_aware": "",
+   "long_path": "",
+   "supported_os": "",
+   "utf8_cp": ""
+  }
+ ],
+ "locales": [
+  {
+   "locale": "cs_CZ",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2354
+  },
+  {
+   "locale": "de_DE",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2416
+  },
+  {
+   "locale": "en_US",
+   "strings": 22,
+   "unique_keys": 22,
+   "bytes": 2062
+  },
+  {
+   "locale": "es_ES",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2305
+  },
+  {
+   "locale": "fr_FR",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2453
+  },
+  {
+   "locale": "id_ID",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2217
+  },
+  {
+   "locale": "it_IT",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2325
+  },
+  {
+   "locale": "ja_JP",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2508
+  },
+  {
+   "locale": "ko_KR",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2416
+  },
+  {
+   "locale": "nb_NO",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2167
+  },
+  {
+   "locale": "nl_NL",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2294
+  },
+  {
+   "locale": "pl_PL",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2426
+  },
+  {
+   "locale": "pt_BR",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2300
+  },
+  {
+   "locale": "ru_RU",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 3162
+  },
+  {
+   "locale": "sv_SE",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2190
+  },
+  {
+   "locale": "tr_TR",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2404
+  },
+  {
+   "locale": "uk_UA",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 3143
+  },
+  {
+   "locale": "zh_CN",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2114
+  },
+  {
+   "locale": "zh_TW",
+   "strings": 21,
+   "unique_keys": 21,
+   "bytes": 2125
+  }
+ ],
+ "domains": [
+  [
+   "ns.adobe.com",
+   37
+  ],
+  [
+   "www.w3.org",
+   21
+  ],
+  [
+   "www.aiim.org",
+   6
+  ],
+  [
+   "www.adobe.com",
+   5
+  ],
+  [
+   "jira.corp.adobe.com",
+   4
+  ],
+  [
+   "www.smpte-ra.org",
+   3
+  ],
+  [
+   "www.symauth.com",
+   3
+  ],
+  [
+   "xml.org",
+   3
+  ],
+  [
+   "d.symcb.com",
+   3
+  ],
+  [
+   "stock-stage.adobe.io",
+   3
+  ],
+  [
+   "stock.adobe.io",
+   3
+  ],
+  [
+   "169.254.169.254",
+   2
+  ],
+  [
+   "o307710.ingest.sentry.io",
+   2
+  ],
+  [
+   "cc-api-data.adobe.io",
+   2
+  ],
+  [
+   "firefly-stage.adobe.io",
+   2
+  ],
+  [
+   "firefly.adobe.io",
+   2
+  ],
+  [
+   "video-cloud-render-stage.adobe.io",
+   2
+  ],
+  [
+   "video-cloud-render.adobe.io",
+   2
+  ],
+  [
+   "wiki.corp.adobe.com",
+   2
+  ],
+  [
+   "cipa.jp",
+   1
+  ],
+  [
+   "iptc.org",
+   1
+  ],
+  [
+   "metadata.google.internal",
+   1
+  ],
+  [
+   "ocsp.digicert.com0a",
+   1
+  ],
+  [
+   "ocsp.digicert.com0c",
+   1
+  ],
+  [
+   "ocsp.digicert.com0x",
+   1
+  ],
+  [
+   "ocsp.digicert.com0\\",
+   1
+  ],
+  [
+   "ocsp.thawte.com0",
+   1
+  ],
+  [
+   "ocsp.verisign.com0",
+   1
+  ],
+  [
+   "purl.org",
+   1
+  ],
+  [
+   "s.symcb.com",
+   1
+  ],
+  [
+   "s.symcd.com0_",
+   1
+  ],
+  [
+   "sw.symcb.com",
+   1
+  ],
+  [
+   "sw.symcd.com0'",
+   1
+  ],
+  [
+   "sw1.symcb.com",
+   1
+  ],
+  [
+   "ts-ocsp.ws.symantec.com07",
+   1
+  ],
+  [
+   "www.digicert.com",
+   1
+  ],
+  [
+   "www.npes.org",
+   1
+  ],
+  [
+   "www.oasis-open.org",
+   1
+  ],
+  [
+   "adobeid-na1-stg1.services.adobe.com",
+   1
+  ],
+  [
+   "adobeid-na1.services.adobe.com",
+   1
+  ]
+ ]
+}

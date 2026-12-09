@@ -1,0 +1,224 @@
+{
+ "plugins": [
+  {
+   "id": "com.adobe.ccx.start",
+   "files": 475,
+   "bytes": 40349014,
+   "modules": [
+    [
+     "uxp",
+     37
+    ],
+    [
+     "util",
+     10
+    ],
+    [
+     "os",
+     7
+    ],
+    [
+     "cdoHost",
+     6
+    ],
+    [
+     "photoshopAction",
+     3
+    ],
+    [
+     "fs",
+     2
+    ],
+    [
+     "photoshop",
+     2
+    ],
+    [
+     "photoshopCore",
+     2
+    ],
+    [
+     "node-fetch",
+     2
+    ],
+    [
+     "perf_hooks",
+     1
+    ],
+    [
+     "xdApp",
+     1
+    ]
+   ],
+   "api": [
+    [
+     "photoshop.adobe.com",
+     1
+    ]
+   ]
+  },
+  {
+   "id": "com.adobe.dva.creative-copilot",
+   "files": 11,
+   "bytes": 957569,
+   "modules": [
+    [
+     "uxp",
+     8
+    ],
+    [
+     "fs",
+     1
+    ]
+   ],
+   "api": []
+  },
+  {
+   "id": "com.adobe.dva.export.queue",
+   "files": 9,
+   "bytes": 848247,
+   "modules": [
+    [
+     "uxp",
+     3
+    ]
+   ],
+   "api": [
+    [
+     "batch.exportFrameView",
+     1
+    ]
+   ]
+  },
+  {
+   "id": "com.adobe.dva.export.settings",
+   "files": 35,
+   "bytes": 1477062,
+   "modules": [
+    [
+     "uxp",
+     5
+    ],
+    [
+     "util",
+     1
+    ]
+   ],
+   "api": []
+  },
+  {
+   "id": "com.adobe.dva.importer",
+   "files": 14,
+   "bytes": 1176957,
+   "modules": [
+    [
+     "uxp",
+     5
+    ]
+   ],
+   "api": []
+  },
+  {
+   "id": "com.adobe.dva.preset.manager",
+   "files": 7,
+   "bytes": 1287436,
+   "modules": [
+    [
+     "uxp",
+     5
+    ]
+   ],
+   "api": []
+  },
+  {
+   "id": "com.adobe.dva.progress",
+   "files": 8,
+   "bytes": 972997,
+   "modules": [
+    [
+     "uxp",
+     3
+    ],
+    [
+     "fs",
+     1
+    ]
+   ],
+   "api": []
+  },
+  {
+   "id": "com.adobe.dva.quick.export",
+   "files": 10,
+   "bytes": 1030973,
+   "modules": [
+    [
+     "uxp",
+     3
+    ]
+   ],
+   "api": []
+  },
+  {
+   "id": "com.adobe.dva.text",
+   "files": 30,
+   "bytes": 1958492,
+   "modules": [
+    [
+     "uxp",
+     5
+    ],
+    [
+     "fs",
+     1
+    ]
+   ],
+   "api": []
+  }
+ ],
+ "module_histogram": [
+  [
+   "uxp",
+   74
+  ],
+  [
+   "util",
+   11
+  ],
+  [
+   "os",
+   7
+  ],
+  [
+   "cdoHost",
+   6
+  ],
+  [
+   "fs",
+   5
+  ],
+  [
+   "photoshopAction",
+   3
+  ],
+  [
+   "photoshop",
+   2
+  ],
+  [
+   "photoshopCore",
+   2
+  ],
+  [
+   "node-fetch",
+   2
+  ],
+  [
+   "perf_hooks",
+   1
+  ],
+  [
+   "xdApp",
+   1
+  ]
+ ]
+}
