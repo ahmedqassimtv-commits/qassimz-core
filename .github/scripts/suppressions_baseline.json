@@ -73,12 +73,12 @@
     {
       "file": "engine/qcore-project/include/qcore/project/object.hpp",
       "pattern": "nolint",
-      "text": "struct object {  // NOLINT(bugprone-exception-escape) -- MSVC STL false positive, same case as result.hpp (BASE_AUDIT rows 1 and 5): the implicit default constructor allocates through std::string and std::map, and the pinned 22.1.8 reports the STL's noexcept-marked constructors as throwing"
+      "text": "struct object {  // NOLINT(bugprone-exception-escape) -- the implicit default constructor allocates through std::string and std::map, so it can throw; it is treated as noexcept because the MSVC STL marks those constructors noexcept, so a bad_alloc here would terminate, and the pinned 22.1.8 reports exactly that path as it already does at result.hpp:48 (BASE_AUDIT rows 1 and 5)"
     },
     {
       "file": "engine/qcore-project/include/qcore/project/property.hpp",
       "pattern": "nolint",
-      "text": "class property_set {  // NOLINT(bugprone-exception-escape) -- MSVC STL false positive, same case as result.hpp (BASE_AUDIT rows 1 and 5): the implicit default constructor allocates its std::map, and the pinned 22.1.8 reports the STL's noexcept-marked constructors as throwing"
+      "text": "class property_set {  // NOLINT(bugprone-exception-escape) -- the implicit default constructor allocates its std::map, so it can throw; it is treated as noexcept because the MSVC STL marks that constructor noexcept, so a bad_alloc here would terminate, and the pinned 22.1.8 reports exactly that path as it already does at result.hpp:48 (BASE_AUDIT rows 1 and 5)"
     },
     {
       "file": "engine/qcore-storage/src/rollback_store.cpp",
