@@ -24,7 +24,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-project` | `qcore/project/` `class_id.hpp`, `errors.hpp`, `keyframe.hpp`, `object.hpp`, `property.hpp` | `qcore::project` |
 | `qcore-color` | `qcore/color/` `colour_space.hpp`, `encode.hpp`, `errors.hpp`, `evaluator.hpp`, `preset.hpp` | `qcore::color` |
 | `qcore-interchange` | `qcore/interchange/` `errors.hpp`, `formats.hpp`, `model.hpp`, `xml_dom.hpp` | `qcore::interchange` |
-| `qcore-fonts` | `qcore/fonts/` `errors.hpp`, `index.hpp`, `source.hpp` | `qcore::fonts` |
+| `qcore-fonts` | `qcore/fonts/` `errors.hpp`, `index.hpp`, `source.hpp`, `store.hpp` | `qcore::fonts` |
 | `qcore-plugin` | `qcore/plugin/` `api.h`, `builtins.hpp`, `errors.hpp`, `loader.hpp`, `registry.hpp`; `qcore/plugin/aex/` `errors.hpp`, `module.hpp` | `qcore::plugin` (C++ surface), C ABI in `api.h`, `qcore::plugin::aex` |
 
 Dependency direction, read from the `#include` lines (`A` <- `B` means B includes A):
@@ -372,7 +372,11 @@ Arrays are off by default and a caller that needs them asks for them, so `qcore-
 
 `engine/qcore-fonts` is the font library: it parses the published `index.json`,
 verifies content hashes, and will own activation (ORDER 66). It is L3 and links
-`qcore-base`, `qcore-json` and `qcore-logging`.
+`qcore-base`, `qcore-json`, `qcore-logging`, `qcore-storage` and `qcore-security`.
+`qcore-storage` is the quota-bounded cache the store is built on. `qcore-security`
+is a direct include, not a new library in the build: `qcore-storage` already links
+it PUBLIC, and its SHA-256 is the only way to check a font file against the hash
+the index published, because `qcore-storage`'s own headers expose no hashing.
 
 - `qcore/fonts/index.hpp` - the index model (`index_snapshot`, `family_entry`,
   `font_entry`, `excluded_entry`), `parse_index(text)` and `page_families(snapshot, cursor, limit)`.
@@ -389,5 +393,17 @@ verifies content hashes, and will own activation (ORDER 66). It is L3 and links
   path. `http_source` arrives with `qcore-net` (ORDER 67) and changes nothing
   above the interface. A path that escapes the root, or is absolute, is
   refused (11011) before the filesystem is touched.
+- `qcore/fonts/store.hpp` - `font_store`, the local font store. The bytes live in
+  a `qcore::storage::cache` keyed by their SHA-256, quota-bounded at 2 GB
+  (`kDefaultStoreQuotaBytes`), integrity-checked on every read and evicted LRU,
+  so the store keeps one copy of a file and the quota means what it says.
+  `put` hashes the bytes before writing and refuses a mismatch (11006); `read`
+  reports a miss as 11005 and a corrupt entry as 11008, the cache having erased
+  it already. A cache entry carries a header and cannot be served to the UI, so
+  `materialise` copies the verified payload to
+  `<store>/served/files/<aa>/<sha256>.<ext>` - the same relative path the index
+  names, which the host maps as a static virtual host root - and `release`
+  removes that copy again while the cached payload stays. No mtime is read
+  anywhere: verification is content hashes only.
 - `page_families` exists because a full library does not fit the 64 KiB bridge
   message; families are ordered by id and the cursor is the last id returned.

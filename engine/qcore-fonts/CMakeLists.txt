@@ -5,6 +5,7 @@
 add_library(qcore-fonts STATIC
   src/index_parser.cpp
   src/file_source.cpp
+  src/store.cpp
 )
 
 target_include_directories(qcore-fonts PUBLIC
@@ -18,6 +19,8 @@ target_link_libraries(qcore-fonts PUBLIC
   qcore-base
   qcore-json
   qcore-logging
+  qcore-storage
+  qcore-security
 )
 
 if(QASSIMZ_BUILD_TESTS)
@@ -25,6 +28,7 @@ if(QASSIMZ_BUILD_TESTS)
 
   add_executable(qcore-fonts-tests
     tests/test_fonts_index.cpp
+    tests/test_fonts_store.cpp
   )
   target_compile_definitions(qcore-fonts-tests PRIVATE
     QCORE_FONTS_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
