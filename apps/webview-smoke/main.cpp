@@ -347,9 +347,13 @@ int main() {
     return 13;
   }
 
-  const DWORD began = ::GetTickCount();
-  const DWORD total_budget = kStepBudgetMs * kStepCount;
-  while (!g_state.navigation_done && ::GetTickCount() - began < total_budget) {
+  // GetTickCount64: /analyze flags the 32-bit counter (C28159), and it is the
+  // right call here anyway.
+  const ULONGLONG began = ::GetTickCount64();
+  const ULONGLONG total_budget = static_cast<ULONGLONG>(kStepBudgetMs) *
+                                 static_cast<ULONGLONG>(kStepCount);
+  while (!g_state.navigation_done &&
+         ::GetTickCount64() - began < total_budget) {
     MSG message;
     while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
       ::TranslateMessage(&message);
