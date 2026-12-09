@@ -1,9 +1,11 @@
-# qcore-doc: undoable command stack (ORDER 55 Part 3 PR 5).
-# Dependency direction: base <- logging <- doc. No storage
-# dependency in PR 5 (document/save is PR 6). Portable module:
-# no Win32 paths.
+# qcore-doc: undoable command stack (ORDER 55 Part 3 PR 5) and, from ORDER 65
+# item 3, the commands over the qcore-project property model.
+# Dependency direction: base <- logging <- project <- doc. No storage
+# dependency (document/save is PR 6). Portable module: no Win32 paths.
 add_library(qcore-doc STATIC
     src/command.cpp
+    src/document.cpp
+    src/commands.cpp
     src/stack.cpp
 )
 target_include_directories(qcore-doc PUBLIC
@@ -11,7 +13,7 @@ target_include_directories(qcore-doc PUBLIC
     $<INSTALL_INTERFACE:include>
 )
 qassimz_configure_target(qcore-doc)
-target_link_libraries(qcore-doc PUBLIC qcore-base qcore-logging)
+target_link_libraries(qcore-doc PUBLIC qcore-base qcore-logging qcore-project)
 
 # Test seam (audit fix): the allocation-failure hook the two recording
 # tests use is declared in stack.hpp and defined in stack.cpp under
@@ -28,6 +30,7 @@ if(QASSIMZ_BUILD_TESTS)
     add_executable(qcore-doc-tests
         tests/test_doc_stack.cpp
         tests/test_doc_stack_property.cpp
+        tests/test_doc_commands.cpp
     )
     target_link_libraries(qcore-doc-tests PRIVATE
         qcore-doc
