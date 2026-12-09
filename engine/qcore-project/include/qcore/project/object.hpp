@@ -39,7 +39,7 @@ struct object_ref {
   bool operator==(const object_ref& other) const = default;
 };
 
-struct object {
+struct object {  // NOLINT(bugprone-exception-escape) -- MSVC STL false positive, same case as result.hpp (BASE_AUDIT rows 1 and 5): the implicit default constructor allocates through std::string and std::map, and the pinned 22.1.8 reports the STL's noexcept-marked constructors as throwing
   // The numeric id the file states; 0 means it stated none.
   std::uint32_t number = 0;
   // The GUID the file states; an all-zero class_id means it stated none.

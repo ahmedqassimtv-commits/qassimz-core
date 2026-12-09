@@ -139,7 +139,7 @@ struct property_def {
 // built from the same properties, in any order, iterate identically. That is
 // what makes a written file and a read file comparable without sorting at
 // every call site.
-class property_set {
+class property_set {  // NOLINT(bugprone-exception-escape) -- MSVC STL false positive, same case as result.hpp (BASE_AUDIT rows 1 and 5): the implicit default constructor allocates its std::map, and the pinned 22.1.8 reports the STL's noexcept-marked constructors as throwing
  public:
   struct entry {
     property_def definition;

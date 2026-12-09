@@ -1,7 +1,7 @@
 {
-  "comment": "Suppression ratchet baseline measured on main 3eec6af: 11 NOLINT directives, 3 pragma warning(disable), 0 others. Regenerate only when a suppression is removed (never to admit a new one): check_suppressions.py --update-baseline.",
+  "comment": "Suppression ratchet baseline measured on main 3eec6af: 11 NOLINT directives, 3 pragma warning(disable), 0 others. Regenerate only when a suppression is removed (never to admit a new one): check_suppressions.py --update-baseline. Two exceptions authorised on 2026-12-09 (REG-165): the documented bugprone-exception-escape directives on qcore-project's object and property_set constructors, both in the allowed ledger below. No other rise is permitted.",
   "counts": {
-    "nolint": 11,
+    "nolint": 13,
     "nolint_bare": 1,
     "pragma_warning_disable": 2,
     "ca_suppress": 0,
@@ -69,6 +69,16 @@
       "file": "engine/qcore-host/src/window.cpp",
       "pattern": "nolint_bare",
       "text": "// NOLINT below is justified by that ABI requirement (run #30); the other"
+    },
+    {
+      "file": "engine/qcore-project/include/qcore/project/object.hpp",
+      "pattern": "nolint",
+      "text": "struct object {  // NOLINT(bugprone-exception-escape) -- MSVC STL false positive, same case as result.hpp (BASE_AUDIT rows 1 and 5): the implicit default constructor allocates through std::string and std::map, and the pinned 22.1.8 reports the STL's noexcept-marked constructors as throwing"
+    },
+    {
+      "file": "engine/qcore-project/include/qcore/project/property.hpp",
+      "pattern": "nolint",
+      "text": "class property_set {  // NOLINT(bugprone-exception-escape) -- MSVC STL false positive, same case as result.hpp (BASE_AUDIT rows 1 and 5): the implicit default constructor allocates its std::map, and the pinned 22.1.8 reports the STL's noexcept-marked constructors as throwing"
     },
     {
       "file": "engine/qcore-storage/src/rollback_store.cpp",
