@@ -3,7 +3,7 @@
 // No fixture in hand carries a PiPL, so the resource is built here from the
 // published envelope shape. These tests prove the reader's bounds and its
 // decoding; they do not prove it against a real Adobe PiPL, and nothing here
-// claims to (ORDER 66 section 8.5).
+// claims to.
 #include <gtest/gtest.h>
 
 #include <cstdint>

@@ -2,8 +2,7 @@
 //
 // What this header is: our own declarations of only the structures this
 // adapter reads from a plugin file, named our way, with a provenance note on
-// each. It contains no Adobe header text, no SDK excerpt and no Adobe code
-// (ORDER 66 section 8).
+// each. It contains no Adobe header text, no SDK excerpt and no Adobe code.
 //
 // What it does NOT do: it does not load the module, and it does not call any
 // entry point. Everything here is read from the file's own structures (the PE
@@ -72,8 +71,8 @@ struct pipl_property {
 // `category` are decoded from their properties ('kind' is a four-character
 // code; 'name' and 'catg' are length-prefixed strings). The parameter block
 // inside a 'parm' property is deliberately NOT decoded: no fixture in hand
-// carries a PiPL, so its layout has not been observed, and ORDER 66 section
-// 8.2 forbids filling an unobserved layout in from memory.
+// carries a PiPL, so its layout has not been observed, and an unobserved
+// layout is left undecoded rather than filled in from memory.
 struct pipl_info {
   std::uint32_t version = 0;
   std::string kind;

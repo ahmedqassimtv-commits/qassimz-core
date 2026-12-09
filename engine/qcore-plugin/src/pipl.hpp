@@ -9,8 +9,8 @@
 // What is decoded: the property envelope (version, count, key, size) and the
 // three properties whose encoding is a plain length-prefixed string or a
 // four-character code ('kind', 'name', 'catg'). The 'parm' parameter block is
-// NOT decoded: its layout has not been observed here, and ORDER 66 section
-// 8.2 forbids filling an unobserved layout in from memory.
+// NOT decoded: its layout has not been observed here, and an unobserved
+// layout is left undecoded rather than filled in from memory.
 #pragma once
 
 #include <cstdint>

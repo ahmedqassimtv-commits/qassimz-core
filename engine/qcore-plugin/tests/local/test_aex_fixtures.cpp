@@ -1,7 +1,7 @@
 // Local fixture tests: describe every real .aex in QASSIMZ_AEX_FIXTURES_DIR.
 //
-// These tests never run in CI. ORDER 66 section 8.3 keeps every Adobe binary
-// out of the repository and out of any artifact, so the fixtures live in a
+// These tests never run in CI. The rule keeps every Adobe binary out of the
+// repository and out of any artifact, so the fixtures live in a
 // gitignored directory on the owner's machine, this target is not part of any
 // CI preset, and CMake registers these tests only when at least one fixture is
 // present (engine/qcore-plugin/CMakeLists.txt). The source is compiled in

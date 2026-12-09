@@ -1,7 +1,7 @@
 // A minimal, structurally valid PE32+ image built in memory for the tests.
 //
-// The adapter's CI tests may not contain an Adobe binary in any form (ORDER 66
-// section 8.3), so the structures the reader parses are built here instead:
+// The adapter's CI tests may not contain an Adobe binary in any form, so the
+// structures the reader parses are built here instead:
 // an export table, a resource directory with named and id-typed resources, an
 // RT_VERSION resource and free-form string data. Nothing in this file is
 // derived from an Adobe file; it is the Windows image format.

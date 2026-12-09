@@ -1,6 +1,6 @@
 # The `.aex` fixtures, and what three real modules showed
 
-**Status: record and convention, not a decision.** It records the local fixture rule that ORDER 66 section 8 makes a hard boundary, and the facts the three supplied modules showed when their own structures were read. Where this page and a header disagree, the header wins.
+**Status: record and convention, not a decision.** It records the local fixture rule that is a hard boundary, and the facts the three supplied modules showed when their own structures were read. Where this page and a header disagree, the header wins.
 
 ## 1. The rule
 
@@ -26,7 +26,7 @@ fixtures-local/aex/*.aex        # default, override with -DQASSIMZ_AEX_FIXTURES_
 | `RT_VERSION` (type 16) | `CompanyName`, `FileVersion`, `ProductVersion`, `InternalName`, `OriginalFilename`, `Build Number` and the rest of the string table |
 | Localization table | `$$$/…=…` strings, including `$$$/AE/Effect/Name/<x>` and `$$$/MediaCore/FiltersAndEffects/Category/<x>` |
 
-It loads nothing, calls no entry point and executes no Adobe code. Nothing in it is discovered by disassembly (ORDER 66 section 8.2).
+It loads nothing, calls no entry point and executes no Adobe code. Nothing in it is discovered by disassembly.
 
 What it does **not** produce is a parameter declaration. A modern effect's parameter list (count, types, flags, defaults) is produced by `PluginDataEntryFunction` at run time, inside a host, and none of the three fixtures stores it in a resource. `module_description::parameter_labels` carries the localization table's label-shaped entries and is explicitly not a declaration; `module_description::parameters` stays empty for all three, with the reason in `parameters_note`.
 

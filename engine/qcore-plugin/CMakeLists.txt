@@ -4,7 +4,7 @@
 # for the PE export table, the resource directory and the RT_VERSION resource,
 # plus the module's own localization table. It loads nothing, calls no entry
 # point and executes no Adobe code. No Adobe header, SDK file or binary is part
-# of this target or its tests (ORDER 66 section 8).
+# of this target or its tests.
 add_library(qcore-plugin STATIC
   src/module.cpp
   src/pe_image.cpp
@@ -43,13 +43,13 @@ if(QASSIMZ_BUILD_TESTS)
     DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}
     PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
 
-  # ORDER 66 section 9 G3: the fixture tests are a target CI never configures,
+  # The fixture tests are a target CI never configures,
   # and their source is compiled in every preset as an object library so it
   # cannot rot while no fixture is present. There is no GTEST_SKIP anywhere:
   # when the fixture directory is empty, CMake registers no test at all and
   # says so in the configure log.
   set(QASSIMZ_AEX_FIXTURES_DIR "${CMAKE_SOURCE_DIR}/fixtures-local/aex" CACHE PATH
-    "Local, gitignored directory holding the owner's .aex fixtures (ORDER 66 section 5)")
+    "Local, gitignored directory holding the owner's .aex fixtures")
 
   add_library(qcore-plugin-aex-local-tests-compile OBJECT
     tests/local/test_aex_fixtures.cpp)
@@ -79,7 +79,7 @@ if(QASSIMZ_BUILD_TESTS)
     else()
       message(STATUS
         "qcore-plugin-aex-local-tests: no .aex fixture in ${QASSIMZ_AEX_FIXTURES_DIR}; "
-        "the tests are built but not registered (ORDER 66 section 9 G3)")
+        "the tests are built but not registered")
     endif()
   endif()
 endif()
