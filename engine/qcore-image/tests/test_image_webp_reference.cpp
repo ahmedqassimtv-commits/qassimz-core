@@ -75,6 +75,15 @@ TEST(ImageWebpReference, RealPhotographsMatchLibwebp) {
     }
 }
 
+// A forged 16x16 stream whose Y2 coefficients, once dequantised, leave int16
+// (1500 * 314 and -2114 * 243 at quantiser index 127). No encoder produces
+// such a stream. libwebp 1.6.0 stores the product in an int16_t and keeps the
+// low 16 bits (vp8_dec.c lines 476 and 506); this decoder must decode the same
+// pixels. Provenance and the generator are in corpus/README.md.
+TEST(ImageWebpReference, ForgedDequantOverflowMatchesLibwebp) {
+    check_hash("forged_dequant_overflow.webp");
+}
+
 TEST(ImageWebpReference, DimensionsMatchReference) {
     for (const corpus::webp_reference_case& test_case : corpus::kWebpReferenceCases) {
         SCOPED_TRACE(test_case.file);

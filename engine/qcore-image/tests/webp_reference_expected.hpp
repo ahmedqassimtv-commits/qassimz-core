@@ -47,6 +47,7 @@ inline constexpr webp_reference_case kWebpReferenceCases[] = {
     {"cc0_4_q50.webp", 640U, 426U, 0x2330fb1b615eee09ULL},
     {"cc0_4_q90.webp", 640U, 426U, 0x4613c23b232d0733ULL},
     {"crop0_q10.webp", 200U, 150U, 0xdef98df79327f619ULL},
+    {"forged_dequant_overflow.webp", 16U, 16U, 0xb159168e7563cf25ULL},
 };
 
 // A VP8 payload cut short inside the bitstream, with the RIFF and chunk

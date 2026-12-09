@@ -75,3 +75,18 @@ excludes from internal-edge filtering. Each file's source, licence, author,
 source page and SHA-256 are recorded in `REAL_IMAGE_SOURCES.md`; all sources are
 CC0 from Wikimedia Commons and every bitstream was produced by reference
 `cwebp` 1.6.0.
+
+Forged WebP (dequantiser overflow)
+
+`forged_dequant_overflow.webp` is not encoder output. It is a 16x16 VP8 key
+frame with one macroblock, written by `forge_webp_overflow.py` (in this
+directory, Python 3 standard library only, using a small VP8 boolean encoder
+from RFC 6386 section 7.3 and the default coefficient probabilities read from
+`src/webp_vp8_tables.hpp`). The Y2 block carries a category 6 token of +1500 at
+the DC position and -2114 at the next, at base quantiser index 127, so
+`value * quantiser` is 471000 and -930160, outside int16. libwebp 1.6.0 keeps
+the low 16 bits of that product (vp8_dec.c lines 476 and 506) and this decoder
+does the same; the expected hash comes from libwebp 1.6.0's own decode, not from
+this engine. SHA-256 of the file:
+`7d2d7db80066c6c295157ef1371a4aec4edf2c00800834bf788151b4a17af12a`.
+Regenerate with `python3 forge_webp_overflow.py ../../src/webp_vp8_tables.hpp forged_dequant_overflow.webp`.
