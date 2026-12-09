@@ -68,6 +68,41 @@ class TempDir {
   fs::path path_;
 };
 
+// Pins the process working directory to a directory the test owns and
+// restores the previous one on scope exit. ctest spawns the binary with the
+// build tree as its working directory; a bare run uses whatever directory
+// the caller was in. Pinning it here means the test's outcome cannot depend
+// on either, and a relative path added to it later would land inside the
+// test's own temp directory instead of the caller's.
+class ScopedWorkingDirectory {
+ public:
+  explicit ScopedWorkingDirectory(const fs::path& dir) {
+    std::error_code ec;
+    previous_ = fs::current_path(ec);
+    if (ec) {
+      previous_.clear();
+      return;
+    }
+    fs::current_path(dir, ec);
+  }
+
+  ~ScopedWorkingDirectory() {
+    if (previous_.empty()) {
+      return;
+    }
+    std::error_code ec;
+    fs::current_path(previous_, ec);
+  }
+
+  ScopedWorkingDirectory(const ScopedWorkingDirectory&) = delete;
+  ScopedWorkingDirectory& operator=(const ScopedWorkingDirectory&) = delete;
+  ScopedWorkingDirectory(ScopedWorkingDirectory&&) = delete;
+  ScopedWorkingDirectory& operator=(ScopedWorkingDirectory&&) = delete;
+
+ private:
+  fs::path previous_;
+};
+
 std::string read_file(const fs::path& path) {
   std::ifstream in(path, std::ios::in | std::ios::binary);
   if (!in) {
@@ -169,31 +204,69 @@ TEST(Logging, FileWritingAndFlushMakesContentPresent) {
 // LOG-01 (defect sweep Commit 3): CR/LF in a message, source, or
 // field must be escaped before writing, so one record is always one
 // physical line — a forged "\r\nFAKE" line can never appear.
+// L-02: the queue-full path is forced, never raced, and the file is only
+// read once the writer thread has provably finished. Two things made this
+// test flaky before: flush() drains the queue but does not cover the
+// coalesced summary line, which the writer thread emits after the drain
+// (so reading the file straight after flush() raced the writer: 2 of 100
+// ctest runs failed on it), and the test had no opinion about the working
+// directory it ran in. Now the writer is paused so the bounded queue fills
+// from one thread with an exact overflow count, the logger is destroyed
+// before the file is read (the destructor joins the writer, and the writer
+// emits the summary on the way out), and the working directory is pinned to
+// a directory the test owns.
 TEST(Logging, DroppedRecordsProduceSummaryLine) {
   TempDir dir;
+  const fs::path pinned_dir = dir.path() / "cwd";
+  std::error_code ec;
+  ASSERT_TRUE(fs::create_directories(pinned_dir, ec));
+  ASSERT_FALSE(ec) << "could not create " << pinned_dir.string();
+  ScopedWorkingDirectory working_directory(pinned_dir);
+  std::error_code cwd_ec;
+  const fs::path pinned_check = fs::current_path(cwd_ec);
+  ASSERT_FALSE(cwd_ec) << "could not read the working directory";
+  EXPECT_TRUE(fs::equivalent(pinned_check, pinned_dir, cwd_ec));
+  EXPECT_FALSE(cwd_ec) << "the working directory is not the pinned one";
+
   logger_options options = base_options();
+  // Absolute, inside the test's own temp directory: no part of this test
+  // can write where it was launched from.
   options.file_path = dir.path() / "dropped.log";
-  logger log(options);
   const std::size_t capacity = logger::max_queue_records_for_test();
   constexpr std::size_t kExpectedDrops = 7;
-  // Block the writer thread before enqueueing so the bounded queue fills
-  // deterministically from a single thread with an exact overflow count.
-  log.set_writer_paused_for_test(true);
-  for (std::size_t i = 0; i < capacity + kExpectedDrops; ++i) {
-    log.info("deterministic record filling the bounded file queue", "test");
-  }
-  EXPECT_EQ(log.dropped_count(), kExpectedDrops);
-  log.set_writer_paused_for_test(false);
-  ASSERT_TRUE(log.flush().has_value());
+  {
+    logger log(options);
+    // Block the writer thread before enqueueing so the bounded queue fills
+    // deterministically from a single thread with an exact overflow count.
+    log.set_writer_paused_for_test(true);
+    for (std::size_t i = 0; i < capacity + kExpectedDrops; ++i) {
+      log.info("deterministic record filling the bounded file queue", "test");
+    }
+    EXPECT_EQ(log.dropped_count(), kExpectedDrops);
+    log.set_writer_paused_for_test(false);
+    ASSERT_TRUE(log.flush().has_value());
+  }  // ~logger() joins the writer thread: the summary is on disk here.
+
   std::string all;
-  for (const auto& entry :
-       std::filesystem::directory_iterator(dir.path())) {
+  for (const auto& entry : fs::directory_iterator(dir.path())) {
+    if (!entry.is_regular_file(ec) || ec) {
+      ec.clear();
+      continue;
+    }
     all += read_file(entry.path());
   }
   EXPECT_NE(all.find("[WARNING]"), std::string::npos);
   EXPECT_NE(all.find("[logging]"), std::string::npos);
-  EXPECT_NE(all.find("dropped 7 record(s) due to full queue"),
-            std::string::npos);
+  constexpr std::string_view kSummary = "dropped 7 record(s) due to full queue";
+  EXPECT_NE(all.find(kSummary), std::string::npos);
+  // One coalesced summary for the whole burst, not one line per drop.
+  std::size_t summaries = 0;
+  for (std::size_t pos = all.find("due to full queue");
+       pos != std::string::npos;
+       pos = all.find("due to full queue", pos + 1)) {
+    ++summaries;
+  }
+  EXPECT_EQ(summaries, 1u);
 }
 
 TEST(Logging, FatalRecordIsOnDiskWhenLogReturns) {
