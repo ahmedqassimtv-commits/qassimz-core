@@ -17,7 +17,7 @@
 | **L0 process shell** | `apps/qassimz-host` (`qassimz-host.exe`), `qassimz-ipc-worker.exe`, a headless entry when one is needed | Entry point, window and WebView2 creation, process lifetime, nothing reusable and nothing testable outside a running process | `Adobe Premiere Pro.exe` 7.6 MB importing 14 libraries, plus `PProHeadless.exe` 214 KB `[D01 §4]`. The thin exe is the fact; the boot sequence is that the exe loads the framework and the framework loads everything else `[D02 §4]` |
 | **L1 foundation** | `qcore-base` (types, `result`/error model, module registry), `qcore-logging`, `qcore-json`, `qcore-diagnostics` | Everything with no dependency beyond the standard library and the OS: values, errors, identity of modules, log, crash, JSON | `dvacore` imported by 576 binaries, `ASLFoundation` 154, `U` 145 `[D02 §2]`. One registry every module registers with, rather than a link graph `[D02 §4]` |
 | **L2 platform services** | `qcore-ipc`, `qcore-storage`, `qcore-security` | Crossing a process boundary, surviving a reboot, proving who is on the other end | `dynamiclinkmanager.exe` + `PProDynamicLinkServer.dll` as a separate process `[D02 §7]`; `TeamProjectsLocalHub.exe` as a local server `[D02 §7]`; `dvaappsupport` 144 for preferences and paths `[D02 §2]` |
-| **L3 media and document core** | `qcore-media` (new), `qcore-image`, `qcore-color`, `qcore-doc`, `qcore-project` (new), `qcore-interchange` | Pixels, ticks, typed properties, sequences, and the file formats that are documents rather than media | `dvamediatypes` 199 and `VideoFrame` 191 `[D02 §2]`; `Backend.dll` as the project and editing engine, 33.3 MB and 3,515 exports `[D02 §3]`; the `.prproj` property model `[D05 §1]` |
+| **L3 media and document core** | `qcore-media` (new), `qcore-image`, `qcore-color`, `qcore-doc`, `qcore-project` (new), `qcore-interchange`, `qcore-fonts` (new) | Pixels, ticks, typed properties, sequences, and the file formats that are documents rather than media | `dvamediatypes` 199 and `VideoFrame` 191 `[D02 §2]`; `Backend.dll` as the project and editing engine, 33.3 MB and 3,515 exports `[D02 §3]`; the `.prproj` property model `[D05 §1]` |
 | **L4 hosts** | `qcore-host` (UI bridge, worker supervision), `qcore-plugin` (new: registry, ABI, lifecycle) | Turning a foreign artifact into a participant: a web page behind a message bridge, a third-party DLL behind a versioned ABI | `ImporterHost` 650 exports, `ExporterHost` 45, `VideoFilterHost`, `AudioFilterHost`, `TransmitHost`, `PlayerHost`, `dvaaudiopluginhost` `[D03 §7]`; `prm.dll` discovery and metadata-before-load `[D03 §2][D03 §7]`; `dvauxphost` and `csxsmanager` for the web surfaces `[D02 §4]` |
 | **L5 backends** | `qcore-codec` (new), `qcore-gpu` (new, deferred), `qcore-ml` (deferred) | The platform-specific heavy lifting behind one narrow interface each: decode and encode, GPU submission, model inference | The codec stack as separate vendor libraries behind `CodecSupport`/`MCSupport` `[D06 §1]`; `GPUFoundation` 162 with five backends behind `GPUSniffer` `[D06 §2]`; `onnxruntime` + `DirectML` + `MLFoundation` `[D06 §3]` |
 
@@ -47,6 +47,7 @@ Every module under `engine/` at the inventory point appears exactly once in this
 | `qcore-security` | L2 platform services | `qcore-security` is in L2 and may include L2 and L1 headers. |
 | `qcore-image` | L3 media and document core | `qcore-image` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
 | `qcore-color` | L3 media and document core | `qcore-color` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-fonts` | L3 media and document core | `qcore-fonts` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
 | `qcore-doc` | L3 media and document core | `qcore-doc` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
 | `qcore-interchange` | L3 media and document core | `qcore-interchange` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
 | `qcore-host` | L4 hosts | `qcore-host` is in L4 and may include L4, L3, L2 and L1 headers. |
@@ -60,6 +61,7 @@ These modules are named as new in the section 2.1 table. Three of them now exist
 | `qcore-media` | L3 media and document core | exists on `main`, merged in PR #108 (`5581aac`, 2026-12-09) |
 | `qcore-project` | L3 media and document core | exists on `main`, landed in PR #111 (`7d9af34`, 2026-12-09) |
 | `qcore-plugin` | L4 hosts | exists on `main`, merged in PR #116 (`0ecf833`, 2026-12-09) |
+| `qcore-fonts` | L3 media and document core | new in ORDER 66 Stage B, on branch `stage-b-qcore-fonts`; not on `main` yet |
 | `qcore-codec` | L5 backends | planned; ORDER 65 Stage G waits on the FFmpeg licence decision (pick 5.5) |
 | `qcore-gpu` | L5 backends | planned (deferred) |
 | `qcore-ml` | L5 backends | planned (deferred) |

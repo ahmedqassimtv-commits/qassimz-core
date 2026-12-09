@@ -24,6 +24,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-project` | `qcore/project/` `class_id.hpp`, `errors.hpp`, `keyframe.hpp`, `object.hpp`, `property.hpp` | `qcore::project` |
 | `qcore-color` | `qcore/color/` `colour_space.hpp`, `encode.hpp`, `errors.hpp`, `evaluator.hpp`, `preset.hpp` | `qcore::color` |
 | `qcore-interchange` | `qcore/interchange/` `errors.hpp`, `formats.hpp`, `model.hpp`, `xml_dom.hpp` | `qcore::interchange` |
+| `qcore-fonts` | `qcore/fonts/` `errors.hpp`, `index.hpp`, `source.hpp` | `qcore::fonts` |
 | `qcore-plugin` | `qcore/plugin/` `api.h`, `builtins.hpp`, `errors.hpp`, `loader.hpp`, `registry.hpp`; `qcore/plugin/aex/` `errors.hpp`, `module.hpp` | `qcore::plugin` (C++ surface), C ABI in `api.h`, `qcore::plugin::aex` |
 
 Dependency direction, read from the `#include` lines (`A` <- `B` means B includes A):
@@ -75,6 +76,7 @@ Codes are plain ints. Match on `category` and `code` together. The blocks in the
 | 8000-8099 | doc | `qcore/doc/errors.hpp` (`qcore::doc::errors`) | `qcore.doc` |
 | 9001-9099 | host (9001-9010 assigned) | `qcore/host/webview.hpp`, `qcore/host/activation.hpp` | `host.webview` for the two WebView2 codes |
 | 10001-10099 | plugin (10001-10021 assigned) | `qcore/plugin/errors.hpp` (10001-10014), `qcore/plugin/aex/errors.hpp` (10015-10021) | `qcore.plugin` |
+| 11001-11099 | fonts (11001-11014 assigned) | `qcore/fonts/errors.hpp` (`qcore::fonts::errors`) | `qcore.fonts` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
@@ -90,6 +92,7 @@ Host (9001-9010 assigned of 9001-9099): `kErrorWebView2RuntimeMissing` 9001 and 
 
 Plugin (10001-10021 of 10001-10099): `kMissingMetadata` 10001 through the fourteen codes in `qcore/plugin/errors.hpp` (REG-166), then the After Effects adapter's seven in `qcore/plugin/aex/errors.hpp`: `kPluginFileUnreadable` 10015, `kPluginNotPeImage` 10016, `kPluginImageTruncated` 10017, `kPluginImageUnsupported` 10018, `kPluginExportTableUnreadable` 10019, `kPluginResourceTableUnreadable` 10020, `kPluginPiplMalformed` 10021 (REG-169).
 
+Fonts (11001-11014 of 11001-11099): `kFontsIndexStale` 11001, `kFontsIndexUnreachable` 11002, `kFontsSchemaUnsupported` 11003, `kFontsIndexInvalid` 11004, `kFontsFileMissing` 11005, `kFontsHashMismatch` 11006, `kFontsFaceMismatch` 11007, `kFontsCacheCorrupt` 11008, `kFontsLicenceMissing` 11009 in `qcore/fonts/errors.hpp` (ORDER 66 section 2.4), then the module's own five: `kFontsIndexUnreadable` 11010, `kFontsSourceRejected` 11011, `kFontsSourceFailed` 11012, `kFontsDuplicateId` 11013, `kFontsCursorInvalid` 11014. The first nine are the states the library screen shows; the last five explain why an operation could not start.
 Two specifics worth knowing: a DPAPI envelope written by another Windows user fails with `kSecurityAccessDenied` (2005), while a corrupt or tampered envelope is `kSecurityDpapiFailed` (2011). The host exit codes are named constants in `host.hpp`: `kExitClean` 0, `kExitStartupFailure` 1, `kExitTeardownFailure` 2, `kExitRuntimeMissing` 3, `kExitBrowserFailure` 4; use `exit_code_for_startup_error(error)` to map a `host::create` failure.
 
 ## 3. Threading rules
@@ -365,3 +368,26 @@ Arrays are off by default and a caller that needs them asks for them, so `qcore-
 - Arrays count against `kMaxJsonDepth` (32) exactly like objects, so 40 nested `[` fails with `bad_json: maximum JSON depth exceeded`.
 - `to_string()` serialises arrays compactly and byte-exactly, empty array included: `[1,"two",true,null,[]]` round-trips to the same text.
 
+## qcore-fonts
+
+`engine/qcore-fonts` is the font library: it parses the published `index.json`,
+verifies content hashes, and will own activation (ORDER 66). It is L3 and links
+`qcore-base`, `qcore-json` and `qcore-logging`.
+
+- `qcore/fonts/index.hpp` - the index model (`index_snapshot`, `family_entry`,
+  `font_entry`, `excluded_entry`), `parse_index(text)` and `page_families(snapshot, cursor, limit)`.
+  `parse_index` refuses a schema newer than `kSupportedSchema` (11003) and any
+  other fault with `kFontsIndexInvalid` (11004) naming the first failing JSON
+  path. It reads no clock and no file mtime: an index a host downloaded is
+  parsed on content alone. The document must contain no JSON array anywhere,
+  which is what `qcore-json`'s strict parser enforces for every other engine
+  format too.
+- `qcore/fonts/source.hpp` - `source`, the transport interface, and
+  `file_source`, a directory on this machine. There is no HTTP client in the
+  engine (ORDER 66 section 6.2): the host fetches the index over https from
+  `files.qassimz.com`, writes it into the app cache, and hands this module a
+  path. `http_source` arrives with `qcore-net` (ORDER 67) and changes nothing
+  above the interface. A path that escapes the root, or is absolute, is
+  refused (11011) before the filesystem is touched.
+- `page_families` exists because a full library does not fit the 64 KiB bridge
+  message; families are ordered by id and the cursor is the last id returned.
