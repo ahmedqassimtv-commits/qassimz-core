@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "detail/parse_number.hpp"
 #include "detail/zlib_util.hpp"
 #include "qcore/error.hpp"
 #include "qcore/image/format_errors.hpp"
@@ -1320,8 +1321,13 @@ qcore::result<std::vector<std::uint8_t>> encode_psd(
   }
   for (const auto& blk : doc.preserved_blocks) {
     if (blk.scope == "psd_resource") {
-      const auto id = static_cast<std::uint16_t>(std::stoul(blk.tag));
-      append_resource(id, blk.bytes);
+      const auto id = detail::parse_integer<std::uint16_t>(blk.tag);
+      if (!id.has_value()) {
+        return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
+            errors::kBadFormat, "preserved PSD resource id is not a number",
+            "image"));
+      }
+      append_resource(id.value(), blk.bytes);
     }
   }
   wr_be32(out, static_cast<std::uint32_t>(res.size()));

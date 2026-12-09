@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "detail/parse_number.hpp"
 #include "detail/zip_util.hpp"
 #include "detail/zlib_util.hpp"
 #include "qcore/error.hpp"
@@ -216,8 +217,24 @@ qcore::result<image_document> decode_ora(std::span<const std::uint8_t> bytes) {
     if (tag.rfind("image", 0U) == 0U) {
       const auto w = extract_attr({tag, "w"});
       const auto h = extract_attr({tag, "h"});
-      if (!w.empty()) doc.width = static_cast<std::uint32_t>(std::stoul(w));
-      if (!h.empty()) doc.height = static_cast<std::uint32_t>(std::stoul(h));
+      if (!w.empty()) {
+        const auto parsed = detail::parse_integer<std::uint32_t>(w);
+        if (!parsed.has_value()) {
+          return qcore::result<image_document>::err(qcore::make_error(
+              errors::kBadFormat, "ORA stack.xml image width is not a number",
+              "image"));
+        }
+        doc.width = parsed.value();
+      }
+      if (!h.empty()) {
+        const auto parsed = detail::parse_integer<std::uint32_t>(h);
+        if (!parsed.has_value()) {
+          return qcore::result<image_document>::err(qcore::make_error(
+              errors::kBadFormat, "ORA stack.xml image height is not a number",
+              "image"));
+        }
+        doc.height = parsed.value();
+      }
     } else if (tag.rfind("stack", 0U) == 0U && tag.back() != '/') {
       if (!root_stack_entered) {
         root_stack_entered = true;
@@ -229,8 +246,14 @@ qcore::result<image_document> decode_ora(std::span<const std::uint8_t> bytes) {
         grp.visible = (extract_attr({tag, "visibility"}) != "hidden");
         const auto op = extract_attr({tag, "opacity"});
         if (!op.empty()) {
+          const auto parsed = detail::parse_double(op);
+          if (!parsed.has_value()) {
+            return qcore::result<image_document>::err(qcore::make_error(
+                errors::kBadFormat, "ORA stack opacity is not a number",
+                "image"));
+          }
           grp.opacity = static_cast<std::uint8_t>(
-              std::clamp(std::lround(std::stod(op) * 255.0), 0L, 255L));
+              std::lround(std::clamp(parsed.value(), 0.0, 1.0) * 255.0));
         }
         stack_frames.push_back(std::move(grp));
       }
@@ -253,13 +276,32 @@ qcore::result<image_document> decode_ora(std::span<const std::uint8_t> bytes) {
       l.visible = (extract_attr({tag, "visibility"}) != "hidden");
       const auto op = extract_attr({tag, "opacity"});
       if (!op.empty()) {
+        const auto parsed = detail::parse_double(op);
+        if (!parsed.has_value()) {
+          return qcore::result<image_document>::err(qcore::make_error(
+              errors::kBadFormat, "ORA layer opacity is not a number", "image"));
+        }
         l.opacity = static_cast<std::uint8_t>(
-            std::clamp(std::lround(std::stod(op) * 255.0), 0L, 255L));
+            std::lround(std::clamp(parsed.value(), 0.0, 1.0) * 255.0));
       }
       const auto x_str = extract_attr({tag, "x"});
       const auto y_str = extract_attr({tag, "y"});
-      if (!x_str.empty()) l.x = std::stoi(x_str);
-      if (!y_str.empty()) l.y = std::stoi(y_str);
+      if (!x_str.empty()) {
+        const auto parsed = detail::parse_integer<std::int32_t>(x_str);
+        if (!parsed.has_value()) {
+          return qcore::result<image_document>::err(qcore::make_error(
+              errors::kBadFormat, "ORA layer x offset is not a number", "image"));
+        }
+        l.x = parsed.value();
+      }
+      if (!y_str.empty()) {
+        const auto parsed = detail::parse_integer<std::int32_t>(y_str);
+        if (!parsed.has_value()) {
+          return qcore::result<image_document>::err(qcore::make_error(
+              errors::kBadFormat, "ORA layer y offset is not a number", "image"));
+        }
+        l.y = parsed.value();
+      }
       l.blend = ora_to_blend(extract_attr({tag, "composite-op"}));
 
       const auto src = extract_attr({tag, "src"});
@@ -350,8 +392,22 @@ qcore::result<image_document> decode_pdn(std::span<const std::uint8_t> bytes) {
   doc.source_format = format_id::pdn;
   const auto w_str = extract_attr({header_xml, "width"});
   const auto h_str = extract_attr({header_xml, "height"});
-  if (!w_str.empty()) doc.width = static_cast<std::uint32_t>(std::stoul(w_str));
-  if (!h_str.empty()) doc.height = static_cast<std::uint32_t>(std::stoul(h_str));
+  if (!w_str.empty()) {
+    const auto parsed = detail::parse_integer<std::uint32_t>(w_str);
+    if (!parsed.has_value()) {
+      return qcore::result<image_document>::err(qcore::make_error(
+          errors::kBadFormat, "PDN header width is not a number", "image"));
+    }
+    doc.width = parsed.value();
+  }
+  if (!h_str.empty()) {
+    const auto parsed = detail::parse_integer<std::uint32_t>(h_str);
+    if (!parsed.has_value()) {
+      return qcore::result<image_document>::err(qcore::make_error(
+          errors::kBadFormat, "PDN header height is not a number", "image"));
+    }
+    doc.height = parsed.value();
+  }
 
   auto body_res = detail::gzip_decompress(bytes.subspan(body_off));
   if (!body_res.has_value()) {

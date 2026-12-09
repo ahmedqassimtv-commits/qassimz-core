@@ -116,6 +116,11 @@ add_subdirectory(engine/qcore-interchange)
 # so it builds on every platform; document/save arrives in PR 6.
 add_subdirectory(engine/qcore-doc)
 
+# ORDER 65 item 5: the C ABI plugin module (loader, registry, builtin importer and
+# effect). L3, portable; it loads .qplug modules that include the public header
+# only, so a plugin never links the engine.
+add_subdirectory(engine/qcore-plugin)
+
 # Phase 3 host (Windows only): the native application host library + the
 # qassimz-host executable. Other platforms skip them (Win32 + WebView2).
 if(WIN32)

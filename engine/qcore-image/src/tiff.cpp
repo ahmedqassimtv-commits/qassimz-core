@@ -18,6 +18,7 @@
 #include <optional>
 #include <span>
 
+#include "detail/parse_number.hpp"
 #include "detail/zlib_util.hpp"
 #include "qcore/error.hpp"
 #include "qcore/image/format_errors.hpp"
@@ -849,9 +850,14 @@ qcore::result<std::vector<std::uint8_t>> encode_tiff(
 
   for (const auto& blk : doc.preserved_blocks) {
     if (blk.scope == "tiff_tag") {
-      const auto tid = static_cast<std::uint16_t>(std::stoul(blk.tag));
+      const auto tid = detail::parse_integer<std::uint16_t>(blk.tag);
+      if (!tid.has_value()) {
+        return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
+            errors::kBadFormat, "preserved TIFF tag id is not a number", "image"));
+      }
       entries.push_back(ifd_write_entry{
-          tid, 7U, static_cast<std::uint32_t>(blk.bytes.size()), blk.bytes});
+          tid.value(), 7U, static_cast<std::uint32_t>(blk.bytes.size()),
+          blk.bytes});
     }
   }
 

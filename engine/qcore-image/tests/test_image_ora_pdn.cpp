@@ -1,10 +1,16 @@
 // Portable tests for OpenRaster (.ora) & Paint.NET (.pdn) codecs (ORDER 56 Commit 6).
 #include <gtest/gtest.h>
 
+#include <clocale>
 #include <cstdint>
+#include <cstdlib>
+#include <string>
 #include <vector>
 
+#include "image_test_util.hpp"
+#include "qcore/image/decode.hpp"
 #include "qcore/image/document.hpp"
+#include "qcore/image/format_errors.hpp"
 #include "qcore/image/ora_pdn.hpp"
 
 namespace {
@@ -132,4 +138,94 @@ TEST(ImageOraPdn, PaintNetRoundTripEditAndPreserveMetadata) {
             (std::vector<std::uint8_t>{0xCA, 0xFE, 0xBA, 0xBE}));
 }
 
+
+// ORDER 66 (image audit finding 2): stack.xml numbers are parsed strictly and
+// without the C locale.
+TEST(ImageOraPdn, RejectsMalformedNumericAttributes) {
+  const char* const kBadNumbers[] = {"12abc", "0x10", "1e999", "-1",
+                                     "99999999999999999999"};
+  for (const char* bad : kBadNumbers) {
+    SCOPED_TRACE(bad);
+    const std::string xml =
+        std::string("<image w=\"") + bad +
+        "\" h=\"4\"><stack name=\"root\">"
+        "<layer name=\"l\" src=\"data/l.png\"/></stack></image>";
+    const auto archive = qcore::image::test::build_stored_zip(
+        {{"mimetype", "image/openraster"}, {"stack.xml", xml}});
+    const auto decoded = decode_ora(archive);
+    ASSERT_FALSE(decoded.has_value()) << "accepted w=\"" << bad << "\"";
+    EXPECT_EQ(decoded.error().code, qcore::image::errors::kBadFormat)
+        << decoded.error().message;
+  }
+
+  const std::string bad_opacity =
+      "<image w=\"4\" h=\"4\"><stack name=\"root\">"
+      "<layer name=\"l\" src=\"data/l.png\" opacity=\"half\"/>"
+      "</stack></image>";
+  const auto archive = qcore::image::test::build_stored_zip(
+      {{"mimetype", "image/openraster"}, {"stack.xml", bad_opacity}});
+  const auto decoded = decode_ora(archive);
+  ASSERT_FALSE(decoded.has_value());
+  EXPECT_EQ(decoded.error().code, qcore::image::errors::kBadFormat)
+      << decoded.error().message;
+}
+
+// ORDER 66 (image audit finding 2): stack.xml numbers are parsed strictly and
+// without the C locale. std::stod consults the C locale's decimal separator,
+// so under a comma-decimal locale it reads "0.5" as 0 and the layer's opacity
+// would come back 0 instead of 128. The parser must not depend on that locale.
+//
+// A comma-decimal locale is not installed everywhere (a bare Linux image has
+// only C and POSIX), so this installs one when a usual name resolves and still
+// asserts the decode is correct when none does. It never skips.
+class scoped_numeric_locale {
+ public:
+  scoped_numeric_locale() {
+    const char* current = std::setlocale(LC_NUMERIC, nullptr);
+    if (current != nullptr) {
+      saved_ = current;  // copy now: setlocale may reuse its buffer
+    }
+    for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "German_Germany.1252",
+                             "de-DE", "de_DE"}) {
+      if (std::setlocale(LC_NUMERIC, name) != nullptr) {
+        installed_ = true;
+        break;
+      }
+    }
+  }
+  ~scoped_numeric_locale() {
+    if (!saved_.empty()) {
+      std::setlocale(LC_NUMERIC, saved_.c_str());
+    }
+  }
+  scoped_numeric_locale(const scoped_numeric_locale&) = delete;
+  scoped_numeric_locale& operator=(const scoped_numeric_locale&) = delete;
+  scoped_numeric_locale(scoped_numeric_locale&&) = delete;
+  scoped_numeric_locale& operator=(scoped_numeric_locale&&) = delete;
+
+  bool installed() const { return installed_; }
+
+ private:
+  std::string saved_;
+  bool installed_ = false;
+};
+
+TEST(ImageOraPdn, OpacityParsesRegardlessOfNumericLocale) {
+  const std::string xml =
+      "<image w=\"4\" h=\"4\"><stack name=\"root\">"
+      "<stack name=\"inner\" opacity=\"0.5\"></stack></stack></image>";
+  const auto archive = qcore::image::test::build_stored_zip(
+      {{"mimetype", "image/openraster"}, {"stack.xml", xml}});
+  scoped_numeric_locale guard;
+  if (guard.installed()) {
+    // The C locale really is comma-decimal now: strtod reads "0.5" as 0, which
+    // is exactly the value a regression to std::stod would produce here.
+    EXPECT_EQ(std::strtod("0.5", nullptr), 0.0);
+  }
+  const auto decoded = decode_ora(archive);
+  ASSERT_TRUE(decoded.has_value()) << decoded.error().to_string();
+  const auto* inner = decoded.value().find_layer_by_name("inner");
+  ASSERT_NE(inner, nullptr);
+  EXPECT_EQ(inner->opacity, 128);
+}
 }  // namespace
