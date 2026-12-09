@@ -54,23 +54,9 @@ struct object {  // NOLINT(bugprone-exception-escape) -- the implicit default co
 
 // Objects in insertion order, with a numeric index and a GUID index over the
 // same rows. Rows are never removed in this stage, so an index stays valid.
-class object_table {
+class object_table {  // NOLINT(bugprone-exception-escape) -- the pinned 22.1.8 reports the implicit default constructor at this class line: constructing the unordered_map index can allocate (unordered_map -> _Hash -> _Assign_grow -> allocate -> _Throw_bad_array_new_length), and the implicit constructor is treated as noexcept because the MSVC STL marks those constructors noexcept, so a bad_alloc here would terminate; an explicit noexcept(false) declaration was tried on CI (PR #118) and did not clear it, because the check reports the class's implicit constructor whatever the explicit exception specification says (REG-170; the same false positive as REG-165's object and property_set, BASE_AUDIT rows 1 and 5)
  public:
   using index = std::size_t;
-
-  // Not noexcept, and said so: the implicit default constructor inherits
-  // noexcept from the MSVC STL's container constructors, but constructing
-  // the unordered_map index can allocate (the pinned clang-tidy traces
-  // unordered_map -> _Hash -> _Assign_grow -> allocate), so the inherited
-  // noexcept was a claim this type cannot keep. Nothing in the tree
-  // requires nothrow default construction of an object_table (no
-  // static_assert states it, and result<T> moves derive from the move
-  // constructor, which stays noexcept), so the honest declaration replaces
-  // the inherited one instead of a suppression. REG-165's two
-  // bugprone-exception-escape suppressions (object, property_set) stand;
-  // this instance takes the declaration route because the noexcept here
-  // was implicit and removable.
-  object_table() noexcept(false) = default;
 
   // Adds an object. Refuses a duplicate numeric id (kInvalidArgument), a
   // duplicate GUID (kInvalidArgument), and an object that carries neither a

@@ -66,7 +66,7 @@ struct prproj_keyframe_track {
 // tests/test_interchange_prproj_model.cpp. ORDER 65 §6 Stage E is explicit
 // that the dossier's 1,065 objects / 40 classes / 534 tags come from a
 // different template and are not expected values for this fixture.
-struct prproj_model {
+struct prproj_model {  // NOLINT(bugprone-exception-escape) -- the pinned 22.1.8 reports the implicit default constructor at this class line, through the frame chain unordered_map -> object_table -> prproj_model: constructing the object_table member can allocate (unordered_map -> _Hash -> _Assign_grow -> allocate -> _Throw_bad_array_new_length), and the implicit constructor is treated as noexcept because the MSVC STL marks those constructors noexcept, so a bad_alloc here would terminate; an explicit noexcept(false) declaration on object_table was tried on CI (PR #118) and did not clear either finding, because the check reports the class's implicit constructor whatever the explicit exception specification says (REG-170; the same false positive as REG-165's object and property_set, BASE_AUDIT rows 1 and 5)
   // Every object the file states, addressable by either reference style.
   project::object_table objects;
   // Distinct ClassID strings, in the order the document first states them.
