@@ -13,6 +13,11 @@ add_executable(fontdraft WIN32
   # virtualises its window coordinates, and the WebView2 controller ends up
   # bounded to a fraction of the client area at 125%/150% scaling.
   fontdraft.manifest
+  # Portable: classifies the folder the archive was unpacked into, copies the
+  # panel into the app's data folder with SHA-256 verification, and proves the
+  # copy is readable before the virtual host is mapped to it. Portable so its
+  # tests run on the Linux leg too.
+  src/ui_staging.cpp
 )
 
 target_include_directories(fontdraft PRIVATE

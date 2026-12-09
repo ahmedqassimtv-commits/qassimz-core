@@ -36,6 +36,7 @@
 
 #include "fonts_activation.hpp"
 #include "fonts_bridge.hpp"
+#include "ui_staging.hpp"
 #include "qcore/fonts/index.hpp"
 #include "qcore/fonts/store.hpp"
 #include "qcore/host/host.hpp"
@@ -278,6 +279,76 @@ void report_runtime_missing() {
   ::MessageBoxW(nullptr, text.c_str(), L"FontDraft", MB_ICONERROR | MB_OK);
 }
 
+// Wide text for the UTF-8 facts the host hands over. Only used to put the
+// reason on a message box; a string that cannot be converted is shown as a
+// marker rather than as mojibake.
+std::wstring widen_utf8(const std::string& text) {
+  if (text.empty()) {
+    return {};
+  }
+  const int needed = ::MultiByteToWideChar(CP_UTF8, 0, text.data(),
+                                           static_cast<int>(text.size()),
+                                           nullptr, 0);
+  if (needed <= 0) {
+    return L"<unrepresentable>";
+  }
+  std::wstring out(static_cast<std::size_t>(needed), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, text.data(),
+                        static_cast<int>(text.size()), out.data(), needed);
+  return out;
+}
+
+// One line of Arabic under the English block. Written with \u escapes so the
+// text does not depend on how a compiler reads this file's encoding.
+constexpr wchar_t kUiFailureArabic[] =
+    L"\u062A\u0639\u0630\u0631 \u062A\u062D\u0645\u064A\u0644 \u0648\u0627"
+    L"\u062C\u0647\u0629 FontDraft. \u0631\u0627\u062C\u0639 \u0645\u0644\u0641 "
+    L"\u0627\u0644\u0633\u062C\u0644 \u0627\u0644\u0645\u0630\u0643\u0648\u0631 "
+    L"\u0623\u0639\u0644\u0627\u0647.";
+
+// The panel-failure dialog. A message box is drawn by this process, so it
+// still appears when the web content cannot load at all - the case the HTML
+// fallback page structurally cannot cover, because that page is served from
+// the same folder and the same virtual host that just failed.
+void show_ui_failure_dialog(const wchar_t* headline, const std::string& reason,
+                            const std::string& ui_folder,
+                            const std::string& ui_source,
+                            const std::string& path_verdict,
+                            const std::string& log_file) {
+  std::wstring text = headline;
+  text += L"\n\nReason: ";
+  text += widen_utf8(reason);
+  text += L"\nUI folder served: ";
+  text += widen_utf8(ui_folder);
+  if (!ui_source.empty()) {
+    text += L"\nUI source folder: ";
+    text += widen_utf8(ui_source);
+  }
+  text += L"\nPath check: ";
+  text += widen_utf8(path_verdict);
+  text += L"\nLog file: ";
+  text += widen_utf8(log_file);
+  text += L"\n\n";
+  text += kUiFailureArabic;
+  ::MessageBoxW(nullptr, text.c_str(), L"FontDraft", MB_ICONERROR | MB_OK);
+}
+
+// The host calls this once, from its UI thread, when the first navigation
+// fails. The facts are the host's; this only chooses the words.
+void report_ui_load_failure(const qcore::host::ui_load_failure& failure) {
+  std::string reason = "the first navigation to ";
+  reason += failure.home_url;
+  reason += " failed (browser error ";
+  reason += failure.web_error_status;
+  reason += ", ";
+  reason += failure.web_error_status_name;
+  reason += ")";
+  show_ui_failure_dialog(
+      L"FontDraft opened its window but could not load its interface.", reason,
+      failure.ui_folder, failure.ui_source, failure.path_verdict,
+      failure.log_file);
+}
+
 }  // namespace
 
 int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_instance*/,
@@ -303,6 +374,11 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // Kept outside the block: the host puts this path on the fallback page so
   // a failed start tells the user where the trace is.
   const fs::path log_file = data_root / L"logs" / L"fontdraft.log";
+  // The folder the archive was unpacked into. From here on it is only the
+  // SOURCE of the panel: the assets are copied into the data folder and
+  // served from there (ui_staging.hpp has the whole reason).
+  const qcore::result<fs::path> ui_source_result =
+      qcore::host::resolve_ui_folder();
   {
     std::error_code log_directory_error;
     fs::create_directories(data_root / L"logs", log_directory_error);
@@ -311,13 +387,67 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     // A second, best-effort copy next to the executable: the user already
     // has that folder open when something goes wrong, and the data folder is
     // four levels deep. A read-only install location just means no mirror.
-    const qcore::result<std::filesystem::path> ui_folder =
-        qcore::host::resolve_ui_folder();
-    if (ui_folder.has_value()) {
+    if (ui_source_result.has_value()) {
       log_options.mirror_file_path =
-          ui_folder.value().parent_path() / L"fontdraft.log";
+          ui_source_result.value().parent_path() / L"fontdraft.log";
     }
     qcore::logging::logger::set_instance_options(log_options);
+  }
+
+  // The panel is copied out of the extracted folder into the app's own data
+  // folder, verified, and served from there. The owner's machine is the
+  // reason: his archive sat in OneDrive under an Arabic Documents folder, the
+  // virtual-host mapping was accepted, and every navigation from it failed.
+  const fs::path ui_source =
+      ui_source_result.has_value() ? ui_source_result.value() : fs::path();
+  const qassimz::fontdraft::ui_path_report ui_path_report =
+      qassimz::fontdraft::classify_ui_path(ui_source);
+  const std::string ui_path_verdict =
+      qassimz::fontdraft::ui_path_verdict(ui_path_report);
+  const fs::path ui_destination = data_root / L"ui";
+  const std::string ui_source_text = qassimz::fontdraft::path_to_utf8(ui_source);
+  const std::string ui_destination_text =
+      qassimz::fontdraft::path_to_utf8(ui_destination);
+  qcore::logging::logger::instance().info(
+      "ui source classified", "fontdraft.ui",
+      {{"ui_source", ui_source_text}, {"verdict", ui_path_verdict}});
+
+  const auto staged =
+      qassimz::fontdraft::stage_ui_assets(ui_source, ui_destination);
+  if (!staged.has_value()) {
+    qcore::logging::logger::instance().error(
+        "the panel could not be staged: " + staged.error().to_string(),
+        "fontdraft.ui");
+    show_ui_failure_dialog(
+        L"FontDraft could not prepare its interface, so it cannot start.",
+        staged.error().to_string(), ui_destination_text, ui_source_text,
+        ui_path_verdict, qassimz::fontdraft::path_to_utf8(log_file));
+    return qcore::host::kExitStartupFailure;
+  }
+  qcore::logging::logger::instance().info(
+      "panel staged", "fontdraft.ui",
+      {{"ui_folder", ui_destination_text},
+       {"ui_source", ui_source_text},
+       {"files", std::to_string(staged.value().files)},
+       {"bytes", std::to_string(staged.value().bytes)},
+       {"verdict", ui_path_verdict}});
+
+  // Read every file the panel needs back out of the copy, before anything is
+  // mapped to it: if the copy is good and this still fails, the problem is not
+  // where the archive was unpacked.
+  const auto readable = qassimz::fontdraft::verify_ui_assets_readable(
+      ui_destination, qassimz::fontdraft::required_ui_assets());
+  if (!readable.has_value()) {
+    qcore::logging::logger::instance().error(
+        "the staged panel cannot be read back: " +
+            readable.error().to_string(),
+        "fontdraft.ui");
+    show_ui_failure_dialog(
+        L"FontDraft copied its interface but could not read it back, so it "
+        L"cannot start.",
+        readable.error().to_string(), ui_destination_text, ui_source_text,
+        ui_path_verdict, qassimz::fontdraft::path_to_utf8(log_file));
+    return qcore::host::kExitStartupFailure;
   }
 
   // Shared rather than a plain local: the activate handler captures it, and a
@@ -372,6 +502,16 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // Shown on ui/fallback.html when the panel fails to load: the log is the
   // only place the reason is written down.
   options.webview.log_file_path = log_file;
+  // The panel is served from the staged copy, and the exe-side folder is only
+  // its source. Both paths and the classifier's verdict travel with every
+  // report, so a failure names the condition it saw instead of leaving two
+  // candidates to argue.
+  options.webview.ui_folder = ui_destination;
+  options.webview.ui_source_folder = ui_source;
+  options.webview.ui_path_verdict = ui_path_verdict;
+  options.webview.on_ui_load_failed = [](const qcore::host::ui_load_failure& failure) {
+    report_ui_load_failure(failure);
+  };
   options.teardown_watchdog_deadline = std::chrono::seconds(15);
 
   qcore::result<std::unique_ptr<qcore::host::host>> created =

@@ -1,8 +1,15 @@
 // packages/qassimz-font-panel/fallback.js — the page the host loads when the
 // panel itself fails to load (§6.4). It shows the facts the host put in the
-// query string: the resolved ui folder, the URL it tried, the log file, and
+// query string: the folder being served, where those assets came from, the
+// classifier's verdict on that source, the URL it tried, the log file, and
 // whether index.html was readable at that moment. Nothing here invents a
 // reason: it prints what the host measured, in Arabic and English.
+//
+// This page is the SECOND report, not the first. It is served from the same
+// folder and the same virtual host as the page that just failed, so when that
+// folder cannot be read at all this page cannot load either. The first report
+// for that case is the native dialog in apps/fontdraft/src/main.cpp, which
+// comes from the process and cannot be blocked by the web content.
 (function () {
   "use strict";
 
@@ -12,6 +19,8 @@
       explain: "الصفحة الرئيسية لم تُفتح داخل التطبيق. التفاصيل أدناه.",
       heading: "التفاصيل",
       ui: "مجلد الواجهة",
+      source: "مصدر الواجهة",
+      verdict: "فحص المسار",
       home: "عنوان الصفحة",
       log: "ملف السجل",
       state: "حالة index.html",
@@ -24,6 +33,8 @@
       explain: "The main page did not open inside the app. The details are below.",
       heading: "Details",
       ui: "UI folder",
+      source: "UI source folder",
+      verdict: "Path check",
       home: "Page URL",
       log: "Log file",
       state: "index.html",
@@ -53,6 +64,8 @@
     el("explain").textContent = t.explain;
     el("detail-heading").textContent = t.heading;
     el("dt-ui").textContent = t.ui;
+    el("dt-source").textContent = t.source;
+    el("dt-verdict").textContent = t.verdict;
     el("dt-home").textContent = t.home;
     el("dt-log").textContent = t.log;
     el("dt-state").textContent = t.state;
@@ -64,6 +77,8 @@
   // Values come from the query string and are rendered as text only — never
   // as markup.
   el("ui-folder").textContent = value("ui", "—");
+  el("source-folder").textContent = value("src", "—");
+  el("path-verdict").textContent = value("verdict", "—");
   el("home-url").textContent = value("home", "—");
   el("log-file").textContent = value("log", "—");
   el("index-state").textContent = value("index", "—");

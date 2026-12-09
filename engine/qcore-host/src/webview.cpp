@@ -104,6 +104,55 @@ std::string percent_encode(std::string_view text) {
 // The facts the fallback page prints: the folder the host resolved, the URL
 // it navigated to, the app's log file, and whether index.html was readable
 // at that moment. Measured here, never assumed by the page.
+// The browser's own name for a navigation error, so a log line reads
+// "web_error_status=16 web_error_status_name=HOST_NAME_NOT_RESOLVED" instead
+// of a bare number. The values are the COREWEBVIEW2_WEB_ERROR_STATUS members
+// of the pinned SDK (1.0.4370.26); an unknown value keeps its number and says
+// so, so a newer runtime never prints a wrong name.
+std::string web_error_status_name(COREWEBVIEW2_WEB_ERROR_STATUS status) {
+  switch (status) {
+    case COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN:
+      return "UNKNOWN";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT:
+      return "CERTIFICATE_COMMON_NAME_IS_INCORRECT";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED:
+      return "CERTIFICATE_EXPIRED";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS:
+      return "CLIENT_CERTIFICATE_CONTAINS_ERRORS";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED:
+      return "CERTIFICATE_REVOKED";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID:
+      return "CERTIFICATE_IS_INVALID";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE:
+      return "SERVER_UNREACHABLE";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT:
+      return "TIMEOUT";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE:
+      return "ERROR_HTTP_INVALID_SERVER_RESPONSE";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED:
+      return "CONNECTION_ABORTED";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET:
+      return "CONNECTION_RESET";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED:
+      return "DISCONNECTED";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT:
+      return "CANNOT_CONNECT";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED:
+      return "HOST_NAME_NOT_RESOLVED";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED:
+      return "OPERATION_CANCELED";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_REDIRECT_FAILED:
+      return "REDIRECT_FAILED";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_UNEXPECTED_ERROR:
+      return "UNEXPECTED_ERROR";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED:
+      return "VALID_AUTHENTICATION_CREDENTIALS_REQUIRED";
+    case COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED:
+      return "VALID_PROXY_AUTHENTICATION_REQUIRED";
+  }
+  return "UNRECOGNISED";
+}
+
 std::string fallback_query(const webview_options& options) {
   const std::filesystem::path index =
       options.ui_folder / std::filesystem::path(L"index.html");
@@ -125,6 +174,11 @@ std::string fallback_query(const webview_options& options) {
       detail::path_to_utf8(options.log_file_path).value_or(""));
   query += "&index=";
   query += percent_encode(index_state);
+  query += "&src=";
+  query += percent_encode(
+      detail::path_to_utf8(options.ui_source_folder).value_or(""));
+  query += "&verdict=";
+  query += percent_encode(options.ui_path_verdict);
   return query;
 }
 
@@ -1433,6 +1487,29 @@ class webview_adapter : public webview {
                 "NavigationCompleted: could not read IsSuccess");
         success = FALSE;
       }
+      // The browser's own error code (SDK 1.0.4370.26 exposes it on this
+      // interface; it was added in 0.9.430). This is the value that separates
+      // a host the browser could not resolve from one it reached and refused,
+      // and it is logged for EVERY navigation, not only the failures: a
+      // success carrying a code is worth seeing too, and a failure with
+      // UNKNOWN is a different problem from one with CANNOT_CONNECT.
+      COREWEBVIEW2_WEB_ERROR_STATUS web_status =
+          COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+      const HRESULT web_status_hr = args->get_WebErrorStatus(&web_status);
+      const std::string web_status_text =
+          FAILED(web_status_hr)
+              ? std::string("unavailable")
+              : std::to_string(static_cast<int>(web_status));
+      const std::string web_status_name =
+          FAILED(web_status_hr) ? std::string("unavailable")
+                                : web_error_status_name(web_status);
+      log_msg(success == TRUE ? qcore::logging::level::info
+                              : qcore::logging::level::warning,
+              "navigation completed",
+              {{"success", success == TRUE ? "true" : "false"},
+               {"web_error_status", web_status_text},
+               {"web_error_status_name", web_status_name},
+               {"phase", ready_signalled_ ? "after_startup" : "first"}});
       if (success == TRUE) {
         signal_ready();
         return S_OK;
@@ -1444,19 +1521,55 @@ class webview_adapter : public webview {
       }
       // A failed first navigation is the one failure whose only other
       // symptom is a blank window, so record what the host actually knows:
-      // the URL it asked for, the ui folder it resolved, and whether
-      // index.html is still readable there. The WebView2 SDK pinned here
-      // (1.0.4370.26) has no get_WebErrorStatus, so the browser's own error
-      // code is not available; these facts separate a path problem from a
-      // WebView2 problem, and they are printed on the fallback page.
+      // the URL it asked for, the ui folder it resolved, where that folder
+      // was staged from, and the app's verdict on the source path. The
+      // WebView2 SDK pinned here (1.0.4370.26) has no get_WebErrorStatus, so
+      // the browser's own error code is not available; these facts separate a
+      // path problem from a WebView2 problem, and they are printed on the
+      // fallback page.
       const std::string diagnostics = fallback_query(options_);
+      const std::string ui_folder_text =
+          detail::path_to_utf8(options_.ui_folder)
+              .value_or("<unrepresentable path>");
+      const std::string ui_source_text =
+          detail::path_to_utf8(options_.ui_source_folder).value_or("");
+      const std::string log_file_text =
+          detail::path_to_utf8(options_.log_file_path).value_or("");
       log_msg(qcore::logging::level::warning,
               "initial navigation failed",
               {{"url", home_url(options_.security)},
-               {"ui_folder", detail::path_to_utf8(options_.ui_folder)
-                                 .value_or("<unrepresentable path>")},
-               {"log_file", detail::path_to_utf8(options_.log_file_path)
-                                .value_or("")}});
+               {"ui_folder", ui_folder_text},
+               {"ui_source", ui_source_text},
+               {"path_verdict", options_.ui_path_verdict},
+               {"web_error_status", web_status_text},
+               {"web_error_status_name", web_status_name},
+               {"log_file", log_file_text}});
+      // The app's own report, before the fallback is attempted: a native
+      // dialog cannot be blocked by the folder that just failed, which is
+      // what makes it the right surface for this failure. Exactly once, and
+      // a callback that throws must not take the navigation handler with it.
+      if (!ui_failure_reported_) {
+        ui_failure_reported_ = true;
+        if (options_.on_ui_load_failed) {
+          try {
+            ui_load_failure failure;
+            failure.reason = "navigation_failed";
+            failure.home_url = home_url(options_.security);
+            failure.ui_folder = ui_folder_text;
+            failure.ui_source = ui_source_text;
+            failure.path_verdict = options_.ui_path_verdict;
+            failure.web_error_status = web_status_text;
+            failure.web_error_status_name = web_status_name;
+            failure.log_file = log_file_text;
+            options_.on_ui_load_failed(failure);
+          } catch (...) {
+            detail::log_best_effort_noexcept([] {
+              log_msg(qcore::logging::level::error,
+                      "the app's UI-failure reporter threw");
+            });
+          }
+        }
+      }
       if (!fallback_attempted_) {
         fallback_attempted_ = true;
         const std::filesystem::path fallback =
@@ -1606,6 +1719,9 @@ class webview_adapter : public webview {
   bool ready_signalled_ = false;
   bool startup_failed_signalled_ = false;
   bool fallback_attempted_ = false;
+  // The app's UI-failure reporter runs at most once per process, so a
+  // navigation that fails repeatedly cannot stack dialogs on the user.
+  bool ui_failure_reported_ = false;
 };
 
 }  // namespace
