@@ -7,17 +7,17 @@ durable storage underneath.
 
 ![QASSIMZ Core engine architecture: ten libraries in seven dependency bands, three apps on top, and the parts that do not exist yet](docs/engine-map.png)
 
-**Version 0.3.0** · tree at `main` · **691** tests on Linux, **1093** on Windows, every count pinned in
+**Version 0.3.0** · tree at `main` · **959** tests on Linux, **1368** on Windows, every count pinned in
 `.github/scripts/expected_counts.json` · **17** CI jobs plus the engine-register gate.
 
 ## What this repository is
 
-Ten static libraries, three executables and one Python package. It is not an application: it is the
+Sixteen static libraries, three executables and one Python package. It is not an application: it is the
 part every QASSIMZ application will share. The honest summary is in [What does not exist](#what-does-not-exist).
 
 | Path | What lives there |
 |---|---|
-| `engine/` | Ten libraries, in dependency order below. |
+| `engine/` | Sixteen libraries, in dependency order below. |
 | `apps/` | `qassimz-host` (the shipping Windows app), `qassimz-ipc-worker` (the isolated worker), `qassimz-smoke` (manual verification binary, not shipped). |
 | `packages/qassimz_qdt` | Python reference implementation of the QDT document container, with a 14-file hostile corpus. Not part of the CMake build. |
 | `docs/` | 28 documents: API reference, change register, CI guardrails, phase plans, threat model, standing rules. |
@@ -34,8 +34,14 @@ Dependencies point one way, upwards. A library may use anything below it and not
 | 06 | `qassimz-ipc-worker` | The isolated process. Answers `worker.ping`, `worker.shutdown` and `image.open_document`. Windows only. | — | 13 cases, 4 suites |
 | 06 | `qassimz-smoke` | Manual GAP-02 verification binary. Built, never shipped, never run by CI. | — | none |
 | 05 | `qcore-host` | Win32 window, locked-down WebView2, bridge protocol, lifecycle and recovery machines, storage runtime, worker supervisor. Windows only. | 11 | 378 cases, 67 suites |
+| 05 | `qcore-plugin` | The plugin boundary: one ABI, a registry, a loader, two built-in adapters and a sample plugin. | 7 | 59 cases, 7 suites |
 | 04 | `qcore-image` | Layered document model, ten image formats, pixel formats, ICC reader, colour transform. | 14 | 85 cases, 14 suites |
+| 04 | `qcore-color` | Linear-light colour grading, presets and still-image encode. | 5 | 20 cases, 4 suites |
 | 04 | `qcore-doc` | The undoable command stack: push, merge, macros, clean state, undo limit. | 3 | 40 cases, 2 suites |
+| 04 | `qcore-media` | The time base and a validated frame descriptor. | 3 | 27 cases, 2 suites |
+| 04 | `qcore-project` | The typed property model: properties, keyframe tracks, objects and the two reference kinds over them. | 5 | 25 cases, 4 suites |
+| 04 | `qcore-interchange` | Integer-tick timeline interchange and project readers/writers: XMEML, OTIO, FCPXML, EDL CMX 3600, .fcproj, .prproj. | 5 | 29 cases, 6 suites |
+| 04 | `qcore-fonts` | The font library: index, store and activation. | 4 | 32 cases, 6 suites |
 | 03 | `qcore-ipc` | Envelope, framing, channel state machine, router, Named Pipes transport, Job Objects. | 7 | 172 cases, 36 suites |
 | 02 | `qcore-storage` | Atomic files, settings, SQLite with migrations, cache, instance lock, recovery journal, rollback guard. | 8 | 120 cases, 8 suites |
 | 02 | `qcore-security` | DLL hardening, DPAPI, Credential Manager, Ed25519 with rollback protection, Authenticode, IPC peer identity. | 9 | 71 cases, 14 suites |
@@ -123,9 +129,9 @@ cmake --preset linux-gcc-debug && ctest --preset linux-gcc-debug
 
 | Report | Tests |
 |---|---|
-| `linux-gcc-debug`, `linux-gcc-asan` | 691 each |
-| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1093 each |
-| `windows-msvc-asan` | 1091 |
+| `linux-gcc-debug`, `linux-gcc-asan` | 959 each |
+| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1368 each |
+| `windows-msvc-asan` | 1366 |
 | Portable suites pinned by name | 96 |
 
 Windows ASan is two short by design: the diagnostics Arabic-path crash test and the security
