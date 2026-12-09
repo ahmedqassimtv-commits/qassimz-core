@@ -1686,6 +1686,10 @@ void walk_model(const xml_node& node, const std::string& path,
     collect_object_properties(node, path, value, model.timeline.report,
                               object_tracks);
 
+    // Kept before the move: the duplicate path below resolves the row by
+    // these ids, and `value` no longer holds them after add() takes it.
+    const std::uint32_t object_number = value.number;
+    const project::class_id object_guid = value.guid;
     const auto added = model.objects.add(std::move(value));
     if (added.has_value()) {
       const project::object_table::index row = added.value();
@@ -1713,14 +1717,14 @@ void walk_model(const xml_node& node, const std::string& path,
       state.duplicate_object_ids += 1;
       if (has_number) {
         if (const auto row = model.objects.resolve(
-                project::object_ref::numeric_ref(value.number));
+                project::object_ref::numeric_ref(object_number));
             row.has_value()) {
           child_owner = row.value();
           child_has_owner = true;
         }
       } else if (has_guid) {
         if (const auto row = model.objects.resolve(
-                project::object_ref::guid_ref(value.guid));
+                project::object_ref::guid_ref(object_guid));
             row.has_value()) {
           child_owner = row.value();
           child_has_owner = true;

@@ -58,6 +58,20 @@ class object_table {
  public:
   using index = std::size_t;
 
+  // Not noexcept, and said so: the implicit default constructor inherits
+  // noexcept from the MSVC STL's container constructors, but constructing
+  // the unordered_map index can allocate (the pinned clang-tidy traces
+  // unordered_map -> _Hash -> _Assign_grow -> allocate), so the inherited
+  // noexcept was a claim this type cannot keep. Nothing in the tree
+  // requires nothrow default construction of an object_table (no
+  // static_assert states it, and result<T> moves derive from the move
+  // constructor, which stays noexcept), so the honest declaration replaces
+  // the inherited one instead of a suppression. REG-165's two
+  // bugprone-exception-escape suppressions (object, property_set) stand;
+  // this instance takes the declaration route because the noexcept here
+  // was implicit and removable.
+  object_table() noexcept(false) = default;
+
   // Adds an object. Refuses a duplicate numeric id (kInvalidArgument), a
   // duplicate GUID (kInvalidArgument), and an object that carries neither a
   // numeric id nor a GUID, which nothing could ever reference.
