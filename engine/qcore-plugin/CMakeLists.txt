@@ -9,6 +9,12 @@ add_library(qcore-plugin STATIC
   src/loader.cpp
   src/registry.cpp
   src/builtins.cpp
+  # The After Effects adapter: a static reader for an .aex module's own
+  # structures (export table, resource directory, RT_VERSION resource and the
+  # module's localization table). It loads nothing and calls no entry point.
+  src/aex/module.cpp
+  src/aex/pe_image.cpp
+  src/aex/pipl.cpp
 )
 
 target_include_directories(qcore-plugin PUBLIC
@@ -76,6 +82,9 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_plugin_loader.cpp
     tests/test_plugin_registry.cpp
     tests/test_plugin_builtins.cpp
+    tests/test_aex_describe.cpp
+    tests/test_aex_pe.cpp
+    tests/test_aex_pipl.cpp
   )
   target_link_libraries(qcore-plugin-tests PRIVATE
     qcore-plugin
@@ -117,5 +126,46 @@ if(QASSIMZ_BUILD_TESTS)
         -P ${CMAKE_SOURCE_DIR}/cmake/check_pdb.cmake)
     set_tests_properties(qcore-plugin-tests-pdb-file-exists
       PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
+  endif()
+
+  # --- The local .aex fixture target -----------------------------------------
+  # The fixture tests are a target CI never configures, and their source is
+  # compiled in every preset as an object library so it cannot rot while no
+  # fixture is present. There is no GTEST_SKIP anywhere: when the fixture
+  # directory is empty, CMake registers no test at all and says so in the
+  # configure log.
+  set(QASSIMZ_AEX_FIXTURES_DIR "${CMAKE_SOURCE_DIR}/fixtures-local/aex" CACHE PATH
+    "Local, gitignored directory holding the owner's .aex fixtures")
+
+  add_library(qcore-plugin-aex-local-tests-compile OBJECT
+    tests/local/test_aex_fixtures.cpp)
+  target_link_libraries(qcore-plugin-aex-local-tests-compile PRIVATE
+    qcore-plugin
+    GTest::gtest
+  )
+  target_compile_definitions(qcore-plugin-aex-local-tests-compile PRIVATE
+    QASSIMZ_AEX_FIXTURES_DIR="${QASSIMZ_AEX_FIXTURES_DIR}")
+  qassimz_configure_test_target(qcore-plugin-aex-local-tests-compile)
+
+  if(QASSIMZ_AEX_LOCAL_FIXTURES)
+    add_executable(qcore-plugin-aex-local-tests
+      $<TARGET_OBJECTS:qcore-plugin-aex-local-tests-compile>)
+    target_link_libraries(qcore-plugin-aex-local-tests PRIVATE
+      qcore-plugin
+      GTest::gtest
+      GTest::gtest_main
+    )
+    qassimz_configure_test_target(qcore-plugin-aex-local-tests)
+    file(GLOB _qassimz_aex_fixtures CONFIGURE_DEPENDS
+      "${QASSIMZ_AEX_FIXTURES_DIR}/*.aex")
+    if(_qassimz_aex_fixtures)
+      gtest_discover_tests(qcore-plugin-aex-local-tests
+        DISCOVERY_TIMEOUT ${QASSIMZ_GTEST_DISCOVERY_TIMEOUT}
+        PROPERTIES TIMEOUT ${QASSIMZ_TEST_TIMEOUT})
+    else()
+      message(STATUS
+        "qcore-plugin-aex-local-tests: no .aex fixture in ${QASSIMZ_AEX_FIXTURES_DIR}; "
+        "the tests are built but not registered")
+    endif()
   endif()
 endif()

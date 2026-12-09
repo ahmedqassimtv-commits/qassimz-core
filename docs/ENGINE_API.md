@@ -24,7 +24,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-project` | `qcore/project/` `class_id.hpp`, `errors.hpp`, `keyframe.hpp`, `object.hpp`, `property.hpp` | `qcore::project` |
 | `qcore-color` | `qcore/color/` `colour_space.hpp`, `encode.hpp`, `errors.hpp`, `evaluator.hpp`, `preset.hpp` | `qcore::color` |
 | `qcore-interchange` | `qcore/interchange/` `errors.hpp`, `formats.hpp`, `model.hpp`, `xml_dom.hpp` | `qcore::interchange` |
-| `qcore-plugin` | `qcore/plugin/` `api.h`, `builtins.hpp`, `errors.hpp`, `loader.hpp`, `registry.hpp` | `qcore::plugin` (C++ surface), C ABI in `api.h` |
+| `qcore-plugin` | `qcore/plugin/` `api.h`, `builtins.hpp`, `errors.hpp`, `loader.hpp`, `registry.hpp`; `qcore/plugin/aex/` `errors.hpp`, `module.hpp` | `qcore::plugin` (C++ surface), C ABI in `api.h`, `qcore::plugin::aex` |
 
 Dependency direction, read from the `#include` lines (`A` <- `B` means B includes A):
 
@@ -74,7 +74,7 @@ Codes are plain ints. Match on `category` and `code` together. The blocks in the
 | 7001-7010 | colour | `qcore/color/errors.hpp` (`qcore::color::errors`) | `qcore.color` |
 | 8000-8099 | doc | `qcore/doc/errors.hpp` (`qcore::doc::errors`) | `qcore.doc` |
 | 9001-9099 | host (9001-9010 assigned) | `qcore/host/webview.hpp`, `qcore/host/activation.hpp` | `host.webview` for the two WebView2 codes |
-| 10001-10099 | plugin (10001-10014 assigned) | `qcore/plugin/errors.hpp` | `qcore.plugin` |
+| 10001-10099 | plugin (10001-10021 assigned) | `qcore/plugin/errors.hpp` (10001-10014), `qcore/plugin/aex/errors.hpp` (10015-10021) | `qcore.plugin` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
@@ -88,7 +88,7 @@ Doc (8000-8008 assigned of 8000-8099): `kDocNothingToUndo` 8000, `kDocNothingToR
 
 Host (9001-9010 assigned of 9001-9099): `kErrorWebView2RuntimeMissing` 9001 and `kErrorWebView2RuntimeTooOld` 9002 in `qcore/host/webview.hpp`; `kActivationBadRecord` 9003, `kActivationRecordTooLarge` 9004, `kActivationTooOld` 9005, `kActivationBadNonce` 9006, `kActivationBadPath` 9007, `kActivationBadOrigin` 9008, `kActivationUnsupportedVersion` 9009, `kActivationDeliveryTimeout` 9010 in `qcore/host/activation.hpp`. Before REG-157 these were 1001-1010.
 
-Plugin (10001-10014 of 10001-10099): `kMissingMetadata` 10001 through the fourteen codes in `qcore/plugin/errors.hpp` (REG-166).
+Plugin (10001-10021 of 10001-10099): `kMissingMetadata` 10001 through the fourteen codes in `qcore/plugin/errors.hpp` (REG-166), then the After Effects adapter's seven in `qcore/plugin/aex/errors.hpp`: `kPluginFileUnreadable` 10015, `kPluginNotPeImage` 10016, `kPluginImageTruncated` 10017, `kPluginImageUnsupported` 10018, `kPluginExportTableUnreadable` 10019, `kPluginResourceTableUnreadable` 10020, `kPluginPiplMalformed` 10021 (REG-169).
 
 Two specifics worth knowing: a DPAPI envelope written by another Windows user fails with `kSecurityAccessDenied` (2005), while a corrupt or tampered envelope is `kSecurityDpapiFailed` (2011). The host exit codes are named constants in `host.hpp`: `kExitClean` 0, `kExitStartupFailure` 1, `kExitTeardownFailure` 2, `kExitRuntimeMissing` 3, `kExitBrowserFailure` 4; use `exit_code_for_startup_error(error)` to map a `host::create` failure.
 
