@@ -19,6 +19,11 @@
 // possible program is the right instrument.
 #include <windows.h>
 
+// objbase.h before WebView2.h: the SDK header's MIDL_INTERFACE comes
+// from rpcndr.h, which WIN32_LEAN_AND_MEAN keeps out of windows.h.
+// Without it every interface in WebView2.h fails with C2146. It also
+// provides CoInitializeEx and CoTaskMemFree, used below.
+#include <objbase.h>
 #include <WebView2.h>
 #include <wrl.h>
 
