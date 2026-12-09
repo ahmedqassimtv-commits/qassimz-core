@@ -7,20 +7,20 @@ durable storage underneath.
 
 ![QASSIMZ Core engine architecture: ten libraries in seven dependency bands, three apps on top, and the parts that do not exist yet](docs/engine-map.png)
 
-**Version 0.3.0** · tree at `main` · **691** tests on Linux, **1093** on Windows, every count pinned in
+**Version 0.3.0** · tree at `main` · **959** tests on Linux, **1368** on Windows, every count pinned in
 `.github/scripts/expected_counts.json` · **17** CI jobs plus the engine-register gate.
 
 ## What this repository is
 
-Ten static libraries, three executables and one Python package. It is not an application: it is the
+Sixteen static libraries, four executables and one Python package. It is not an application: it is the
 part every QASSIMZ application will share. The honest summary is in [What does not exist](#what-does-not-exist).
 
 | Path | What lives there |
 |---|---|
-| `engine/` | Ten libraries, in dependency order below. |
-| `apps/` | `qassimz-host` (the shipping Windows app), `qassimz-ipc-worker` (the isolated worker), `qassimz-smoke` (manual verification binary, not shipped). |
+| `engine/` | Sixteen libraries, in dependency order below. |
+| `apps/` | `fontdraft` (FontDraft, the fonts app), `qassimz-host` (the shipping Windows app), `qassimz-ipc-worker` (the isolated worker), `qassimz-smoke` (manual verification binary, not shipped). |
 | `packages/qassimz_qdt` | Python reference implementation of the QDT document container, with a 14-file hostile corpus. Not part of the CMake build. |
-| `docs/` | 28 documents: API reference, change register, CI guardrails, phase plans, threat model, standing rules. |
+| `docs/` | 37 documents: API reference, change register, CI guardrails, phase plans, threat model, standing rules. |
 | `experiments/` | Exploratory work, deliberately outside every gate. |
 | `tools/local_gate.py` | Local mirror of the CI matrix, run before a push. |
 
@@ -33,16 +33,23 @@ Dependencies point one way, upwards. A library may use anything below it and not
 | 06 | `qassimz-host` | The shipping application: window, bridge handlers, single-instance handoff, document open, crash notice. Windows only. | — | 56 cases, 11 suites |
 | 06 | `qassimz-ipc-worker` | The isolated process. Answers `worker.ping`, `worker.shutdown` and `image.open_document`. Windows only. | — | 13 cases, 4 suites |
 | 06 | `qassimz-smoke` | Manual GAP-02 verification binary. Built, never shipped, never run by CI. | — | none |
+| 06 | `fontdraft` | FontDraft, the fonts app: the Win32 and WebView2 host for the font panel, with index fetch, store and activation. Windows only. | — | 12 cases, 2 suites |
 | 05 | `qcore-host` | Win32 window, locked-down WebView2, bridge protocol, lifecycle and recovery machines, storage runtime, worker supervisor. Windows only. | 11 | 378 cases, 67 suites |
-| 04 | `qcore-image` | Layered document model, ten image formats, pixel formats, ICC reader, colour transform. | 14 | 85 cases, 14 suites |
-| 04 | `qcore-doc` | The undoable command stack: push, merge, macros, clean state, undo limit. | 3 | 40 cases, 2 suites |
+| 05 | `qcore-plugin` | The plugin boundary: one ABI, a registry, a loader, two built-in adapters and a sample plugin. | 7 | 59 cases, 7 suites |
+| 04 | `qcore-image` | Layered document model, ten image formats, pixel formats, ICC reader, colour transform. | 15 | 122 cases, 19 suites |
+| 04 | `qcore-color` | Linear-light colour grading, presets and still-image encode. | 5 | 20 cases, 4 suites |
+| 04 | `qcore-doc` | The undoable command stack: push, merge, macros, clean state, undo limit. | 5 | 58 cases, 3 suites |
+| 04 | `qcore-media` | The time base and a validated frame descriptor. | 3 | 27 cases, 2 suites |
+| 04 | `qcore-project` | The typed property model: properties, keyframe tracks, objects and the two reference kinds over them. | 5 | 25 cases, 4 suites |
+| 04 | `qcore-interchange` | Integer-tick timeline interchange and project readers/writers: XMEML, OTIO, FCPXML, EDL CMX 3600, .fcproj, .prproj. | 5 | 29 cases, 6 suites |
+| 04 | `qcore-fonts` | The font library: index, store and activation. | 4 | 32 cases, 6 suites |
 | 03 | `qcore-ipc` | Envelope, framing, channel state machine, router, Named Pipes transport, Job Objects. | 7 | 172 cases, 36 suites |
 | 02 | `qcore-storage` | Atomic files, settings, SQLite with migrations, cache, instance lock, recovery journal, rollback guard. | 8 | 120 cases, 8 suites |
 | 02 | `qcore-security` | DLL hardening, DPAPI, Credential Manager, Ed25519 with rollback protection, Authenticode, IPC peer identity. | 9 | 71 cases, 14 suites |
-| 01 | `qcore-logging` | Rotating, redacting logger with breadcrumbs for the crash report; memory snapshots. | 2 | 32 cases, 2 suites |
-| 01 | `qcore-json` | Strict JSON value, reader and writer. No arrays, depth capped at 32. | 1 | 16 cases, 2 suites |
+| 01 | `qcore-logging` | Rotating, redacting logger with breadcrumbs for the crash report; memory snapshots. | 2 | 33 cases, 2 suites |
+| 01 | `qcore-json` | Strict JSON value, reader and writer. No arrays, depth capped at 32. | 1 | 23 cases, 2 suites |
 | 01 | `qcore-diagnostics` | Crash handler, minidump plus JSON report, stack capture. Win32 backend. | 1 | 19 cases, 7 suites |
-| 00 | `qcore-base` | Result and error model, config, version and build identity, RAII helpers, UTF-8 paths. | 9 | 80 cases, 11 suites |
+| 00 | `qcore-base` | Result and error model, config, version and build identity, RAII helpers, UTF-8 paths. | 9 | 83 cases, 12 suites |
 
 Case counts are `TEST`/`TEST_F` declarations in the sources. The numbers CI enforces are larger,
 because gtest expands typed and parameterised tests and three CTest entries are not gtest cases at
@@ -88,8 +95,9 @@ Stated plainly, because the difference between the chassis and an editor is the 
 - **No GPU path.** The colour transform is CPU float32.
 - **No document save.** `qcore-doc` is the undo stack; the document model and save are the next step
   in its order.
-- **No interchange formats.** EDL, FCPXML, OTIO, `.prproj` and AAF exist only inside open PR #93,
-  together with a `qcore-color` module. Nothing in this README counts them.
+- **No AAF or IMF.** The interchange module reads and writes XMEML, OTIO, EDL CMX 3600 and the
+  native `.qdproj`, reads FCPXML 1.9-1.11 and FilmCraft `.fcproj`, and round-trips `.prproj`;
+  AAF and IMF are not implemented.
 - **No updater**, so runtime revocation delivery (Issues #33-35) is not implemented.
 - **No out-of-tree consumption.** There are no `install()` or `export()` rules; the libraries are
   consumed inside this repository only.
@@ -123,10 +131,10 @@ cmake --preset linux-gcc-debug && ctest --preset linux-gcc-debug
 
 | Report | Tests |
 |---|---|
-| `linux-gcc-debug`, `linux-gcc-asan` | 691 each |
-| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1093 each |
-| `windows-msvc-asan` | 1091 |
-| Portable suites pinned by name | 96 |
+| `linux-gcc-debug`, `linux-gcc-asan` | 959 each |
+| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1368 each |
+| `windows-msvc-asan` | 1366 |
+| Portable suites pinned by name | 133 |
 
 Windows ASan is two short by design: the diagnostics Arabic-path crash test and the security
 secret-leak canary are both excluded under ASan, because its vectored exception handler intercepts
