@@ -48,19 +48,6 @@ constexpr const wchar_t* kIndexUrl =
     L"https://files.qassimz.com/fonts/index.json";
 constexpr const char* kIndexFileName = "index.json";
 
-std::string narrow(const std::wstring& wide) {
-  if (wide.empty()) {
-    return std::string();
-  }
-  const int needed = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(),
-                                           static_cast<int>(wide.size()),
-                                           nullptr, 0, nullptr, nullptr);
-  std::string out(static_cast<std::size_t>(needed), '\0');
-  ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
-                        out.data(), needed, nullptr, nullptr);
-  return out;
-}
-
 // Downloads `url` into `target` through a temporary file, so a half-written
 // index can never be parsed as a complete one. Returns the HTTP status code,
 // or 0 when the request itself failed.
@@ -73,6 +60,13 @@ unsigned long download_index(const std::wstring& url, const fs::path& target) {
   parts.dwExtraInfoLength = static_cast<DWORD>(-1);
   if (::WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0,
                         &parts) == FALSE) {
+    return 0;
+  }
+  // The cracked components are only valid when their lengths are non-zero;
+  // /analyze (C6387) is right that an unguarded construction from them could
+  // pass a null pointer.
+  if (parts.lpszHostName == nullptr || parts.dwHostNameLength == 0 ||
+      parts.lpszUrlPath == nullptr) {
     return 0;
   }
   const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
@@ -176,11 +170,6 @@ void load_index(library_state& state, const fs::path& cached) {
       std::make_shared<const qcore::fonts::index_snapshot>(std::move(parsed).take_value());
   state.loaded_from = cached.string();
   state.last_error.clear();
-}
-
-json::value payload_object(const json::value& payload, const char* key) {
-  const json::value* found = payload.find(key);
-  return found == nullptr ? json::value() : *found;
 }
 
 std::string payload_string(const json::value& payload, const char* key) {
