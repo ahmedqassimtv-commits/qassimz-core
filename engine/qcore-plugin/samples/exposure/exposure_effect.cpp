@@ -75,10 +75,10 @@ struct target_row {
       clamped = 1.0F;
     }
     if (!wide) {
-      bytes[index] = static_cast<uint8_t>(lround(clamped * 255.0F));
+      bytes[index] = static_cast<uint8_t>(lroundf(clamped * 255.0F));
       return;
     }
-    const uint16_t value = static_cast<uint16_t>(lround(clamped * 65535.0F));
+    const uint16_t value = static_cast<uint16_t>(lroundf(clamped * 65535.0F));
     bytes[index * 2U] = static_cast<uint8_t>(value & 0xFFU);
     bytes[index * 2U + 1U] = static_cast<uint8_t>(value >> 8U);
   }

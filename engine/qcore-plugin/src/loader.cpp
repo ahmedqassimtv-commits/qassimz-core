@@ -3,6 +3,7 @@
 #include "qcore/plugin/loader.hpp"
 
 #include <cstddef>
+#include <cstring>
 #include <cstdint>
 #include <fstream>
 #include <string>
@@ -63,13 +64,25 @@ void close_module(void* module) noexcept {
 #endif
 }
 
-void* module_symbol(void* module, const char* name) noexcept {
+// A module's entry point comes back as a function pointer, and the standard
+// gives no conversion between a function pointer and a data pointer. Both
+// platforms hand the symbol back through a data pointer, so the bits are
+// copied rather than cast: memcpy between same-size trivially copyable types
+// is defined, while the cast is only a Microsoft extension and the pinned
+// clang-diagnostic-microsoft-cast rejects it.
+template <typename Fn>
+Fn module_symbol(void* module, const char* name) noexcept {
 #if defined(_WIN32)
-  return static_cast<void*>(
-      ::GetProcAddress(static_cast<HMODULE>(module), name));
+  const FARPROC symbol = ::GetProcAddress(static_cast<HMODULE>(module), name);
 #else
-  return ::dlsym(module, name);
+  void* const symbol = ::dlsym(module, name);
 #endif
+  static_assert(sizeof(Fn) == sizeof(symbol),
+                "a function pointer and a data pointer must be the same size "
+                "on this platform");
+  Fn fn = nullptr;
+  std::memcpy(&fn, &symbol, sizeof(fn));
+  return fn;
 }
 
 std::string platform_reason() {
@@ -242,8 +255,7 @@ result<loaded_plugin> load_plugin_file(const std::filesystem::path& path,
   loaded_plugin plugin;
   plugin.module_ = module;
 
-  const auto metadata_entry = reinterpret_cast<metadata_entry_fn>(
-      module_symbol(module, QCORE_PLUGIN_METADATA_ENTRY));
+  const auto metadata_entry = module_symbol<metadata_entry_fn>(module, QCORE_PLUGIN_METADATA_ENTRY);
   const qcore_plugin_metadata_v1* const metadata =
       metadata_entry != nullptr ? metadata_entry() : nullptr;
   if (metadata == nullptr) {
@@ -293,8 +305,7 @@ result<loaded_plugin> load_plugin_file(const std::filesystem::path& path,
   }
 
   if ((v1_classes & QCORE_PLUGIN_CLASS_IMPORTER) != 0U) {
-    const auto entry = reinterpret_cast<importer_entry_fn>(
-        module_symbol(module, QCORE_PLUGIN_IMPORT_ENTRY));
+    const auto entry = module_symbol<importer_entry_fn>(module, QCORE_PLUGIN_IMPORT_ENTRY);
     const qcore_plugin_importer_v1* const table =
         entry != nullptr ? entry() : nullptr;
     if (table == nullptr) {
@@ -324,8 +335,7 @@ result<loaded_plugin> load_plugin_file(const std::filesystem::path& path,
   }
 
   if ((v1_classes & QCORE_PLUGIN_CLASS_VIDEO_EFFECT) != 0U) {
-    const auto entry = reinterpret_cast<effect_entry_fn>(
-        module_symbol(module, QCORE_PLUGIN_EFFECT_VIDEO_ENTRY));
+    const auto entry = module_symbol<effect_entry_fn>(module, QCORE_PLUGIN_EFFECT_VIDEO_ENTRY);
     const qcore_plugin_effect_v1* const table =
         entry != nullptr ? entry() : nullptr;
     if (table == nullptr) {

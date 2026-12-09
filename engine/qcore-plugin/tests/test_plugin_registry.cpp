@@ -30,7 +30,15 @@ class temp_directory {
   }
   ~temp_directory() {
     std::error_code ignored;
-    fs::remove_all(path_, ignored);
+    try {
+      fs::remove_all(path_, ignored);
+    } catch (...) {
+      // Destructors must not throw. The error_code overload reports failures
+      // through ignored; this guard exists because MSVC does not mark that
+      // overload noexcept, so bugprone-exception-escape cannot see that it
+      // cannot throw.
+      ignored.clear();
+    }
   }
   temp_directory(const temp_directory&) = delete;
   temp_directory& operator=(const temp_directory&) = delete;
