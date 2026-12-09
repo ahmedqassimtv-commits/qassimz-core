@@ -61,6 +61,7 @@ Codes are plain ints. Match on `category` and `code` together. The blocks in the
 | 7001-7010 | colour | `qcore/color/errors.hpp` (`qcore::color::errors`) | `qcore.color` |
 | 8000-8099 | doc | `qcore/doc/errors.hpp` (`qcore::doc::errors`) | `qcore.doc` |
 | 9001-9099 | host (9001-9010 assigned) | `qcore/host/webview.hpp`, `qcore/host/activation.hpp` | `host.webview` for the two WebView2 codes |
+| 10001-10099 | plugin (10001-10014 assigned) | `qcore/plugin/errors.hpp` | `qcore.plugin` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
@@ -73,6 +74,8 @@ Image (4000-4011 assigned of 4000-4099): `kImageInvalidDimensions` 4000, `kImage
 Doc (8000-8008 assigned of 8000-8099): `kDocNothingToUndo` 8000, `kDocNothingToRedo` 8001, `kDocNestedMacro` 8002, `kDocMacroNotOpen` 8003, `kDocJobInFlight` 8004 (reserved for the Part 5 jobs integration, rule 69; not returned by the PR 5 stack), `kDocNullCommand` 8005, `kDocNullListener` 8006, `kDocUnknownListener` 8007, `kDocMacroOpen` 8008. When a command's `redo()` or `undo()` fails, the stack propagates the command's own error unchanged; there is no doc wrapper code.
 
 Host (9001-9010 assigned of 9001-9099): `kErrorWebView2RuntimeMissing` 9001 and `kErrorWebView2RuntimeTooOld` 9002 in `qcore/host/webview.hpp`; `kActivationBadRecord` 9003, `kActivationRecordTooLarge` 9004, `kActivationTooOld` 9005, `kActivationBadNonce` 9006, `kActivationBadPath` 9007, `kActivationBadOrigin` 9008, `kActivationUnsupportedVersion` 9009, `kActivationDeliveryTimeout` 9010 in `qcore/host/activation.hpp`. Before REG-157 these were 1001-1010.
+
+Plugin (10001-10014 of 10001-10099): `kMissingMetadata` 10001 through the fourteen codes in `qcore/plugin/errors.hpp` (REG-166).
 
 Two specifics worth knowing: a DPAPI envelope written by another Windows user fails with `kSecurityAccessDenied` (2005), while a corrupt or tampered envelope is `kSecurityDpapiFailed` (2011). The host exit codes are named constants in `host.hpp`: `kExitClean` 0, `kExitStartupFailure` 1, `kExitTeardownFailure` 2, `kExitRuntimeMissing` 3, `kExitBrowserFailure` 4; use `exit_code_for_startup_error(error)` to map a `host::create` failure.
 
