@@ -1,7 +1,7 @@
 {
-  "comment": "Suppression ratchet baseline measured on main 3eec6af: 11 NOLINT directives, 3 pragma warning(disable), 0 others. Regenerate only when a suppression is removed (never to admit a new one): check_suppressions.py --update-baseline. Two exceptions authorised on 2026-12-09 (REG-165): the documented bugprone-exception-escape directives on qcore-project's object and property_set constructors, both in the allowed ledger below. No other rise is permitted.",
+  "comment": "Suppression ratchet baseline measured on main 3eec6af: 11 NOLINT directives, 3 pragma warning(disable), 0 others. Regenerate only when a suppression is removed (never to admit a new one): check_suppressions.py --update-baseline. Two exceptions authorised on 2026-12-09 (REG-165): the documented bugprone-exception-escape directives on qcore-project's object and property_set constructors, both in the allowed ledger below. No other rise is permitted. One further exception authorised on 2026-12-09 (REG-166), under the same convention REG-165 set and only because that decision was taken again explicitly: bugprone-easily-swappable-parameters on the allocator free in engine/qcore-plugin/tests/test_plugin_builtins.cpp, whose (void* user, void* block) parameter order is fixed by the allocator table in ORDER 65 section 3.4 and cannot be changed from inside the module. The same check for the same reason is already accepted at apps/qassimz-host/src/crash_notice.cpp. nolint 13 -> 14, total 16 -> 17. This is not a standing licence: a third instance of this check is a decision about the check itself, a .clang-tidy override scoped to the C ABI boundary or C callback signatures treated as out of scope repo-wide, not another raise here.",
   "counts": {
-    "nolint": 13,
+    "nolint": 14,
     "nolint_bare": 1,
     "pragma_warning_disable": 2,
     "ca_suppress": 0,
@@ -89,6 +89,11 @@
       "file": "engine/qcore-storage/src/rollback_store.cpp",
       "pattern": "nolint",
       "text": "struct parsed_store_state {  // NOLINT(bugprone-exception-escape)"
+    },
+    {
+      "file": "engine/qcore-plugin/tests/test_plugin_builtins.cpp",
+      "pattern": "nolint",
+      "text": "void test_free(void* user, void* block) {  // NOLINT(bugprone-easily-swappable-parameters): parameter order is fixed by the allocator table in ABI section 3.4"
     }
   ]
 }
