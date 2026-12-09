@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "library": "qassimz-fonts",
+  "library_version": "2026.12.1",
+  "generated_at": "2026-12-09T18:00:00Z",
+  "notice": "licences/OFL-1.1.txt",
+  "families": {
+    "alpha-sans": {
+      "name": "Alpha Sans",
+      "name_ar": "الفا",
+      "designer": "Test",
+      "languages": "ar en",
+      "licence": {
+        "spdx": "OFL-1.1",
+        "name": "SIL Open Font License 1.1",
+        "url": "https://openfontlicense.org",
+        "file": "licences/alpha-sans.txt",
+        "file_sha256": "dd00000000000000000000000000000000000000000000000000000000000000"
+      },
+      "weights": {
+        "400": "alpha-sans-400",
+        "700": "alpha-sans-700"
+      }
+    },
+    "beta-serif": {
+      "name": "Beta Serif",
+      "designer": "Test",
+      "languages": "en",
+      "licence": {
+        "spdx": "OFL-1.1",
+        "name": "SIL Open Font License 1.1",
+        "url": "https://openfontlicense.org",
+        "file": "licences/alpha-sans.txt",
+        "file_sha256": "ee00000000000000000000000000000000000000000000000000000000000000"
+      },
+      "weights": {
+        "400": "beta-serif-400"
+      }
+    }
+  },
+  "fonts": {
+    "alpha-sans-400": {
+      "family": "alpha-sans",
+      "style": "Regular",
+      "weight": 400,
+      "width": 100,
+      "italic": false,
+      "postscript_name": "AlphaSans-Regular",
+      "format": "ttf",
+      "sha256": "aa00000000000000000000000000000000000000000000000000000000000000",
+      "bytes": 1200,
+      "font_version": "Version 1.000",
+      "added_at": "2026-12-09",
+      "deprecated": false,
+      "file": "files/aa/aa00000000000000000000000000000000000000000000000000000000000000.ttf"
+    },
+    "alpha-sans-700": {
+      "family": "alpha-sans",
+      "style": "Bold",
+      "weight": 700,
+      "width": 100,
+      "italic": false,
+      "postscript_name": "AlphaSans-Bold",
+      "format": "ttf",
+      "sha256": "bb00000000000000000000000000000000000000000000000000000000000000",
+      "bytes": 1300,
+      "font_version": "Version 1.000",
+      "added_at": "2026-12-09",
+      "deprecated": false,
+      "file": "files/bb/bb00000000000000000000000000000000000000000000000000000000000000.ttf"
+    },
+    "beta-serif-400": {
+      "family": "beta-serif",
+      "style": "Regular",
+      "weight": 400,
+      "width": 100,
+      "italic": false,
+      "postscript_name": "BetaSerif-Regular",
+      "format": "otf",
+      "sha256": "cc00000000000000000000000000000000000000000000000000000000000000",
+      "bytes": 1400,
+      "font_version": "Version 2.000",
+      "added_at": "2026-12-09",
+      "deprecated": true,
+      "file": "files/cc/cc00000000000000000000000000000000000000000000000000000000000000.otf"
+    }
+  },
+  "excluded": {
+    "gamma-display": {
+      "name": "Gamma Display",
+      "reason": "Proprietary. No licence to redistribute exists.",
+      "evidence": "https://example.invalid"
+    }
+  }
+}

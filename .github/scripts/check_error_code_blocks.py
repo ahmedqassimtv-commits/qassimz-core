@@ -57,6 +57,11 @@ MANIFEST: dict[str, tuple[int, int, tuple[str, ...]]] = {
     "interchange": (5001, 5099, ("engine/qcore-interchange/include/qcore/interchange/errors.hpp",)),
     "color": (7001, 7099, ("engine/qcore-color/include/qcore/color/errors.hpp",)),
     "doc": (8000, 8099, ("engine/qcore-doc/include/qcore/doc/errors.hpp",)),
+    "fonts": (
+        11001,
+        11099,
+        ("engine/qcore-fonts/include/qcore/fonts/errors.hpp",),
+    ),
     "host": (
         9001,
         9099,
