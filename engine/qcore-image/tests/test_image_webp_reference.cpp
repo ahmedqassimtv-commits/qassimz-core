@@ -60,6 +60,21 @@ TEST(ImageWebpReference, LosslessMatchesLibwebp) {
     }
 }
 
+// Real photographs, CC0, encoded by reference cwebp 1.6.0 (provenance and
+// SHA-256 for each file in corpus/REAL_IMAGE_SOURCES.md). These are the corpus
+// fixtures that exercise macroblocks whose coded skip flag is 0 but whose
+// coefficients all decode to zero: RFC 6386 section 15.1 filters the internal
+// edges only for intra 4x4 macroblocks and macroblocks carrying non-zero
+// coefficients, so those macroblocks get their macroblock edges filtered and
+// their subblock edges left alone.
+TEST(ImageWebpReference, RealPhotographsMatchLibwebp) {
+    for (const char* file : {"cc0_1_q10.webp", "cc0_1_q50.webp", "cc0_1_q90.webp", "cc0_2_q10.webp",
+                             "cc0_2_q50.webp", "cc0_2_q90.webp", "cc0_4_q10.webp", "cc0_4_q50.webp",
+                             "cc0_4_q90.webp", "crop0_q10.webp"}) {
+        check_hash(file);
+    }
+}
+
 TEST(ImageWebpReference, DimensionsMatchReference) {
     for (const corpus::webp_reference_case& test_case : corpus::kWebpReferenceCases) {
         SCOPED_TRACE(test_case.file);

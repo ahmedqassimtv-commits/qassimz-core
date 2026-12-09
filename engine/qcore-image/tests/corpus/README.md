@@ -64,3 +64,14 @@ covered by the portable tests only.
 - webp_lying.webp: VP8L header declares 16384x16384: refused before allocation.
 - psd_lying.psd: PSD header declares 20000x20000: refused before allocation.
 - unknown.bin: unknown magic bytes refused with kImageUnsupportedFormat.
+
+Real photographs (CC0)
+
+Ten of the WebP fixtures are photographs rather than generated patterns:
+`cc0_1_*`, `cc0_2_*` and `cc0_4_*` at q10, q50 and q90, plus `crop0_q10`.
+They cover what the generated corpus cannot, macroblocks whose coded skip flag
+is 0 but whose coefficients all decode to zero, which RFC 6386 section 15.1
+excludes from internal-edge filtering. Each file's source, licence, author,
+source page and SHA-256 are recorded in `REAL_IMAGE_SOURCES.md`; all sources are
+CC0 from Wikimedia Commons and every bitstream was produced by reference
+`cwebp` 1.6.0.
