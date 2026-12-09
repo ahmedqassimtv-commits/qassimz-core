@@ -284,7 +284,7 @@ using qcore::result;
 
 index_snapshot::index_snapshot() noexcept(false) : data_(std::make_unique<index_data>()) {}
 
-index_snapshot::index_snapshot(index_data data) : data_(std::make_unique<index_data>(std::move(data))) {}
+index_snapshot::index_snapshot(std::unique_ptr<index_data> data) : data_(std::move(data)) {}
 
 index_snapshot::index_snapshot(const index_snapshot& other)
     : data_(std::make_unique<index_data>(*other.data_)) {}
@@ -333,28 +333,28 @@ result<index_snapshot> parse_index(std::string_view text) {
     return result<index_snapshot>::err(invalid("$.schema", "not a supported schema number"));
   }
 
-  index_data data;
-  data.schema = static_cast<int>(schema.value());
+  auto data = std::make_unique<index_data>();
+  data->schema = static_cast<int>(schema.value());
 
   auto library = required_string(root, "library", "$");
   if (!library.has_value()) return result<index_snapshot>::err(library.error());
-  data.library = library.value();
+  data->library = library.value();
   auto version = required_string(root, "library_version", "$");
   if (!version.has_value()) return result<index_snapshot>::err(version.error());
-  data.library_version = version.value();
+  data->library_version = version.value();
   auto generated = required_string(root, "generated_at", "$");
   if (!generated.has_value()) return result<index_snapshot>::err(generated.error());
-  data.generated_at = generated.value();
+  data->generated_at = generated.value();
   auto notice = optional_string(root, "notice", "$");
   if (!notice.has_value()) return result<index_snapshot>::err(notice.error());
-  data.notice = notice.value();
+  data->notice = notice.value();
 
   auto families = required_object(root, "families", "$");
   if (!families.has_value()) return result<index_snapshot>::err(families.error());
   for (const auto& [id, value] : families.value()->as_object()) {
     auto family = parse_family(id, value, "$.families." + id);
     if (!family.has_value()) return result<index_snapshot>::err(family.error());
-    data.families.emplace(id, std::move(family).take_value());
+    data->families.emplace(id, std::move(family).take_value());
   }
 
   auto fonts = required_object(root, "fonts", "$");
@@ -363,22 +363,22 @@ result<index_snapshot> parse_index(std::string_view text) {
     auto font = parse_font(id, value, "$.fonts." + id);
     if (!font.has_value()) return result<index_snapshot>::err(font.error());
     font_entry entry = std::move(font).take_value();
-    if (data.fonts.count(id) != 0) {
+    if (data->fonts.count(id) != 0) {
       return result<index_snapshot>::err(make_error(errors::kFontsDuplicateId, "duplicate font id: " + id,
                                                     errors::kCategory));
     }
-    if (data.families.count(entry.family) == 0) {
+    if (data->families.count(entry.family) == 0) {
       return result<index_snapshot>::err(invalid(child(child("$.fonts", id), "family"), "names no family in this index"));
     }
-    data.fonts.emplace(id, std::move(entry));
+    data->fonts.emplace(id, std::move(entry));
   }
 
   // Every weight must resolve to a font of that family with that weight: the
   // index is only useful if the two halves agree.
-  for (const auto& [family_id, family] : data.families) {
+  for (const auto& [family_id, family] : data->families) {
     for (const weight_slot& slot : family.weights) {
-      const auto font = data.fonts.find(slot.font_id);
-      if (font == data.fonts.end()) {
+      const auto font = data->fonts.find(slot.font_id);
+      if (font == data->fonts.end()) {
         return result<index_snapshot>::err(invalid(weight_path(family_id, slot.weight),
                                                    "names no font in this index"));
       }
@@ -398,7 +398,7 @@ result<index_snapshot> parse_index(std::string_view text) {
     for (const auto& [id, value] : excluded->as_object()) {
       auto entry = parse_excluded(id, value, "$.excluded." + id);
       if (!entry.has_value()) return result<index_snapshot>::err(entry.error());
-      data.excluded.emplace(id, std::move(entry).take_value());
+      data->excluded.emplace(id, std::move(entry).take_value());
     }
   }
 

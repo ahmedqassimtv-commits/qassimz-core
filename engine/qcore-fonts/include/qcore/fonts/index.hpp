@@ -83,6 +83,12 @@ struct excluded_entry {
 // bugprone-exception-escape through the MSVC STL's own throw sites, and a
 // pointer move cannot be disproved the way a container move can.
 struct index_data {
+  // Allocates, so it can throw, and says so. A default construction of this
+  // struct is the one place the tables come into being; it is never moved,
+  // because a move would put a container move inside a noexcept function
+  // again (the pinned clang-tidy traces the MSVC STL's own throw sites).
+  index_data() noexcept(false) {}
+
   int schema = 0;
   std::string library;
   std::string library_version;
@@ -104,7 +110,7 @@ class index_snapshot {
  public:
   // Allocates an empty snapshot. It can throw, and says so.
   index_snapshot() noexcept(false);
-  explicit index_snapshot(index_data data);
+  explicit index_snapshot(std::unique_ptr<index_data> data);
   index_snapshot(const index_snapshot& other);
   index_snapshot& operator=(const index_snapshot& other);
   index_snapshot(index_snapshot&& other) noexcept = default;
