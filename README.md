@@ -131,9 +131,9 @@ cmake --preset linux-gcc-debug && ctest --preset linux-gcc-debug
 
 | Report | Tests |
 |---|---|
-| `linux-gcc-debug`, `linux-gcc-asan` | 959 each |
-| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1368 each |
-| `windows-msvc-asan` | 1366 |
+| `linux-gcc-debug`, `linux-gcc-asan` | 961 each |
+| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1370 each |
+| `windows-msvc-asan` | 1368 |
 | Portable suites pinned by name | 133 |
 
 Windows ASan is two short by design: the diagnostics Arabic-path crash test and the security
