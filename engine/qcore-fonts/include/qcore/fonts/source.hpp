@@ -38,7 +38,7 @@ class file_source final : public source {
  public:
   // `root` must be an existing directory. It is normalised once here so a
   // later path cannot escape it.
-  static qcore::result<file_source> open(std::filesystem::path root);
+  static qcore::result<file_source> open(const std::filesystem::path& root);
 
   qcore::result<void> fetch(std::string_view relative_path,
                             const std::filesystem::path& sink) override;

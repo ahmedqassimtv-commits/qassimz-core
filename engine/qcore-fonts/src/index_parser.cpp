@@ -18,7 +18,23 @@ using qcore::error;
 using qcore::make_error;
 using qcore::result;
 
-[[nodiscard]] error invalid(std::string path, std::string_view why) {
+// Joins a JSON path with one more key. Built by append because clang-tidy's
+// performance-inefficient-string-concatenation rejects "a" + b + "c" chains.
+[[nodiscard]] std::string child(const std::string& base, std::string_view key) {
+  std::string out;
+  out.reserve(base.size() + 1 + key.size());
+  out.append(base).append(".").append(key);
+  return out;
+}
+
+[[nodiscard]] std::string weight_path(const std::string& family_id, int weight) {
+  std::string out;
+  out.reserve(24 + family_id.size());
+  out.append("$.families.").append(family_id).append(".weights.").append(std::to_string(weight));
+  return out;
+}
+
+[[nodiscard]] error invalid(const std::string& path, std::string_view why) {
   std::string message = "index invalid at ";
   message += path;
   message += ": ";
@@ -39,8 +55,8 @@ using qcore::result;
                                                   std::string_view key,
                                                   const std::string& path) {
   const qcore::json::value* found = object.find(key);
-  if (found == nullptr) return result<std::string>::err(invalid(path + "." + std::string(key), "missing"));
-  if (!found->is_string()) return result<std::string>::err(invalid(path + "." + std::string(key), "not a string"));
+  if (found == nullptr) return result<std::string>::err(invalid(child(path, key), "missing"));
+  if (!found->is_string()) return result<std::string>::err(invalid(child(path, key), "not a string"));
   return result<std::string>::ok(found->as_string());
 }
 
@@ -49,7 +65,7 @@ using qcore::result;
                                                   const std::string& path) {
   const qcore::json::value* found = object.find(key);
   if (found == nullptr) return result<std::string>::ok(std::string{});
-  if (!found->is_string()) return result<std::string>::err(invalid(path + "." + std::string(key), "not a string"));
+  if (!found->is_string()) return result<std::string>::err(invalid(child(path, key), "not a string"));
   return result<std::string>::ok(found->as_string());
 }
 
@@ -57,10 +73,10 @@ using qcore::result;
                                                     std::string_view key,
                                                     const std::string& path) {
   const qcore::json::value* found = object.find(key);
-  if (found == nullptr) return result<std::int64_t>::err(invalid(path + "." + std::string(key), "missing"));
-  if (!found->is_number()) return result<std::int64_t>::err(invalid(path + "." + std::string(key), "not a number"));
+  if (found == nullptr) return result<std::int64_t>::err(invalid(child(path, key), "missing"));
+  if (!found->is_number()) return result<std::int64_t>::err(invalid(child(path, key), "not a number"));
   auto exact = found->as_integer();
-  if (!exact.has_value()) return result<std::int64_t>::err(invalid(path + "." + std::string(key), "not an exact integer"));
+  if (!exact.has_value()) return result<std::int64_t>::err(invalid(child(path, key), "not an exact integer"));
   return exact;
 }
 
@@ -68,8 +84,8 @@ using qcore::result;
                                             std::string_view key,
                                             const std::string& path) {
   const qcore::json::value* found = object.find(key);
-  if (found == nullptr) return result<bool>::err(invalid(path + "." + std::string(key), "missing"));
-  if (!found->is_boolean()) return result<bool>::err(invalid(path + "." + std::string(key), "not a boolean"));
+  if (found == nullptr) return result<bool>::err(invalid(child(path, key), "missing"));
+  if (!found->is_boolean()) return result<bool>::err(invalid(child(path, key), "not a boolean"));
   return result<bool>::ok(found->as_boolean());
 }
 
@@ -77,8 +93,8 @@ using qcore::result;
                                                                 std::string_view key,
                                                                 const std::string& path) {
   const qcore::json::value* found = object.find(key);
-  if (found == nullptr) return result<const qcore::json::value*>::err(invalid(path + "." + std::string(key), "missing"));
-  if (!found->is_object()) return result<const qcore::json::value*>::err(invalid(path + "." + std::string(key), "not an object"));
+  if (found == nullptr) return result<const qcore::json::value*>::err(invalid(child(path, key), "missing"));
+  if (!found->is_object()) return result<const qcore::json::value*>::err(invalid(child(path, key), "not an object"));
   return result<const qcore::json::value*>::ok(found);
 }
 
@@ -119,10 +135,10 @@ using qcore::result;
   if (!hash.has_value()) return result<licence>::err(hash.error());
   lic.file_sha256 = hash.value();
 
-  if (lic.spdx.empty()) return result<licence>::err(invalid(base + ".spdx", "empty"));
-  if (lic.file.empty()) return result<licence>::err(invalid(base + ".file", "empty"));
+  if (lic.spdx.empty()) return result<licence>::err(invalid(child(base, "spdx"), "empty"));
+  if (lic.file.empty()) return result<licence>::err(invalid(child(base, "file"), "empty"));
   if (lic.file_sha256.size() != 64 || !is_lower_hex(lic.file_sha256)) {
-    return result<licence>::err(invalid(base + ".file_sha256", "not 64 lowercase hex characters"));
+    return result<licence>::err(invalid(child(base, "file_sha256"), "not 64 lowercase hex characters"));
   }
   return result<licence>::ok(std::move(lic));
 }
@@ -156,20 +172,20 @@ using qcore::result;
   for (const auto& [key, slot] : weights.value()->as_object()) {
     int weight = 0;
     if (!parse_weight_key(key, weight)) {
-      return result<family_entry>::err(invalid(path + ".weights." + key, "not a weight between 1 and 1000"));
+      return result<family_entry>::err(invalid(child(child(path, "weights"), key), "not a weight between 1 and 1000"));
     }
     if (!slot.is_string() || slot.as_string().empty()) {
-      return result<family_entry>::err(invalid(path + ".weights." + key, "not a font id"));
+      return result<family_entry>::err(invalid(child(child(path, "weights"), key), "not a font id"));
     }
     family.weights.push_back(weight_slot{weight, slot.as_string()});
   }
-  if (family.weights.empty()) return result<family_entry>::err(invalid(path + ".weights", "empty"));
+  if (family.weights.empty()) return result<family_entry>::err(invalid(child(path, "weights"), "empty"));
 
   std::sort(family.weights.begin(), family.weights.end(),
             [](const weight_slot& a, const weight_slot& b) { return a.weight < b.weight; });
   for (std::size_t i = 1; i < family.weights.size(); ++i) {
     if (family.weights[i].weight == family.weights[i - 1].weight) {
-      return result<family_entry>::err(invalid(path + ".weights", "duplicate weight"));
+      return result<family_entry>::err(invalid(child(path, "weights"), "duplicate weight"));
     }
   }
   return result<family_entry>::ok(std::move(family));
@@ -191,12 +207,12 @@ using qcore::result;
   auto weight = required_integer(value, "weight", path);
   if (!weight.has_value()) return result<font_entry>::err(weight.error());
   if (weight.value() < 1 || weight.value() > 1000) {
-    return result<font_entry>::err(invalid(path + ".weight", "outside 1-1000"));
+    return result<font_entry>::err(invalid(child(path, "weight"), "outside 1-1000"));
   }
   font.weight = static_cast<int>(weight.value());
   auto width = required_integer(value, "width", path);
   if (!width.has_value()) return result<font_entry>::err(width.error());
-  if (width.value() < 1) return result<font_entry>::err(invalid(path + ".width", "not positive"));
+  if (width.value() < 1) return result<font_entry>::err(invalid(child(path, "width"), "not positive"));
   font.width = static_cast<int>(width.value());
   auto italic = required_boolean(value, "italic", path);
   if (!italic.has_value()) return result<font_entry>::err(italic.error());
@@ -208,14 +224,14 @@ using qcore::result;
   if (!format.has_value()) return result<font_entry>::err(format.error());
   font.format = format.value();
   if (font.format != "ttf" && font.format != "otf") {
-    return result<font_entry>::err(invalid(path + ".format", "not ttf or otf"));
+    return result<font_entry>::err(invalid(child(path, "format"), "not ttf or otf"));
   }
   auto file = required_string(value, "file", path);
   if (!file.has_value()) return result<font_entry>::err(file.error());
   font.file = file.value();
   auto bytes = required_integer(value, "bytes", path);
   if (!bytes.has_value()) return result<font_entry>::err(bytes.error());
-  if (bytes.value() <= 0) return result<font_entry>::err(invalid(path + ".bytes", "not positive"));
+  if (bytes.value() <= 0) return result<font_entry>::err(invalid(child(path, "bytes"), "not positive"));
   font.bytes = static_cast<std::uint64_t>(bytes.value());
   auto sha = required_string(value, "sha256", path);
   if (!sha.has_value()) return result<font_entry>::err(sha.error());
@@ -229,18 +245,20 @@ using qcore::result;
 
   const qcore::json::value* deprecated = value.find("deprecated");
   if (deprecated != nullptr) {
-    if (!deprecated->is_boolean()) return result<font_entry>::err(invalid(path + ".deprecated", "not a boolean"));
+    if (!deprecated->is_boolean()) return result<font_entry>::err(invalid(child(path, "deprecated"), "not a boolean"));
     font.deprecated = deprecated->as_boolean();
   }
 
   if (font.sha256.size() != 64 || !is_lower_hex(font.sha256)) {
-    return result<font_entry>::err(invalid(path + ".sha256", "not 64 lowercase hex characters"));
+    return result<font_entry>::err(invalid(child(path, "sha256"), "not 64 lowercase hex characters"));
   }
   // Content addressing is checked, not assumed: the path must repeat the
   // hash, so a published file cannot be silently replaced (ORDER 66 2.1).
-  const std::string expected = "files/" + font.sha256.substr(0, 2) + "/" + font.sha256 + "." + font.format;
+  std::string expected;
+  expected.reserve(16 + font.sha256.size() + font.format.size());
+  expected.append("files/").append(font.sha256, 0, 2).append("/").append(font.sha256).append(".").append(font.format);
   if (font.file != expected) {
-    return result<font_entry>::err(invalid(path + ".file", "not the content-addressed path for its sha256"));
+    return result<font_entry>::err(invalid(child(path, "file"), "not the content-addressed path for its sha256"));
   }
   return result<font_entry>::ok(std::move(font));
 }
@@ -337,7 +355,7 @@ result<index_snapshot> parse_index(std::string_view text) {
                                                     errors::kCategory));
     }
     if (snapshot.families.count(entry.family) == 0) {
-      return result<index_snapshot>::err(invalid("$.fonts." + id + ".family", "names no family in this index"));
+      return result<index_snapshot>::err(invalid(child(child("$.fonts", id), "family"), "names no family in this index"));
     }
     snapshot.fonts.emplace(id, std::move(entry));
   }
@@ -348,18 +366,15 @@ result<index_snapshot> parse_index(std::string_view text) {
     for (const weight_slot& slot : family.weights) {
       const auto font = snapshot.fonts.find(slot.font_id);
       if (font == snapshot.fonts.end()) {
-        return result<index_snapshot>::err(invalid("$.families." + family_id + ".weights." +
-                                                       std::to_string(slot.weight),
+        return result<index_snapshot>::err(invalid(weight_path(family_id, slot.weight),
                                                    "names no font in this index"));
       }
       if (font->second.family != family_id) {
-        return result<index_snapshot>::err(invalid("$.families." + family_id + ".weights." +
-                                                       std::to_string(slot.weight),
+        return result<index_snapshot>::err(invalid(weight_path(family_id, slot.weight),
                                                    "names a font of another family"));
       }
       if (font->second.weight != slot.weight) {
-        return result<index_snapshot>::err(invalid("$.families." + family_id + ".weights." +
-                                                       std::to_string(slot.weight),
+        return result<index_snapshot>::err(invalid(weight_path(family_id, slot.weight),
                                                    "names a font of another weight"));
       }
     }

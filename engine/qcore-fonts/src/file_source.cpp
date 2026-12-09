@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "qcore/fonts/errors.hpp"
 
@@ -44,7 +45,7 @@ using qcore::result;
 
 }  // namespace
 
-result<file_source> file_source::open(std::filesystem::path root) {
+result<file_source> file_source::open(const std::filesystem::path& root) {
   std::error_code ec;
   std::filesystem::path normalised = std::filesystem::weakly_canonical(root, ec);
   if (ec) {
@@ -84,12 +85,13 @@ result<void> file_source::fetch(std::string_view relative_path, const std::files
                                         "cannot open sink: " + sink.string(), errors::kCategory));
   }
 
-  char buffer[64 * 1024];
+  // On the heap, not the stack: a 64 KiB frame tripped MSVC's C6262 gate.
+  std::vector<char> buffer(64 * 1024);
   while (input.good()) {
-    input.read(buffer, sizeof(buffer));
+    input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
     const std::streamsize got = input.gcount();
     if (got > 0) {
-      output.write(buffer, got);
+      output.write(buffer.data(), got);
       if (!output) {
         return result<void>::err(make_error(errors::kFontsSourceFailed,
                                             "write failed: " + sink.string(), errors::kCategory));

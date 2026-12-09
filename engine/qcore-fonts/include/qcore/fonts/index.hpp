@@ -77,7 +77,7 @@ struct excluded_entry {
 
 // One parsed, validated index. Immutable once built: refresh() replaces the
 // whole snapshot instead of mutating it.
-struct index_snapshot {
+struct index_snapshot {  // NOLINT(bugprone-exception-escape) -- the implicit default constructor allocates through std::string and std::map, so it can throw; the MSVC STL marks those constructors noexcept, so the pinned clang-tidy reports the implicit constructor as noexcept and flags it (same false positive as qcore-project's object and object_table, BASE_AUDIT rows 1 and 5)
   int schema = 0;
   std::string library;
   std::string library_version;

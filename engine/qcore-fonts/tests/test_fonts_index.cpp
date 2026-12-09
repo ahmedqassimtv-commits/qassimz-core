@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 
 #include "qcore/fonts/errors.hpp"
 #include "qcore/fonts/index.hpp"
@@ -57,7 +58,7 @@ class temp_dir {
     std::filesystem::remove_all(path_);
     std::filesystem::create_directories(path_);
   }
-  ~temp_dir() {
+  ~temp_dir() {  // NOLINT(bugprone-exception-escape) -- remove_all with an error_code does not throw; the implicit noexcept is what the pinned 22.1.8 reports
     std::error_code ec;
     std::filesystem::remove_all(path_, ec);
   }
@@ -97,7 +98,7 @@ TEST(FontsIndex, FamilyCarriesItsLicenceAndNames) {
   const index_snapshot snapshot = parse_fixture();
   const auto& family = snapshot.families.at("alpha-sans");
   EXPECT_EQ(family.name, "Alpha Sans");
-  EXPECT_EQ(family.name_ar, u8"\u0627\u0644\u0641\u0627");
+  EXPECT_EQ(family.name_ar, std::string("\xd8\xa7\xd9\x84\xd9\x81\xd8\xa7"));
   EXPECT_EQ(family.lic.spdx, "OFL-1.1");
   EXPECT_EQ(family.lic.file, "licences/alpha-sans.txt");
   EXPECT_EQ(family.lic.file_sha256.size(), 64U);
@@ -255,10 +256,11 @@ TEST(FontsPaging, UnknownCursorIsRefused) {
 TEST(FontsFileSource, FetchesARelativePath) {
   temp_dir dir;
   write_file(dir.path() / "files" / "aa" / "font.ttf", "font-bytes");
-  auto source = file_source::open(dir.path());
-  ASSERT_TRUE(source.has_value());
+  auto opened = file_source::open(dir.path());
+  ASSERT_TRUE(opened.has_value());
+  file_source source = std::move(opened).take_value();
   const auto sink = dir.path() / "sink" / "copy.ttf";
-  auto fetched = source.value().fetch("files/aa/font.ttf", sink);
+  auto fetched = source.fetch("files/aa/font.ttf", sink);
   ASSERT_TRUE(fetched.has_value());
   std::ifstream input(sink, std::ios::binary);
   const std::string copied((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
@@ -268,27 +270,30 @@ TEST(FontsFileSource, FetchesARelativePath) {
 TEST(FontsFileSource, RefusesAPathThatEscapesTheRoot) {
   temp_dir dir;
   write_file(dir.path() / "inside.txt", "x");
-  auto source = file_source::open(dir.path());
-  ASSERT_TRUE(source.has_value());
-  auto fetched = source.value().fetch("../inside.txt", dir.path() / "sink.txt");
+  auto opened = file_source::open(dir.path());
+  ASSERT_TRUE(opened.has_value());
+  file_source source = std::move(opened).take_value();
+  auto fetched = source.fetch("../inside.txt", dir.path() / "sink.txt");
   ASSERT_FALSE(fetched.has_value());
   EXPECT_EQ(fetched.error().code, qcore::fonts::errors::kFontsSourceRejected);
 }
 
 TEST(FontsFileSource, RefusesAnAbsolutePath) {
   temp_dir dir;
-  auto source = file_source::open(dir.path());
-  ASSERT_TRUE(source.has_value());
-  auto fetched = source.value().fetch("/etc/hostname", dir.path() / "sink.txt");
+  auto opened = file_source::open(dir.path());
+  ASSERT_TRUE(opened.has_value());
+  file_source source = std::move(opened).take_value();
+  auto fetched = source.fetch("/etc/hostname", dir.path() / "sink.txt");
   ASSERT_FALSE(fetched.has_value());
   EXPECT_EQ(fetched.error().code, qcore::fonts::errors::kFontsSourceRejected);
 }
 
 TEST(FontsFileSource, MissingFileIsFileMissing) {
   temp_dir dir;
-  auto source = file_source::open(dir.path());
-  ASSERT_TRUE(source.has_value());
-  auto fetched = source.value().fetch("files/aa/none.ttf", dir.path() / "sink.ttf");
+  auto opened = file_source::open(dir.path());
+  ASSERT_TRUE(opened.has_value());
+  file_source source = std::move(opened).take_value();
+  auto fetched = source.fetch("files/aa/none.ttf", dir.path() / "sink.ttf");
   ASSERT_FALSE(fetched.has_value());
   EXPECT_EQ(fetched.error().code, qcore::fonts::errors::kFontsFileMissing);
 }
