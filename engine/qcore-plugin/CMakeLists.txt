@@ -57,6 +57,7 @@ function(qcore_plugin_sample target source)
 endfunction()
 
 qcore_plugin_sample(qcore-plugin-sample-exposure samples/exposure/exposure_effect.cpp)
+qcore_plugin_sample(qcore-plugin-halation samples/halation/halation_effect.cpp)
 
 # One deliberately broken plugin per refusal case, all from one source.
 set(QCORE_BAD_VARIANTS
@@ -82,6 +83,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_plugin_loader.cpp
     tests/test_plugin_registry.cpp
     tests/test_plugin_builtins.cpp
+    tests/test_plugin_halation.cpp
     tests/test_aex_describe.cpp
     tests/test_aex_pe.cpp
     tests/test_aex_pipl.cpp
@@ -97,6 +99,7 @@ if(QASSIMZ_BUILD_TESTS)
   # files to exist before it runs and no copy step at run time.
   add_dependencies(qcore-plugin-tests
     qcore-plugin-sample-exposure
+    qcore-plugin-halation
     qcore-plugin-bad-no_metadata
     qcore-plugin-bad-abi2
     qcore-plugin-bad-small_struct
@@ -106,6 +109,7 @@ if(QASSIMZ_BUILD_TESTS)
     qcore-plugin-bad-error_render)
   target_compile_definitions(qcore-plugin-tests PRIVATE
     "QCORE_TEST_SAMPLE_PLUGIN=\"$<TARGET_FILE:qcore-plugin-sample-exposure>\""
+    "QCORE_TEST_HALATION_PLUGIN=\"$<TARGET_FILE:qcore-plugin-halation>\""
     "QCORE_TEST_BAD_NO_METADATA=\"$<TARGET_FILE:qcore-plugin-bad-no_metadata>\""
     "QCORE_TEST_BAD_ABI2=\"$<TARGET_FILE:qcore-plugin-bad-abi2>\""
     "QCORE_TEST_BAD_SMALL_STRUCT=\"$<TARGET_FILE:qcore-plugin-bad-small_struct>\""
