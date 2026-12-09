@@ -39,6 +39,7 @@
 #include "qcore/fonts/index.hpp"
 #include "qcore/fonts/store.hpp"
 #include "qcore/host/host.hpp"
+#include "qcore/host/security.hpp"
 #include "qcore/json/json.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/security/process_hardening.hpp"
@@ -255,6 +256,28 @@ json::value error_object(const std::string& message) {
   return json::value::object(std::move(out));
 }
 
+// A missing WebView2 Runtime would otherwise leave nothing on screen: the
+// window never appears, and the logger's console and debugger sinks are
+// invisible to somebody who started the exe from Explorer. The floor comes
+// from the host's own constant, so this text cannot drift from the version
+// webview.cpp actually enforces.
+void report_runtime_missing() {
+  const qcore::host::runtime_version& floor =
+      qcore::host::kMinimumRuntimeVersion;
+  const std::wstring version =
+      std::to_wstring(floor.major) + L"." + std::to_wstring(floor.minor) +
+      L"." + std::to_wstring(floor.build) + L"." +
+      std::to_wstring(floor.patch);
+  const std::wstring text =
+      L"FontDraft needs the Microsoft Edge WebView2 Runtime, version " +
+      version +
+      L" or newer, and this machine does not have it.\n\n"
+      L"Install the Runtime from "
+      L"https://developer.microsoft.com/microsoft-edge/webview2/\n"
+      L"and start FontDraft again.";
+  ::MessageBoxW(nullptr, text.c_str(), L"FontDraft", MB_ICONERROR | MB_OK);
+}
+
 }  // namespace
 
 int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_instance*/,
@@ -272,6 +295,18 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   const fs::path data_root =
       fs::path(local_app_data) / L"QASSIMZ.FontDraft";
   ::CoTaskMemFree(local_app_data);
+
+  // A startup failure happens before any window exists, so the trace has to
+  // reach a file: the logger's default sinks are the console and the
+  // debugger, neither of which a double-click shows. Set before the logger is
+  // first used, which is the only moment the option is read.
+  {
+    std::error_code log_directory_error;
+    fs::create_directories(data_root / L"logs", log_directory_error);
+    qcore::logging::logger_options log_options;
+    log_options.file_path = data_root / L"logs" / L"fontdraft.log";
+    qcore::logging::logger::set_instance_options(log_options);
+  }
 
   // Shared rather than a plain local: the activate handler captures it, and a
   // captured std::filesystem::path is copied into the lambda's closure, whose
@@ -327,9 +362,14 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   qcore::result<std::unique_ptr<qcore::host::host>> created =
       qcore::host::host::create(options);
   if (!created.has_value()) {
+    const int exit_code =
+        qcore::host::exit_code_for_startup_error(created.error());
     qcore::logging::logger::instance().error(
         "host startup failed: " + created.error().to_string(), "fontdraft.host");
-    return qcore::host::exit_code_for_startup_error(created.error());
+    if (exit_code == qcore::host::kExitRuntimeMissing) {
+      report_runtime_missing();
+    }
+    return exit_code;
   }
   std::unique_ptr<qcore::host::host> app = std::move(created).take_value();
 
