@@ -29,6 +29,12 @@ inline constexpr int kDocNullListener = 8006;
 inline constexpr int kDocUnknownListener = 8007;
 inline constexpr int kDocMacroOpen = 8008;
 
+// A remove_keyframe for a position the track does not hold. An alias of the
+// common kNotFound, named here because a caller distinguishes "there is no
+// keyframe at this position" from "this property has no track at all"; the
+// 8000-8099 block stays as documented and no number is added to it.
+inline constexpr int kDocNoKeyframeAtPosition = qcore::errors::kNotFound;
+
 inline constexpr const char* kCategory = "qcore.doc";
 
 }  // namespace qcore::doc::errors

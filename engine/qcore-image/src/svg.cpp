@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "detail/parse_number.hpp"
 #include "qcore/error.hpp"
 #include "qcore/image/format_errors.hpp"
 
@@ -82,11 +83,28 @@ double parse_num(const std::string& s, double fallback = 0.0) {
   if (s.empty()) {
     return fallback;
   }
-  try {
-    return std::stod(s);
-  } catch (...) {
-    return fallback;
+  const auto parsed = detail::parse_double(s);
+  return parsed.value_or(fallback);
+}
+
+// ORDER 66 (image audit finding 3): converting a double that lies outside the
+// target integer range to that integer is undefined behaviour, and MSVC turns
+// it into an arbitrary value. Clamp in double first. parse_num already turns
+// a non-finite attribute into its fallback, so the guard below only has to
+// cover a finite value that overflows the range.
+std::uint32_t clamp_svg_dimension(double value) {
+  if (!std::isfinite(value)) {
+    return 0U;
   }
+  return static_cast<std::uint32_t>(
+      std::clamp(value, 1.0, static_cast<double>(kMaxSvgDim)));
+}
+
+int clamp_svg_coordinate(double value, double upper) {
+  if (!std::isfinite(value)) {
+    return 0;
+  }
+  return static_cast<int>(std::clamp(value, 0.0, upper));
 }
 
 rgba_color parse_color(std::string_view s) {
@@ -585,6 +603,22 @@ qcore::result<image_document> import_svg(std::span<const std::uint8_t> bytes) {
         errors::kBadFormat, "input does not contain an <svg> root element",
         "image"));
   }
+  // ORDER 66: a document that never closes its root element, or that ends in
+  // the middle of a tag, was cut short. Rasterizing whatever survived returns
+  // a small image for a truncated file, which is silently wrong data, so the
+  // document is refused instead.
+  if (xml.find("</svg") == std::string::npos) {
+    return qcore::result<image_document>::err(qcore::make_error(
+        errors::kBadFormat, "SVG document is truncated: no closing </svg>",
+        "image"));
+  }
+  const std::size_t last_tag = xml.rfind('<');
+  if (last_tag != std::string::npos &&
+      xml.find('>', last_tag) == std::string::npos) {
+    return qcore::result<image_document>::err(qcore::make_error(
+        errors::kBadFormat, "SVG document is truncated: it ends inside a tag",
+        "image"));
+  }
 
   std::uint32_t width = 64U;
   std::uint32_t height = 64U;
@@ -609,8 +643,8 @@ qcore::result<image_document> import_svg(std::span<const std::uint8_t> bytes) {
       if (tag.rfind("svg", 0U) == 0U) {
         const auto w = get_attr({tag, "width"});
         const auto h = get_attr({tag, "height"});
-        if (!w.empty()) width = static_cast<std::uint32_t>(std::max(1.0, parse_num(w)));
-        if (!h.empty()) height = static_cast<std::uint32_t>(std::max(1.0, parse_num(h)));
+        if (!w.empty()) width = clamp_svg_dimension(parse_num(w));
+        if (!h.empty()) height = clamp_svg_dimension(parse_num(h));
       } else if (tag.rfind("linearGradient", 0U) == 0U ||
                  tag.rfind("radialGradient", 0U) == 0U) {
         active_grad_id = get_attr({tag, "id"});
@@ -727,12 +761,14 @@ qcore::result<image_document> import_svg(std::span<const std::uint8_t> bytes) {
       const double ry = parse_num(get_attr({tag, "y"})) * xf.sy + xf.ty;
       const double rw = parse_num(get_attr({tag, "width"})) * xf.sx;
       const double rh = parse_num(get_attr({tag, "height"})) * xf.sy;
-      const int x0 = std::max(0, static_cast<int>(std::floor(rx)));
-      const int y0 = std::max(0, static_cast<int>(std::floor(ry)));
-      const int x1 = std::min(static_cast<int>(width),
-                              static_cast<int>(std::ceil(rx + rw)));
-      const int y1 = std::min(static_cast<int>(height),
-                              static_cast<int>(std::ceil(ry + rh)));
+      const int x0 =
+          clamp_svg_coordinate(std::floor(rx), static_cast<double>(width));
+      const int y0 =
+          clamp_svg_coordinate(std::floor(ry), static_cast<double>(height));
+      const int x1 = clamp_svg_coordinate(std::ceil(rx + rw),
+                                          static_cast<double>(width));
+      const int y1 = clamp_svg_coordinate(std::ceil(ry + rh),
+                                          static_cast<double>(height));
       for (int y = y0; y < y1; ++y) {
         for (int x = x0; x < x1; ++x) {
           const rgba_color c =

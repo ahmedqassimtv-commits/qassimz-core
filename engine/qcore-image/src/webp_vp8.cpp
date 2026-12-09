@@ -425,11 +425,21 @@ void idct4x4(const std::int16_t* in, std::int16_t* out) {
         tmp[(4 + static_cast<std::size_t>(i))] = b1 + c1;
         tmp[(8 + static_cast<std::size_t>(i))] = b1 - c1;
     }
+  // The first pass leaves values far above the int16 input range (a
+  // dequantized coefficient pair can reach ~126000), so the products below
+  // overflow a 32-bit int. They are computed in int64_t and shifted there;
+  // the result is the same number the 32-bit path produces whenever that path
+  // does not overflow, so no pixel changes except where it was undefined.
   for (int i = 0; i < 16; i += 4) {
-        const int a1 = tmp[static_cast<std::size_t>(i)] + tmp[(static_cast<std::size_t>(i) + 2)];
-        const int b1 = tmp[static_cast<std::size_t>(i)] - tmp[(static_cast<std::size_t>(i) + 2)];
-        const int c1 = ((tmp[(static_cast<std::size_t>(i) + 1)] * kSin) >> 16) - (tmp[(static_cast<std::size_t>(i) + 3)] + ((tmp[(static_cast<std::size_t>(i) + 3)] * kCos) >> 16));
-        const int d1 = (tmp[(static_cast<std::size_t>(i) + 1)] + ((tmp[(static_cast<std::size_t>(i) + 1)] * kCos) >> 16)) + ((tmp[(static_cast<std::size_t>(i) + 3)] * kSin) >> 16);
+        const auto row = static_cast<std::size_t>(i);
+        const std::int64_t a1 = static_cast<std::int64_t>(tmp[row]) + tmp[row + 2U];
+        const std::int64_t b1 = static_cast<std::int64_t>(tmp[row]) - tmp[row + 2U];
+        const std::int64_t c1 = ((static_cast<std::int64_t>(tmp[row + 1U]) * kSin) >> 16) -
+                                (tmp[row + 3U] +
+                                 ((static_cast<std::int64_t>(tmp[row + 3U]) * kCos) >> 16));
+        const std::int64_t d1 = (tmp[row + 1U] +
+                                 ((static_cast<std::int64_t>(tmp[row + 1U]) * kCos) >> 16)) +
+                                ((static_cast<std::int64_t>(tmp[row + 3U]) * kSin) >> 16);
         out[i] = static_cast<std::int16_t>((a1 + d1 + 4) >> 3);
         out[i + 3] = static_cast<std::int16_t>((a1 - d1 + 4) >> 3);
         out[i + 1] = static_cast<std::int16_t>((b1 + c1 + 4) >> 3);

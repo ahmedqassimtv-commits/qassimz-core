@@ -7,7 +7,7 @@ verify every production `NOLINT` in the tree. Documentation only —
 no code change came out of this audit beyond the Commit 3 fixes
 themselves (DIAG-01/02/03, BASE-02/03, LOG-01, JSON-01).
 
-## Production NOLINT inventory (8, all verified justified)
+## Production NOLINT inventory (10, all verified justified)
 
 | # | Location | Check | Verdict |
 |---|----------|-------|---------|
@@ -19,6 +19,8 @@ themselves (DIAG-01/02/03, BASE-02/03, LOG-01, JSON-01).
 | 6 | `engine/qcore-storage/src/rollback_store.cpp:295` | `bugprone-exception-escape` | Justified false positive. `parsed_store_state` moves a `std::map` with `std::allocator`, whose move is nonthrowing by the standard; MSVC STL allocation internals trigger the diagnostic. |
 | 7 | `engine/qcore-storage/src/rollback_store.cpp:270` | `clang-analyzer-unix.BlockInCriticalSection` | Justified accepted pattern (F-09, confirmed on a second analyzer run, clang-tidy 23.1.6: `read` at :270 inside the critical section entered at :646 via `reload_and_merge_locked`). The fd is a verified regular file (`S_ISREG` checked, size bounded by `kMaxRollbackStoreBytes`, opened `O_RDONLY|O_NOFOLLOW`): the read is bounded local-disk IO, not a peer-blocking read. `mutex_` must stay held across reload+merge or a concurrent write could interleave and lose an update. |
 | 8 | `apps/qassimz-host/src/crash_notice.cpp:34` | `bugprone-easily-swappable-parameters` | Justified API requirement. The signature takes two `std::filesystem::path` roots (the dump directory and the app data root) followed by a language id, in an order fixed by the Shell crash-dialog order, and every call site names both roots. Bundling them into a struct would change the interface that order specifies, for no behavioural gain. |
+| 9 | `engine/qcore-project/include/qcore/project/object.hpp:42` | `bugprone-exception-escape` | Justified false positive, the same case as #1 and #5. `object`'s implicit default constructor allocates through `std::string` and `std::map` and is treated as `noexcept` because the MSVC STL marks those constructors `noexcept`, so a `bad_alloc` there would terminate; the pinned 22.1.8 reports exactly the path it already reports at `result.hpp:48`. Added in REG-165, on the first CI run that ever analysed these headers. |
+| 10 | `engine/qcore-project/include/qcore/project/property.hpp:142` | `bugprone-exception-escape` | Justified false positive, the same case one level down. `property_set`'s implicit default constructor allocates its `std::map`; the analysis reports both types, so suppressing only `property_set` would not have cleared `object`. REG-165 records why a declaration change was considered and rejected. |
 
 No other production `NOLINT` exists in `engine/` or `apps/`
 (test files excluded). Each suppression carries its justification
@@ -51,7 +53,7 @@ family beyond the one line.
 
 ## Outcome
 
-BASE-01 is closed as *verified*: the four units are read, the eight
+BASE-01 is closed as *verified*: the four units are read, the ten
 production NOLINTs are justified and correctly scoped, and the
 defects the read surfaced are the ones this commit fixes. The
 "zero NOLINT" wording alignment is done (DOC-01, Commit 11):

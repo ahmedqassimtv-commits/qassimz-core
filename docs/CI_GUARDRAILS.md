@@ -401,7 +401,7 @@ checks، لأن PR توثيقيًا عندها سيعلق بلا نتائج فح
 `grep -rn NOLINT engine/ apps/` returns exactly these lines —
 any new `NOLINT` must update this list in the same change:
 
-Production (8, each line-scoped and justified in
+Production (10, each line-scoped and justified in
 `docs/BASE_AUDIT.md`):
 
 - `engine/qcore-base/include/qcore/config.hpp:31` —
@@ -425,8 +425,13 @@ Production (8, each line-scoped and justified in
   `NOLINT(bugprone-easily-swappable-parameters)` (ORDER 54 crash
   dialog; two adjacent path roots fixed by the order's signature;
   see BASE_AUDIT #8)
+- `engine/qcore-project/include/qcore/project/object.hpp:42` —
+  `NOLINT(bugprone-exception-escape)` (BASE_AUDIT #9; REG-165)
+- `engine/qcore-project/include/qcore/project/property.hpp:142` —
+  `NOLINT(bugprone-exception-escape)` (BASE_AUDIT #10; REG-165)
 
-Tests (3, intentional moved-from-state probes):
+Tests (4, three intentional moved-from-state probes and one
+allocator-ABI parameter order):
 
 - `engine/qcore-base/tests/test_qcore_foundation.cpp:729` —
   `NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)`
@@ -434,6 +439,10 @@ Tests (3, intentional moved-from-state probes):
   `NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)`
 - `engine/qcore-base/tests/test_qcore_foundation.cpp:870` —
   `NOLINTNEXTLINE(bugprone-use-after-move)`
+- `engine/qcore-plugin/tests/test_plugin_builtins.cpp:25` —
+  `NOLINT(bugprone-easily-swappable-parameters)` (the
+  allocator free's `(void* user, void* block)` order is fixed by
+  the C ABI in ORDER 65 section 3.4; REG-166)
 
 There is no "zero NOLINT" claim anywhere in the docs: the
 policy is zero *unjustified* suppressions, with the inventory

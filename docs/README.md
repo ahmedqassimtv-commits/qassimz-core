@@ -67,6 +67,7 @@ before work starts, and several explicitly reject the thing they studied.
 | [`QDT_ADOBE_FORMAT_COVERAGE.md`](QDT_ADOBE_FORMAT_COVERAGE.md) | The format coverage table, the Photoshop-class target, the porting posture, the strict no-silent-loss rule, and the corpus and round-trip requirements. |
 | [`FILMCRAFT_STAGE3_INVENTORY.md`](FILMCRAFT_STAGE3_INVENTORY.md) | ORDER 64 Stage 3: the inventory gate for `engine/qcore-filmcraft`, listing exactly what `qcore-image` decodes and encodes today, and the three contradictions with the order that need an owner decision before Stage 4. |
 | [`QDT_V1_FORMAT.md`](QDT_V1_FORMAT.md) | The container format itself (see normative documents). |
+| [`AEX_FIXTURES.md`](AEX_FIXTURES.md) | The `.aex` fixture convention (local, gitignored, never committed) and the facts three real Adobe modules showed about their export tables, resources and version strings (ORDER 66 Stage 0/1). |
 | [`FEATURES.md`](FEATURES.md) | Engine feature inventory (record, not a decision): what each existing module does today, with planned modules marked planned. |
 
 ## Instructions for the executing agent

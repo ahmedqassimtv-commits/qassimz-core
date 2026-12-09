@@ -107,11 +107,19 @@ add_subdirectory(engine/qcore-color)
 # descriptor). L3, portable. qcore-interchange re-exports the tick constant
 # from here, so this directory is added before it.
 add_subdirectory(engine/qcore-media)
+# ORDER 65 item 2: the typed property model (properties, keyframe tracks,
+# objects). L3, portable, built on qcore-media for the tick.
+add_subdirectory(engine/qcore-project)
 add_subdirectory(engine/qcore-interchange)
 
 # ORDER 55 Part 3 PR 5: the document command stack module. Portable,
 # so it builds on every platform; document/save arrives in PR 6.
 add_subdirectory(engine/qcore-doc)
+
+# ORDER 65 item 5: the C ABI plugin module (loader, registry, builtin importer and
+# effect). L3, portable; it loads .qplug modules that include the public header
+# only, so a plugin never links the engine.
+add_subdirectory(engine/qcore-plugin)
 
 # Phase 3 host (Windows only): the native application host library + the
 # qassimz-host executable. Other platforms skip them (Win32 + WebView2).

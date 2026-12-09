@@ -1,6 +1,6 @@
 # QCore engine API
 
-What an app developer needs from the ten engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
+What an app developer needs from the fifteen engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
 
 Windows is the shipping platform. Pure-logic parts (result, config, json, bridge protocol, IPC channel/router/framing, storage) also build and test on Linux. Win32-only classes are marked.
 
@@ -17,11 +17,24 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-security` | `qcore/security/` `authenticode.hpp`, `credential_store.hpp`, `crypto.hpp`, `dpapi.hpp`, `errors.hpp`, `ipc_identity.hpp`, `process_hardening.hpp`, `secret_buffer.hpp`, `signature.hpp` | `qcore::security` |
 | `qcore-storage` | `qcore/storage/` `atomic_file.hpp`, `cache.hpp`, `database.hpp`, `errors.hpp`, `instance_lock.hpp`, `recovery_journal.hpp`, `rollback_store.hpp`, `settings_store.hpp` | `qcore::storage` |
 | `qcore-ipc` | `qcore/ipc/` `auth.hpp`, `channel.hpp`, `framing.hpp`, `process.hpp`, `protocol.hpp`, `router.hpp`, `transport.hpp` | `qcore::ipc` |
-| `qcore-host` | `qcore/host/` `bridge.hpp`, `diagnostics.hpp`, `host.hpp`, `lifecycle.hpp`, `recovery.hpp`, `security.hpp`, `storage_runtime.hpp`, `webview.hpp`, `window.hpp`, `worker_supervisor.hpp` | `qcore::host` |
+| `qcore-host` | `qcore/host/` `activation.hpp`, `bridge.hpp`, `diagnostics.hpp`, `host.hpp`, `lifecycle.hpp`, `recovery.hpp`, `security.hpp`, `storage_runtime.hpp`, `webview.hpp`, `window.hpp`, `worker_supervisor.hpp` | `qcore::host` |
 | `qcore-image` | `qcore/image/` `colour.hpp`, `decode.hpp`, `document.hpp`, `errors.hpp`, `format_errors.hpp`, `identify.hpp`, `jpeg.hpp`, `kra_xcf.hpp`, `ora_pdn.hpp`, `pdf.hpp`, `pixel.hpp`, `png.hpp`, `psd.hpp`, `svg.hpp`, `tiff.hpp` | `qcore::image` |
-| `qcore-doc` | `qcore/doc/` `command.hpp`, `errors.hpp`, `stack.hpp` | `qcore::doc` |
+| `qcore-doc` | `qcore/doc/` `command.hpp`, `commands.hpp`, `document.hpp`, `errors.hpp`, `stack.hpp` | `qcore::doc` |
+| `qcore-media` | `qcore/media/` `errors.hpp`, `frame.hpp`, `time.hpp` | `qcore::media` |
+| `qcore-project` | `qcore/project/` `class_id.hpp`, `errors.hpp`, `keyframe.hpp`, `object.hpp`, `property.hpp` | `qcore::project` |
+| `qcore-color` | `qcore/color/` `colour_space.hpp`, `encode.hpp`, `errors.hpp`, `evaluator.hpp`, `preset.hpp` | `qcore::color` |
+| `qcore-interchange` | `qcore/interchange/` `errors.hpp`, `formats.hpp`, `model.hpp`, `xml_dom.hpp` | `qcore::interchange` |
+| `qcore-plugin` | `qcore/plugin/` `api.h`, `builtins.hpp`, `errors.hpp`, `loader.hpp`, `registry.hpp`; `qcore/plugin/aex/` `errors.hpp`, `module.hpp` | `qcore::plugin` (C++ surface), C ABI in `api.h`, `qcore::plugin::aex` |
 
-Dependency direction: base <- logging <- diagnostics; base <- json; base <- security <- storage; base/logging/security <- ipc; everything <- host.
+Dependency direction, read from the `#include` lines (`A` <- `B` means B includes A):
+
+- `qcore-base` <- `qcore-logging` <- `qcore-diagnostics`; `qcore-base` <- `qcore-json`
+- `qcore-base`/`qcore-logging` <- `qcore-security` <- `qcore-storage`; `qcore-base`/`qcore-logging`/`qcore-security` <- `qcore-ipc`
+- `qcore-base`/`qcore-ipc`/`qcore-json`/`qcore-logging`/`qcore-security`/`qcore-storage` <- `qcore-host`
+- `qcore-base` <- `qcore-media` <- `qcore-project` <- `qcore-doc`
+- `qcore-base` <- `qcore-image`; `qcore-base`/`qcore-image`/`qcore-json` <- `qcore-color`
+- `qcore-base`/`qcore-json`/`qcore-media` <- `qcore-interchange`
+- `qcore-base`/`qcore-color`/`qcore-image`/`qcore-logging`/`qcore-media`/`qcore-security` <- `qcore-plugin`
 
 ### What is internal
 
@@ -61,6 +74,7 @@ Codes are plain ints. Match on `category` and `code` together. The blocks in the
 | 7001-7010 | colour | `qcore/color/errors.hpp` (`qcore::color::errors`) | `qcore.color` |
 | 8000-8099 | doc | `qcore/doc/errors.hpp` (`qcore::doc::errors`) | `qcore.doc` |
 | 9001-9099 | host (9001-9010 assigned) | `qcore/host/webview.hpp`, `qcore/host/activation.hpp` | `host.webview` for the two WebView2 codes |
+| 10001-10099 | plugin (10001-10021 assigned) | `qcore/plugin/errors.hpp` (10001-10014), `qcore/plugin/aex/errors.hpp` (10015-10021) | `qcore.plugin` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
@@ -68,11 +82,13 @@ Security (2001-2020): `kSecurityDllHardeningFailed` 2001, `kSecurityDaclFailed` 
 
 Storage (3000-3013): `kStorageIoFailed`, `kStorageDiskFull`, `kStorageSharingViolation`, `kStorageAlreadyRunning`, `kStorageJournalCorrupt`, `kStorageSettingsInvalid`, `kStorageSchemaTooNew`, `kStorageNotFound`, `kStorageCorrupt`, `kStorageAccessDenied`, `kStorageDatabaseError`, `kStorageMigrationFailed`, `kStorageBackupFailed`, `kStorageCorruptionDetected` (3000 up to 3013 in that order).
 
-Image (4000-4011 assigned of 4000-4099): `kImageInvalidDimensions` 4000, `kImageBufferSizeMismatch` 4001, `kImageProfileTruncated` 4002, `kImageProfileBadSignature` 4003, `kImageProfileSizeMismatch` 4004, `kImageProfileTagOutOfBounds` 4005, `kImageProfileUnsupportedVersion` 4006, `kImageProfileMissingTag` 4007, `kImageProfileTooLarge` 4008, `kImageProfileUnsupported` 4009, `kImageProfileInvalidTagData` 4010, `kImageAllocationFailed` 4011. Each malformed ICC profile class carries its own code (ORDER 55 rule 37c), so a truncated file reads differently from a lying one in a support log.
+Image (4000-4020 assigned of 4000-4099): `kImageInvalidDimensions` 4000, `kImageBufferSizeMismatch` 4001, `kImageProfileTruncated` 4002, `kImageProfileBadSignature` 4003, `kImageProfileSizeMismatch` 4004, `kImageProfileTagOutOfBounds` 4005, `kImageProfileUnsupportedVersion` 4006, `kImageProfileMissingTag` 4007, `kImageProfileTooLarge` 4008, `kImageProfileUnsupported` 4009, `kImageProfileInvalidTagData` 4010, `kImageAllocationFailed` 4011, `kImageUnsupportedFormat` 4012, `kImageTruncatedFile` 4013, `kImageDimensionTooLarge` 4014, `kImageDecodedTooLarge` 4015, `kImageSizeOverflow` 4016, `kImageDecodeTimeout` 4017, `kImageMultiFrameUnsupported` 4018, `kImageFileTooLarge` 4019, `kImageDecodeFailed` 4020. Each malformed ICC profile class carries its own code (ORDER 55 rule 37c), so a truncated file reads differently from a lying one in a support log. The 4012-4020 codes are the ones `decode()` returns; the format codecs themselves report the 6001-6007 codes above, and the decode layer maps them (6004 becomes 4015, 6007 becomes 4012, 6002 becomes 4013 when the structural pre-check or the codec message identifies truncation, everything else 4020) while keeping the original code and message in the returned text.
 
 Doc (8000-8008 assigned of 8000-8099): `kDocNothingToUndo` 8000, `kDocNothingToRedo` 8001, `kDocNestedMacro` 8002, `kDocMacroNotOpen` 8003, `kDocJobInFlight` 8004 (reserved for the Part 5 jobs integration, rule 69; not returned by the PR 5 stack), `kDocNullCommand` 8005, `kDocNullListener` 8006, `kDocUnknownListener` 8007, `kDocMacroOpen` 8008. When a command's `redo()` or `undo()` fails, the stack propagates the command's own error unchanged; there is no doc wrapper code.
 
 Host (9001-9010 assigned of 9001-9099): `kErrorWebView2RuntimeMissing` 9001 and `kErrorWebView2RuntimeTooOld` 9002 in `qcore/host/webview.hpp`; `kActivationBadRecord` 9003, `kActivationRecordTooLarge` 9004, `kActivationTooOld` 9005, `kActivationBadNonce` 9006, `kActivationBadPath` 9007, `kActivationBadOrigin` 9008, `kActivationUnsupportedVersion` 9009, `kActivationDeliveryTimeout` 9010 in `qcore/host/activation.hpp`. Before REG-157 these were 1001-1010.
+
+Plugin (10001-10021 of 10001-10099): `kMissingMetadata` 10001 through the fourteen codes in `qcore/plugin/errors.hpp` (REG-166), then the After Effects adapter's seven in `qcore/plugin/aex/errors.hpp`: `kPluginFileUnreadable` 10015, `kPluginNotPeImage` 10016, `kPluginImageTruncated` 10017, `kPluginImageUnsupported` 10018, `kPluginExportTableUnreadable` 10019, `kPluginResourceTableUnreadable` 10020, `kPluginPiplMalformed` 10021 (REG-169).
 
 Two specifics worth knowing: a DPAPI envelope written by another Windows user fails with `kSecurityAccessDenied` (2005), while a corrupt or tampered envelope is `kSecurityDpapiFailed` (2011). The host exit codes are named constants in `host.hpp`: `kExitClean` 0, `kExitStartupFailure` 1, `kExitTeardownFailure` 2, `kExitRuntimeMissing` 3, `kExitBrowserFailure` 4; use `exit_code_for_startup_error(error)` to map a `host::create` failure.
 
