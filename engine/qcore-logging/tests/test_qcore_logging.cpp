@@ -269,6 +269,37 @@ TEST(Logging, DroppedRecordsProduceSummaryLine) {
   EXPECT_EQ(summaries, 1u);
 }
 
+// flush() must cover the coalesced dropped-record summary. The writer used
+// to emit that summary after the drain signal that releases flush(), so a
+// caller that flushed and immediately read the file (or crashed right after
+// the flush) could miss it. The overflow is forced with the same
+// QASSIMZ_TESTING writer pause as the test above; the file is then read
+// straight after flush() with the logger still alive, because the join in
+// ~logger() is exactly the step this test refuses to rely on.
+TEST(Logging, FlushCoversDroppedSummary) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "flush-summary.log";
+  const std::size_t capacity = logger::max_queue_records_for_test();
+  constexpr std::size_t kExpectedDrops = 7;
+  logger log(options);
+  // Block the writer so the bounded queue fills deterministically from one
+  // thread with an exact overflow count.
+  log.set_writer_paused_for_test(true);
+  for (std::size_t i = 0; i < capacity + kExpectedDrops; ++i) {
+    log.info("record filling the bounded file queue before a flush", "test");
+  }
+  EXPECT_EQ(log.dropped_count(), kExpectedDrops);
+  log.set_writer_paused_for_test(false);
+  ASSERT_TRUE(log.flush().has_value());
+  // No destruction and no join: everything the logger accepted, including
+  // the one summary line for the burst, has to be on disk when flush()
+  // returns.
+  const std::string all = read_file(options.file_path);
+  EXPECT_NE(all.find("dropped 7 record(s) due to full queue"),
+            std::string::npos);
+}
+
 TEST(Logging, FatalRecordIsOnDiskWhenLogReturns) {
   TempDir dir;
   logger_options options = base_options();
