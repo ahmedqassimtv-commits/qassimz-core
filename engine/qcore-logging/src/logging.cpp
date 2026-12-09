@@ -626,17 +626,26 @@ void logger::writer_loop() {
     bool queue_empty = false;
     {
       const std::lock_guard<std::mutex> lock(queue_mutex_);
+      queue_empty = queue_.empty();
+    }
+    if (queue_empty) {
+      // The burst has drained: emit one coalesced summary for all
+      // records dropped during it instead of one line per write. It goes out
+      // before this record stops counting as pending, because flush() waits
+      // on that count: everything the logger accepted, the summary included,
+      // is on disk before the drain is signalled. Writing it after the
+      // signal let flush() return with the summary still unwritten, so a
+      // caller that flushed and read the file, or crashed right after a
+      // flush, could miss it.
+      write_dropped_summary_if_needed();
+    }
+    {
+      const std::lock_guard<std::mutex> lock(queue_mutex_);
       if (pending_writes_ > 0) {
         --pending_writes_;
       }
-      queue_empty = queue_.empty();
     }
     drained_cv_.notify_all();
-    if (queue_empty) {
-      // The burst has drained: emit one coalesced summary for all
-      // records dropped during it instead of one line per write.
-      write_dropped_summary_if_needed();
-    }
   }
   write_dropped_summary_if_needed();
 }
