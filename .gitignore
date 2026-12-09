@@ -29,3 +29,7 @@ Release/
 *.ilk
 *.exp
 *.idb
+
+# Python bytecode: the gate scripts are run directly from the tree
+__pycache__/
+*.pyc
