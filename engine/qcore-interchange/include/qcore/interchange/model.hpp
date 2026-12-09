@@ -7,11 +7,16 @@
 #include <string>
 #include <vector>
 
+#include "qcore/media/time.hpp"
+
 namespace qcore::interchange {
 
-// Exact integer timebase (254,016,000,000 ticks/sec, compatible with Premiere
-// Pro and .fcproj). No floating-point time anywhere.
-inline constexpr std::int64_t kTicksPerSecond = 254016000000LL;
+// The tick base moved to engine/qcore-media (ORDER 65 item 1): there is one
+// definition in the tree now, qcore::media::kTicksPerSecond, and this is a
+// using-declaration for the old name so every caller here compiles unchanged.
+// This module migrates onto the qcore-project model and its media types in
+// ORDER 65 item 4, which removes the rest of the local time arithmetic below.
+using qcore::media::kTicksPerSecond;
 
 struct rational_rate {
   std::int64_t num = 24;
