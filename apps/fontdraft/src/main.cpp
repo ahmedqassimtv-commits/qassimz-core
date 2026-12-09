@@ -1,0 +1,323 @@
+// apps/fontdraft/src/main.cpp — FontDraft, the fonts app (ORDER 66 Stage B).
+//
+// Thin by design, like apps/qassimz-host: harden DLL loading -> resolve the
+// data root -> install the crash handler -> host::create -> register the two
+// font payload handlers -> host.run().
+//
+// The https side lives HERE, not in the engine (ORDER 66 section 6.2): this
+// process fetches the published index from files.qassimz.com with WinHTTP,
+// writes it into the app's cache directory, and hands qcore-fonts a local
+// path through the ordinary file_source. An https URL is not fetchable from
+// inside the engine, and the engine has no HTTP client on purpose.
+//
+// Activation (serving the font bytes to the page and registering them with
+// the OS) is Stage C; this app shows the library, the licence and the
+// excluded list.
+
+#include <windows.h>
+#include <shellapi.h>
+#include <winhttp.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+
+#include "fonts_bridge.hpp"
+#include "qcore/fonts/index.hpp"
+#include "qcore/host/host.hpp"
+#include "qcore/json/json.hpp"
+#include "qcore/logging.hpp"
+#include "qcore/security/process_hardening.hpp"
+
+namespace {
+
+namespace fs = std::filesystem;
+namespace json = qcore::json;
+
+constexpr const wchar_t* kIndexUrl =
+    L"https://files.qassimz.com/fonts/index.json";
+constexpr const char* kIndexFileName = "index.json";
+
+std::string narrow(const std::wstring& wide) {
+  if (wide.empty()) {
+    return std::string();
+  }
+  const int needed = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                                           static_cast<int>(wide.size()),
+                                           nullptr, 0, nullptr, nullptr);
+  std::string out(static_cast<std::size_t>(needed), '\0');
+  ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
+                        out.data(), needed, nullptr, nullptr);
+  return out;
+}
+
+// Downloads `url` into `target` through a temporary file, so a half-written
+// index can never be parsed as a complete one. Returns the HTTP status code,
+// or 0 when the request itself failed.
+unsigned long download_index(const std::wstring& url, const fs::path& target) {
+  URL_COMPONENTS parts{};
+  parts.dwStructSize = sizeof(parts);
+  parts.dwSchemeLength = static_cast<DWORD>(-1);
+  parts.dwHostNameLength = static_cast<DWORD>(-1);
+  parts.dwUrlPathLength = static_cast<DWORD>(-1);
+  parts.dwExtraInfoLength = static_cast<DWORD>(-1);
+  if (::WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0,
+                        &parts) == FALSE) {
+    return 0;
+  }
+  const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
+  const std::wstring path(parts.lpszUrlPath, parts.dwUrlPathLength);
+
+  HINTERNET session = ::WinHttpOpen(
+      L"FontDraft/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (session == nullptr) {
+    return 0;
+  }
+  unsigned long status = 0;
+  HINTERNET connect = ::WinHttpConnect(session, host.c_str(), parts.nPort, 0);
+  if (connect != nullptr) {
+    HINTERNET request = ::WinHttpOpenRequest(
+        connect, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES,
+        parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
+    if (request != nullptr) {
+      if (::WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                               WINHTTP_NO_REQUEST_DATA, 0, 0, 0) != FALSE &&
+          ::WinHttpReceiveResponse(request, nullptr) != FALSE) {
+        DWORD size = sizeof(status);
+        ::WinHttpQueryHeaders(request,
+                              WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                              WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
+                              WINHTTP_NO_HEADER_INDEX);
+        if (status == 200) {
+          const fs::path temporary = target.string() + ".part";
+          std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+          bool wrote = out.good();
+          DWORD available = 0;
+          do {
+            if (::WinHttpQueryDataAvailable(request, &available) == FALSE) {
+              wrote = false;
+              break;
+            }
+            if (available == 0) {
+              break;
+            }
+            std::string chunk(available, '\0');
+            DWORD read = 0;
+            if (::WinHttpReadData(request, chunk.data(), available, &read) == FALSE) {
+              wrote = false;
+              break;
+            }
+            out.write(chunk.data(), static_cast<std::streamsize>(read));
+          } while (available > 0);
+          out.close();
+          if (wrote && out.good()) {
+            std::error_code ignored;
+            fs::rename(temporary, target, ignored);
+            if (ignored) {
+              fs::remove(temporary, ignored);
+              status = 0;
+            }
+          } else {
+            std::error_code ignored;
+            fs::remove(temporary, ignored);
+            status = 0;
+          }
+        }
+      }
+      ::WinHttpCloseHandle(request);
+    }
+    ::WinHttpCloseHandle(connect);
+  }
+  ::WinHttpCloseHandle(session);
+  return status;
+}
+
+// The loaded library, shared by both handlers. Refreshed once at startup;
+// a later refresh replaces the whole snapshot (index_snapshot is immutable
+// once built).
+struct library_state {
+  std::mutex guard;
+  std::shared_ptr<const qcore::fonts::index_snapshot> snapshot;
+  std::string loaded_from;
+  std::string last_error;
+};
+
+// Reads the cached index and parses it. On any failure the state keeps the
+// previous snapshot (if any) and records why, so the panel can say what
+// happened instead of showing an empty library with no reason.
+void load_index(library_state& state, const fs::path& cached) {
+  std::ifstream in(cached, std::ios::binary);
+  if (!in.good()) {
+    std::lock_guard<std::mutex> lock(state.guard);
+    state.last_error = "index not cached yet: " + cached.string();
+    return;
+  }
+  std::string text((std::istreambuf_iterator<char>(in)),
+                   std::istreambuf_iterator<char>());
+  auto parsed = qcore::fonts::parse_index(text);
+  std::lock_guard<std::mutex> lock(state.guard);
+  if (!parsed.has_value()) {
+    state.last_error = parsed.error().to_string();
+    return;
+  }
+  state.snapshot =
+      std::make_shared<const qcore::fonts::index_snapshot>(std::move(parsed).take_value());
+  state.loaded_from = cached.string();
+  state.last_error.clear();
+}
+
+json::value payload_object(const json::value& payload, const char* key) {
+  const json::value* found = payload.find(key);
+  return found == nullptr ? json::value() : *found;
+}
+
+std::string payload_string(const json::value& payload, const char* key) {
+  const json::value* found = payload.find(key);
+  if (found == nullptr || !found->is_string()) {
+    return std::string();
+  }
+  return found->as_string();
+}
+
+std::size_t payload_limit(const json::value& payload, std::size_t fallback) {
+  const json::value* found = payload.find("limit");
+  if (found == nullptr) {
+    return fallback;
+  }
+  auto as_int = found->as_integer();
+  if (!as_int.has_value()) {
+    return fallback;
+  }
+  const std::int64_t value = as_int.value();
+  if (value <= 0) {
+    return fallback;
+  }
+  constexpr std::int64_t kMaxPage = 64;
+  return static_cast<std::size_t>(value > kMaxPage ? kMaxPage : value);
+}
+
+// Both handlers answer with a structured object and never return a bridge
+// error: a page that gets `{"error": "..."}` can tell the user what is
+// wrong, where a handler_failed code tells them nothing.
+qcore::result<json::value> answer(const std::string& payload_text) {
+  auto parsed = json::parse(payload_text);
+  if (!parsed.has_value()) {
+    return qcore::result<json::value>::ok(json::value::object({}));
+  }
+  return qcore::result<json::value>::ok(std::move(parsed).take_value());
+}
+
+json::value error_object(const std::string& message) {
+  json::value::object_type out;
+  out.emplace_back("error", json::value::string(message));
+  return json::value::object(std::move(out));
+}
+
+}  // namespace
+
+int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_instance*/,
+                    _In_ PWSTR /*command_line*/, _In_ int /*show_command*/) {
+  const auto hardened = qcore::security::harden_dll_loading(
+      qcore::security::dll_search_scope::system32_and_application_dir);
+  if (!hardened.has_value()) {
+    return qcore::host::kExitStartupFailure;
+  }
+
+  PWSTR local_app_data = nullptr;
+  if (::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local_app_data) != S_OK) {
+    return qcore::host::kExitStartupFailure;
+  }
+  const fs::path data_root =
+      fs::path(local_app_data) / L"QASSIMZ.FontDraft";
+  ::CoTaskMemFree(local_app_data);
+
+  const fs::path cache_directory = data_root / L"cache";
+  std::error_code ignored;
+  fs::create_directories(cache_directory, ignored);
+  const fs::path cached_index = cache_directory / kIndexFileName;
+
+  // Fetch first, then load: a stale cache is better than nothing, so a failed
+  // download leaves the previous index in place and the app still opens.
+  auto state = std::make_shared<library_state>();
+  const unsigned long status = download_index(kIndexUrl, cached_index);
+  if (status != 200) {
+    qcore::logging::logger::instance().warning(
+        "index download did not return 200 (status " + std::to_string(status) +
+            "); using the cached copy if present",
+        "fontdraft.library");
+  }
+  load_index(*state, cached_index);
+
+  qcore::host::host_options options;
+  options.app_id = "QASSIMZ.FontDraft";
+  options.window.title = "FontDraft";
+  options.teardown_watchdog_deadline = std::chrono::seconds(15);
+
+  qcore::result<std::unique_ptr<qcore::host::host>> created =
+      qcore::host::host::create(options);
+  if (!created.has_value()) {
+    qcore::logging::logger::instance().error(
+        "host startup failed: " + created.error().to_string(), "fontdraft.host");
+    return qcore::host::exit_code_for_startup_error(created.error());
+  }
+  std::unique_ptr<qcore::host::host> app = std::move(created).take_value();
+
+  const auto families_registered = app->register_handler(
+      std::string(qassimz::fontdraft::kFamiliesRequestType),
+      [state](const qcore::host::json_value& payload) {
+        std::shared_ptr<const qcore::fonts::index_snapshot> snapshot;
+        std::string failure;
+        {
+          std::lock_guard<std::mutex> lock(state->guard);
+          snapshot = state->snapshot;
+          failure = state->last_error;
+        }
+        if (snapshot == nullptr) {
+          return qcore::result<json::value>::ok(error_object(
+              failure.empty() ? std::string("no font library loaded") : failure));
+        }
+        const std::string cursor = payload_string(payload, "cursor");
+        const std::size_t limit =
+            payload_limit(payload, qcore::fonts::kDefaultPageSize);
+        auto built = qassimz::fontdraft::families_payload(*snapshot, cursor, limit);
+        if (!built.has_value()) {
+          return qcore::result<json::value>::ok(error_object(built.error().to_string()));
+        }
+        return answer(built.value());
+      });
+  if (!families_registered.has_value()) {
+    return qcore::host::exit_code_for_startup_error(families_registered.error());
+  }
+
+  const auto status_registered = app->register_handler(
+      std::string(qassimz::fontdraft::kStatusRequestType),
+      [state](const qcore::host::json_value& /*payload*/) {
+        std::shared_ptr<const qcore::fonts::index_snapshot> snapshot;
+        std::string failure;
+        {
+          std::lock_guard<std::mutex> lock(state->guard);
+          snapshot = state->snapshot;
+          failure = state->last_error;
+        }
+        if (snapshot == nullptr) {
+          return qcore::result<json::value>::ok(error_object(
+              failure.empty() ? std::string("no font library loaded") : failure));
+        }
+        auto built = qassimz::fontdraft::status_payload(*snapshot);
+        if (!built.has_value()) {
+          return qcore::result<json::value>::ok(error_object(built.error().to_string()));
+        }
+        return answer(built.value());
+      });
+  if (!status_registered.has_value()) {
+    return qcore::host::exit_code_for_startup_error(status_registered.error());
+  }
+
+  return app->run();
+}
