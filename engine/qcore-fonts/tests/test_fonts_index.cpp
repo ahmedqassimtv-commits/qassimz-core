@@ -55,7 +55,9 @@ void remove_tree(const std::filesystem::path& path) noexcept {
     std::filesystem::remove_all(path, ec);
   } catch (...) {
     // Best-effort cleanup of a test directory: a failure here cannot change
-    // any assertion, and nothing may escape a noexcept function.
+    // any assertion, and nothing may escape a noexcept function. The return
+    // keeps the catch non-empty for the analyzer.
+    return;
   }
 }
 

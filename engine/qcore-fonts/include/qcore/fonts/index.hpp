@@ -78,12 +78,25 @@ struct excluded_entry {
 // One parsed, validated index. Immutable once built: refresh() replaces the
 // whole snapshot instead of mutating it.
 struct index_snapshot {
-  // Explicitly allowed to throw. The members allocate, so a default
-  // construction can throw; the pinned clang-tidy reads the implicit
-  // noexcept of such a constructor as an exception escaping a noexcept
-  // function. Saying the true exception specification is the fix, and it
-  // adds no suppression, so the suppression baseline stays where it is.
+  // The special members are spelled out because the implicit ones lie about
+  // what they can do. A default construction allocates, so it can throw.
+  // A move does not: the tables are swapped, and std::string and std::map
+  // swap with the default allocator are noexcept, so the move really is
+  // noexcept and the analyzer finds no throw path through it (the implicit
+  // move it would otherwise generate is traced into the MSVC STL's
+  // _Throw_bad_array_new_length, which is why this is written out).
   index_snapshot() noexcept(false) {}
+  index_snapshot(const index_snapshot&) = default;
+  index_snapshot& operator=(const index_snapshot&) = default;
+  index_snapshot(index_snapshot&& other) noexcept : schema(other.schema) { swap_tables(other); }
+  index_snapshot& operator=(index_snapshot&& other) noexcept {
+    if (this != &other) {
+      schema = other.schema;
+      swap_tables(other);
+    }
+    return *this;
+  }
+  ~index_snapshot() = default;
 
   int schema = 0;
   std::string library;
@@ -94,6 +107,18 @@ struct index_snapshot {
   std::map<std::string, font_entry> fonts;
   std::map<std::string, excluded_entry> excluded;
 
+ private:
+  void swap_tables(index_snapshot& other) noexcept {
+    library.swap(other.library);
+    library_version.swap(other.library_version);
+    generated_at.swap(other.generated_at);
+    notice.swap(other.notice);
+    families.swap(other.families);
+    fonts.swap(other.fonts);
+    excluded.swap(other.excluded);
+  }
+
+ public:
   // The font ids of one family in weight order, resolved through `weights`.
   [[nodiscard]] std::vector<std::string> fonts_for_family(std::string_view family_id) const;
 
