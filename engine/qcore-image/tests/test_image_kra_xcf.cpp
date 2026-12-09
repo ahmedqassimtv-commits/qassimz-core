@@ -6,7 +6,10 @@
 #include <fstream>
 #include <vector>
 
+#include "image_test_util.hpp"
+#include "qcore/image/decode.hpp"
 #include "qcore/image/document.hpp"
+#include "qcore/image/format_errors.hpp"
 #include "qcore/image/kra_xcf.hpp"
 
 namespace {
@@ -167,4 +170,43 @@ TEST(ImageKraXcf, RealGimpXcfFixtureDecodesLayersAndProperties) {
   EXPECT_FALSE(doc.layers[3].visible);
 }
 
+
+// ORDER 66 (image audit finding 2): every number in maindoc.xml goes through
+// the shared strict parser, so a value that std::stoul would have thrown on,
+// truncated, or read through the C locale is refused as a format error.
+TEST(ImageKraXcf, RejectsMalformedNumericAttributes) {
+  const char* const kBadNumbers[] = {"12abc", "0x10", "1e999", "-1",
+                                     "99999999999999999999"};
+  for (const char* bad : kBadNumbers) {
+    SCOPED_TRACE(bad);
+    const std::string xml = std::string("<?xml version=\"1.0\"?><DOC><IMAGE width=\"") +
+                            bad + "\" height=\"4\" name=\"doc\"/></DOC>";
+    const auto archive = qcore::image::test::build_stored_zip(
+        {{"mimetype", "application/x-krita"}, {"maindoc.xml", xml}});
+    const auto decoded = decode_kra(archive);
+    ASSERT_FALSE(decoded.has_value()) << "accepted width=\"" << bad << "\"";
+    EXPECT_EQ(decoded.error().code, qcore::image::errors::kBadFormat)
+        << decoded.error().message;
+  }
+
+  const std::string bad_opacity =
+      "<?xml version=\"1.0\"?><DOC><IMAGE width=\"4\" height=\"4\"/>"
+      "<layer name=\"a\" opacity=\"half\" x=\"1\"/></DOC>";
+  const auto archive = qcore::image::test::build_stored_zip(
+      {{"mimetype", "application/x-krita"}, {"maindoc.xml", bad_opacity}});
+  const auto decoded = decode_kra(archive);
+  ASSERT_FALSE(decoded.has_value());
+  EXPECT_EQ(decoded.error().code, qcore::image::errors::kBadFormat)
+      << decoded.error().message;
+
+  const std::string bad_offset =
+      "<?xml version=\"1.0\"?><DOC><IMAGE width=\"4\" height=\"4\"/>"
+      "<layer name=\"a\" x=\"1e999\" y=\"0\"/></DOC>";
+  const auto offset_archive = qcore::image::test::build_stored_zip(
+      {{"mimetype", "application/x-krita"}, {"maindoc.xml", bad_offset}});
+  const auto offset_decoded = decode_kra(offset_archive);
+  ASSERT_FALSE(offset_decoded.has_value());
+  EXPECT_EQ(offset_decoded.error().code, qcore::image::errors::kBadFormat)
+      << offset_decoded.error().message;
+}
 }  // namespace
