@@ -20,8 +20,9 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-host` | `qcore/host/` `bridge.hpp`, `diagnostics.hpp`, `host.hpp`, `lifecycle.hpp`, `recovery.hpp`, `security.hpp`, `storage_runtime.hpp`, `webview.hpp`, `window.hpp`, `worker_supervisor.hpp` | `qcore::host` |
 | `qcore-image` | `qcore/image/` `colour.hpp`, `decode.hpp`, `document.hpp`, `errors.hpp`, `format_errors.hpp`, `identify.hpp`, `jpeg.hpp`, `kra_xcf.hpp`, `ora_pdn.hpp`, `pdf.hpp`, `pixel.hpp`, `png.hpp`, `psd.hpp`, `svg.hpp`, `tiff.hpp` | `qcore::image` |
 | `qcore-doc` | `qcore/doc/` `command.hpp`, `errors.hpp`, `stack.hpp` | `qcore::doc` |
+| `qcore-plugin` | `qcore/plugin/aex/` `errors.hpp`, `module.hpp` | `qcore::plugin::aex` |
 
-Dependency direction: base <- logging <- diagnostics; base <- json; base <- security <- storage; base/logging/security <- ipc; everything <- host.
+Dependency direction: base <- logging <- diagnostics; base <- json; base <- security <- storage; base/logging/security <- ipc; base <- plugin; everything <- host.
 
 ### What is internal
 
@@ -60,6 +61,7 @@ Codes are plain ints. Match on `category` and `code` together. The blocks in the
 | 6001-6007 | image document and format codecs | `qcore/image/format_errors.hpp` (`qcore::image::errors`) | `qcore.image` |
 | 7001-7010 | colour | `qcore/color/errors.hpp` (`qcore::color::errors`) | `qcore.color` |
 | 8000-8099 | doc | `qcore/doc/errors.hpp` (`qcore::doc::errors`) | `qcore.doc` |
+| 10001-10099 | plugin (10001-10007 assigned) | `qcore/plugin/aex/errors.hpp` (`qcore::plugin::aex::errors`) | `qcore.plugin` |
 | 9001-9099 | host (9001-9010 assigned) | `qcore/host/webview.hpp`, `qcore/host/activation.hpp` | `host.webview` for the two WebView2 codes |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
@@ -71,6 +73,8 @@ Storage (3000-3013): `kStorageIoFailed`, `kStorageDiskFull`, `kStorageSharingVio
 Image (4000-4011 assigned of 4000-4099): `kImageInvalidDimensions` 4000, `kImageBufferSizeMismatch` 4001, `kImageProfileTruncated` 4002, `kImageProfileBadSignature` 4003, `kImageProfileSizeMismatch` 4004, `kImageProfileTagOutOfBounds` 4005, `kImageProfileUnsupportedVersion` 4006, `kImageProfileMissingTag` 4007, `kImageProfileTooLarge` 4008, `kImageProfileUnsupported` 4009, `kImageProfileInvalidTagData` 4010, `kImageAllocationFailed` 4011. Each malformed ICC profile class carries its own code (ORDER 55 rule 37c), so a truncated file reads differently from a lying one in a support log.
 
 Doc (8000-8008 assigned of 8000-8099): `kDocNothingToUndo` 8000, `kDocNothingToRedo` 8001, `kDocNestedMacro` 8002, `kDocMacroNotOpen` 8003, `kDocJobInFlight` 8004 (reserved for the Part 5 jobs integration, rule 69; not returned by the PR 5 stack), `kDocNullCommand` 8005, `kDocNullListener` 8006, `kDocUnknownListener` 8007, `kDocMacroOpen` 8008. When a command's `redo()` or `undo()` fails, the stack propagates the command's own error unchanged; there is no doc wrapper code.
+
+Plugin (10001-10007 assigned of 10001-10099): `kPluginFileUnreadable` 10001, `kPluginNotPeImage` 10002, `kPluginImageTruncated` 10003, `kPluginImageUnsupported` 10004, `kPluginExportTableUnreadable` 10005, `kPluginResourceTableUnreadable` 10006, `kPluginPiplMalformed` 10007. One code per structure the reader refused, so a support log says which one.
 
 Host (9001-9010 assigned of 9001-9099): `kErrorWebView2RuntimeMissing` 9001 and `kErrorWebView2RuntimeTooOld` 9002 in `qcore/host/webview.hpp`; `kActivationBadRecord` 9003, `kActivationRecordTooLarge` 9004, `kActivationTooOld` 9005, `kActivationBadNonce` 9006, `kActivationBadPath` 9007, `kActivationBadOrigin` 9008, `kActivationUnsupportedVersion` 9009, `kActivationDeliveryTimeout` 9010 in `qcore/host/activation.hpp`. Before REG-157 these were 1001-1010.
 

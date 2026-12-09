@@ -29,3 +29,8 @@ Release/
 *.ilk
 *.exp
 *.idb
+
+# ORDER 66: the owner's local Adobe plugin fixtures. Never committed, never
+# attached to a pull request, never uploaded to a CI cache or artifact.
+fixtures-local/
+*.aex
