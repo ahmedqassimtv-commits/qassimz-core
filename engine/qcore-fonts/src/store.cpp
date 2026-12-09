@@ -158,7 +158,7 @@ qcore::result<std::vector<std::uint8_t>> font_store::verified(std::string_view s
         store_error(errors::kFontsCacheCorrupt,
                     "cached font " + std::string(sha256) + " hashes to " + actual.value()));
   }
-  return qcore::result<std::vector<std::uint8_t>>::ok(std::move(payload.value()));
+  return qcore::result<std::vector<std::uint8_t>>::ok(std::move(payload).take_value());
 }
 
 qcore::result<std::vector<std::uint8_t>> font_store::read(std::string_view sha256,
