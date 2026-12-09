@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Same strict CSP as index.html: same-origin only, no inline script or
+     style. This page is the one thing the user can read when the panel
+     itself did not load, so it states the reason instead of hiding it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'">
+<title>FontDraft — لم تُحمَّل الواجهة</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="bar">
+  <h1 id="title">FontDraft</h1>
+  <button id="language-toggle" type="button" aria-label="Language">English</button>
+</header>
+
+<p id="error" class="error">
+  <strong id="headline">تعذّر تحميل الواجهة.</strong>
+  <span id="explain">الصفحة الرئيسية لم تُفتح داخل التطبيق. التفاصيل أدناه.</span>
+</p>
+
+<main class="layout">
+  <section class="detail">
+    <h2 id="detail-heading">التفاصيل</h2>
+    <dl class="licence">
+      <dt id="dt-ui">مجلد الواجهة</dt><dd id="ui-folder">—</dd>
+      <dt id="dt-home">عنوان الصفحة</dt><dd id="home-url">—</dd>
+      <dt id="dt-log">ملف السجل</dt><dd id="log-file">—</dd>
+      <dt id="dt-state">حالة index.html</dt><dd id="index-state">—</dd>
+    </dl>
+    <p class="muted" id="hint">أرسل ملف السجل مع التقرير: هو الذي يسمّي السبب.</p>
+    <button id="reload" type="button">إعادة المحاولة</button>
+  </section>
+</main>
+
+<script src="fallback.js"></script>
+</body>
+</html>

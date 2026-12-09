@@ -7,6 +7,12 @@ add_executable(fontdraft WIN32
   src/main.cpp
   src/fonts_bridge.cpp
   src/fonts_activation.cpp
+  # Listed as a source so CMake hands it to the MSVC linker via
+  # /MANIFESTINPUT: the only manifest embedded in the .exe (same rule as
+  # apps/qassimz-host). Without it the process is not DPI aware, Windows
+  # virtualises its window coordinates, and the WebView2 controller ends up
+  # bounded to a fraction of the client area at 125%/150% scaling.
+  fontdraft.manifest
 )
 
 target_include_directories(fontdraft PRIVATE

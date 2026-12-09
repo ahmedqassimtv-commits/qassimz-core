@@ -94,6 +94,11 @@ struct host_folder_mapping {
 struct webview_options {
   security_policy security;
   std::filesystem::path ui_folder;         // local UI assets (verified at startup)
+  // Absolute path of the app's own log file, when it keeps one. It is shown
+  // on the fallback page (section 6.4) so a start that fails tells the user
+  // where the trace is instead of only showing a blank window. Empty when
+  // the app keeps no file log; the fallback page then prints a dash.
+  std::filesystem::path log_file_path;
   // ORDER 66 Stage C. Empty by default, so every existing app is unchanged.
   // Mapped with COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW: a font fetch
   // from the UI origin to another virtual host is a cross-origin request,

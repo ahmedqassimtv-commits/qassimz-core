@@ -201,6 +201,38 @@ TEST(Logging, FileWritingAndFlushMakesContentPresent) {
   EXPECT_FALSE(log.file_error().has_value());
 }
 
+// The mirror sink (logger_options::mirror_file_path) gets the same lines as
+// the primary file sink, so an app can keep its trace next to the executable
+// as well as in its data folder.
+TEST(Logging, MirrorFileSinkGetsTheSameLines) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "app.log";
+  options.mirror_file_path = dir.path() / "mirror.log";
+  logger log(options);
+  log.info("mirrored line", "test", {{"k", "v"}});
+  EXPECT_TRUE(log.flush().has_value());
+  EXPECT_TRUE(file_contains(options.file_path, "mirrored line"));
+  EXPECT_TRUE(file_contains(options.mirror_file_path, "mirrored line"));
+  EXPECT_FALSE(log.file_error().has_value());
+}
+
+// The mirror is best effort: a path that cannot be opened is ignored, the
+// primary sink keeps working, and file_error() stays empty.
+TEST(Logging, UnwritableMirrorIsIgnored) {
+  TempDir dir;
+  logger_options options = base_options();
+  options.file_path = dir.path() / "app.log";
+  // A directory can never be opened as a file.
+  options.mirror_file_path = dir.path();
+  logger log(options);
+  log.info("primary still works", "test");
+  EXPECT_TRUE(log.flush().has_value());
+  EXPECT_TRUE(file_contains(options.file_path, "primary still works"));
+  EXPECT_FALSE(log.file_error().has_value());
+  EXPECT_EQ(log.dropped_count(), 0u);
+}
+
 // LOG-01 (defect sweep Commit 3): CR/LF in a message, source, or
 // field must be escaped before writing, so one record is always one
 // physical line — a forged "\r\nFAKE" line can never appear.

@@ -98,7 +98,7 @@ std::string_view level_name(level value) {
 
 logger::logger(logger_options options)
     : options_(std::move(options)), min_level_(options_.min_level) {
-  if (!options_.file_path.empty()) {
+  if (!options_.file_path.empty() || !options_.mirror_file_path.empty()) {
     writer_thread_ = std::thread([this] { writer_loop(); });
   }
 }
@@ -199,7 +199,7 @@ void logger::log(level severity, std::string message, std::string source,
     }
 #endif
   }
-  if (!options_.file_path.empty()) {
+  if (!options_.file_path.empty() || !options_.mirror_file_path.empty()) {
     if (severity == level::fatal) {
       // A fatal record must reach the file before log() returns instead
       // of waiting in the async queue: drain queued records first (so
@@ -675,6 +675,21 @@ void logger::write_dropped_summary_if_needed() {
 }
 
 void logger::write_line_to_file(const std::string& line) {
+  // The mirror comes first: it must receive the line even when the primary
+  // sink cannot be opened or rotated. Every failure here is ignored.
+  if (!options_.mirror_file_path.empty()) {
+    if (!mirror_.is_open()) {
+      mirror_.open(options_.mirror_file_path,
+                   std::ios::out | std::ios::app | std::ios::binary);
+    }
+    if (mirror_.is_open()) {
+      mirror_ << line << '\n';
+      mirror_.flush();
+      if (mirror_.fail()) {
+        mirror_.close();
+      }
+    }
+  }
   if (options_.file_path.empty()) {
     return;
   }

@@ -76,6 +76,58 @@ std::string home_url(const security_policy& policy) {
 // Name of the safe-fallback page under ui_folder (§6.4).
 constexpr std::wstring_view kFallbackFileName = L"fallback.html";
 
+// Percent-encodes everything outside the RFC 3986 unreserved set, so a
+// resolved path (which may hold spaces or non-ASCII) can travel in the
+// fallback page's query string. UTF-8 bytes go out as %XX, which is what
+// the page's URLSearchParams decodes back.
+std::string percent_encode(std::string_view text) {
+  constexpr std::string_view kHex = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(text.size());
+  for (const char raw : text) {
+    const auto ch = static_cast<unsigned char>(raw);
+    const bool unreserved =
+        (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+        (ch >= '0' && ch <= '9') || ch == '-' || ch == '.' || ch == '_' ||
+        ch == '~';
+    if (unreserved) {
+      out.push_back(static_cast<char>(ch));
+      continue;
+    }
+    out.push_back('%');
+    out.push_back(kHex[static_cast<std::size_t>(ch) >> 4]);
+    out.push_back(kHex[static_cast<std::size_t>(ch) & 0x0FU]);
+  }
+  return out;
+}
+
+// The facts the fallback page prints: the folder the host resolved, the URL
+// it navigated to, the app's log file, and whether index.html was readable
+// at that moment. Measured here, never assumed by the page.
+std::string fallback_query(const webview_options& options) {
+  const std::filesystem::path index =
+      options.ui_folder / std::filesystem::path(L"index.html");
+  std::error_code ec;
+  const bool exists = std::filesystem::is_regular_file(index, ec) && !ec;
+  std::string index_state = "missing";
+  if (exists) {
+    const std::uintmax_t bytes = std::filesystem::file_size(index, ec);
+    index_state = ec ? std::string("unreadable")
+                     : ("present, " + std::to_string(bytes) + " bytes");
+  }
+  std::string query = "?ui=";
+  query += percent_encode(
+      detail::path_to_utf8(options.ui_folder).value_or("<unrepresentable>"));
+  query += "&home=";
+  query += percent_encode(home_url(options.security));
+  query += "&log=";
+  query += percent_encode(
+      detail::path_to_utf8(options.log_file_path).value_or(""));
+  query += "&index=";
+  query += percent_encode(index_state);
+  return query;
+}
+
 void log_msg(qcore::logging::level severity, std::string message,
              std::vector<qcore::logging::field> fields = {}) {
   qcore::logging::logger::instance().log(severity, std::move(message),
@@ -1390,6 +1442,21 @@ class webview_adapter : public webview {
                 "navigation failed after startup");
         return S_OK;
       }
+      // A failed first navigation is the one failure whose only other
+      // symptom is a blank window, so record what the host actually knows:
+      // the URL it asked for, the ui folder it resolved, and whether
+      // index.html is still readable there. The WebView2 SDK pinned here
+      // (1.0.4370.26) has no get_WebErrorStatus, so the browser's own error
+      // code is not available; these facts separate a path problem from a
+      // WebView2 problem, and they are printed on the fallback page.
+      const std::string diagnostics = fallback_query(options_);
+      log_msg(qcore::logging::level::warning,
+              "initial navigation failed",
+              {{"url", home_url(options_.security)},
+               {"ui_folder", detail::path_to_utf8(options_.ui_folder)
+                                 .value_or("<unrepresentable path>")},
+               {"log_file", detail::path_to_utf8(options_.log_file_path)
+                                .value_or("")}});
       if (!fallback_attempted_) {
         fallback_attempted_ = true;
         const std::filesystem::path fallback =
@@ -1399,7 +1466,7 @@ class webview_adapter : public webview {
           log_msg(qcore::logging::level::warning,
                   "initial navigation failed; loading the fallback page");
           const qcore::result<void> navigated = navigate_to(
-              home_url(options_.security) + "fallback.html");
+              home_url(options_.security) + "fallback.html" + diagnostics);
           if (!navigated.has_value()) {
             log_msg(qcore::logging::level::error,
                     "fallback navigation failed: " +
@@ -1410,8 +1477,8 @@ class webview_adapter : public webview {
         }
       }
       log_msg(qcore::logging::level::warning,
-              "initial navigation failed and no fallback page exists yet "
-              "(ui/ lands in Step 4); showing the window anyway");
+              "no fallback page next to index.html; showing the window "
+              "anyway so the failure is not invisible");
       signal_ready();
       return S_OK;
     } catch (...) {

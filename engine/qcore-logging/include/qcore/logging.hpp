@@ -68,6 +68,12 @@ struct breadcrumb_snapshot {
 struct logger_options {
   level min_level = level::info;
   std::filesystem::path file_path;  // empty = no file sink
+  // Optional second file, written best-effort alongside file_path: the same
+  // lines, never rotated, and a failure to open or write it is ignored (no
+  // file_error, no drop count, no effect on log()). For an app that wants its
+  // trace somewhere the user already has open, such as next to its
+  // executable, as well as in its data folder.
+  std::filesystem::path mirror_file_path;
   std::size_t max_file_bytes = std::size_t{1024} * 1024;
   std::size_t max_rotated_files = 3;  // keeps file_path, file_path.1 .. file_path.<max>
   std::size_t ring_capacity = 256;
@@ -219,6 +225,9 @@ class logger {
   // File sink state — touched only by the writer thread, except
   // file_error_, which is read from any thread via file_error().
   std::ofstream file_;
+  // Best-effort mirror sink (mirror_file_path). Opened by the writer thread;
+  // failures are ignored on purpose.
+  std::ofstream mirror_;
   std::size_t current_file_bytes_ = 0;
   mutable std::mutex file_error_mutex_;
   std::optional<std::string> file_error_;

@@ -7,7 +7,7 @@ durable storage underneath.
 
 ![QASSIMZ Core engine architecture: ten libraries in seven dependency bands, three apps on top, and the parts that do not exist yet](docs/engine-map.png)
 
-**Version 0.3.0** · tree at `main` · **959** tests on Linux, **1368** on Windows, every count pinned in
+**Version 0.3.0** · tree at `main` · **961** tests on Linux, **1370** on Windows, every count pinned in
 `.github/scripts/expected_counts.json` · **17** CI jobs plus the engine-register gate.
 
 ## What this repository is
@@ -46,7 +46,7 @@ Dependencies point one way, upwards. A library may use anything below it and not
 | 03 | `qcore-ipc` | Envelope, framing, channel state machine, router, Named Pipes transport, Job Objects. | 7 | 172 cases, 36 suites |
 | 02 | `qcore-storage` | Atomic files, settings, SQLite with migrations, cache, instance lock, recovery journal, rollback guard. | 8 | 120 cases, 8 suites |
 | 02 | `qcore-security` | DLL hardening, DPAPI, Credential Manager, Ed25519 with rollback protection, Authenticode, IPC peer identity. | 9 | 71 cases, 14 suites |
-| 01 | `qcore-logging` | Rotating, redacting logger with breadcrumbs for the crash report; memory snapshots. | 2 | 33 cases, 2 suites |
+| 01 | `qcore-logging` | Rotating, redacting logger with breadcrumbs for the crash report; memory snapshots, plus a best-effort mirror file sink. | 2 | 35 cases, 2 suites |
 | 01 | `qcore-json` | Strict JSON value, reader and writer. No arrays, depth capped at 32. | 1 | 23 cases, 2 suites |
 | 01 | `qcore-diagnostics` | Crash handler, minidump plus JSON report, stack capture. Win32 backend. | 1 | 19 cases, 7 suites |
 | 00 | `qcore-base` | Result and error model, config, version and build identity, RAII helpers, UTF-8 paths. | 9 | 83 cases, 12 suites |
