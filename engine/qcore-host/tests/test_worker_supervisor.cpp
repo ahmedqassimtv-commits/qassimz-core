@@ -35,6 +35,18 @@
 
 namespace {
 
+// How long a test waits for the host to reach `running`.
+//
+// A mapped-host navigation that FAILS takes about ten seconds to report: the
+// fallback navigation is attempted at :15 and its completion arrives at :25,
+// measured both on the owner's machine and on the CI runner. The host still
+// reaches `running` in that case - on_ready fires from the failure path - so a
+// ten-second budget turns a real, reportable failure into "did not reach
+// running", which names nothing. This budget is large enough to observe the
+// real outcome and still fails by name rather than hanging (the ctest timeout
+// is 180 s).
+constexpr std::chrono::milliseconds kHostReadyBudget{45000};
+
 using namespace std::chrono_literals;
 namespace detail = qcore::host::detail;
 
@@ -1183,7 +1195,7 @@ TEST(WorkerSupervisor, SecondInstanceRefusedBeforeWorker) {
   // and ordered teardown, not startup-abort teardown.
   bool reached_running = false;
   const auto running_deadline =
-      std::chrono::steady_clock::now() + 10000ms;
+      std::chrono::steady_clock::now() + kHostReadyBudget;
   while (std::chrono::steady_clock::now() < running_deadline) {
     if (app_host->current_state() ==
         qcore::host::lifecycle_state::running) {
@@ -1193,7 +1205,10 @@ TEST(WorkerSupervisor, SecondInstanceRefusedBeforeWorker) {
     std::this_thread::sleep_for(10ms);
   }
   EXPECT_TRUE(reached_running)
-      << "host did not reach running within 10 s";
+      << "host did not reach running within "
+      << std::chrono::duration_cast<std::chrono::seconds>(kHostReadyBudget)
+             .count()
+      << " s";
   const qcore::host::host_worker_status worker =
       app_host->worker_status();
   EXPECT_TRUE(worker.enabled);
@@ -1449,7 +1464,7 @@ TEST(WorkerSupervisor, D26_WorkerFailureAfterStartupNotifiesOnce) {
 
   bool reached_running = false;
   const auto running_deadline =
-      std::chrono::steady_clock::now() + 10000ms;
+      std::chrono::steady_clock::now() + kHostReadyBudget;
   while (std::chrono::steady_clock::now() < running_deadline) {
     if (app_host->current_state() ==
         qcore::host::lifecycle_state::running) {
@@ -1459,7 +1474,10 @@ TEST(WorkerSupervisor, D26_WorkerFailureAfterStartupNotifiesOnce) {
     std::this_thread::sleep_for(10ms);
   }
   EXPECT_TRUE(reached_running)
-      << "host did not reach running within 10 s";
+      << "host did not reach running within "
+      << std::chrono::duration_cast<std::chrono::seconds>(kHostReadyBudget)
+             .count()
+      << " s";
 
   // Wait for the worker to exhaust its restart budget and reach
   // `failed`, then drive poll_worker_status() directly on the UI
