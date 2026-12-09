@@ -19,6 +19,9 @@ target_link_libraries(qcore-interchange
   PUBLIC
     qcore-base
     qcore-json
+    # model.hpp re-exports qcore::media::kTicksPerSecond (ORDER 65 item 1), so
+    # the include is part of this module's public surface.
+    qcore-media
   PRIVATE
     ZLIB::ZLIB
 )
