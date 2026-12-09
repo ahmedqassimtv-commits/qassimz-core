@@ -1374,132 +1374,146 @@ namespace {
 }
 
 // A parameter element states its own stable id in ParameterID, which is the
-// property's identity (ORDER 65 §4.3). An element that states a control type
-// but no id cannot be keyed, so it is reported rather than given an invented
-// id: a made-up id would collide with a real one in the same set.
+// property's identity (ORDER 65 §4.3). A file states that id in two forms:
+// as an attribute on the parameter element, and as a <ParameterID> child
+// element. Both forms are read, so a real .prproj file and a document that
+// states the attribute form produce the same properties. An element that
+// states a control type but no id in either form cannot be keyed, so it is
+// reported rather than given an invented id: a made-up id would collide with
+// a real one in the same set.
+//
 // The position a file writes when a property is not animated: -100 hours in
 // ticks. It is a position, not a keyframe, and a reader that kept it would
 // turn every parameter in the file into a time-varying one.
+//
+// Time-varying rule (ORDER 65 item 4): a property is time-varying when the
+// file marks IsTimeVarying true (attribute or child element), or when its
+// StartKeyframe record or StartKeyframePosition states a position other
+// than the sentinel above. A StartKeyframe whose position is the sentinel
+// means not animated, however the record's value field reads.
 inline constexpr std::int64_t kNoKeyframePosition = -91445760000000000LL;
 
-void collect_object_properties(const xml_node& object_node,
-                               const std::string& object_path,
-                               project::object& target,
-                               import_report& report,
-                               std::vector<prproj_keyframe_track>& tracks) {
-  for (const xml_node& child : object_node.children) {
-    const std::string* id_text = child.attr("ParameterID");
-    if (id_text == nullptr) {
-      continue;
-    }
-    const std::string location = object_path + "/" + child.tag;
-    std::uint32_t id = 0;
-    if (!parse_u32(*id_text, id)) {
-      report.record_dropped(import_finding{
-          .kind = "prproj_property_bad_id",
-          .location = location,
-          .detail = "parameter id '" + *id_text + "' is not an unsigned integer",
-      });
-      continue;
-    }
+// The ParameterID a parameter element states, in either form, or an empty
+// string when it states none.
+[[nodiscard]] std::string parameter_id_text(const xml_node& param) {
+  if (const std::string* id = param.attr("ParameterID"); id != nullptr) {
+    return *id;
+  }
+  return trim_ascii(param.child_text("ParameterID"));
+}
 
-    project::property_def definition;
-    definition.id = project::property_id{id};
-    if (const std::string* control = child.attr("ParameterControlType");
-        control != nullptr) {
-      std::uint32_t parsed = 0;
-      if (parse_u32(*control, parsed)) {
-        definition.control = parsed;
-      }
-    } else {
-      const std::string control_text = child.child_text("ParameterControlType");
-      std::uint32_t parsed = 0;
-      if (!control_text.empty() && parse_u32(control_text, parsed)) {
-        definition.control = parsed;
-      }
+// The first-keyframe position a parameter states, from its StartKeyframe
+// record (position ticks first, then the value) or its StartKeyframePosition
+// element. False when the parameter states neither in a parseable form.
+[[nodiscard]] bool start_keyframe_position(const xml_node& param,
+                                           std::int64_t& ticks) {
+  const std::string start = trim_ascii(param.child_text("StartKeyframe"));
+  if (!start.empty()) {
+    const std::size_t comma = start.find(',');
+    if (comma != std::string::npos &&
+        parse_i64(trim_ascii(std::string_view(start).substr(0, comma)),
+                  ticks)) {
+      return true;
     }
-    if (const std::string lower = child.child_text("LowerBound");
-        !lower.empty()) {
-      if (parse_double(lower, definition.bounds.lower)) {
-        definition.bounds.has_lower = true;
-      }
-    }
-    if (const std::string upper = child.child_text("UpperBound");
-        !upper.empty()) {
-      if (parse_double(upper, definition.bounds.upper)) {
-        definition.bounds.has_upper = true;
-      }
-    }
-    definition.units = child.child_text("UnitsString");
-    definition.time_varying = attr_is_true(child, "IsTimeVarying") ||
-                              child.find_child("StartKeyframePosition") != nullptr;
+  }
+  const std::string position =
+      trim_ascii(param.child_text("StartKeyframePosition"));
+  return !position.empty() && parse_i64(position, ticks);
+}
 
-    bool decoded_ok = false;
-    project::property_value value = read_parameter_value(child, decoded_ok);
-    if (!decoded_ok) {
-      report.record_dropped(import_finding{
-          .kind = "prproj_property_bad_blob",
-          .location = location,
-          .detail = "parameter value is not valid base64 and was not kept",
-      });
-      continue;
-    }
+[[nodiscard]] bool parameter_is_time_varying(const xml_node& param) {
+  if (attr_is_true(param, "IsTimeVarying") ||
+      trim_ascii(param.child_text("IsTimeVarying")) == "true") {
+    return true;
+  }
+  std::int64_t ticks = 0;
+  return start_keyframe_position(param, ticks) &&
+         ticks != kNoKeyframePosition;
+}
 
-    const bool time_varying = definition.time_varying;
-    const project::property_id property_key = definition.id;
-    const auto inserted = target.properties.insert(std::move(definition),
-                                                   std::move(value));
-    if (!inserted.has_value()) {
-      report.record_dropped(import_finding{
-          .kind = "prproj_duplicate_property_id",
-          .location = location,
-          .detail = "parameter id " + std::to_string(id) +
-                    " appears twice in one object; the second was not kept",
-      });
-      continue;
+// Builds one property on `target` from a parameter element whose identity
+// has already been settled. A duplicate id, an undecodable value or a bad
+// id is reported in `report` and the property is not kept.
+void add_property(const xml_node& param, std::uint32_t id,
+                  const std::string& location, project::object& target,
+                  import_report& report,
+                  std::vector<prproj_keyframe_track>& tracks) {
+  project::property_def definition;
+  definition.id = project::property_id{id};
+  if (const std::string* control = param.attr("ParameterControlType");
+      control != nullptr) {
+    std::uint32_t parsed = 0;
+    if (parse_u32(*control, parsed)) {
+      definition.control = parsed;
     }
+  } else {
+    const std::string control_text = param.child_text("ParameterControlType");
+    std::uint32_t parsed = 0;
+    if (!control_text.empty() && parse_u32(control_text, parsed)) {
+      definition.control = parsed;
+    }
+  }
+  if (const std::string lower = param.child_text("LowerBound");
+      !lower.empty()) {
+    if (parse_double(lower, definition.bounds.lower)) {
+      definition.bounds.has_lower = true;
+    }
+  }
+  if (const std::string upper = param.child_text("UpperBound");
+      !upper.empty()) {
+    if (parse_double(upper, definition.bounds.upper)) {
+      definition.bounds.has_upper = true;
+    }
+  }
+  definition.units = param.child_text("UnitsString");
+  definition.time_varying = parameter_is_time_varying(param);
 
-    if (!time_varying) {
-      continue;
-    }
-    // StartKeyframe states the first keyframe as one comma-separated record:
-    // position ticks, value, then the fields this reader does not interpret.
-    // The file states no interpolation code, so the track keeps the model's
-    // hold, which is the vocabulary's own answer for an unknown code.
-    project::keyframe_track track;
-    const std::string start = trim_ascii(child.child_text("StartKeyframe"));
-    bool have_key = false;
-    if (!start.empty()) {
-      std::string_view rest(start);
-      const std::size_t comma = rest.find(',');
-      if (comma != std::string_view::npos) {
-        std::int64_t ticks = 0;
-        const std::string ticks_text = trim_ascii(rest.substr(0, comma));
-        rest.remove_prefix(comma + 1U);
-        const std::size_t second = rest.find(',');
-        const std::string value_text =
-            trim_ascii(rest.substr(0, second));
-        double real = 0.0;
-        if (parse_i64(ticks_text, ticks) && parse_double(value_text, real) &&
-            ticks != kNoKeyframePosition) {
-          have_key = track
-                         .insert(project::keyframe{
-                             .ticks = ticks,
-                             .value = project::property_value::real(real),
-                             .mode = project::interpolation::hold,
-                         })
-                         .has_value();
-        }
-      }
-    }
-    if (!have_key) {
-      const std::string position_text =
-          trim_ascii(child.child_text("StartKeyframePosition"));
-      const std::string value_text =
-          trim_ascii(child.child_text("StartKeyframeValue"));
+  bool decoded_ok = false;
+  project::property_value value = read_parameter_value(param, decoded_ok);
+  if (!decoded_ok) {
+    report.record_dropped(import_finding{
+        .kind = "prproj_property_bad_blob",
+        .location = location,
+        .detail = "parameter value is not valid base64 and was not kept",
+    });
+    return;
+  }
+
+  const bool time_varying = definition.time_varying;
+  const project::property_id property_key = definition.id;
+  const auto inserted = target.properties.insert(std::move(definition),
+                                                 std::move(value));
+  if (!inserted.has_value()) {
+    report.record_dropped(import_finding{
+        .kind = "prproj_duplicate_property_id",
+        .location = location,
+        .detail = "parameter id " + std::to_string(id) +
+                  " appears twice in one object; the second was not kept",
+    });
+    return;
+  }
+
+  if (!time_varying) {
+    return;
+  }
+  // StartKeyframe states the first keyframe as one comma-separated record:
+  // position ticks, value, then the fields this reader does not interpret.
+  // The file states no interpolation code, so the track keeps the model's
+  // hold, which is the vocabulary's own answer for an unknown code.
+  project::keyframe_track track;
+  const std::string start = trim_ascii(param.child_text("StartKeyframe"));
+  bool have_key = false;
+  if (!start.empty()) {
+    std::string_view rest(start);
+    const std::size_t comma = rest.find(',');
+    if (comma != std::string_view::npos) {
       std::int64_t ticks = 0;
+      const std::string ticks_text = trim_ascii(rest.substr(0, comma));
+      rest.remove_prefix(comma + 1U);
+      const std::size_t second = rest.find(',');
+      const std::string value_text = trim_ascii(rest.substr(0, second));
       double real = 0.0;
-      if (parse_i64(position_text, ticks) && parse_double(value_text, real) &&
+      if (parse_i64(ticks_text, ticks) && parse_double(value_text, real) &&
           ticks != kNoKeyframePosition) {
         have_key = track
                        .insert(project::keyframe{
@@ -1510,14 +1524,58 @@ void collect_object_properties(const xml_node& object_node,
                        .has_value();
       }
     }
-    if (have_key) {
-      tracks.push_back(prproj_keyframe_track{
-          .object = 0,
-          .property = property_key,
-          .track = std::move(track),
-      });
+  }
+  if (!have_key) {
+    const std::string position_text =
+        trim_ascii(param.child_text("StartKeyframePosition"));
+    const std::string value_text =
+        trim_ascii(param.child_text("StartKeyframeValue"));
+    std::int64_t ticks = 0;
+    double real = 0.0;
+    if (parse_i64(position_text, ticks) && parse_double(value_text, real) &&
+        ticks != kNoKeyframePosition) {
+      have_key = track
+                     .insert(project::keyframe{
+                         .ticks = ticks,
+                         .value = project::property_value::real(real),
+                         .mode = project::interpolation::hold,
+                     })
+                     .has_value();
     }
   }
+  if (have_key) {
+    tracks.push_back(prproj_keyframe_track{
+        .object = 0,
+        .property = property_key,
+        .track = std::move(track),
+    });
+  }
+}
+
+void collect_object_properties(const xml_node& object_node,
+                               const std::string& object_path,
+                               project::object& target,
+                               import_report& report,
+                               std::vector<prproj_keyframe_track>& tracks) {
+  // Parameters stated inline, as children of the object element itself.
+  for (const xml_node& child : object_node.children) {
+    const std::string id_text = parameter_id_text(child);
+    if (id_text.empty()) {
+      continue;
+    }
+    const std::string location = object_path + "/" + child.tag;
+    std::uint32_t id = 0;
+    if (!parse_u32(id_text, id)) {
+      report.record_dropped(import_finding{
+          .kind = "prproj_property_bad_id",
+          .location = location,
+          .detail = "parameter id '" + id_text + "' is not an unsigned integer",
+      });
+      continue;
+    }
+    add_property(child, id, location, target, report, tracks);
+  }
+
 }
 
 struct model_walk_state {
@@ -1536,7 +1594,9 @@ struct model_walk_state {
 // dangling.
 void walk_model(const xml_node& node, const std::string& path,
                 project::object_table::index owner, bool has_owner,
-                prproj_model& model, model_walk_state& state) {
+                prproj_model& model, model_walk_state& state,
+                const std::unordered_map<std::uint32_t, const xml_node*>&
+                    objects_by_id) {
   state.element_count += 1;
   state.tags[node.tag] += 1;
 
@@ -1645,14 +1705,92 @@ void walk_model(const xml_node& node, const std::string& path,
     } else {
       // The table keeps one row per id. The fixture states 135 ids twice, so a
       // duplicate is data, not corruption: the first row wins and the count is
-      // reported once below.
+      // reported once below. The duplicate occurrence still sits inside that
+      // row's object for ownership purposes: a <Params> list under a repeated
+      // ObjectID (the fixture's StereoToStereoPanProcessor 89 is one) states
+      // properties of the row the table already holds, so the walk resolves
+      // the id to its row and keeps descending as that row's owner.
       state.duplicate_object_ids += 1;
+      if (has_number) {
+        if (const auto row = model.objects.resolve(
+                project::object_ref::numeric_ref(value.number));
+            row.has_value()) {
+          child_owner = row.value();
+          child_has_owner = true;
+        }
+      } else if (has_guid) {
+        if (const auto row = model.objects.resolve(
+                project::object_ref::guid_ref(value.guid));
+            row.has_value()) {
+          child_owner = row.value();
+          child_has_owner = true;
+        }
+      }
+    }
+  }
+
+  // Parameters stated as objects of their own: a component lists them under
+  // <Params> as <Param Index="n" ObjectRef="m"/> and the referenced element
+  // (an AudioComponentParam in the fixture) carries the parameter's fields.
+  // The <Params> list sits under elements that state no ObjectID of their
+  // own (Component, AudioComponent), so the properties belong to the
+  // nearest owning object the walk is inside. The property's identity is
+  // the ParameterID the parameter element states when it states one; the
+  // fixture's parameter elements state none, and there the identity is the
+  // Index the file itself states for that slot in the component's parameter
+  // list, which is file data, not an invented id.
+  if (node.tag == "Params" && child_has_owner) {
+    for (const xml_node& param_ref : node.children) {
+      if (param_ref.tag != "Param") {
+        continue;
+      }
+      const std::string location = path + "/Param";
+      const std::string* ref_text = param_ref.attr("ObjectRef");
+      std::uint32_t ref = 0;
+      if (ref_text == nullptr || !parse_u32(*ref_text, ref)) {
+        continue;
+      }
+      const auto found = objects_by_id.find(ref);
+      if (found == objects_by_id.end()) {
+        continue;
+      }
+      const xml_node& param = *found->second;
+      const std::string id_text = parameter_id_text(param);
+      std::uint32_t id = 0;
+      if (!id_text.empty()) {
+        if (!parse_u32(id_text, id)) {
+          model.timeline.report.record_dropped(import_finding{
+              .kind = "prproj_property_bad_id",
+              .location = location,
+              .detail = "parameter id '" + id_text +
+                        "' is not an unsigned integer",
+          });
+          continue;
+        }
+      } else if (const std::string* index_text = param_ref.attr("Index");
+                 index_text == nullptr || !parse_u32(*index_text, id)) {
+        model.timeline.report.record_dropped(import_finding{
+            .kind = "prproj_property_no_id",
+            .location = location,
+            .detail = "parameter object " + *ref_text +
+                      " states no ParameterID and its Param slot states no "
+                      "Index, so the property cannot be keyed",
+        });
+        continue;
+      }
+      std::vector<prproj_keyframe_track> param_tracks;
+      add_property(param, id, location, model.objects.at(child_owner),
+                   model.timeline.report, param_tracks);
+      for (prproj_keyframe_track& track : param_tracks) {
+        track.object = child_owner;
+        model.keyframe_tracks.push_back(std::move(track));
+      }
     }
   }
 
   for (const xml_node& child : node.children) {
     walk_model(child, path + "/" + child.tag, child_owner, child_has_owner,
-               model, state);
+               model, state, objects_by_id);
   }
 }
 
@@ -1660,8 +1798,28 @@ void walk_model(const xml_node& node, const std::string& path,
 // model does not keep ends up in timeline.report.dropped with its tag and its
 // location.
 void build_prproj_model(const xml_node& root, prproj_model& model) {
+  // First occurrence of each numeric ObjectID, so a <Param ObjectRef> can be
+  // resolved to the parameter element it names. First wins, matching the
+  // object table's own duplicate rule.
+  std::unordered_map<std::uint32_t, const xml_node*> objects_by_id;
+  std::vector<const xml_node*> pending{&root};
+  while (!pending.empty()) {
+    const xml_node* node = pending.back();
+    pending.pop_back();
+    if (const std::string* number_text = node->attr("ObjectID");
+        number_text != nullptr) {
+      std::uint32_t number = 0;
+      if (parse_u32(*number_text, number)) {
+        objects_by_id.emplace(number, node);
+      }
+    }
+    for (const xml_node& child : node->children) {
+      pending.push_back(&child);
+    }
+  }
+
   model_walk_state state;
-  walk_model(root, "PremiereData", 0, false, model, state);
+  walk_model(root, "PremiereData", 0, false, model, state, objects_by_id);
 
   model.element_count = state.element_count > 0 ? state.element_count - 1U : 0U;
   model.class_ids = std::move(state.class_ids);

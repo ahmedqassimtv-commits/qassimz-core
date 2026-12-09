@@ -20,6 +20,8 @@ namespace {
 
 using namespace qcore::interchange;
 
+namespace project = qcore::project;
+
 [[nodiscard]] std::vector<std::uint8_t> read_fixture_bytes(
     const std::string& filename) {
   const std::string path =
@@ -195,6 +197,93 @@ TEST(InterchangePrprojModel, StartKeyframeBecomesATrackAndTheSentinelDoesNot) {
   const auto sentinel_res = read_prproj_model_xml(sentinel);
   ASSERT_TRUE(sentinel_res.has_value()) << sentinel_res.error().message;
   EXPECT_TRUE(sentinel_res.value().keyframe_tracks.empty());
+}
+
+
+TEST(InterchangePrprojModel, FixturePropertiesAreRealAndMeasured) {
+  // The property pass proven on the fixture itself, not only on hand-written
+  // XML. The numbers are this reader's output on tests/fixtures/test.prproj,
+  // measured after the pass learned to read the file's own parameter forms:
+  // a component lists its parameters under <Params> as
+  // <Param Index="n" ObjectRef="m"/>, and the referenced AudioComponentParam
+  // element carries the fields. The fixture states 14 such parameters:
+  // Balance four times (CurrentValue 0.5, StartKeyframe at the not-animated
+  // sentinel), Volume five times (UnitsString dB, UpperBound
+  // 5.6234130859375, no current value) and Mute five times.
+  //
+  // Tracks are zero, and that is the fixture's own statement, not a reader
+  // gap: every StartKeyframe in the file sits at the sentinel position
+  // -91445760000000000 ticks, every IsTimeVarying is false and every
+  // KeyframeSetSize is 0, so the file contains no animated parameter. The
+  // non-sentinel path that creates a track is proven by
+  // StartKeyframeBecomesATrackAndTheSentinelDoesNot above.
+  const std::vector<std::uint8_t> bytes = read_fixture_bytes("test.prproj");
+  const auto res = read_prproj_model(bytes);
+  ASSERT_TRUE(res.has_value()) << res.error().message;
+  const prproj_model& model = res.value();
+
+  EXPECT_EQ(model.object_count(), kFixtureObjects);
+
+  std::size_t property_count = 0;
+  std::size_t time_varying_count = 0;
+  std::size_t balance_count = 0;
+  std::size_t volume_count = 0;
+  for (const project::object& object : model.objects.objects()) {
+    property_count += object.properties.size();
+    for (const auto& [id, entry] : object.properties.entries()) {
+      (void)id;
+      if (entry.definition.time_varying) {
+        time_varying_count += 1;
+      }
+      // Balance: control type 2, stated value 0.5.
+      if (entry.definition.control == 2U &&
+          entry.value.kind() == project::value_kind::real &&
+          entry.value.as_real() == 0.5) {
+        balance_count += 1;
+      }
+      // Volume: decibel units and the file's own upper bound, value unstated.
+      if (entry.definition.units == "dB") {
+        volume_count += 1;
+        EXPECT_TRUE(entry.definition.bounds.has_upper);
+        EXPECT_DOUBLE_EQ(entry.definition.bounds.upper, 5.6234130859375);
+        EXPECT_EQ(entry.value.kind(), project::value_kind::none);
+      }
+    }
+  }
+  EXPECT_GT(property_count, 0U);
+  EXPECT_EQ(property_count, 14U);
+  EXPECT_EQ(balance_count, 4U);
+  EXPECT_EQ(volume_count, 5U);
+  EXPECT_EQ(time_varying_count, 0U);
+  EXPECT_TRUE(model.keyframe_tracks.empty());
+}
+
+TEST(InterchangePrprojModel, ParameterIdAsChildElementBecomesAProperty) {
+  // The child-element form of ParameterID, which real files state: the id
+  // is a <ParameterID> element inside the parameter element, not an
+  // attribute on it.
+  const std::string xml =
+      "<PremiereData Version=\"3\">"
+      "<VideoComponentParam ObjectID=\"6\" "
+      "ClassID=\"a714635e-a628-4b27-9d59-77eba47dbc1a\">"
+      "<Param><ParameterID>17</ParameterID>"
+      "<ParameterControlType>2</ParameterControlType>"
+      "<CurrentValue>42.5</CurrentValue>"
+      "<StartKeyframe>508032000000,42.5,0,0,0,0,0,0</StartKeyframe>"
+      "</Param></VideoComponentParam></PremiereData>";
+  const auto res = read_prproj_model_xml(xml);
+  ASSERT_TRUE(res.has_value()) << res.error().message;
+  const prproj_model& model = res.value();
+  ASSERT_EQ(model.object_count(), 1U);
+  const project::property_set::entry* entry =
+      model.objects.at(0).properties.find(project::property_id{17U});
+  ASSERT_NE(entry, nullptr);
+  EXPECT_DOUBLE_EQ(entry->value.as_real(), 42.5);
+  // A non-sentinel StartKeyframe makes the property time-varying even
+  // though the file states no IsTimeVarying at all.
+  EXPECT_TRUE(entry->definition.time_varying);
+  ASSERT_EQ(model.keyframe_tracks.size(), 1U);
+  EXPECT_EQ(model.keyframe_tracks[0].track.keys()[0].ticks, 508032000000LL);
 }
 
 TEST(InterchangePrprojModel, ReadsAreStableAcrossTwoPasses) {
