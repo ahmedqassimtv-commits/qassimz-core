@@ -416,7 +416,7 @@ TEST(PluginHalation, SixteenBitFrameGlowsInTheSamePlace) {
   for (std::uint32_t y = kCentre - kBlockHalfWidth; y <= kHighlightEdge; ++y) {
     for (std::uint32_t x = kCentre - kBlockHalfWidth; x <= kHighlightEdge; ++x) {
       const std::size_t base = ((static_cast<std::size_t>(y) * kFrame.width) + x) * 8U;
-      for (std::uint32_t channel = 0; channel < 3U; ++channel) {
+      for (std::size_t channel = 0; channel < 3U; ++channel) {
         wide[base + (channel * 2U)] = 0xFFU;
         wide[base + (channel * 2U) + 1U] = 0xFFU;
       }

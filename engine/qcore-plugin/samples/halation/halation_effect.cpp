@@ -103,15 +103,25 @@ struct frame_bytes {
   }
 };
 
-void store(uint8_t* row, size_t component_index, float value, bool wide) {
-  const float clamped = clamp01(value);
-  if (!wide) {
-    row[component_index] = static_cast<uint8_t>(lroundf(clamped * 255.0F));
+struct component_write {
+  size_t index;
+  float value;
+};
+
+struct row_sink {
+  uint8_t* row;
+  bool wide;
+};
+
+void store(const row_sink& sink, const component_write& write) {
+  const float clamped = clamp01(write.value);
+  if (!sink.wide) {
+    sink.row[write.index] = static_cast<uint8_t>(lroundf(clamped * 255.0F));
     return;
   }
   const uint16_t wide_value = static_cast<uint16_t>(lroundf(clamped * 65535.0F));
-  row[component_index * 2U] = static_cast<uint8_t>(wide_value & 0xFFU);
-  row[component_index * 2U + 1U] = static_cast<uint8_t>(wide_value >> 8U);
+  sink.row[write.index * 2U] = static_cast<uint8_t>(wide_value & 0xFFU);
+  sink.row[write.index * 2U + 1U] = static_cast<uint8_t>(wide_value >> 8U);
 }
 
 int32_t describe_params(qcore_plugin_param_def* out, uint32_t* count) {
@@ -316,10 +326,11 @@ int32_t render_halation(const qcore_plugin_allocator_v1* allocator,
       const float red = to_linear(clamp01(source.load(index))) + (glow * kTintRed);
       const float green = to_linear(clamp01(source.load(index + 1U))) + (glow * kTintGreen);
       const float blue = to_linear(clamp01(source.load(index + 2U))) + (glow * kTintBlue);
-      store(target, index, to_encoded(red), wide);
-      store(target, index + 1U, to_encoded(green), wide);
-      store(target, index + 2U, to_encoded(blue), wide);
-      store(target, index + 3U, source.load(index + 3U), wide);
+      const row_sink sink{target, wide};
+      store(sink, {index, to_encoded(red)});
+      store(sink, {index + 1U, to_encoded(green)});
+      store(sink, {index + 2U, to_encoded(blue)});
+      store(sink, {index + 3U, source.load(index + 3U)});
     }
   }
 
