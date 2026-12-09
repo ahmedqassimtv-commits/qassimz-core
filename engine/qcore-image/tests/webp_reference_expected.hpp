@@ -37,6 +37,16 @@ inline constexpr webp_reference_case kWebpReferenceCases[] = {
     {"ref_lossless_rgb_41x27.webp", 41U, 27U, 0xa938e8ab49d0300bULL},
     {"ref_lossless_alpha_17x13.webp", 17U, 13U, 0x3361de084b5be8adULL},
     {"ref_lossless_alpha_15x16.webp", 15U, 16U, 0x4cb867755b4822c0ULL},
+    {"cc0_1_q10.webp", 640U, 360U, 0xd57b263c818eccdfULL},
+    {"cc0_1_q50.webp", 640U, 360U, 0xa671f8265e6698efULL},
+    {"cc0_1_q90.webp", 640U, 360U, 0xb07d6d8cd0c8c69dULL},
+    {"cc0_2_q10.webp", 640U, 554U, 0x5c9b6458da57520dULL},
+    {"cc0_2_q50.webp", 640U, 554U, 0x78877623b687e6f1ULL},
+    {"cc0_2_q90.webp", 640U, 554U, 0xd5e81c2808053371ULL},
+    {"cc0_4_q10.webp", 640U, 426U, 0x9dd502f746a02dd9ULL},
+    {"cc0_4_q50.webp", 640U, 426U, 0x2330fb1b615eee09ULL},
+    {"cc0_4_q90.webp", 640U, 426U, 0x4613c23b232d0733ULL},
+    {"crop0_q10.webp", 200U, 150U, 0xdef98df79327f619ULL},
 };
 
 // A VP8 payload cut short inside the bitstream, with the RIFF and chunk

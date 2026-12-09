@@ -686,6 +686,7 @@ void predict_b_block(int mode, const b_neighbors& n, std::uint8_t* dst, int stri
 struct mb_info {
     int segment = 0;
     bool skip = false;
+    bool has_coeffs = false;
     int y_mode = 0;
     int uv_mode = 0;
     std::array<int, 16> b_modes{};
@@ -1114,7 +1115,11 @@ void filter_row(frame_planes& planes, const frame_header& header,
             const filter_params params = make_filter_params(level, header);
             const int y0 = mb_y * 16;
             const int cy0 = mb_y * 8;
-            const bool filter_subblocks = mb.y_mode == 4 || !mb.skip;
+            // RFC 6386 section 15.1: the internal edges are filtered when the
+            // macroblock is intra 4x4, or when it carries at least one non-zero
+            // coefficient. A macroblock whose coded skip flag is 0 still counts
+            // as skipped for filtering if every coefficient decoded to zero.
+            const bool filter_subblocks = mb.y_mode == 4 || mb.has_coeffs;
             if (header.filter_type == 1) {
                 if (mb_x > 0) {
                     simple_filter_vertical(planes.y, {planes.y_stride, x0, y0, 16}, params.mbedge_limit);
@@ -1217,6 +1222,18 @@ std::vector<std::uint8_t> yuv_to_rgba(const frame_planes& planes, std::uint32_t 
         }
     }
     return rgba;
+}
+
+template <typename Blocks>
+bool any_nonzero(const Blocks& blocks) {
+    for (const auto& block : blocks) {
+        for (const int coeff : block) {
+            if (coeff != 0) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 mb_info parse_mb_info(bool_decoder& decoder, const frame_header& header,
@@ -1494,6 +1511,7 @@ result<std::vector<std::uint8_t>> decode_vp8(std::span<const std::uint8_t> bitst
                 contexts.left_u.fill(0);
                 contexts.left_v.fill(0);
             }
+            mb.has_coeffs = any_nonzero(y_coeffs) || any_nonzero(u_coeffs) || any_nonzero(v_coeffs);
             reconstruct_mb(planes, mb, mb_x, mb_y, mb_w, y_coeffs, u_coeffs, v_coeffs);
             mbs.push_back(mb);
         }
