@@ -593,6 +593,170 @@ bool point_in_polygon(const std::vector<std::pair<double, double>>& pts,
   return inside;
 }
 
+// ORDER 66 follow-up (image audit): the renderer walks the document with one
+// forward tag scan and no element stack, so a document whose tags never close
+// used to render whatever the scan reached. A file cut short became a small
+// image, and an unbalanced one silently lost every element after the bad tag.
+// The tree is validated once, before any pixels are produced. Only structure
+// is checked: unknown elements and attributes, missing optional attributes,
+// comments, CDATA and processing instructions all stay accepted, because they
+// are legitimately optional or ignorable and are not evidence of a broken file.
+enum class svg_tree_state : std::uint8_t { complete, truncated, malformed };
+
+bool svg_is_space(char c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
+std::string_view svg_trim(std::string_view s) {
+  std::size_t first = 0U;
+  while (first < s.size() && svg_is_space(s[first])) {
+    ++first;
+  }
+  std::size_t last = s.size();
+  while (last > first && svg_is_space(s[last - 1U])) {
+    --last;
+  }
+  return s.substr(first, last - first);
+}
+
+// Walks every tag and keeps the element stack. `detail` receives the reason a
+// refusal happened, for the error message; it is never shown on success.
+svg_tree_state validate_svg_tree(std::string_view xml, std::string& detail) {
+  constexpr std::size_t kNone = std::string_view::npos;
+  std::vector<std::string_view> open;
+  bool root_closed = false;
+  std::size_t pos = 0U;
+  while (pos < xml.size()) {
+    const std::size_t lt = xml.find('<', pos);
+    if (lt == kNone) {
+      break;  // Trailing text after the last tag is not part of the tree.
+    }
+    if (xml.compare(lt, 4U, "<!--") == 0) {
+      const std::size_t end = xml.find("-->", lt + 4U);
+      if (end == kNone) {
+        detail = "it ends inside a comment";
+        return svg_tree_state::truncated;
+      }
+      pos = end + 3U;
+      continue;
+    }
+    if (xml.compare(lt, 9U, "<![CDATA[") == 0) {
+      const std::size_t end = xml.find("]]>", lt + 9U);
+      if (end == kNone) {
+        detail = "it ends inside a CDATA section";
+        return svg_tree_state::truncated;
+      }
+      pos = end + 3U;
+      continue;
+    }
+    if (xml.compare(lt, 2U, "<?") == 0) {
+      const std::size_t end = xml.find("?>", lt + 2U);
+      if (end == kNone) {
+        detail = "it ends inside a processing instruction";
+        return svg_tree_state::truncated;
+      }
+      pos = end + 2U;
+      continue;
+    }
+    if (xml.compare(lt, 2U, "<!") == 0) {
+      // DOCTYPE and other declarations, including an internal subset.
+      std::size_t end = lt + 2U;
+      int subset = 0;
+      for (; end < xml.size(); ++end) {
+        const char c = xml[end];
+        if (c == '[') {
+          ++subset;
+        } else if (c == ']' && subset > 0) {
+          --subset;
+        } else if (c == '>' && subset == 0) {
+          break;
+        }
+      }
+      if (end >= xml.size()) {
+        detail = "it ends inside a declaration";
+        return svg_tree_state::truncated;
+      }
+      pos = end + 1U;
+      continue;
+    }
+    if (xml.compare(lt, 2U, "</") == 0) {
+      const std::size_t gt = xml.find('>', lt + 2U);
+      if (gt == kNone) {
+        detail = "it ends inside a closing tag";
+        return svg_tree_state::truncated;
+      }
+      const std::string_view name = svg_trim(xml.substr(lt + 2U, gt - lt - 2U));
+      if (open.empty()) {
+        detail = "a closing </" + std::string(name) + "> has no open element";
+        return svg_tree_state::malformed;
+      }
+      if (open.back() != name) {
+        detail = "a closing </" + std::string(name) + "> does not close <" +
+                 std::string(open.back()) + ">";
+        return svg_tree_state::malformed;
+      }
+      open.pop_back();
+      if (open.empty()) {
+        root_closed = true;
+      }
+      pos = gt + 1U;
+      continue;
+    }
+    // Start tag: find the '>' that ends it, ignoring one inside a quoted
+    // attribute value, and remember an unterminated quote as truncation.
+    std::size_t gt = lt + 1U;
+    char quote = '\0';
+    for (; gt < xml.size(); ++gt) {
+      const char c = xml[gt];
+      if (quote != '\0') {
+        if (c == quote) {
+          quote = '\0';
+        }
+      } else if (c == '"' || c == '\'') {
+        quote = c;
+      } else if (c == '>') {
+        break;
+      }
+    }
+    if (gt >= xml.size()) {
+      detail = quote != '\0' ? "it ends inside an attribute value"
+                             : "it ends inside a tag";
+      return svg_tree_state::truncated;
+    }
+    std::size_t name_end = lt + 1U;
+    while (name_end < gt && !svg_is_space(xml[name_end]) && xml[name_end] != '/') {
+      ++name_end;
+    }
+    const std::string_view name = xml.substr(lt + 1U, name_end - lt - 1U);
+    if (name.empty()) {
+      detail = "it has a tag with no name";
+      return svg_tree_state::malformed;
+    }
+    std::size_t last = gt;
+    while (last > lt + 1U && svg_is_space(xml[last - 1U])) {
+      --last;
+    }
+    const bool self_closing = last > lt + 1U && xml[last - 1U] == '/';
+    if (open.empty() && root_closed) {
+      detail = "it has more than one root element";
+      return svg_tree_state::malformed;
+    }
+    if (self_closing) {
+      if (open.empty()) {
+        root_closed = true;
+      }
+    } else {
+      open.push_back(name);
+    }
+    pos = gt + 1U;
+  }
+  if (!open.empty()) {
+    detail = "it ends before <" + std::string(open.back()) + "> is closed";
+    return svg_tree_state::truncated;
+  }
+  return svg_tree_state::complete;
+}
+
 }  // namespace
 
 qcore::result<image_document> import_svg(std::span<const std::uint8_t> bytes) {
@@ -603,20 +767,23 @@ qcore::result<image_document> import_svg(std::span<const std::uint8_t> bytes) {
         errors::kBadFormat, "input does not contain an <svg> root element",
         "image"));
   }
-  // ORDER 66: a document that never closes its root element, or that ends in
-  // the middle of a tag, was cut short. Rasterizing whatever survived returns
-  // a small image for a truncated file, which is silently wrong data, so the
-  // document is refused instead.
-  if (xml.find("</svg") == std::string::npos) {
+  // ORDER 66 follow-up: malformed structure is a file-level refusal. A
+  // document that ends before its tree is complete is truncated
+  // (kTruncatedDocument, which decode() maps to kImageTruncatedFile); one
+  // whose tags are complete but do not nest is a bad format. Either way it is
+  // refused rather than rasterized, so a cut-short file never comes back as a
+  // small image and an unbalanced one never silently loses elements.
+  std::string tree_detail;
+  const svg_tree_state tree = validate_svg_tree(xml, tree_detail);
+  if (tree == svg_tree_state::truncated) {
     return qcore::result<image_document>::err(qcore::make_error(
-        errors::kBadFormat, "SVG document is truncated: no closing </svg>",
+        errors::kTruncatedDocument, "SVG document is truncated: " + tree_detail,
         "image"));
   }
-  const std::size_t last_tag = xml.rfind('<');
-  if (last_tag != std::string::npos &&
-      xml.find('>', last_tag) == std::string::npos) {
+  if (tree == svg_tree_state::malformed) {
     return qcore::result<image_document>::err(qcore::make_error(
-        errors::kBadFormat, "SVG document is truncated: it ends inside a tag",
+        errors::kBadFormat,
+        "SVG document is not a complete element tree: " + tree_detail,
         "image"));
   }
 
