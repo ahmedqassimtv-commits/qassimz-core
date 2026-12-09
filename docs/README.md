@@ -57,6 +57,7 @@ before work starts, and several explicitly reject the thing they studied.
 | [`QCORE_MEMORY_ARCHITECTURE.md`](QCORE_MEMORY_ARCHITECTURE.md) | Per-subsystem memory attribution first; an allocator only against a measured baseline. |
 | [`QCORE_SCHEDULING_AND_COST_MODEL.md`](QCORE_SCHEDULING_AND_COST_MODEL.md) | A placement rule for pump-thread versus worker work. |
 | [`QCORE_EXECUTION_GRAPH_PROPOSAL.md`](QCORE_EXECUTION_GRAPH_PROPOSAL.md) | Why an execution graph is deferred, and the trigger that would justify one. |
+| [`ORDER-65.md`](ORDER-65.md) | ORDER 65 spec (record, not a decision): target L0-L5 layering, plugin host and ABI, property and project model, staged build plan. |
 | [`QCORE_ANE_RESEARCH_ADAPTATION.md`](QCORE_ANE_RESEARCH_ADAPTATION.md) | Which performance-engineering ideas from Apple Neural Engine research transfer to a Windows engine. Ideas only; no code was reused. |
 
 ## Format coverage
@@ -66,6 +67,7 @@ before work starts, and several explicitly reject the thing they studied.
 | [`QDT_ADOBE_FORMAT_COVERAGE.md`](QDT_ADOBE_FORMAT_COVERAGE.md) | The format coverage table, the Photoshop-class target, the porting posture, the strict no-silent-loss rule, and the corpus and round-trip requirements. |
 | [`FILMCRAFT_STAGE3_INVENTORY.md`](FILMCRAFT_STAGE3_INVENTORY.md) | ORDER 64 Stage 3: the inventory gate for `engine/qcore-filmcraft`, listing exactly what `qcore-image` decodes and encodes today, and the three contradictions with the order that need an owner decision before Stage 4. |
 | [`QDT_V1_FORMAT.md`](QDT_V1_FORMAT.md) | The container format itself (see normative documents). |
+| [`FEATURES.md`](FEATURES.md) | Engine feature inventory (record, not a decision): what each existing module does today, with planned modules marked planned. |
 
 ## Instructions for the executing agent
 
