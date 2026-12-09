@@ -456,6 +456,9 @@ class host {
   // host posts for it.
   void simulate_web_message_for_test(std::string raw);
   std::string last_bridge_reply_for_test() const;
+  // The reply the host posted for that envelope id, or empty. last_* above is
+  // only the newest reply, and a loaded page's own traffic overwrites it.
+  std::string bridge_reply_for_id_for_test(const std::string& id) const;
   // Test seam (D-09): notes a degradation exactly like the
   // internal producers do.
   void note_degradation_for_test(std::string reason) {

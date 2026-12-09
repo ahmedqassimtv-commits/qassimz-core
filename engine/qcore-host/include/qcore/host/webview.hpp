@@ -66,9 +66,13 @@ inline constexpr int kErrorWebView2RuntimeTooOld = 9002;
 // Blank-page residual case (accepted, PR C decision 5): with
 // IsBuiltInErrorPageEnabled pinned FALSE, a navigation failure shows
 // a blank page instead of Edge's error page. The covered paths:
-// on_navigation_completed navigates to ui/fallback.html once on
-// initial-navigation failure, and renderer/process failures go
-// through the recovery FSM to the same fallback. The residual case
+// on_navigation_completed reports the first failure to
+// webview_options::on_ui_load_failed and then navigates to
+// ui/fallback.html once, and renderer/process failures go through the
+// recovery FSM to the same fallback. The dialog is what covers the case
+// the fallback page cannot: a folder the browser process cannot read at
+// all, where the fallback page fails to load for the same reason. The
+// residual case
 // is a mid-session pure navigation failure with no process failure,
 // reachable only if the local UI files vanish mid-session
 // (navigation is mapped-host-only). It is accepted and documented
@@ -91,6 +95,29 @@ struct host_folder_mapping {
   std::filesystem::path folder;      // absolute; must exist at create()
 };
 
+// The facts a failed UI load hands to the app, so the app can report them on
+// a surface that does not depend on the web content that just failed. A page
+// served by the same virtual host and the same folder cannot explain that
+// folder failing to load: that is precisely the failure it was meant to
+// explain. So the first failure goes to a native dialog through
+// webview_options::on_ui_load_failed, and the HTML fallback is left to
+// failures that happen once the first page is up.
+struct ui_load_failure {
+  std::string reason;        // stable token: "navigation_failed"
+  std::string home_url;      // the URL the first navigation asked for
+  std::string ui_folder;     // the folder the virtual host serves, UTF-8
+  std::string ui_source;     // where those assets were staged from, UTF-8
+  std::string path_verdict;  // the app's classification of ui_source
+  // The browser's own error code for the failed navigation, as a decimal
+  // string, and the SDK's name for it (e.g. "16" and
+  // "HOST_NAME_NOT_RESOLVED"). "unavailable" when the event args refused the
+  // read. This is the value that separates a host the browser could not
+  // resolve from one it reached and refused.
+  std::string web_error_status;
+  std::string web_error_status_name;
+  std::string log_file;      // the app's log file, UTF-8 (empty when none)
+};
+
 struct webview_options {
   security_policy security;
   std::filesystem::path ui_folder;         // local UI assets (verified at startup)
@@ -99,6 +126,23 @@ struct webview_options {
   // where the trace is instead of only showing a blank window. Empty when
   // the app keeps no file log; the fallback page then prints a dash.
   std::filesystem::path log_file_path;
+  // Where `ui_folder` was staged from, when the app copies its assets out of
+  // a folder it does not control (FontDraft does: the archive can be unpacked
+  // anywhere, including a OneDrive folder with a non-ASCII name). Reported
+  // beside the folder actually served, so a report carries both paths. Empty
+  // when the UI is served from where it ships.
+  std::filesystem::path ui_source_folder;
+  // The app's own classification of ui_source_folder (FontDraft: "ascii-local",
+  // "non-ascii: <component>", "reparse: <component>", "unc", "missing").
+  // Carried verbatim into the log line, the fallback page and the dialog; the
+  // host does not interpret it.
+  std::string ui_path_verdict;
+  // Invoked ONCE when the first UI load fails, on the thread that delivers
+  // WebView2 callbacks (the UI thread), BEFORE the fallback page is attempted.
+  // The app shows a native dialog from here: a message box comes from the
+  // process, not from web content, so it cannot be blocked by the thing that
+  // broke. Empty when the app has nothing to show.
+  std::function<void(const ui_load_failure&)> on_ui_load_failed;
   // ORDER 66 Stage C. Empty by default, so every existing app is unchanged.
   // Mapped with COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW: a font fetch
   // from the UI origin to another virtual host is a cross-origin request,

@@ -5,8 +5,10 @@ find_package(GTest CONFIG REQUIRED)
 add_executable(fontdraft-tests
   test_fonts_bridge.cpp
   test_fonts_activation.cpp
+  test_ui_staging.cpp
   ../src/fonts_bridge.cpp
   ../src/fonts_activation.cpp
+  ../src/ui_staging.cpp
 )
 target_include_directories(fontdraft-tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../src
@@ -19,6 +21,9 @@ target_compile_definitions(fontdraft-tests PRIVATE
 target_link_libraries(fontdraft-tests PRIVATE
   qcore-fonts
   qcore-json
+  # ui_staging verifies every copied asset with SHA-256 (portable
+  # implementation on Linux, CNG on Windows).
+  qcore-security
   GTest::gtest
   GTest::gtest_main
 )

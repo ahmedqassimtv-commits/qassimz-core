@@ -7,7 +7,7 @@ durable storage underneath.
 
 ![QASSIMZ Core engine architecture: ten libraries in seven dependency bands, three apps on top, and the parts that do not exist yet](docs/engine-map.png)
 
-**Version 0.3.0** · tree at `main` · **961** tests on Linux, **1370** on Windows, every count pinned in
+**Version 0.3.0** · tree at `main` · **971** tests on Linux, **1380** on Windows, every count pinned in
 `.github/scripts/expected_counts.json` · **17** CI jobs plus the engine-register gate.
 
 ## What this repository is
@@ -33,7 +33,7 @@ Dependencies point one way, upwards. A library may use anything below it and not
 | 06 | `qassimz-host` | The shipping application: window, bridge handlers, single-instance handoff, document open, crash notice. Windows only. | — | 56 cases, 11 suites |
 | 06 | `qassimz-ipc-worker` | The isolated process. Answers `worker.ping`, `worker.shutdown` and `image.open_document`. Windows only. | — | 13 cases, 4 suites |
 | 06 | `qassimz-smoke` | Manual GAP-02 verification binary. Built, never shipped, never run by CI. | — | none |
-| 06 | `fontdraft` | FontDraft, the fonts app: the Win32 and WebView2 host for the font panel, with index fetch, store and activation. Windows only. | — | 12 cases, 2 suites |
+| 06 | `fontdraft` | FontDraft, the fonts app: the Win32 and WebView2 host for the font panel, with index fetch, store and activation. Windows only. | — | 22 cases, 3 suites |
 | 05 | `qcore-host` | Win32 window, locked-down WebView2, bridge protocol, lifecycle and recovery machines, storage runtime, worker supervisor. Windows only. | 11 | 378 cases, 67 suites |
 | 05 | `qcore-plugin` | The plugin boundary: one ABI, a registry, a loader, two built-in adapters and a sample plugin. | 7 | 59 cases, 7 suites |
 | 04 | `qcore-image` | Layered document model, ten image formats, pixel formats, ICC reader, colour transform. | 15 | 122 cases, 19 suites |
@@ -131,10 +131,10 @@ cmake --preset linux-gcc-debug && ctest --preset linux-gcc-debug
 
 | Report | Tests |
 |---|---|
-| `linux-gcc-debug`, `linux-gcc-asan` | 961 each |
-| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1370 each |
-| `windows-msvc-asan` | 1368 |
-| Portable suites pinned by name | 133 |
+| `linux-gcc-debug`, `linux-gcc-asan` | 971 each |
+| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1380 each |
+| `windows-msvc-asan` | 1378 |
+| Portable suites pinned by name | 134 |
 
 Windows ASan is two short by design: the diagnostics Arabic-path crash test and the security
 secret-leak canary are both excluded under ASan, because its vectored exception handler intercepts

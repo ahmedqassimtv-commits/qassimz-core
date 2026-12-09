@@ -1464,10 +1464,12 @@ TEST(ActivationHostWin32, PendingDocumentSurvivesReloadUntilAck) {
     host_instance->simulate_web_message_for_test(
         "{\"v\":1,\"id\":\"" + id + "\",\"type\":\"" + type +
         "\",\"payload\":{}}");
+    // By id, not by "the newest reply": the loaded page sends its own
+    // startup traffic and overwrites the single-slot seam.
     return wait_for_state(
         [&] {
-          out_reply = host_instance->last_bridge_reply_for_test();
-          return out_reply.find("\"" + id + "\"") != std::string::npos;
+          out_reply = host_instance->bridge_reply_for_id_for_test(id);
+          return !out_reply.empty();
         },
         10);
   };

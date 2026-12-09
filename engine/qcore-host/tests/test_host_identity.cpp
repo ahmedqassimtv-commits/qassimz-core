@@ -406,7 +406,8 @@ TEST(HostLifecycleWin32, BridgeShutdownDeliversReply) {
   ASSERT_NE(shared->retired, nullptr);
   EXPECT_EQ(shared->exit_code.load(std::memory_order_acquire),
             qcore::host::kExitClean);
-  const std::string& reply = shared->retired->last_bridge_reply_for_test();
+  const std::string reply =
+      shared->retired->bridge_reply_for_id_for_test("d08-1");
   EXPECT_NE(reply.find("d08-1"), std::string::npos) << reply;
   EXPECT_NE(reply.find("shutting_down"), std::string::npos) << reply;
 }
