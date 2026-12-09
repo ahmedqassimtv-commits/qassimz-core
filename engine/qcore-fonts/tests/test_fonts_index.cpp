@@ -49,19 +49,21 @@ using qcore::fonts::parse_index;
   return parsed.value();
 }
 
+void remove_tree(const std::filesystem::path& path) noexcept {
+  std::error_code ec;
+  std::filesystem::remove_all(path, ec);
+}
+
 class temp_dir {
  public:
   temp_dir() {
-    path_ = std::filesystem::temp_directory_path() /
-            ("qcore-fonts-test-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + "-" +
+    path_ = std::filesystem::path(::testing::TempDir()) /
+            ("qcore-fonts-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + "-" +
              std::to_string(counter_++));
     std::filesystem::remove_all(path_);
     std::filesystem::create_directories(path_);
   }
-  ~temp_dir() {  // NOLINT(bugprone-exception-escape) -- remove_all with an error_code does not throw; the implicit noexcept is what the pinned 22.1.8 reports
-    std::error_code ec;
-    std::filesystem::remove_all(path_, ec);
-  }
+  ~temp_dir() noexcept { remove_tree(path_); }
   temp_dir(const temp_dir&) = delete;
   temp_dir& operator=(const temp_dir&) = delete;
   temp_dir(temp_dir&&) = delete;

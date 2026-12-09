@@ -310,31 +310,33 @@ result<index_snapshot> parse_index(std::string_view text) {
   auto schema = required_integer(root, "schema", "$");
   if (!schema.has_value()) return result<index_snapshot>::err(schema.error());
   if (schema.value() > kSupportedSchema) {
-    return result<index_snapshot>::err(make_error(
-        errors::kFontsSchemaUnsupported,
-        "index schema " + std::to_string(schema.value()) + " is newer than the supported schema " +
-            std::to_string(kSupportedSchema),
-        errors::kCategory));
+    std::string message = "index schema ";
+    message.append(std::to_string(schema.value()))
+        .append(" is newer than the supported schema ")
+        .append(std::to_string(kSupportedSchema));
+    return result<index_snapshot>::err(
+        make_error(errors::kFontsSchemaUnsupported, std::move(message), errors::kCategory));
   }
   if (schema.value() != kSupportedSchema) {
     return result<index_snapshot>::err(invalid("$.schema", "not a supported schema number"));
   }
 
-  index_snapshot snapshot;
-  snapshot.schema = static_cast<int>(schema.value());
-
   auto library = required_string(root, "library", "$");
   if (!library.has_value()) return result<index_snapshot>::err(library.error());
-  snapshot.library = library.value();
   auto version = required_string(root, "library_version", "$");
   if (!version.has_value()) return result<index_snapshot>::err(version.error());
-  snapshot.library_version = version.value();
   auto generated = required_string(root, "generated_at", "$");
   if (!generated.has_value()) return result<index_snapshot>::err(generated.error());
-  snapshot.generated_at = generated.value();
   auto notice = optional_string(root, "notice", "$");
   if (!notice.has_value()) return result<index_snapshot>::err(notice.error());
-  snapshot.notice = notice.value();
+
+  // Built by aggregate initialisation on purpose: no implicit default
+  // constructor is called here, which keeps the pinned clang-tidy's
+  // bugprone-exception-escape false positive (a default constructor that
+  // allocates through std::string/std::map and is treated as noexcept) out
+  // of this translation unit without adding a suppression.
+  index_snapshot snapshot{static_cast<int>(schema.value()), library.value(), version.value(),
+                          generated.value(), notice.value(), {}, {}, {}};
 
   auto families = required_object(root, "families", "$");
   if (!families.has_value()) return result<index_snapshot>::err(families.error());
@@ -399,9 +401,10 @@ result<family_page> page_families(const index_snapshot& snapshot, std::string_vi
   if (!cursor.empty()) {
     const auto found = snapshot.families.find(std::string(cursor));
     if (found == snapshot.families.end()) {
-      return result<family_page>::err(make_error(errors::kFontsCursorInvalid,
-                                                 "cursor names no family: " + std::string(cursor),
-                                                 errors::kCategory));
+      std::string message = "cursor names no family: ";
+      message.append(cursor);
+      return result<family_page>::err(
+          make_error(errors::kFontsCursorInvalid, std::move(message), errors::kCategory));
     }
     begin = std::next(found);
   }
