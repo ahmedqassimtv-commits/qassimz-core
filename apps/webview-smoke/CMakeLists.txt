@@ -29,7 +29,9 @@ add_custom_command(TARGET webview-smoke POST_BUILD
 
 add_test(NAME webview-smoke COMMAND webview-smoke)
 set_tests_properties(webview-smoke PROPERTIES
-  TIMEOUT 120
+  # Three navigations, each with a 30 s budget: about:blank, the mapped
+  # folder root, and the mapped index.html.
+  TIMEOUT 200
   # The runner has no interactive desktop. The test creates a hidden window and
   # never shows it, so it does not need one; the property records that nothing
   # here depends on a visible session.

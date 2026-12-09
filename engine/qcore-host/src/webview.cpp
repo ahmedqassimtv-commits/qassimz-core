@@ -73,6 +73,15 @@ std::string home_url(const security_policy& policy) {
   return mapped_origin(policy) + "/";
 }
 
+// The document the host actually loads. A virtual-host mapping serves files
+// from a folder; it does not resolve a directory to index.html the way a web
+// server does, so a navigation to the folder root asks for a directory and
+// WebView2 answers it with a generic failure and no specific status. The
+// first navigation therefore names the file.
+std::string home_document_url(const security_policy& policy) {
+  return home_url(policy) + "index.html";
+}
+
 // Name of the safe-fallback page under ui_folder (§6.4).
 constexpr std::wstring_view kFallbackFileName = L"fallback.html";
 
@@ -168,7 +177,7 @@ std::string fallback_query(const webview_options& options) {
   query += percent_encode(
       detail::path_to_utf8(options.ui_folder).value_or("<unrepresentable>"));
   query += "&home=";
-  query += percent_encode(home_url(options.security));
+  query += percent_encode(home_document_url(options.security));
   query += "&log=";
   query += percent_encode(
       detail::path_to_utf8(options.log_file_path).value_or(""));
@@ -397,7 +406,7 @@ class webview_adapter : public webview {
   }
 
   qcore::result<void> navigate_home() override {
-    return navigate_to(home_url(options_.security));
+    return navigate_to(home_document_url(options_.security));
   }
 
   qcore::result<void> reload() override {
@@ -524,6 +533,9 @@ class webview_adapter : public webview {
                         qcore::errors::kInvalidArgument);
     }
     const HRESULT hr = core_->Navigate(wide.value().c_str());
+    if (SUCCEEDED(hr)) {
+      last_navigation_url_ = url;
+    }
     if (FAILED(hr)) {
       return qcore::result<void>::err(
           detail::hresult_to_error(hr, "Navigate"));
@@ -1509,6 +1521,7 @@ class webview_adapter : public webview {
               {{"success", success == TRUE ? "true" : "false"},
                {"web_error_status", web_status_text},
                {"web_error_status_name", web_status_name},
+               {"url", last_navigation_url_},
                {"phase", ready_signalled_ ? "after_startup" : "first"}});
       if (success == TRUE) {
         signal_ready();
@@ -1523,10 +1536,10 @@ class webview_adapter : public webview {
       // symptom is a blank window, so record what the host actually knows:
       // the URL it asked for, the ui folder it resolved, where that folder
       // was staged from, and the app's verdict on the source path. The
-      // WebView2 SDK pinned here (1.0.4370.26) has no get_WebErrorStatus, so
-      // the browser's own error code is not available; these facts separate a
-      // path problem from a WebView2 problem, and they are printed on the
-      // fallback page.
+      // The pinned SDK (1.0.4370.26) has had get_WebErrorStatus since
+      // 0.9.430, so the browser's own code is recorded above; these facts
+      // separate a path problem from a WebView2 problem, and they are
+      // printed on the fallback page.
       const std::string diagnostics = fallback_query(options_);
       const std::string ui_folder_text =
           detail::path_to_utf8(options_.ui_folder)
@@ -1537,7 +1550,7 @@ class webview_adapter : public webview {
           detail::path_to_utf8(options_.log_file_path).value_or("");
       log_msg(qcore::logging::level::warning,
               "initial navigation failed",
-              {{"url", home_url(options_.security)},
+              {{"url", home_document_url(options_.security)},
                {"ui_folder", ui_folder_text},
                {"ui_source", ui_source_text},
                {"path_verdict", options_.ui_path_verdict},
@@ -1554,7 +1567,7 @@ class webview_adapter : public webview {
           try {
             ui_load_failure failure;
             failure.reason = "navigation_failed";
-            failure.home_url = home_url(options_.security);
+            failure.home_url = home_document_url(options_.security);
             failure.ui_folder = ui_folder_text;
             failure.ui_source = ui_source_text;
             failure.path_verdict = options_.ui_path_verdict;
@@ -1576,10 +1589,12 @@ class webview_adapter : public webview {
             options_.ui_folder / std::filesystem::path(kFallbackFileName);
         std::error_code ec;
         if (std::filesystem::exists(fallback, ec) && !ec) {
+          const std::string fallback_url =
+              home_url(options_.security) + "fallback.html" + diagnostics;
           log_msg(qcore::logging::level::warning,
-                  "initial navigation failed; loading the fallback page");
-          const qcore::result<void> navigated = navigate_to(
-              home_url(options_.security) + "fallback.html" + diagnostics);
+                  "initial navigation failed; loading the fallback page",
+                  {{"url", fallback_url}});
+          const qcore::result<void> navigated = navigate_to(fallback_url);
           if (!navigated.has_value()) {
             log_msg(qcore::logging::level::error,
                     "fallback navigation failed: " +
@@ -1719,6 +1734,9 @@ class webview_adapter : public webview {
   bool ready_signalled_ = false;
   bool startup_failed_signalled_ = false;
   bool fallback_attempted_ = false;
+  // The URL the last Navigate call asked for, so every navigation result is
+  // logged beside the exact string that produced it.
+  std::string last_navigation_url_;
   // The app's UI-failure reporter runs at most once per process, so a
   // navigation that fails repeatedly cannot stack dialogs on the user.
   bool ui_failure_reported_ = false;

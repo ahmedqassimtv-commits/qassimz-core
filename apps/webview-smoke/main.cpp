@@ -8,11 +8,23 @@
 // happen first, and only he could make it happen.
 //
 // This binary makes it happen somewhere both of us can see: it creates a
-// hidden WebView2, maps a temporary folder to a test host with the same
-// COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND the host uses, navigates to a page in
-// that folder, and prints the outcome - IsSuccess, the WebErrorStatus number
-// and name, and the runtime version. Exit code 0 only when the navigation
-// succeeded. A red Windows job is the point.
+// WebView2 in a shown window, maps a temporary folder to a test host with the
+// same COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND the host uses, and then walks
+// three navigations, printing the URL, IsSuccess, the WebErrorStatus number
+// and name for each:
+//
+//   1. about:blank                    — does the runtime complete a navigation
+//                                       on this machine at all?
+//   2. https://<test host>/           — the folder root: a directory, which a
+//                                       virtual-host mapping does not resolve
+//                                       to index.html
+//   3. https://<test host>/index.html — the file the host now navigates to
+//
+// Step 1 separates "this runtime cannot navigate here" from "the mapped
+// folder fails". Steps 2 and 3 are the same question the host asks, asked
+// with both URL shapes in one run. Exit code 0 only when step 1 and step 3
+// succeed; step 2 is recorded, not judged, because which way it goes is the
+// answer.
 //
 // It deliberately does NOT use qcore-host: the question is whether a plain
 // WebView2 on this machine can serve a mapped folder at all, so the smallest
@@ -42,10 +54,19 @@ using Microsoft::WRL::ComPtr;
 // binary ever ships next to the app, it must not be able to collide with the
 // app's own mapping.
 constexpr wchar_t kTestHost[] = L"webview-smoke.qassimz.local";
-constexpr wchar_t kTestUrl[] = L"https://webview-smoke.qassimz.local/index.html";
-// How long the navigation gets before the run is called a timeout. A local
-// mapped folder either loads at once or never.
-constexpr DWORD kTimeoutMs = 30000;
+// How long each navigation gets before it is called a timeout. A local
+// mapped folder either loads at once or fails with a status; the failing
+// case on the runner takes about ten seconds to report.
+constexpr DWORD kStepBudgetMs = 30000;
+constexpr int kStepCount = 3;
+
+struct step_result {
+  const wchar_t* url = L"";
+  bool done = false;
+  bool ok = false;
+  COREWEBVIEW2_WEB_ERROR_STATUS status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+  bool status_readable = false;
+};
 
 struct state {
   std::filesystem::path ui_folder;
@@ -57,10 +78,8 @@ struct state {
   bool mapping_done = false;
   HRESULT mapping_result = E_PENDING;
   bool navigation_done = false;
-  bool navigation_ok = false;
-  COREWEBVIEW2_WEB_ERROR_STATUS web_status =
-      COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
-  bool status_readable = false;
+  int step = 0;
+  step_result steps[kStepCount];
 };
 
 state g_state;
@@ -109,6 +128,31 @@ const char* web_status_name(COREWEBVIEW2_WEB_ERROR_STATUS status) {
   return "UNRECOGNISED";
 }
 
+// The URLs are plain ASCII, so a narrow conversion is enough to print them
+// literally beside their result.
+std::string narrow(const wchar_t* text) {
+  std::string out;
+  for (const wchar_t* cursor = text; *cursor != L'\0'; ++cursor) {
+    out.push_back(*cursor < 128 ? static_cast<char>(*cursor) : '?');
+  }
+  return out;
+}
+
+void print_step(const step_result& step) {
+  if (!step.done) {
+    std::printf("webview-smoke: step url=%s no NavigationCompleted\n",
+                narrow(step.url).c_str());
+    return;
+  }
+  const int number =
+      step.status_readable ? static_cast<int>(step.status) : -1;
+  const char* text =
+      step.status_readable ? web_status_name(step.status) : "unavailable";
+  std::printf(
+      "webview-smoke: step url=%s success=%s web_error_status=%d (%s)\n",
+      narrow(step.url).c_str(), step.ok ? "true" : "false", number, text);
+}
+
 void write_page(const std::filesystem::path& folder) {
   std::error_code ec;
   std::filesystem::create_directories(folder, ec);
@@ -122,9 +166,10 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam,
   return ::DefWindowProcW(window, message, wparam, lparam);
 }
 
-// A real top-level window, never shown. WebView2 needs one to parent the
-// controller; nothing here depends on it being visible, which is what makes
-// the check usable on a CI runner.
+// A real top-level window. WebView2 needs one to parent the controller, and it
+// is shown: a controller whose window was never shown may not complete a
+// navigation at all, which is indistinguishable from the defect being
+// measured. Nothing here needs a human to look at it.
 HWND create_hidden_window(HINSTANCE instance) {
   WNDCLASSEXW window_class{};
   window_class.cbSize = sizeof(window_class);
@@ -137,17 +182,35 @@ HWND create_hidden_window(HINSTANCE instance) {
                            nullptr, instance, nullptr);
 }
 
-HRESULT on_navigation_completed(ICoreWebView2* /*sender*/,
+HRESULT on_navigation_completed(ICoreWebView2* sender,
                                 ICoreWebView2NavigationCompletedEventArgs* args) {
+  if (g_state.step >= kStepCount) {
+    g_state.navigation_done = true;
+    return S_OK;
+  }
+  step_result& step = g_state.steps[g_state.step];
   BOOL success = FALSE;
-  if (args != nullptr && SUCCEEDED(args->get_IsSuccess(&success))) {
-    g_state.navigation_ok = success == TRUE;
+  const bool success_readable =
+      args != nullptr && SUCCEEDED(args->get_IsSuccess(&success));
+  COREWEBVIEW2_WEB_ERROR_STATUS status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+  const bool status_readable =
+      args != nullptr && SUCCEEDED(args->get_WebErrorStatus(&status));
+  step.done = true;
+  step.ok = success_readable && success == TRUE;
+  step.status = status;
+  step.status_readable = status_readable;
+  g_state.step += 1;
+  if (g_state.step >= kStepCount) {
+    g_state.navigation_done = true;
+    return S_OK;
   }
-  if (args != nullptr &&
-      SUCCEEDED(args->get_WebErrorStatus(&g_state.web_status))) {
-    g_state.status_readable = true;
+  // Every step runs whatever the last one did: the sequence is the evidence,
+  // so a failure in one URL must not hide the outcome of the next.
+  if (sender == nullptr) {
+    g_state.navigation_done = true;
+    return S_OK;
   }
-  g_state.navigation_done = true;
+  sender->Navigate(g_state.steps[g_state.step].url);
   return S_OK;
 }
 
@@ -194,7 +257,7 @@ HRESULT on_controller_created(HRESULT result,
     g_state.navigation_done = true;
     return S_OK;
   }
-  webview->Navigate(kTestUrl);
+  webview->Navigate(g_state.steps[0].url);
   return S_OK;
 }
 
@@ -253,6 +316,10 @@ int main() {
   write_page(g_state.ui_folder);
   std::filesystem::create_directories(user_data, ec);
 
+  g_state.steps[0].url = L"about:blank";
+  g_state.steps[1].url = L"https://webview-smoke.qassimz.local/";
+  g_state.steps[2].url = L"https://webview-smoke.qassimz.local/index.html";
+
   print_runtime_version();
   std::wprintf(L"webview-smoke: mapping %ls -> %ls\n", kTestHost,
                g_state.ui_folder.c_str());
@@ -264,6 +331,8 @@ int main() {
   }
   g_state.window = window;
   ::SetActiveWindow(window);
+  ::ShowWindow(window, SW_SHOWNOACTIVATE);
+  ::UpdateWindow(window);
 
   const HRESULT started = ::CreateCoreWebView2EnvironmentWithOptions(
       nullptr, user_data.c_str(), nullptr,
@@ -279,7 +348,8 @@ int main() {
   }
 
   const DWORD began = ::GetTickCount();
-  while (!g_state.navigation_done && ::GetTickCount() - began < kTimeoutMs) {
+  const DWORD total_budget = kStepBudgetMs * kStepCount;
+  while (!g_state.navigation_done && ::GetTickCount() - began < total_budget) {
     MSG message;
     while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
       ::TranslateMessage(&message);
@@ -290,6 +360,16 @@ int main() {
 
   std::printf("webview-smoke: environment hr=0x%08lX\n",
               static_cast<unsigned long>(g_state.environment_result));
+  std::printf("webview-smoke: mapping hr=0x%08lX\n",
+              static_cast<unsigned long>(g_state.mapping_result));
+  for (const step_result& step : g_state.steps) {
+    print_step(step);
+  }
+
+  ::DestroyWindow(window);
+  std::filesystem::remove_all(root, ec);
+  ::CoUninitialize();
+
   if (FAILED(g_state.environment_result)) {
     std::printf(
         "webview-smoke: FAILED - the WebView2 runtime could not be "
@@ -302,34 +382,28 @@ int main() {
         static_cast<unsigned long>(g_state.controller_result));
     return 21;
   }
-  std::printf("webview-smoke: mapping hr=0x%08lX\n",
-              static_cast<unsigned long>(g_state.mapping_result));
   if (FAILED(g_state.mapping_result)) {
     std::printf("webview-smoke: FAILED - the virtual host mapping was refused\n");
     return 22;
   }
-  if (!g_state.navigation_done) {
-    std::printf("webview-smoke: FAILED - no NavigationCompleted within %lu ms\n",
-                static_cast<unsigned long>(kTimeoutMs));
+  if (!g_state.steps[0].done) {
+    std::printf(
+        "webview-smoke: FAILED - the runtime did not complete the about:blank "
+        "navigation within %lu ms\n",
+        static_cast<unsigned long>(kStepBudgetMs));
+    return 25;
+  }
+  if (!g_state.steps[2].done) {
+    std::printf(
+        "webview-smoke: FAILED - the mapped index.html navigation did not "
+        "complete within %lu ms\n",
+        static_cast<unsigned long>(kStepBudgetMs));
     return 23;
   }
-  const int status_number =
-      g_state.status_readable ? static_cast<int>(g_state.web_status) : -1;
-  const char* status_text = g_state.status_readable
-                                ? web_status_name(g_state.web_status)
-                                : "unavailable";
-  std::printf("webview-smoke: success=%s web_error_status=%d (%s)\n",
-              g_state.navigation_ok ? "true" : "false", status_number,
-              status_text);
-
-  ::DestroyWindow(window);
-  std::filesystem::remove_all(root, ec);
-  ::CoUninitialize();
-
-  if (!g_state.navigation_ok) {
+  if (!g_state.steps[2].ok) {
     std::printf(
-        "webview-smoke: FAILED - a mapped folder did not load in a plain "
-        "WebView2\n");
+        "webview-smoke: FAILED - a mapped folder did not load its index.html "
+        "in a plain WebView2\n");
     return 24;
   }
   std::printf("webview-smoke: OK\n");
