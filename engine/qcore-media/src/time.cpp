@@ -21,8 +21,8 @@ constexpr std::int64_t kMinutesPerDropFrameBlock = 10;
 constexpr std::size_t kTimecodeLength = 11;
 constexpr std::size_t kSeparatorOffset = 8;
 constexpr std::size_t kFrameFieldOffset = 9;
-constexpr std::uint64_t kInt64PositiveLimit = (std::uint64_t{1} << 63) - 1U;
-constexpr std::uint64_t kInt64NegativeLimit = std::uint64_t{1} << 63;
+constexpr std::uint64_t kInt64PositiveLimit = (std::uint64_t{1} << 63U) - 1U;
+constexpr std::uint64_t kInt64NegativeLimit = std::uint64_t{1} << 63U;
 
 // |value| without the overflow that -INT64_MIN would cause.
 [[nodiscard]] constexpr std::uint64_t magnitude(std::int64_t value) noexcept {

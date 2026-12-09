@@ -18,8 +18,11 @@ namespace qcore::media {
 
 // The v1 pixel formats. The numeric values are the ABI's format field values
 // (ORDER 65 section 3.4), so a plugin and the host agree without a mapping
-// table.
-enum class pixel_format : std::uint32_t {
+// table. The underlying type is one byte because two values need one byte; the
+// ABI's own field is a 32-bit integer, and a caller crossing that boundary
+// casts explicitly rather than making every frame descriptor carry a wider
+// enum than it needs.
+enum class pixel_format : std::uint8_t {
   rgba8 = 0,
   rgba16 = 1,
 };
