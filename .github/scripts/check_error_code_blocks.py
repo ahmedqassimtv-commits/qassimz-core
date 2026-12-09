@@ -65,7 +65,14 @@ MANIFEST: dict[str, tuple[int, int, tuple[str, ...]]] = {
             "engine/qcore-host/include/qcore/host/activation.hpp",
         ),
     ),
-    "plugin": (10001, 10099, ("engine/qcore-plugin/include/qcore/plugin/errors.hpp",)),
+    "plugin": (
+        10001,
+        10099,
+        (
+            "engine/qcore-plugin/include/qcore/plugin/errors.hpp",
+            "engine/qcore-plugin/include/qcore/plugin/aex/errors.hpp",
+        ),
+    ),
 }
 
 # The common codes are a block of their own and no module may claim them.
