@@ -1,8 +1,9 @@
 // Portable tests for OpenRaster (.ora) & Paint.NET (.pdn) codecs (ORDER 56 Commit 6).
 #include <gtest/gtest.h>
 
+#include <clocale>
 #include <cstdint>
-#include <locale>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -169,41 +170,58 @@ TEST(ImageOraPdn, RejectsMalformedNumericAttributes) {
       << decoded.error().message;
 }
 
-// A locale whose decimal separator is a comma. std::stod reads "0.5" as 0
-// under it (the F-17 class); std::from_chars ignores the locale entirely.
-struct comma_decimal : std::numpunct<char> {
-  char do_decimal_point() const override { return ','; }
-};
-
-class scoped_comma_locale {
+// ORDER 66 (image audit finding 2): stack.xml numbers are parsed strictly and
+// without the C locale. std::stod consults the C locale's decimal separator,
+// so under a comma-decimal locale it reads "0.5" as 0 and the layer's opacity
+// would come back 0 instead of 128. The parser must not depend on that locale.
+//
+// A comma-decimal locale is not installed everywhere (a bare Linux image has
+// only C and POSIX), so this installs one when a usual name resolves and still
+// asserts the decode is correct when none does. It never skips.
+class scoped_numeric_locale {
  public:
-  scoped_comma_locale() : previous_(std::locale()) {
-    std::locale::global(std::locale(previous_, new comma_decimal()));
-  }
-  ~scoped_comma_locale() {
-    // Restoring the locale must not throw out of a destructor: the assertions
-    // have already run, and an escaping exception would terminate the process.
-    try {
-      std::locale::global(previous_);
-    } catch (...) {
+  scoped_numeric_locale() {
+    const char* current = std::setlocale(LC_NUMERIC, nullptr);
+    if (current != nullptr) {
+      saved_ = current;  // copy now: setlocale may reuse its buffer
+    }
+    for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "German_Germany.1252",
+                             "de-DE", "de_DE"}) {
+      if (std::setlocale(LC_NUMERIC, name) != nullptr) {
+        installed_ = true;
+        break;
+      }
     }
   }
-  scoped_comma_locale(const scoped_comma_locale&) = delete;
-  scoped_comma_locale& operator=(const scoped_comma_locale&) = delete;
-  scoped_comma_locale(scoped_comma_locale&&) = delete;
-  scoped_comma_locale& operator=(scoped_comma_locale&&) = delete;
+  ~scoped_numeric_locale() {
+    if (!saved_.empty()) {
+      std::setlocale(LC_NUMERIC, saved_.c_str());
+    }
+  }
+  scoped_numeric_locale(const scoped_numeric_locale&) = delete;
+  scoped_numeric_locale& operator=(const scoped_numeric_locale&) = delete;
+  scoped_numeric_locale(scoped_numeric_locale&&) = delete;
+  scoped_numeric_locale& operator=(scoped_numeric_locale&&) = delete;
+
+  bool installed() const { return installed_; }
 
  private:
-  std::locale previous_;
+  std::string saved_;
+  bool installed_ = false;
 };
 
-TEST(ImageOraPdn, OpacityParsesUnderCommaDecimalLocale) {
+TEST(ImageOraPdn, OpacityParsesRegardlessOfNumericLocale) {
   const std::string xml =
       "<image w=\"4\" h=\"4\"><stack name=\"root\">"
       "<stack name=\"inner\" opacity=\"0.5\"></stack></stack></image>";
   const auto archive = qcore::image::test::build_stored_zip(
       {{"mimetype", "image/openraster"}, {"stack.xml", xml}});
-  scoped_comma_locale guard;
+  scoped_numeric_locale guard;
+  if (guard.installed()) {
+    // The C locale really is comma-decimal now: strtod reads "0.5" as 0, which
+    // is exactly the value a regression to std::stod would produce here.
+    EXPECT_EQ(std::strtod("0.5", nullptr), 0.0);
+  }
   const auto decoded = decode_ora(archive);
   ASSERT_TRUE(decoded.has_value()) << decoded.error().to_string();
   const auto* inner = decoded.value().find_layer_by_name("inner");
