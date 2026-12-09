@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "detail/parse_number.hpp"
 #include "detail/zlib_util.hpp"
 #include "qcore/error.hpp"
 #include "qcore/image/format_errors.hpp"
@@ -47,7 +48,8 @@ int parse_int_after(std::string_view text, std::string_view key, int fallback) {
   if (i == start) {
     return fallback;
   }
-  return std::stoi(std::string(text.substr(start, i - start)));
+  const auto parsed = detail::parse_integer<int>(text.substr(start, i - start));
+  return parsed.value_or(fallback);
 }
 
 void append_str(std::vector<std::uint8_t>& out, std::string_view s) {

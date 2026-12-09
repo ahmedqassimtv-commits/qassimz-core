@@ -2,9 +2,14 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <locale>
+#include <string>
 #include <vector>
 
+#include "image_test_util.hpp"
+#include "qcore/image/decode.hpp"
 #include "qcore/image/document.hpp"
+#include "qcore/image/format_errors.hpp"
 #include "qcore/image/ora_pdn.hpp"
 
 namespace {
@@ -132,4 +137,70 @@ TEST(ImageOraPdn, PaintNetRoundTripEditAndPreserveMetadata) {
             (std::vector<std::uint8_t>{0xCA, 0xFE, 0xBA, 0xBE}));
 }
 
+
+// ORDER 66 (image audit finding 2): stack.xml numbers are parsed strictly and
+// without the C locale.
+TEST(ImageOraPdn, RejectsMalformedNumericAttributes) {
+  const char* const kBadNumbers[] = {"12abc", "0x10", "1e999", "-1",
+                                     "99999999999999999999"};
+  for (const char* bad : kBadNumbers) {
+    SCOPED_TRACE(bad);
+    const std::string xml =
+        std::string("<image w=\"") + bad +
+        "\" h=\"4\"><stack name=\"root\">"
+        "<layer name=\"l\" src=\"data/l.png\"/></stack></image>";
+    const auto archive = qcore::image::test::build_stored_zip(
+        {{"mimetype", "image/openraster"}, {"stack.xml", xml}});
+    const auto decoded = decode_ora(archive);
+    ASSERT_FALSE(decoded.has_value()) << "accepted w=\"" << bad << "\"";
+    EXPECT_EQ(decoded.error().code, qcore::image::errors::kBadFormat)
+        << decoded.error().message;
+  }
+
+  const std::string bad_opacity =
+      "<image w=\"4\" h=\"4\"><stack name=\"root\">"
+      "<layer name=\"l\" src=\"data/l.png\" opacity=\"half\"/>"
+      "</stack></image>";
+  const auto archive = qcore::image::test::build_stored_zip(
+      {{"mimetype", "image/openraster"}, {"stack.xml", bad_opacity}});
+  const auto decoded = decode_ora(archive);
+  ASSERT_FALSE(decoded.has_value());
+  EXPECT_EQ(decoded.error().code, qcore::image::errors::kBadFormat)
+      << decoded.error().message;
+}
+
+// A locale whose decimal separator is a comma. std::stod reads "0.5" as 0
+// under it (the F-17 class); std::from_chars ignores the locale entirely.
+struct comma_decimal : std::numpunct<char> {
+  char do_decimal_point() const override { return ','; }
+};
+
+class scoped_comma_locale {
+ public:
+  scoped_comma_locale() : previous_(std::locale()) {
+    std::locale::global(std::locale(previous_, new comma_decimal()));
+  }
+  ~scoped_comma_locale() { std::locale::global(previous_); }
+  scoped_comma_locale(const scoped_comma_locale&) = delete;
+  scoped_comma_locale& operator=(const scoped_comma_locale&) = delete;
+  scoped_comma_locale(scoped_comma_locale&&) = delete;
+  scoped_comma_locale& operator=(scoped_comma_locale&&) = delete;
+
+ private:
+  std::locale previous_;
+};
+
+TEST(ImageOraPdn, OpacityParsesUnderCommaDecimalLocale) {
+  const std::string xml =
+      "<image w=\"4\" h=\"4\"><stack name=\"root\">"
+      "<stack name=\"inner\" opacity=\"0.5\"></stack></stack></image>";
+  const auto archive = qcore::image::test::build_stored_zip(
+      {{"mimetype", "image/openraster"}, {"stack.xml", xml}});
+  scoped_comma_locale guard;
+  const auto decoded = decode_ora(archive);
+  ASSERT_TRUE(decoded.has_value()) << decoded.error().to_string();
+  const auto* inner = decoded.value().find_layer_by_name("inner");
+  ASSERT_NE(inner, nullptr);
+  EXPECT_EQ(inner->opacity, 128);
+}
 }  // namespace

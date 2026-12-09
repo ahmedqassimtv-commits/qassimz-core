@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "detail/parse_number.hpp"
 #include "detail/zip_util.hpp"
 #include "detail/zlib_util.hpp"
 #include "qcore/error.hpp"
@@ -218,8 +219,24 @@ qcore::result<image_document> decode_kra(std::span<const std::uint8_t> bytes) {
     if (tag.rfind("IMAGE", 0U) == 0U) {
       const auto w = extract_attr({tag, "width"});
       const auto h = extract_attr({tag, "height"});
-      if (!w.empty()) doc.width = static_cast<std::uint32_t>(std::stoul(w));
-      if (!h.empty()) doc.height = static_cast<std::uint32_t>(std::stoul(h));
+      if (!w.empty()) {
+        const auto parsed = detail::parse_integer<std::uint32_t>(w);
+        if (!parsed.has_value()) {
+          return qcore::result<image_document>::err(qcore::make_error(
+              errors::kBadFormat, "KRA maindoc.xml IMAGE width is not a number",
+              "image"));
+        }
+        doc.width = parsed.value();
+      }
+      if (!h.empty()) {
+        const auto parsed = detail::parse_integer<std::uint32_t>(h);
+        if (!parsed.has_value()) {
+          return qcore::result<image_document>::err(qcore::make_error(
+              errors::kBadFormat, "KRA maindoc.xml IMAGE height is not a number",
+              "image"));
+        }
+        doc.height = parsed.value();
+      }
     } else if (tag.rfind("layer ", 0U) == 0U) {
       const auto ntype = extract_attr({tag, "nodetype"});
       if (ntype == "grouplayer") {
@@ -230,7 +247,13 @@ qcore::result<image_document> decode_kra(std::span<const std::uint8_t> bytes) {
         grp.visible = (extract_attr({tag, "visible"}) != "0");
         const auto op = extract_attr({tag, "opacity"});
         if (!op.empty()) {
-          grp.opacity = static_cast<std::uint8_t>(std::stoul(op));
+          const auto parsed = detail::parse_integer<std::uint8_t>(op);
+          if (!parsed.has_value()) {
+            return qcore::result<image_document>::err(qcore::make_error(
+                errors::kBadFormat, "KRA group opacity is not a number",
+                "image"));
+          }
+          grp.opacity = parsed.value();
         }
         group_stack.push_back(std::move(grp));
       } else {
@@ -241,12 +264,34 @@ qcore::result<image_document> decode_kra(std::span<const std::uint8_t> bytes) {
         l.visible = (extract_attr({tag, "visible"}) != "0");
         const auto op = extract_attr({tag, "opacity"});
         if (!op.empty()) {
-          l.opacity = static_cast<std::uint8_t>(std::stoul(op));
+          const auto parsed = detail::parse_integer<std::uint8_t>(op);
+          if (!parsed.has_value()) {
+            return qcore::result<image_document>::err(qcore::make_error(
+                errors::kBadFormat, "KRA layer opacity is not a number",
+                "image"));
+          }
+          l.opacity = parsed.value();
         }
         const auto xs = extract_attr({tag, "x"});
         const auto ys = extract_attr({tag, "y"});
-        if (!xs.empty()) l.x = std::stoi(xs);
-        if (!ys.empty()) l.y = std::stoi(ys);
+        if (!xs.empty()) {
+          const auto parsed = detail::parse_integer<std::int32_t>(xs);
+          if (!parsed.has_value()) {
+            return qcore::result<image_document>::err(qcore::make_error(
+                errors::kBadFormat, "KRA layer x offset is not a number",
+                "image"));
+          }
+          l.x = parsed.value();
+        }
+        if (!ys.empty()) {
+          const auto parsed = detail::parse_integer<std::int32_t>(ys);
+          if (!parsed.has_value()) {
+            return qcore::result<image_document>::err(qcore::make_error(
+                errors::kBadFormat, "KRA layer y offset is not a number",
+                "image"));
+          }
+          l.y = parsed.value();
+        }
         l.blend = kra_to_blend(extract_attr({tag, "compositeop"}));
         const auto fname = extract_attr({tag, "filename"});
         const std::string zpath = "document/layers/" + fname + ".png";
@@ -695,7 +740,13 @@ qcore::result<std::vector<std::uint8_t>> encode_xcf(const image_document& doc) {
   out.push_back(2U);
   for (const auto& blk : doc.preserved_blocks) {
     if (blk.scope == "xcf_prop") {
-      wr_be32(out, static_cast<std::uint32_t>(std::stoul(blk.tag)));
+      const auto tag_number = detail::parse_integer<std::uint32_t>(blk.tag);
+      if (!tag_number.has_value()) {
+        return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
+            errors::kBadFormat, "preserved XCF image property tag is not a number",
+            "image"));
+      }
+      wr_be32(out, tag_number.value());
       wr_be32(out, static_cast<std::uint32_t>(blk.bytes.size()));
       out.insert(out.end(), blk.bytes.begin(), blk.bytes.end());
     }
@@ -743,7 +794,13 @@ qcore::result<std::vector<std::uint8_t>> encode_xcf(const image_document& doc) {
 
     for (const auto& blk : l.preserved_blocks) {
       if (blk.scope == "xcf_layer_prop") {
-        wr_be32(out, static_cast<std::uint32_t>(std::stoul(blk.tag)));
+        const auto tag_number = detail::parse_integer<std::uint32_t>(blk.tag);
+        if (!tag_number.has_value()) {
+          return qcore::result<std::vector<std::uint8_t>>::err(qcore::make_error(
+              errors::kBadFormat,
+              "preserved XCF layer property tag is not a number", "image"));
+        }
+        wr_be32(out, tag_number.value());
         wr_be32(out, static_cast<std::uint32_t>(blk.bytes.size()));
         out.insert(out.end(), blk.bytes.begin(), blk.bytes.end());
       }
