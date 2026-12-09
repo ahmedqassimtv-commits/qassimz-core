@@ -180,7 +180,14 @@ class scoped_comma_locale {
   scoped_comma_locale() : previous_(std::locale()) {
     std::locale::global(std::locale(previous_, new comma_decimal()));
   }
-  ~scoped_comma_locale() { std::locale::global(previous_); }
+  ~scoped_comma_locale() {
+    // Restoring the locale must not throw out of a destructor: the assertions
+    // have already run, and an escaping exception would terminate the process.
+    try {
+      std::locale::global(previous_);
+    } catch (...) {
+    }
+  }
   scoped_comma_locale(const scoped_comma_locale&) = delete;
   scoped_comma_locale& operator=(const scoped_comma_locale&) = delete;
   scoped_comma_locale(scoped_comma_locale&&) = delete;
