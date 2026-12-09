@@ -174,6 +174,23 @@ jobs:
           -GTestFilter 'CredentialManagerStandardUserTest.*:AppdirDllStandardUserTest.*'
           -ExpectedPassed 3
 
+      # ORDER 66: hand the owner a runnable Windows build without a clone or
+      # Visual Studio. Release leg only, and last in the job so it runs only
+      # after every test step above has passed. The exe is unsigned, so
+      # SmartScreen warns once on first launch; that is expected, not a broken
+      # build. Contents are exactly the exe, the WebView2 loader and the
+      # synced panel, so the unzipped folder runs as-is.
+      - name: Upload FontDraft (windows-x64)
+        if: matrix.preset == 'windows-msvc-release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fontdraft-windows-x64
+          path: |
+            out/build/windows-msvc-release/apps/fontdraft/fontdraft.exe
+            out/build/windows-msvc-release/apps/fontdraft/WebView2Loader.dll
+            out/build/windows-msvc-release/apps/fontdraft/ui/
+          if-no-files-found: error
+
   # D-04: build the configuration that ships, and prove it
   # carries none of the test surface. Runs on the same runner
   # and caches as build-test.
