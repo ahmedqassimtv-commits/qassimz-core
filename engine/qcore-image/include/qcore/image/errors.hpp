@@ -45,6 +45,7 @@ inline constexpr int kImageAllocationFailed = 4011;
 //   6005 kCompressionError     -> kImageDecodeFailed
 //   6006 kReadOnlyDocument     -> kImageDecodeFailed
 //   6007 kRecognisedNotRendered-> kImageUnsupportedFormat
+//   6008 kTruncatedDocument  -> kImageTruncatedFile
 // Profile errors (4002-4010) pass through unchanged: a malformed embedded
 // ICC profile keeps its specific profile code.
 inline constexpr int kImageUnsupportedFormat = 4012;

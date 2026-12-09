@@ -93,6 +93,10 @@ error map_codec_error(const error& original) {
         code = errors::kImageDecodedTooLarge;
     } else if (original.code == errors::kRecognisedNotRendered) {
         code = errors::kImageUnsupportedFormat;
+    } else if (original.code == errors::kTruncatedDocument) {
+        // ORDER 66: a codec that knows its input was cut short says so with its
+        // own code instead of relying on the message text matched below.
+        code = errors::kImageTruncatedFile;
     } else if (original.code == errors::kBadFormat) {
         std::string lowered = original.message;
         std::transform(lowered.begin(), lowered.end(), lowered.begin(),
