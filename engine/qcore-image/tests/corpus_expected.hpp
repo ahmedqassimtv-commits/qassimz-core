@@ -83,12 +83,13 @@ inline constexpr corpus_negative kCorpusNegatives[] = {
     {"unknown.bin", errors::kImageUnsupportedFormat},
     {"jpeg_truncated.jpg", errors::kImageTruncatedFile},
     {"webp_vp8_truncated.webp", errors::kImageTruncatedFile},
-    // The ZIP and PDF readers report a damaged archive or trailer as a bad
-    // format (4020) rather than as truncation; the decode layer maps what
-    // the codec returns. Recorded here so the behaviour is pinned either way.
-    {"kra_truncated.kra", errors::kImageDecodeFailed},
-    {"ora_truncated.ora", errors::kImageDecodeFailed},
-    {"pdf_truncated.pdf", errors::kImageDecodeFailed},
+    // ORDER 66: a ZIP without its end-of-central-directory record, and a PDF
+    // without its end-of-file marker, are truncated, not merely malformed.
+    // The decode layer classifies them before the codec runs, so they read
+    // the same as every other cut-short file.
+    {"kra_truncated.kra", errors::kImageTruncatedFile},
+    {"ora_truncated.ora", errors::kImageTruncatedFile},
+    {"pdf_truncated.pdf", errors::kImageTruncatedFile},
 };
 
 inline constexpr std::uint64_t kOrientation6AppliedHash = 0x7d001ce4306ba8bdULL;

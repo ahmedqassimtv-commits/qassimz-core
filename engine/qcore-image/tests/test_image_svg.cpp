@@ -6,7 +6,9 @@
 #include <string>
 #include <vector>
 
+#include "qcore/image/decode.hpp"
 #include "qcore/image/document.hpp"
+#include "qcore/image/format_errors.hpp"
 #include "qcore/image/svg.hpp"
 
 namespace {
@@ -127,4 +129,29 @@ TEST(ImageSvg, UnsupportedPathCommandRaisesVisibleWarningAndPreservesPath) {
   EXPECT_TRUE(preserved_path);
 }
 
+
+// ORDER 66 (image audit follow-up): a document cut short is refused, not
+// rasterized into a small image. Both shapes are covered: a file that ends
+// inside a tag, and a file whose tags are complete but whose root element is
+// never closed.
+TEST(ImageSvg, TruncatedDocumentIsRefusedNotRasterized) {
+  const char* const kTruncated[] = {
+      "<svg width=\"16\" height=\"16\"><rect x=\"0\" y=\"0\" width=\"8\" hei",
+      "<svg width=\"8\" height=\"8\"><rect x=\"0\" y=\"0\" width=\"4\" height=\"4\"/></sv",
+      "<svg width=\"8\" height=\"8\"><rect x=\"0\" y=\"0\" width=\"4\" height=\"4\"/>",
+  };
+  for (const char* document : kTruncated) {
+    SCOPED_TRACE(document);
+    const std::string text(document);
+    std::vector<std::byte> bytes;
+    bytes.reserve(text.size());
+    for (const char ch : text) {
+      bytes.push_back(static_cast<std::byte>(static_cast<unsigned char>(ch)));
+    }
+    const auto decoded = qcore::image::decode_bytes(bytes);
+    ASSERT_FALSE(decoded.has_value()) << "rasterized a truncated document";
+    EXPECT_EQ(decoded.error().code, qcore::image::errors::kImageTruncatedFile)
+        << decoded.error().message;
+  }
+}
 }  // namespace

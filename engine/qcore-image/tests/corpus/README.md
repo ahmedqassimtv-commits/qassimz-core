@@ -54,6 +54,11 @@ covered by the portable tests only.
 - webp_truncated.webp: webp_lossless_rgb.webp cut to 60%: refused with kImageTruncatedFile.
 - webp_lossy_truncated.webp: webp_lossy_q90.webp cut to 60%: refused with kImageTruncatedFile.
 - psd_truncated.psd: psd_groups.psd cut to 60%: refused with kImageTruncatedFile.
+- jpeg_truncated.jpg: jpeg_rgb.jpg cut to 60%: refused with kImageTruncatedFile.
+- webp_vp8_truncated.webp: webp_lossy_q90.webp cut inside the VP8 bitstream: refused with kImageTruncatedFile.
+- kra_truncated.kra: kra_layers.kra cut to 60%: refused with kImageTruncatedFile (no end-of-central-directory record).
+- ora_truncated.ora: ora_single.ora cut to 60%: refused with kImageTruncatedFile (no end-of-central-directory record).
+- pdf_truncated.pdf: pdf_image.pdf cut to 60%: refused with kImageTruncatedFile (no end-of-file marker).
 - png_lying.png: PNG IHDR declares 20000x20000 (3.2 GB canonical): refused before allocation.
 - tiff_lying.tif: TIFF IFD declares 20000x20000: refused before allocation.
 - webp_lying.webp: VP8L header declares 16384x16384: refused before allocation.

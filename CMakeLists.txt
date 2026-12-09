@@ -27,8 +27,6 @@ option(QASSIMZ_STANDARD_USER_TESTS
 option(QASSIMZ_ENABLE_MSVC_ANALYZE "Enable MSVC /analyze (Windows only)" OFF)
 option(QASSIMZ_ENABLE_CLANG_TIDY "Run clang-tidy during the build" OFF)
 option(QASSIMZ_ENABLE_ASAN "Build with AddressSanitizer" OFF)
-option(QASSIMZ_AEX_LOCAL_FIXTURES
-  "Build the ORDER 66 local .aex fixture tests (needs fixtures-local/aex; never committed)" OFF)
 option(QASSIMZ_ALLOW_UNSIGNED_WORKER
   "Development override: host starts the worker without trust checks (loud UNSIGNED warning). Never in a release build." OFF)
 # Order 52: the unsigned-worker override must be impossible in a
@@ -118,8 +116,9 @@ add_subdirectory(engine/qcore-interchange)
 # so it builds on every platform; document/save arrives in PR 6.
 add_subdirectory(engine/qcore-doc)
 
-# ORDER 66 Stage 1: the plugin boundary and the After Effects effect adapter.
-# Portable: it reads a plugin file as bytes and calls nothing inside it.
+# ORDER 65 item 5: the C ABI plugin module (loader, registry, builtin importer and
+# effect). L3, portable; it loads .qplug modules that include the public header
+# only, so a plugin never links the engine.
 add_subdirectory(engine/qcore-plugin)
 
 # Phase 3 host (Windows only): the native application host library + the
