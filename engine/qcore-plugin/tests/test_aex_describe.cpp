@@ -63,8 +63,12 @@ TEST(AexDescribe, FindsTheMetadataEntryByName) {
                                              .build();
   const auto described = describe_image(image, "metadata.aex");
   ASSERT_TRUE(described.has_value());
-  ASSERT_TRUE(described.value().metadata_entry.has_value());
-  EXPECT_EQ(described.value().metadata_entry->name, "PluginDataEntryFunction2");
+  if (!described.value().metadata_entry.has_value()) {
+    ADD_FAILURE() << "metadata.aex: the metadata entry was not read";
+    return;
+  }
+  const auto& metadata_entry = described.value().metadata_entry.value();
+  EXPECT_EQ(metadata_entry.name, "PluginDataEntryFunction2");
 }
 
 TEST(AexDescribe, RecordsTheGpuEntryWithoutClassifyingTheModule) {

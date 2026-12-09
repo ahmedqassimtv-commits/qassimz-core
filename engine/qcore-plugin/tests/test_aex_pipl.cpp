@@ -32,16 +32,20 @@ TEST(AexPipl, ReadsKindNameAndCategory) {
                      "pipl.aex");
   ASSERT_TRUE(described.has_value());
   const auto& module = described.value();
-  ASSERT_TRUE(module.pipl.has_value());
-  EXPECT_EQ(module.pipl->version, 0U);
-  EXPECT_EQ(module.pipl->kind, "AEff");
-  EXPECT_EQ(module.pipl->name, "Test Effect");
-  EXPECT_EQ(module.pipl->category, "Test Category");
-  ASSERT_EQ(module.pipl->properties.size(), 3U);
-  EXPECT_EQ(module.pipl->properties[0].key, "kind");
-  EXPECT_EQ(module.pipl->properties[0].size, 4U);
-  EXPECT_EQ(module.pipl->properties[1].key, "name");
-  EXPECT_EQ(module.pipl->properties[2].key, "catg");
+  if (!module.pipl.has_value()) {
+    ADD_FAILURE() << "pipl.aex: the PiPL was not read";
+    return;
+  }
+  const auto& pipl = module.pipl.value();
+  EXPECT_EQ(pipl.version, 0U);
+  EXPECT_EQ(pipl.kind, "AEff");
+  EXPECT_EQ(pipl.name, "Test Effect");
+  EXPECT_EQ(pipl.category, "Test Category");
+  ASSERT_EQ(pipl.properties.size(), 3U);
+  EXPECT_EQ(pipl.properties[0].key, "kind");
+  EXPECT_EQ(pipl.properties[0].size, 4U);
+  EXPECT_EQ(pipl.properties[1].key, "name");
+  EXPECT_EQ(pipl.properties[2].key, "catg");
 }
 
 TEST(AexPipl, ReadsASizeThatIncludesThePropertyHeader) {
@@ -50,9 +54,13 @@ TEST(AexPipl, ReadsASizeThatIncludesThePropertyHeader) {
       "pipl-sizes-with-header.aex");
   ASSERT_TRUE(described.has_value());
   const auto& module = described.value();
-  ASSERT_TRUE(module.pipl.has_value());
-  EXPECT_EQ(module.pipl->kind, "AEff");
-  EXPECT_EQ(module.pipl->name, "Test Effect");
+  if (!module.pipl.has_value()) {
+    ADD_FAILURE() << "pipl-sizes-with-header.aex: the PiPL was not read";
+    return;
+  }
+  const auto& pipl = module.pipl.value();
+  EXPECT_EQ(pipl.kind, "AEff");
+  EXPECT_EQ(pipl.name, "Test Effect");
 }
 
 TEST(AexPipl, ReportsAPiplThatRunsPastTheBufferInsteadOfFailingTheModule) {

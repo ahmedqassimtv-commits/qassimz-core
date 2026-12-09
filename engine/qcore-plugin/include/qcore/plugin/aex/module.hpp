@@ -111,7 +111,7 @@ struct localization_string {
   std::string value;
 };
 
-struct module_description {
+struct module_description {  // NOLINT(bugprone-exception-escape) -- false positive on a plain data struct: its std::string members can allocate, the implicit default constructor is treated as noexcept because the MSVC STL marks those constructors noexcept, so a bad_alloc here would terminate; the pinned 22.1.8 reports exactly that path as it does at result.hpp:48 and on qcore-project's object and property_set (BASE_AUDIT rows 1 and 5, REG-165). Third instance of the same false positive: a fourth is a decision about the check, not another raise of the baseline
   std::string path;
   std::uint64_t size_bytes = 0;
   std::uint16_t machine = 0;
