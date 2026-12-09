@@ -330,8 +330,10 @@ std::optional<qcore::error> apply_predictor(std::span<std::uint8_t> chunk,
     if (sample_format != 3U || bps != 32U) {
       return qcore::make_error(errors::kUnsupportedFeature, "TIFF floating-point predictor needs 32-bit float samples", "image");
     }
+    // libtiff floating-point predictor: byte accumulation with stride spp over
+    // the most-significant-byte-first plane layout, then de-interleave to file order.
     std::vector<std::uint8_t> planes(row_bytes);
-    const std::size_t stride = static_cast<std::size_t>(spp) * 4U;
+    const std::size_t stride = static_cast<std::size_t>(spp);
     for (std::size_t row = 0; row < rows; ++row) {
       std::uint8_t* const line = chunk.data() + row * row_bytes;
       for (std::size_t i = stride; i < row_bytes; ++i) {
@@ -340,7 +342,7 @@ std::optional<qcore::error> apply_predictor(std::span<std::uint8_t> chunk,
       std::memcpy(planes.data(), line, row_bytes);
       for (std::size_t sample = 0; sample < row_samples; ++sample) {
         for (std::size_t byte = 0; byte < 4U; ++byte) {
-          line[sample * 4U + byte] = planes[byte * row_samples + sample];
+          line[sample * 4U + byte] = planes[(le ? (3U - byte) : byte) * row_samples + sample];
         }
       }
     }

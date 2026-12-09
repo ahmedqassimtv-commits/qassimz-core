@@ -23,6 +23,9 @@ covered by the portable tests only.
 - tiff_orientation6.tif: TIFF orientation 6 reported; pixels unrotated by default.
 - tiff_gray8.tif: grayscale TIFF expands to RGB canonical.
 - tiff_multipage.tif: two-page TIFF: first page decoded, frame_count 2, first_frame_only_applied.
+- tiff_deflate_pred2.tif: Deflate-compressed TIFF with predictor 2 (tag 317) horizontal differencing decodes to canonical; WIC parity member.
+- tiff_lzw_pred2.tif: LZW-compressed TIFF with predictor 2 (tag 317) horizontal differencing decodes to canonical; WIC parity member.
+- tiff_float_pred3.tif: 32-bit float grayscale TIFF, Deflate with floating-point predictor 3 (tag 317); out-of-range samples clamp to [0,1].
 - png_rgba8.png: 8-bit RGBA PNG with binary alpha; WIC parity member.
 - png_rgba8_semi.png: 8-bit RGBA PNG with gradient alpha; premultiply rounding proven.
 - png_rgb16.png: 16-bit RGBA PNG (hand-written) with binary alpha; WIC parity member.
