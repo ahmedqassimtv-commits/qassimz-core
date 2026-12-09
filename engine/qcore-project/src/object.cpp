@@ -86,6 +86,11 @@ const object& object_table::at(index position) const {
   return objects_[position];
 }
 
+object& object_table::at(index position) {
+  QCORE_VERIFY(position < objects_.size());
+  return objects_[position];
+}
+
 const std::vector<object>& object_table::objects() const noexcept {
   return objects_;
 }

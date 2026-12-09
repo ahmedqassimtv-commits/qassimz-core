@@ -69,6 +69,11 @@ class object_table {
   [[nodiscard]] result<index> resolve(const object_ref& reference) const;
 
   [[nodiscard]] const object& at(index position) const;
+  // Mutable access for a caller that owns the table and edits a row in place
+  // (qcore-doc's commands, ORDER 65 item 3). Rows are never removed in this
+  // stage, so an index stays valid; adding a row may move the storage, so a
+  // caller holds the index and not a pointer.
+  [[nodiscard]] object& at(index position);
   [[nodiscard]] const std::vector<object>& objects() const noexcept;
   [[nodiscard]] std::size_t size() const noexcept;
   [[nodiscard]] bool empty() const noexcept;
