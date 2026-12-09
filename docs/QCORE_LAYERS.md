@@ -4,10 +4,11 @@
 > It restates section 2 of `docs/ORDER-65.md` exactly: the six-layer
 > table from section 2.1 with its evidence column kept, and the
 > dependency rule from section 2.2 as numbered rules. Existing
-> modules are inventoried from `engine/` on branch `order65-docs`
-> at `a8b450db45a7ff1679a0f04eb3a549def9f47a03`; every existing
-> engine module appears exactly once. Modules marked planned do
-> not exist in `engine/` today.
+> modules are inventoried from `engine/` as it stood when this map
+> was written, and every existing engine module appears exactly once.
+> Section 4 records which of the planned modules have since landed.
+> No commit is pinned here on purpose: a pinned inventory goes stale
+> silently, so read `engine/` for the current list.
 
 ## 1. The six layers (ORDER-65 section 2.1)
 
@@ -50,16 +51,16 @@ Every module under `engine/` at the inventory point appears exactly once in this
 | `qcore-interchange` | L3 media and document core | `qcore-interchange` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
 | `qcore-host` | L4 hosts | `qcore-host` is in L4 and may include L4, L3, L2 and L1 headers. |
 
-## 4. Planned modules
+## 4. Modules that were new in this map
 
-These modules are named as new in the section 2.1 table. They are planned, not existing: none of them is present under `engine/` today.
+These modules are named as new in the section 2.1 table. Three of them now exist on `main`; three are still planned. The status column is a fact about `engine/` on the date below, not a promise, so check `engine/` for the current list.
 
 | Module | Planned layer | Status |
 |---|---|---|
-| `qcore-media` | L3 media and document core | planned |
-| `qcore-project` | L3 media and document core | planned |
-| `qcore-plugin` | L4 hosts | planned |
-| `qcore-codec` | L5 backends | planned |
+| `qcore-media` | L3 media and document core | exists on `main`, merged in PR #108 (`5581aac`, 2026-12-09) |
+| `qcore-project` | L3 media and document core | exists on `main`, landed in PR #111 (`7d9af34`, 2026-12-09) |
+| `qcore-plugin` | L4 hosts | exists on `main`, merged in PR #116 (`0ecf833`, 2026-12-09) |
+| `qcore-codec` | L5 backends | planned; ORDER 65 Stage G waits on the FFmpeg licence decision (pick 5.5) |
 | `qcore-gpu` | L5 backends | planned (deferred) |
 | `qcore-ml` | L5 backends | planned (deferred) |
 
