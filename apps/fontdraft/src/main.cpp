@@ -47,6 +47,7 @@ namespace {
 
 namespace fs = std::filesystem;
 namespace json = qcore::json;
+namespace fontdraft = qassimz::fontdraft;
 
 constexpr const wchar_t* kIndexUrl =
     L"https://files.qassimz.com/fonts/index.json";
@@ -269,10 +270,17 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
       fs::path(local_app_data) / L"QASSIMZ.FontDraft";
   ::CoTaskMemFree(local_app_data);
 
-  const fs::path cache_directory = data_root / L"cache";
+  // Shared rather than a plain local: the activate handler captures it, and a
+  // captured std::filesystem::path is copied into the lambda's closure, whose
+  // implicit copy constructor the MSVC STL marks noexcept even though the
+  // copy can allocate (bugprone-exception-escape, the same false-positive
+  // family as qcore-base's result). Copying a shared_ptr neither allocates
+  // nor throws.
+  const auto cache_directory =
+      std::make_shared<const fs::path>(data_root / L"cache");
   std::error_code ignored;
-  fs::create_directories(cache_directory, ignored);
-  const fs::path cached_index = cache_directory / kIndexFileName;
+  fs::create_directories(*cache_directory, ignored);
+  const fs::path cached_index = *cache_directory / kIndexFileName;
 
   // Fetch first, then load: a stale cache is better than nothing, so a failed
   // download leaves the previous index in place and the app still opens.
@@ -410,7 +418,7 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
           if (!format.has_value()) {
             continue;
           }
-          if (!ensure_font_cached(*store, font->second, cache_directory)) {
+          if (!ensure_font_cached(*store, font->second, *cache_directory)) {
             continue;
           }
           if (store->materialise(font->second.sha256, format.value()).has_value()) {
@@ -418,8 +426,9 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
           }
         }
 
-        auto built = qassimz::fontdraft::faces_payload(
-            *snapshot, family_id, kFontsBaseUrl, served);
+        const fontdraft::asset_origin origin{kFontsBaseUrl};
+        auto built = fontdraft::faces_payload(*snapshot, family_id,
+                                              origin, served);
         if (!built.has_value()) {
           return qcore::result<json::value>::ok(error_object(built.error().to_string()));
         }

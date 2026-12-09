@@ -6,6 +6,7 @@
 add_executable(fontdraft WIN32
   src/main.cpp
   src/fonts_bridge.cpp
+  src/fonts_activation.cpp
 )
 
 target_include_directories(fontdraft PRIVATE

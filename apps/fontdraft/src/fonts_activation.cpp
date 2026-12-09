@@ -37,7 +37,7 @@ json::value skipped_value(const qcore::fonts::weight_slot& slot,
 
 qcore::result<std::string> faces_payload(
     const qcore::fonts::index_snapshot& snapshot, std::string_view family_id,
-    std::string_view base_url, const served_paths& served) {
+    asset_origin origin, const served_paths& served) {
   const auto family = snapshot.families().find(std::string(family_id));
   if (family == snapshot.families().end()) {
     return qcore::result<std::string>::err(qcore::make_error(
@@ -67,7 +67,7 @@ qcore::result<std::string> faces_payload(
                            skipped_value(slot, "not_served"));
       continue;
     }
-    std::string url(base_url);
+    std::string url(origin.value);
     if (!url.empty() && url.back() == '/') {
       url.pop_back();
     }

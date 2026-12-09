@@ -47,12 +47,17 @@ qassimz::fontdraft::served_paths served_for(
   return served;
 }
 
+constexpr qassimz::fontdraft::asset_origin kOrigin{
+    "https://fonts.qassimz.local"};
+constexpr qassimz::fontdraft::asset_origin kOriginWithSlash{
+    "https://fonts.qassimz.local/"};
+
 }  // namespace
 
 TEST(FontsActivation, ServesEveryUsableFaceUnderTheMappedHost) {
   const auto snapshot = load();
   auto payload = qassimz::fontdraft::faces_payload(
-      snapshot, "alpha-sans", "https://fonts.qassimz.local", served_for(snapshot));
+      snapshot, "alpha-sans", kOrigin, served_for(snapshot));
   ASSERT_TRUE(payload.has_value());
   const auto value = parse_strict(payload.value());
 
@@ -79,7 +84,7 @@ TEST(FontsActivation, ServesEveryUsableFaceUnderTheMappedHost) {
 TEST(FontsActivation, DeprecatedFaceIsSkippedAndNeverServed) {
   const auto snapshot = load();
   auto payload = qassimz::fontdraft::faces_payload(
-      snapshot, "beta-serif", "https://fonts.qassimz.local", served_for(snapshot));
+      snapshot, "beta-serif", kOrigin, served_for(snapshot));
   ASSERT_TRUE(payload.has_value());
   const auto value = parse_strict(payload.value());
 
@@ -106,7 +111,7 @@ TEST(FontsActivation, FaceWithoutServedPathIsSkippedAsNotServed) {
   const auto snapshot = load();
   qassimz::fontdraft::served_paths empty;
   auto payload = qassimz::fontdraft::faces_payload(
-      snapshot, "alpha-sans", "https://fonts.qassimz.local", empty);
+      snapshot, "alpha-sans", kOrigin, empty);
   ASSERT_TRUE(payload.has_value());
   const auto value = parse_strict(payload.value());
 
@@ -120,7 +125,7 @@ TEST(FontsActivation, FaceWithoutServedPathIsSkippedAsNotServed) {
 TEST(FontsActivation, TrailingSlashOnTheBaseUrlDoesNotDoubleUp) {
   const auto snapshot = load();
   auto payload = qassimz::fontdraft::faces_payload(
-      snapshot, "alpha-sans", "https://fonts.qassimz.local/", served_for(snapshot));
+      snapshot, "alpha-sans", kOriginWithSlash, served_for(snapshot));
   ASSERT_TRUE(payload.has_value());
   const auto value = parse_strict(payload.value());
   const auto& face = field(value, "faces").as_object().front().second;
@@ -132,7 +137,6 @@ TEST(FontsActivation, TrailingSlashOnTheBaseUrlDoesNotDoubleUp) {
 TEST(FontsActivation, UnknownFamilyIsRefused) {
   const auto snapshot = load();
   auto payload = qassimz::fontdraft::faces_payload(
-      snapshot, "no-such-family", "https://fonts.qassimz.local",
-      served_for(snapshot));
+      snapshot, "no-such-family", kOrigin, served_for(snapshot));
   EXPECT_FALSE(payload.has_value());
 }

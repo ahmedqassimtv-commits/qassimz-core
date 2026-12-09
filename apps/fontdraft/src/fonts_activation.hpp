@@ -33,17 +33,25 @@ inline constexpr std::string_view kReleaseRequestType = "fonts.release";
 // (`files/<aa>/<sha256>.<ext>`).
 using served_paths = std::map<std::string, std::string>;
 
+// The origin of the mapped asset host, with no trailing slash
+// (`https://fonts.qassimz.local`). A named type rather than a second bare
+// std::string_view: the family id and the origin are both string_views and
+// must not be interchangeable at a call site.
+struct asset_origin {
+  std::string_view value;
+};
+
 // One family's faces as a bridge payload object:
 //   {"family": "...", "name": "...", "face_count": N, "skipped_count": M,
 //    "faces":   {"0": {"weight": 400, "style": "regular", "format": "ttf",
 //                      "sha256": "...", "font_id": "...",
 //                      "url": "https://<host>/files/aa/<sha256>.ttf"}},
 //    "skipped": {"0": {"font_id": "...", "weight": 400, "reason": "deprecated"}}}
-// `base_url` is the origin of the mapped host with no trailing slash
+// `origin` is the origin of the mapped host with no trailing slash
 // (`https://fonts.qassimz.local`).
 // Refuses with kInvalidArgument when the family is not in the index.
 [[nodiscard]] qcore::result<std::string> faces_payload(
     const qcore::fonts::index_snapshot& snapshot, std::string_view family_id,
-    std::string_view base_url, const served_paths& served);
+    asset_origin origin, const served_paths& served);
 
 }  // namespace qassimz::fontdraft
