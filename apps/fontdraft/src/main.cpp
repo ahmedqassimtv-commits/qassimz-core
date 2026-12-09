@@ -300,11 +300,23 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // reach a file: the logger's default sinks are the console and the
   // debugger, neither of which a double-click shows. Set before the logger is
   // first used, which is the only moment the option is read.
+  // Kept outside the block: the host puts this path on the fallback page so
+  // a failed start tells the user where the trace is.
+  const fs::path log_file = data_root / L"logs" / L"fontdraft.log";
   {
     std::error_code log_directory_error;
     fs::create_directories(data_root / L"logs", log_directory_error);
     qcore::logging::logger_options log_options;
-    log_options.file_path = data_root / L"logs" / L"fontdraft.log";
+    log_options.file_path = log_file;
+    // A second, best-effort copy next to the executable: the user already
+    // has that folder open when something goes wrong, and the data folder is
+    // four levels deep. A read-only install location just means no mirror.
+    const qcore::result<std::filesystem::path> ui_folder =
+        qcore::host::resolve_ui_folder();
+    if (ui_folder.has_value()) {
+      log_options.mirror_file_path =
+          ui_folder.value().parent_path() / L"fontdraft.log";
+    }
     qcore::logging::logger::set_instance_options(log_options);
   }
 
@@ -357,6 +369,9 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     options.webview.asset_hosts.push_back(std::move(faces));
   }
   options.window.title = "FontDraft";
+  // Shown on ui/fallback.html when the panel fails to load: the log is the
+  // only place the reason is written down.
+  options.webview.log_file_path = log_file;
   options.teardown_watchdog_deadline = std::chrono::seconds(15);
 
   qcore::result<std::unique_ptr<qcore::host::host>> created =

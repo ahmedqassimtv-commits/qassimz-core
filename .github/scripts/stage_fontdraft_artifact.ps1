@@ -28,6 +28,18 @@ Copy-Item $exe (Join-Path $StageDir 'fontdraft.exe')
 Copy-Item (Join-Path $appDir 'WebView2Loader.dll') (Join-Path $StageDir 'WebView2Loader.dll')
 Copy-Item (Join-Path $appDir 'ui') (Join-Path $StageDir 'ui') -Recurse
 
+# The host resolves these two pages by name: ui/index.html at startup (a
+# missing one refuses to start) and ui/fallback.html when the first
+# navigation fails (a missing one is a blank window with no error text, which
+# is exactly the report this came from). Check them here so a page that did
+# not ship fails the job instead of reaching a desktop.
+foreach ($required in @('ui/index.html', 'ui/fallback.html')) {
+  $candidate = Join-Path $StageDir $required
+  if (-not (Test-Path $candidate -PathType Leaf)) {
+    throw "the artifact is missing $required, which the host resolves by name"
+  }
+}
+
 # Where a shipped DLL may come from: every vcpkg triplet's bin under the build
 # directory (the triplet name is the overlay's, so it is discovered, not
 # assumed), then the MSVC redistributable CRT folder for the app-local
