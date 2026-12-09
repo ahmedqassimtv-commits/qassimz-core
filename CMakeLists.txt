@@ -129,6 +129,8 @@ if(WIN32)
   add_subdirectory(apps/qassimz-host)
   # Phase 4 Step 2 demo worker (Windows only: Named Pipes transport).
   add_subdirectory(apps/qassimz-ipc-worker)
+  # ORDER 66 Stage B: FontDraft, the fonts app (Windows host + WebView2).
+  add_subdirectory(apps/fontdraft)
   # GAP-02 manual smoke binary (Issue #26): real-Defender / non-admin
   # DPAPI proof on the owner's machine. Not a shipped product.
   add_subdirectory(apps/qassimz-smoke)
@@ -138,6 +140,8 @@ elseif(QASSIMZ_BUILD_TESTS)
   # Linux; the WIN32 executables stay Windows-only above.
   add_subdirectory(apps/qassimz-host/tests)
   add_subdirectory(apps/qassimz-ipc-worker/tests)
+  # ORDER 66 Stage B: FontDraft's bridge payload suites are portable.
+  add_subdirectory(apps/fontdraft/tests)
   # ORDER 54 Stage 1 PR 1: the activation record's portable test
   # suite. The qcore-host library itself stays Windows-only above;
   # activation.cpp is portable, so its pure tests also run on Linux.

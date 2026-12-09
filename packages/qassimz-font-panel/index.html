@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Self-contained panel + CSP meta, same rule as apps/qassimz-host/ui:
+     same-origin only, no inline script or style. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'">
+<title>FontDraft</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="bar">
+  <h1 id="title">FontDraft</h1>
+  <p id="library-line" class="muted"></p>
+  <button id="language-toggle" type="button" aria-label="Language">English</button>
+</header>
+
+<p id="notice" class="notice" hidden></p>
+<p id="error" class="error" hidden></p>
+
+<main class="layout">
+  <section class="library" aria-labelledby="library-heading">
+    <h2 id="library-heading">المكتبة</h2>
+    <input id="filter" type="search" placeholder="ابحث عن عائلة" autocomplete="off">
+    <ul id="families" class="grid"></ul>
+    <p id="loading" class="muted" hidden>جارٍ التحميل…</p>
+  </section>
+
+  <section class="detail" aria-labelledby="detail-heading">
+    <h2 id="detail-heading">العيّنة</h2>
+    <div id="empty" class="muted">اختر عائلة من المكتبة.</div>
+    <div id="family-detail" hidden>
+      <h3 id="family-name"></h3>
+      <p id="family-meta" class="muted"></p>
+      <label class="field">
+        <span>نص العيّنة</span>
+        <input id="specimen-text" type="text" value="أبجد هوز حطي كلمن" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>الحجم <output id="specimen-size-value">32</output> px</span>
+        <input id="specimen-size" type="range" min="12" max="96" value="32">
+      </label>
+      <div id="specimens" class="specimens"></div>
+      <h3>الترخيص</h3>
+      <dl id="licence" class="licence"></dl>
+    </div>
+  </section>
+</main>
+
+<section class="excluded" aria-labelledby="excluded-heading">
+  <h2 id="excluded-heading">عائلات غير مشمولة</h2>
+  <ul id="excluded-list" class="excluded-list"></ul>
+</section>
+
+<script src="app.js"></script>
+</body>
+</html>
