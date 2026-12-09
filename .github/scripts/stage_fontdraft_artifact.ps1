@@ -1,0 +1,99 @@
+# .github/scripts/stage_fontdraft_artifact.ps1
+#
+# Stage the FontDraft Windows artifact and prove it can start on a clean
+# machine. The first artifact shipped only the exe, the WebView2 loader and
+# ui/, so the owner got "libsodium.dll was not found" and then "sqlite3.dll
+# was not found": the imports, not the file list, decide what travels.
+#
+# Rule: read the built exe's import table, subtract the Windows system DLLs
+# below, and require every remaining name to be present in the staged folder.
+# Missing one is a hard failure, never a warning.
+
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory)][string]$BuildDir,
+  [Parameter(Mandatory)][string]$StageDir
+)
+
+$ErrorActionPreference = 'Stop'
+
+$appDir = Join-Path $BuildDir 'apps/fontdraft'
+$exe = Join-Path $appDir 'fontdraft.exe'
+if (-not (Test-Path $exe)) { throw "missing $exe" }
+
+if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
+New-Item -ItemType Directory -Path $StageDir | Out-Null
+
+Copy-Item $exe (Join-Path $StageDir 'fontdraft.exe')
+Copy-Item (Join-Path $appDir 'WebView2Loader.dll') (Join-Path $StageDir 'WebView2Loader.dll')
+Copy-Item (Join-Path $appDir 'ui') (Join-Path $StageDir 'ui') -Recurse
+
+# Where a shipped DLL may come from: every vcpkg triplet's bin under the build
+# directory (the triplet name is the overlay's, so it is discovered, not
+# assumed), then the MSVC redistributable CRT folder for the app-local
+# MSVC/VCRUNTIME deployment Microsoft permits.
+$roots = @()
+$installed = Join-Path $BuildDir 'vcpkg_installed'
+if (Test-Path $installed) {
+  $roots += Get-ChildItem $installed -Directory |
+    ForEach-Object { Join-Path $_.FullName 'bin' } |
+    Where-Object { Test-Path $_ }
+}
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (Test-Path $vswhere) {
+  $vs = & $vswhere -latest -products * -property installationPath
+  if ($vs) {
+    $redist = Join-Path $vs 'VC\Redist\MSVC'
+    if (Test-Path $redist) {
+      $roots += Get-ChildItem $redist -Directory |
+        Sort-Object Name -Descending |
+        ForEach-Object { Join-Path $_.FullName 'x64' } |
+        Where-Object { Test-Path $_ } |
+        ForEach-Object { Get-ChildItem $_ -Directory | ForEach-Object { $_.FullName } }
+    }
+  }
+}
+$roots += $appDir
+
+# Windows system DLLs the exe may name without them travelling with it. The
+# list is the owner's, not a list of the non-system DLLs we happen to know
+# about: a dependency added later is then caught instead of forgotten.
+$system = @(
+  'advapi32.dll', 'bcrypt.dll', 'crypt32.dll', 'dwmapi.dll', 'gdi32.dll',
+  'kernel32.dll', 'ole32.dll', 'shell32.dll', 'user32.dll', 'winhttp.dll',
+  'wintrust.dll'
+)
+
+$imports = (& dumpbin /dependents $exe) |
+  Select-String -Pattern '^\s+([A-Za-z0-9_.\-]+\.dll)\s*$' |
+  ForEach-Object { $_.Matches[0].Groups[1].Value.ToLowerInvariant() } |
+  Sort-Object -Unique
+if (-not $imports) { throw "dumpbin reported no imports for $exe" }
+
+$missing = @()
+$staged = @()
+foreach ($name in $imports) {
+  if ($system -contains $name) { continue }
+  if ($name -like 'api-ms-win-*') { continue }
+  if ($name -like 'ext-ms-*') { continue }
+  if (Test-Path (Join-Path $StageDir $name)) { continue }
+  $source = $null
+  foreach ($root in $roots) {
+    $candidate = Join-Path $root $name
+    if (Test-Path $candidate) { $source = $candidate; break }
+  }
+  if ($null -eq $source) { $missing += $name; continue }
+  Copy-Item $source (Join-Path $StageDir $name)
+  $staged += $name
+}
+
+foreach ($name in $staged) { Write-Host "staged $name" }
+Write-Host "imports: $($imports -join ', ')"
+if ($missing.Count -gt 0) {
+  throw ("fontdraft.exe imports DLLs that are not in the artifact: " + ($missing -join ', '))
+}
+
+Write-Host "artifact contents:"
+Get-ChildItem $StageDir -Recurse -File |
+  Sort-Object FullName |
+  ForEach-Object { "{0,10}  {1}" -f $_.Length, $_.FullName.Substring($StageDir.Length + 1) }
