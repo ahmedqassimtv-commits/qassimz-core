@@ -899,9 +899,74 @@ result<decoded_image> finish_decode(decoded_parts parts, source_format source,
                          orientation_applied, std::move(parts.exif), std::move(parts.xmp)));
 }
 
+// ORDER 66: a container that ends early is a truncated file, not a merely
+// malformed one. The ZIP readers (KRA, ORA) and the PDF reader report a
+// missing central directory or trailer as kBadFormat, which is the right code
+// for "these bytes are wrong" but the wrong one for "this file was cut short".
+// The decode layer holds the whole file, so it classifies truncation here,
+// beside the PNG, TIFF, PSD and JPEG structural probes.
+result<void> check_container_complete(std::span<const std::uint8_t> data,
+                                      source_format source) {
+    if (source == source_format::kra || source == source_format::ora) {
+        constexpr std::size_t kEocdBytes = 22U;
+        constexpr std::size_t kMaxZipComment = 65535U;
+        if (data.size() < kEocdBytes) {
+            return result<void>::err(
+                truncated("ZIP archive is shorter than its end record"));
+        }
+        const std::size_t oldest = data.size() > kEocdBytes + kMaxZipComment
+                                       ? data.size() - (kEocdBytes + kMaxZipComment)
+                                       : 0U;
+        std::size_t eocd = data.size();
+        for (std::size_t i = data.size() - kEocdBytes;; --i) {
+            if (data[i] == 0x50U && data[i + 1U] == 0x4BU && data[i + 2U] == 0x05U &&
+                data[i + 3U] == 0x06U) {
+                eocd = i;
+                break;
+            }
+            if (i == oldest) {
+                break;
+            }
+        }
+        if (eocd == data.size()) {
+            return result<void>::err(
+                truncated("ZIP archive ends without a central directory"));
+        }
+        const std::uint32_t directory_size = read_u32(data, eocd + 12U, false);
+        const std::uint32_t directory_offset = read_u32(data, eocd + 16U, false);
+        if (static_cast<std::size_t>(directory_offset) + directory_size > data.size()) {
+            return result<void>::err(
+                truncated("ZIP central directory runs past the end of the file"));
+        }
+        return result<void>::ok();
+    }
+    if (source == source_format::pdf) {
+        constexpr std::size_t kTrailerWindow = 1024U;
+        const std::size_t oldest =
+            data.size() > kTrailerWindow ? data.size() - kTrailerWindow : 0U;
+        bool end_marker = false;
+        for (std::size_t i = oldest; i + 5U <= data.size(); ++i) {
+            if (data[i] == '%' && data[i + 1U] == '%' && data[i + 2U] == 'E' &&
+                data[i + 3U] == 'O' && data[i + 4U] == 'F') {
+                end_marker = true;
+                break;
+            }
+        }
+        if (!end_marker) {
+            return result<void>::err(
+                truncated("PDF file ends without an end-of-file marker"));
+        }
+        return result<void>::ok();
+    }
+    return result<void>::ok();
+}
+
 result<decoded_parts> decode_document_bytes(std::span<const std::uint8_t> data,
                                             source_format source, const decode_options& options,
                                             const budget& time_budget) {
+    if (auto complete = check_container_complete(data, source); !complete.has_value()) {
+        return result<decoded_parts>::err(complete.error());
+    }
     header_probe probe;
     result<header_probe> probed = result<header_probe>::ok(header_probe{});
     bool have_probe = false;

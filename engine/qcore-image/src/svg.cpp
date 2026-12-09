@@ -585,6 +585,22 @@ qcore::result<image_document> import_svg(std::span<const std::uint8_t> bytes) {
         errors::kBadFormat, "input does not contain an <svg> root element",
         "image"));
   }
+  // ORDER 66: a document that never closes its root element, or that ends in
+  // the middle of a tag, was cut short. Rasterizing whatever survived returns
+  // a small image for a truncated file, which is silently wrong data, so the
+  // document is refused instead.
+  if (xml.find("</svg") == std::string::npos) {
+    return qcore::result<image_document>::err(qcore::make_error(
+        errors::kBadFormat, "SVG document is truncated: no closing </svg>",
+        "image"));
+  }
+  const std::size_t last_tag = xml.rfind('<');
+  if (last_tag != std::string::npos &&
+      xml.find('>', last_tag) == std::string::npos) {
+    return qcore::result<image_document>::err(qcore::make_error(
+        errors::kBadFormat, "SVG document is truncated: it ends inside a tag",
+        "image"));
+  }
 
   std::uint32_t width = 64U;
   std::uint32_t height = 64U;
