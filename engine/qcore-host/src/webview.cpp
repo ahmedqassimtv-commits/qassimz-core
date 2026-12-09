@@ -811,6 +811,29 @@ class webview_adapter : public webview {
       return step;
     }
 
+    // ORDER 66 Stage C: the asset hosts. Same mapping call, different access
+    // kind: the page fetches faces from another virtual host, which is a
+    // cross-origin request, so these are mapped ALLOW while the UI host stays
+    // DENY_CORS. Navigation is still limited to allowed_host by the policy,
+    // so an asset host can be read from but never navigated to.
+    for (const auto& asset : options_.asset_hosts) {
+      const qcore::result<std::wstring> asset_host_name =
+          detail::utf8_to_wide(asset.host);
+      if (!asset_host_name.has_value()) {
+        return void_error("asset host is not valid UTF-8",
+                          qcore::errors::kInvalidArgument);
+      }
+      if (const qcore::result<void> step = checked(
+              core3.value()->SetVirtualHostNameToFolderMapping(
+                  asset_host_name.value().c_str(),
+                  asset.folder.wstring().c_str(),
+                  COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW),
+              "SetVirtualHostNameToFolderMapping (asset host)");
+          !step.has_value()) {
+        return step;
+      }
+    }
+
     // Event handlers. Each Callback captures `this`, bounded as documented
     // in the file header (removed in close() before Close()/release).
     if (const qcore::result<void> step = checked(

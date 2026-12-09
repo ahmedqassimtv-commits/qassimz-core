@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 #include <string_view>
 
 #include "qcore/error.hpp"
@@ -79,9 +80,25 @@ inline constexpr int kErrorWebView2RuntimeTooOld = 9002;
 qcore::result<void> validate_webview_options(
     const struct webview_options& options);
 
+// ORDER 66 Stage C: an extra virtual host the page may FETCH assets from,
+// mapped to a local folder. The UI host above serves the page itself; these
+// serve what the page pulls in, such as the font faces under
+// <store>/served. They are fetch-only by construction: the navigation
+// policy still admits navigation to allowed_host alone, so the page can read
+// a face from an asset host but can never navigate to one.
+struct host_folder_mapping {
+  std::string host;                  // e.g. "fonts.qassimz.local"
+  std::filesystem::path folder;      // absolute; must exist at create()
+};
+
 struct webview_options {
   security_policy security;
   std::filesystem::path ui_folder;         // local UI assets (verified at startup)
+  // ORDER 66 Stage C. Empty by default, so every existing app is unchanged.
+  // Mapped with COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW: a font fetch
+  // from the UI origin to another virtual host is a cross-origin request,
+  // and DENY_CORS (the UI host's kind) would refuse it.
+  std::vector<host_folder_mapping> asset_hosts;
   // Isolated WebView2 profile. HOST-03 (Breaking Change): an
   // empty user_data_folder now FAILS create() with
   // kInvalidArgument instead of falling back to the shared

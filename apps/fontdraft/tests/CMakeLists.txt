@@ -4,7 +4,9 @@
 find_package(GTest CONFIG REQUIRED)
 add_executable(fontdraft-tests
   test_fonts_bridge.cpp
+  test_fonts_activation.cpp
   ../src/fonts_bridge.cpp
+  ../src/fonts_activation.cpp
 )
 target_include_directories(fontdraft-tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../src

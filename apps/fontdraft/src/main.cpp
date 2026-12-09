@@ -28,12 +28,16 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "fonts_activation.hpp"
 #include "fonts_bridge.hpp"
 #include "qcore/fonts/index.hpp"
+#include "qcore/fonts/store.hpp"
 #include "qcore/host/host.hpp"
 #include "qcore/json/json.hpp"
 #include "qcore/logging.hpp"
@@ -43,10 +47,17 @@ namespace {
 
 namespace fs = std::filesystem;
 namespace json = qcore::json;
+namespace fontdraft = qassimz::fontdraft;
 
 constexpr const wchar_t* kIndexUrl =
     L"https://files.qassimz.com/fonts/index.json";
 constexpr const char* kIndexFileName = "index.json";
+// The virtual host the font faces are fetched from. The page loads at the UI
+// host and pulls each face from here; both are local mappings, and the engine
+// carries no HTTP client (ORDER 66 section 6.2).
+constexpr const char* kFontsHostUtf8 = "fonts.qassimz.local";
+constexpr const char* kFontsBaseUrl = "https://fonts.qassimz.local";
+constexpr const wchar_t* kFilesBaseUrl = L"https://files.qassimz.com/";
 
 // Downloads `url` into `target` through a temporary file, so a half-written
 // index can never be parsed as a complete one. Returns the HTTP status code,
@@ -136,6 +147,33 @@ unsigned long download_index(const std::wstring& url, const fs::path& target) {
   }
   ::WinHttpCloseHandle(session);
   return status;
+}
+
+// Fetches one font file into the store: the cache is asked first, and only a
+// miss goes to the network. font_store::put hashes the bytes, so a corrupted
+// or substituted download is refused there rather than served.
+bool ensure_font_cached(qcore::fonts::font_store& store,
+                        const qcore::fonts::font_entry& font,
+                        const fs::path& cache_directory) {
+  if (store.read(font.sha256).has_value()) {
+    return true;
+  }
+  const fs::path temporary = cache_directory / (font.sha256 + ".download");
+  const std::wstring url =
+      std::wstring(kFilesBaseUrl) + std::wstring(font.file.begin(), font.file.end());
+  const unsigned long status = download_index(url, temporary);
+  bool stored = false;
+  if (status == 200) {
+    std::ifstream in(temporary, std::ios::binary);
+    const std::vector<char> raw((std::istreambuf_iterator<char>(in)),
+                                std::istreambuf_iterator<char>());
+    const std::span<const std::uint8_t> bytes(
+        reinterpret_cast<const std::uint8_t*>(raw.data()), raw.size());
+    stored = store.put(font.sha256, bytes).has_value();
+  }
+  std::error_code ignored;
+  fs::remove(temporary, ignored);
+  return stored;
 }
 
 // The loaded library, shared by both handlers. Refreshed once at startup;
@@ -232,10 +270,17 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
       fs::path(local_app_data) / L"QASSIMZ.FontDraft";
   ::CoTaskMemFree(local_app_data);
 
-  const fs::path cache_directory = data_root / L"cache";
+  // Shared rather than a plain local: the activate handler captures it, and a
+  // captured std::filesystem::path is copied into the lambda's closure, whose
+  // implicit copy constructor the MSVC STL marks noexcept even though the
+  // copy can allocate (bugprone-exception-escape, the same false-positive
+  // family as qcore-base's result). Copying a shared_ptr neither allocates
+  // nor throws.
+  const auto cache_directory =
+      std::make_shared<const fs::path>(data_root / L"cache");
   std::error_code ignored;
-  fs::create_directories(cache_directory, ignored);
-  const fs::path cached_index = cache_directory / kIndexFileName;
+  fs::create_directories(*cache_directory, ignored);
+  const fs::path cached_index = *cache_directory / kIndexFileName;
 
   // Fetch first, then load: a stale cache is better than nothing, so a failed
   // download leaves the previous index in place and the app still opens.
@@ -249,8 +294,29 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   }
   load_index(*state, cached_index);
 
+  // ORDER 66 Stage C: the font store, and the virtual host that serves the
+  // faces it materialises. A store that will not open is not fatal: the
+  // library still lists, and activation answers with a reason instead.
+  std::shared_ptr<qcore::fonts::font_store> store;
+  auto opened = qcore::fonts::font_store::open(data_root / L"fonts");
+  if (opened.has_value()) {
+    store = std::make_shared<qcore::fonts::font_store>(std::move(opened).take_value());
+    fs::create_directories(store->served_root(), ignored);
+  } else {
+    qcore::logging::logger::instance().warning(
+        "font store did not open, activation is unavailable: " +
+            opened.error().to_string(),
+        "fontdraft.store");
+  }
+
   qcore::host::host_options options;
   options.app_id = "QASSIMZ.FontDraft";
+  if (store != nullptr) {
+    qcore::host::host_folder_mapping faces;
+    faces.host = kFontsHostUtf8;
+    faces.folder = store->served_root();
+    options.webview.asset_hosts.push_back(std::move(faces));
+  }
   options.window.title = "FontDraft";
   options.teardown_watchdog_deadline = std::chrono::seconds(15);
 
@@ -312,6 +378,104 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
       });
   if (!status_registered.has_value()) {
     return qcore::host::exit_code_for_startup_error(status_registered.error());
+  }
+
+  const auto activate_registered = app->register_handler(
+      std::string(qassimz::fontdraft::kActivateRequestType),
+      [state, store, cache_directory](const qcore::host::json_value& payload) {
+        std::shared_ptr<const qcore::fonts::index_snapshot> snapshot;
+        std::string failure;
+        {
+          std::lock_guard<std::mutex> lock(state->guard);
+          snapshot = state->snapshot;
+          failure = state->last_error;
+        }
+        if (snapshot == nullptr) {
+          return qcore::result<json::value>::ok(error_object(
+              failure.empty() ? std::string("no font library loaded") : failure));
+        }
+        if (store == nullptr) {
+          return qcore::result<json::value>::ok(
+              error_object("the font store is not open"));
+        }
+        const std::string family_id = payload_string(payload, "family_id");
+        const auto family = snapshot->families().find(family_id);
+        if (family == snapshot->families().end()) {
+          return qcore::result<json::value>::ok(
+              error_object("unknown family: " + family_id));
+        }
+
+        // Materialise every usable face, then hand the payload the served
+        // paths. A face that cannot be fetched is absent from the map, and
+        // faces_payload reports it as not_served with its reason.
+        qassimz::fontdraft::served_paths served;
+        for (const auto& slot : family->second.weights) {
+          const auto font = snapshot->fonts().find(slot.font_id);
+          if (font == snapshot->fonts().end() || font->second.deprecated) {
+            continue;
+          }
+          const auto format = qcore::fonts::parse_format(font->second.format);
+          if (!format.has_value()) {
+            continue;
+          }
+          if (!ensure_font_cached(*store, font->second, *cache_directory)) {
+            continue;
+          }
+          if (store->materialise(font->second.sha256, format.value()).has_value()) {
+            served.emplace(slot.font_id, font->second.file);
+          }
+        }
+
+        const fontdraft::asset_origin origin{kFontsBaseUrl};
+        auto built = fontdraft::faces_payload(*snapshot, family_id,
+                                              origin, served);
+        if (!built.has_value()) {
+          return qcore::result<json::value>::ok(error_object(built.error().to_string()));
+        }
+        return answer(built.value());
+      });
+  if (!activate_registered.has_value()) {
+    return qcore::host::exit_code_for_startup_error(activate_registered.error());
+  }
+
+  const auto release_registered = app->register_handler(
+      std::string(qassimz::fontdraft::kReleaseRequestType),
+      [state, store](const qcore::host::json_value& payload) {
+        std::shared_ptr<const qcore::fonts::index_snapshot> snapshot;
+        {
+          std::lock_guard<std::mutex> lock(state->guard);
+          snapshot = state->snapshot;
+        }
+        if (snapshot == nullptr || store == nullptr) {
+          return qcore::result<json::value>::ok(json::value::object({}));
+        }
+        const std::string family_id = payload_string(payload, "family_id");
+        const auto family = snapshot->families().find(family_id);
+        if (family == snapshot->families().end()) {
+          return qcore::result<json::value>::ok(
+              error_object("unknown family: " + family_id));
+        }
+        std::int64_t released = 0;
+        for (const auto& slot : family->second.weights) {
+          const auto font = snapshot->fonts().find(slot.font_id);
+          if (font == snapshot->fonts().end()) {
+            continue;
+          }
+          const auto format = qcore::fonts::parse_format(font->second.format);
+          if (!format.has_value()) {
+            continue;
+          }
+          if (store->release(font->second.sha256, format.value()).has_value()) {
+            ++released;
+          }
+        }
+        json::value::object_type out;
+        out.emplace_back("family", json::value::string(family_id));
+        out.emplace_back("released", json::value::integer(released));
+        return qcore::result<json::value>::ok(json::value::object(std::move(out)));
+      });
+  if (!release_registered.has_value()) {
+    return qcore::host::exit_code_for_startup_error(release_registered.error());
   }
 
   return app->run();
