@@ -1,11 +1,11 @@
 {
   "junit-linux-gcc-asan.xml": 971,
   "junit-linux-gcc-debug.xml": 971,
-  "junit-windows-msvc-analyze.xml": 1381,
-  "junit-windows-msvc-asan.xml": 1379,
-  "junit-windows-msvc-debug.xml": 1381,
-  "junit-windows-msvc-release-cxx23.xml": 1381,
-  "junit-windows-msvc-release.xml": 1381,
+  "junit-windows-msvc-analyze.xml": 1380,
+  "junit-windows-msvc-asan.xml": 1378,
+  "junit-windows-msvc-debug.xml": 1380,
+  "junit-windows-msvc-release-cxx23.xml": 1380,
+  "junit-windows-msvc-release.xml": 1380,
   "_portable_suites": [
     "AexDescribe",
     "AexPe",

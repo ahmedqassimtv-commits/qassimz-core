@@ -1398,3 +1398,18 @@
 - **Files**: `engine/qcore-host/src/webview.cpp`, `apps/webview-smoke/main.cpp`, `apps/webview-smoke/CMakeLists.txt`, `docs/ENGINE_CHANGE_REGISTER.md`.
 - **Constants**: no engine constant changes and no error block changes. No test cases are added or removed — the smoke binary is the same single CTest entry — so the counts are unchanged from REG-187: 971 Linux, 1381 MSVC, 1379 MSVC ASan, 134 portable suites.
 - **Verification**: the three `webview-smoke:` step lines in the Windows test job, and the `url=` field on every `navigation completed` line in the host log.
+
+### REG-189 · A loaded page shares the bridge: replies matched by id, and the smoke entry deregistered
+
+- **Date**: 2026-12-09.
+- **PR/commit**: branch `fontdraft-ui-staging` (REG-186 to REG-188), off `main` at `fb237a9`.
+- **What changed**:
+  - `engine/qcore-host/src/host.cpp` + `include/qcore/host/host.hpp`: the test seam keeps every posted reply in `bridge_replies_by_id`, keyed by the envelope id it answers, and `bridge_reply_for_id_for_test(id)` reads one. `last_bridge_reply_for_test()` stays as the newest reply, which is now explicitly documented as a slot a loaded page overwrites.
+  - `engine/qcore-host/tests/test_host_activation.cpp`: `round_trip` waits for the reply to its own id instead of for a reply containing it in the newest slot.
+  - `engine/qcore-host/tests/test_host_identity.cpp`: `BridgeShutdownDeliversReply` reads the reply to `d08-1` by id.
+  - `apps/webview-smoke/CMakeLists.txt`: the CTest entry is commented out with the reason; the binary, its build rules and its code stay. `.github/scripts/expected_counts.json` and `README.md`: one fewer test in the five Windows reports.
+- **Why**: REG-188 made the first navigation succeed, so for the first time a real page loads inside the host tests. That page sends its own startup traffic (`host.get_version`, `host.get_pending_document`, `host.get_crash_notice`), and two tests that read "the newest bridge reply" began reading the page's replies instead of their own: `ActivationHostWin32.PendingDocumentSurvivesReloadUntilAck` timed out on its first round trip, and `HostLifecycleWin32.BridgeShutdownDeliversReply` read a `host.get_version` reply (`{"v":1,"id":"proof-3",...}`) where it expected the shutdown reply. Both are the tests' assumption, not the product: the seam was single-slot and the tests were the only traffic only because the page never loaded.
+  - The smoke entry is deregistered because on the GitHub Windows runner a plain WebView2 does not complete a navigation at all: `environment hr=0x0`, `mapping hr=0x0`, then `no NavigationCompleted` for `about:blank`, for the mapped folder root and for the mapped `index.html`, 90 s of budget spent, with the window shown. It therefore measures the session, not the host, and it must not hold a fix hostage while it cannot.
+- **Files**: `engine/qcore-host/src/host.cpp`, `engine/qcore-host/include/qcore/host/host.hpp`, `engine/qcore-host/tests/test_host_activation.cpp`, `engine/qcore-host/tests/test_host_identity.cpp`, `apps/webview-smoke/CMakeLists.txt`, `.github/scripts/expected_counts.json`, `README.md`, `docs/ENGINE_CHANGE_REGISTER.md`.
+- **Constants**: no engine constant changes and no error block changes. No gtest cases added or removed; the one CTest entry that leaves the suite takes the Windows reports from 1381 to 1380 (ASan 1379 -> 1378); Linux stays at 971.
+- **Verification**: the two tests that failed in run 48407366772 for reading the wrong reply, now reading their own id; the whole Windows debug suite green is the check that the loaded page and the tests can share the bridge.

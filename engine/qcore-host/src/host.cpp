@@ -81,12 +81,35 @@ namespace {
 struct host_test_state {
   std::string pending_test_message;
   std::string last_bridge_reply;
+  // Every reply the host posts, keyed by the envelope id it answers. The
+  // single-slot last_bridge_reply above is only the newest reply, and once a
+  // real page is loaded its own startup traffic (host.get_version,
+  // host.get_pending_document, host.get_crash_notice) overwrites that slot
+  // faster than a test can read it.
+  std::map<std::string, std::string> bridge_replies_by_id;
   std::function<void()> pending_test_action;
   int worker_setup_error_code = 0;
   std::string last_document_open_event;
   std::uint64_t activation_timer_ticks = 0;
   bool activation_timer_killed = false;
 };
+
+// The "id" of a bridge envelope as the serializer writes it: the first
+// "id":"<value>" in the text. Test seams only - never used on the production
+// path, and never asked to validate the JSON (the bridge already did).
+std::string test_envelope_id(const std::string& json) {
+  constexpr std::string_view kKey = "\"id\":\"";
+  const std::size_t at = json.find(kKey);
+  if (at == std::string::npos) {
+    return {};
+  }
+  const std::size_t begin = at + kKey.size();
+  const std::size_t end = json.find('"', begin);
+  if (end == std::string::npos) {
+    return {};
+  }
+  return json.substr(begin, end - begin);
+}
 
 // Intentionally leaked: host::~host() erases its own entry from this map,
 // so the map and its mutex must outlive every static destructor. As
@@ -2027,7 +2050,12 @@ void host::handle_web_message(const std::string& raw) {
 #ifdef QASSIMZ_TESTING
   {
     const std::lock_guard<std::mutex> lock(host_test_state_mutex());
-    host_test_states()[this].last_bridge_reply = response.value();
+    host_test_state& state = host_test_states()[this];
+    state.last_bridge_reply = response.value();
+    const std::string reply_id = test_envelope_id(response.value());
+    if (!reply_id.empty()) {
+      state.bridge_replies_by_id[reply_id] = response.value();
+    }
   }
 #endif
   if (webview_ == nullptr) {
@@ -2051,6 +2079,19 @@ void host::simulate_web_message_for_test(std::string raw) {
   if (window_ != nullptr) {
     window_->post_app_message(kTestMessageAppMessage);
   }
+}
+
+std::string host::bridge_reply_for_id_for_test(const std::string& id) const {
+  const std::lock_guard<std::mutex> lock(host_test_state_mutex());
+  const auto it = host_test_states().find(this);
+  if (it == host_test_states().end()) {
+    return {};
+  }
+  const auto reply = it->second.bridge_replies_by_id.find(id);
+  if (reply == it->second.bridge_replies_by_id.end()) {
+    return {};
+  }
+  return reply->second;
 }
 
 std::string host::last_bridge_reply_for_test() const {
