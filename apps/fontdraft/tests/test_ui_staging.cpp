@@ -76,7 +76,9 @@ class temp_folder {
       fs::remove_all(path_, ec);
     } catch (...) {
       // A destructor that throws would take the test process with it, and a
-      // leftover folder under the temp directory is harmless.
+      // leftover folder under the temp directory is harmless. Forgetting the
+      // path is enough: nothing may touch it after this.
+      path_.clear();
     }
   }
   temp_folder(const temp_folder&) = delete;
