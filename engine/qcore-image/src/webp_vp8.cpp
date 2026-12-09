@@ -402,8 +402,18 @@ block_result decode_block(bool_decoder& decoder, const frame_header& header, blo
         const int sign = decoder.read(128);
         const int value = sign != 0 ? -magnitude : magnitude;
         const int position = kZigzag[static_cast<std::size_t>(n)];
-        out.coeffs[static_cast<std::size_t>(position)] =
-            static_cast<std::int16_t>(value * (position == 0 ? dc_quant : ac_quant));
+        // The dequantised value is stored in an int16, and a hand-built stream
+        // can make value * quantiser leave that range (a category 6 token is up
+        // to 2114, a quantiser up to 314). The reference decoder does the same
+        // narrowing: libwebp 1.6.0 src/dec/vp8_dec.c lines 476 and 506 assign
+        // `VP8GetSigned(...) * dq[n > 0]` to an int16_t, which keeps the low
+        // 16 bits. Matching that is the requirement, so the wrap is spelled
+        // out here rather than left to a cast. Saturating or widening would
+        // decode such a stream to different pixels than libwebp does; the
+        // fixture forged_dequant_overflow.webp pins the agreement.
+        const int product = value * (position == 0 ? dc_quant : ac_quant);
+        out.coeffs[static_cast<std::size_t>(position)] = static_cast<std::int16_t>(
+            static_cast<std::uint16_t>(static_cast<std::uint32_t>(product) & 0xFFFFU));
         out.nonzero = true;
         ctx = token == 1 ? 1 : 2;
         prev_zero = false;
