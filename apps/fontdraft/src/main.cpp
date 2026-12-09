@@ -15,7 +15,13 @@
 // excluded list.
 
 #include <windows.h>
+// SHGetKnownFolderPath + FOLDERID_LocalAppData (shlobj) and CoTaskMemFree
+// (objbase): WIN32_LEAN_AND_MEAN keeps both out of windows.h, and the data
+// root is resolved through the known-folder API rather than the
+// LOCALAPPDATA environment variable, which the launching process controls.
+#include <objbase.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <winhttp.h>
 
 #include <cstdint>

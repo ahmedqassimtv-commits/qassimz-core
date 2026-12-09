@@ -23,6 +23,8 @@ target_link_libraries(fontdraft PRIVATE
   # inside it). WinHTTP is a Win32 import, not an engine dependency.
   winhttp
   shell32
+  # CoTaskMemFree after SHGetKnownFolderPath.
+  ole32
 )
 
 qassimz_configure_target(fontdraft)
