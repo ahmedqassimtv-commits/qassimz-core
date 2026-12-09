@@ -28,6 +28,17 @@
 
 namespace qcore::fonts {
 
+// The two formats the index may name (ORDER 66 section 2.1). A real type
+// rather than a bare string, so a call cannot pass the hash where the format
+// belongs and the compiler says so instead of the reader.
+enum class font_format { ttf, otf };
+
+// "ttf" or "otf", the spelling the index uses and the served path carries.
+[[nodiscard]] std::string_view to_string(font_format format) noexcept;
+
+// The format an index entry names. Anything else is kFontsIndexInvalid.
+[[nodiscard]] qcore::result<font_format> parse_format(std::string_view text);
+
 // 2 GB, the quota ORDER 66 section 3.2 names for the font store.
 inline constexpr std::uint64_t kDefaultStoreQuotaBytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
 
@@ -44,26 +55,26 @@ class font_store {
   font_store& operator=(const font_store&) = delete;
   ~font_store() = default;
 
-  // Stores `bytes` under the content address `sha256` (`format` is "ttf" or
-  // "otf"). The bytes are hashed first: a mismatch is kFontsHashMismatch and
-  // nothing is written. A cache write that fails (including disk full) keeps
+  // Stores `bytes` under the content address `sha256`. No format is needed
+  // here: the address is the whole identity of the bytes, and the extension
+  // only names the served copy. The bytes are hashed first: a mismatch is
+  // kFontsHashMismatch and nothing is written. A cache write that fails (including disk full) keeps
   // the storage module's own error, because that is what went wrong.
-  qcore::result<void> put(std::string_view sha256, std::string_view format,
-                          std::span<const std::uint8_t> bytes);
+  qcore::result<void> put(std::string_view sha256, std::span<const std::uint8_t> bytes);
 
   // The verified payload, or kFontsFileMissing when the store does not hold
   // it (the caller fetches it), or kFontsCacheCorrupt when the stored bytes
   // failed integrity and were erased (the caller refetches once).
-  qcore::result<std::vector<std::uint8_t>> read(std::string_view sha256, std::string_view format);
+  qcore::result<std::vector<std::uint8_t>> read(std::string_view sha256);
 
   // Writes the verified payload to the served tree and returns its path.
-  qcore::result<std::filesystem::path> materialise(std::string_view sha256, std::string_view format);
+  qcore::result<std::filesystem::path> materialise(std::string_view sha256, font_format format);
 
   // Removes the served copy; the cached payload stays. Absent is success.
-  qcore::result<void> release(std::string_view sha256, std::string_view format);
+  qcore::result<void> release(std::string_view sha256, font_format format);
 
   // Removes the cached payload and the served copy.
-  qcore::result<void> erase(std::string_view sha256, std::string_view format);
+  qcore::result<void> erase(std::string_view sha256, font_format format);
 
   [[nodiscard]] std::uint64_t total_bytes() const noexcept { return cache_.total_bytes(); }
   [[nodiscard]] std::size_t entry_count() const noexcept { return cache_.entry_count(); }
@@ -75,10 +86,10 @@ class font_store {
   font_store(std::filesystem::path directory, qcore::storage::cache cache);
 
   [[nodiscard]] std::filesystem::path served_path(std::string_view sha256,
-                                                  std::string_view format) const;
+                                                  font_format format) const;
   // Reads and hash-checks one entry; the single place corruption becomes
   // kFontsCacheCorrupt.
-  qcore::result<std::vector<std::uint8_t>> verified(std::string_view sha256, std::string_view format);
+  qcore::result<std::vector<std::uint8_t>> verified(std::string_view sha256);
 
   std::filesystem::path directory_;
   qcore::storage::cache cache_;

@@ -61,11 +61,11 @@ TEST(FontsStore, PutThenReadReturnsTheBytes) {
 
   const auto payload = bytes_of(kFontBytes);
   const auto address = address_of(payload);
-  ASSERT_TRUE(store.put(address, "ttf", payload).has_value());
+  ASSERT_TRUE(store.put(address, payload).has_value());
   EXPECT_EQ(store.entry_count(), 1U);
   EXPECT_GT(store.total_bytes(), 0U);
 
-  auto read_back = store.read(address, "ttf");
+  auto read_back = store.read(address);
   ASSERT_TRUE(read_back.has_value());
   EXPECT_EQ(read_back.value(), payload);
 }
@@ -78,9 +78,9 @@ TEST(FontsStore, MaterialiseWritesThePathTheIndexNames) {
 
   const auto payload = bytes_of(kFontBytes);
   const auto address = address_of(payload);
-  ASSERT_TRUE(store.put(address, "ttf", payload).has_value());
+  ASSERT_TRUE(store.put(address, payload).has_value());
 
-  auto served = store.materialise(address, "ttf");
+  auto served = store.materialise(address, qcore::fonts::font_format::ttf);
   ASSERT_TRUE(served.has_value());
   const std::filesystem::path expected = store.served_root() / "files" /
                                          address.substr(0, 2) / (address + ".ttf");
@@ -99,15 +99,15 @@ TEST(FontsStore, ReleaseRemovesTheServedCopyAndKeepsThePayload) {
 
   const auto payload = bytes_of(kFontBytes);
   const auto address = address_of(payload);
-  ASSERT_TRUE(store.put(address, "otf", payload).has_value());
-  auto served = store.materialise(address, "otf");
+  ASSERT_TRUE(store.put(address, payload).has_value());
+  auto served = store.materialise(address, qcore::fonts::font_format::otf);
   ASSERT_TRUE(served.has_value());
 
-  ASSERT_TRUE(store.release(address, "otf").has_value());
+  ASSERT_TRUE(store.release(address, qcore::fonts::font_format::otf).has_value());
   EXPECT_FALSE(std::filesystem::exists(served.value()));
-  EXPECT_TRUE(store.read(address, "otf").has_value());
+  EXPECT_TRUE(store.read(address).has_value());
   // Releasing twice is not an error.
-  EXPECT_TRUE(store.release(address, "otf").has_value());
+  EXPECT_TRUE(store.release(address, qcore::fonts::font_format::otf).has_value());
 }
 
 TEST(FontsStore, EraseRemovesBothCopies) {
@@ -118,14 +118,14 @@ TEST(FontsStore, EraseRemovesBothCopies) {
 
   const auto payload = bytes_of(kFontBytes);
   const auto address = address_of(payload);
-  ASSERT_TRUE(store.put(address, "ttf", payload).has_value());
-  auto served = store.materialise(address, "ttf");
+  ASSERT_TRUE(store.put(address, payload).has_value());
+  auto served = store.materialise(address, qcore::fonts::font_format::ttf);
   ASSERT_TRUE(served.has_value());
 
-  ASSERT_TRUE(store.erase(address, "ttf").has_value());
+  ASSERT_TRUE(store.erase(address, qcore::fonts::font_format::ttf).has_value());
   EXPECT_FALSE(std::filesystem::exists(served.value()));
   EXPECT_EQ(store.entry_count(), 0U);
-  auto read_back = store.read(address, "ttf");
+  auto read_back = store.read(address);
   ASSERT_FALSE(read_back.has_value());
   EXPECT_EQ(read_back.error().code, qcore::fonts::errors::kFontsFileMissing);
 }
@@ -146,22 +146,21 @@ TEST(FontsStoreRefusal, PutRefusesBytesThatDoNotMatchTheAddress) {
   qcore::fonts::font_store store = std::move(opened).take_value();
 
   const auto wrong_address = address_of(bytes_of(kOtherBytes));
-  auto stored = store.put(wrong_address, "ttf", bytes_of(kFontBytes));
+  auto stored = store.put(wrong_address, bytes_of(kFontBytes));
   ASSERT_FALSE(stored.has_value());
   EXPECT_EQ(stored.error().code, qcore::fonts::errors::kFontsHashMismatch);
   EXPECT_EQ(store.entry_count(), 0U);
 }
 
-TEST(FontsStoreRefusal, PutRefusesAnUnknownFormat) {
-  const auto dir = fresh_dir("refuse-format");
-  auto opened = qcore::fonts::font_store::open(dir);
-  ASSERT_TRUE(opened.has_value());
-  qcore::fonts::font_store store = std::move(opened).take_value();
-
-  const auto payload = bytes_of(kFontBytes);
-  auto stored = store.put(address_of(payload), "woff2", payload);
-  ASSERT_FALSE(stored.has_value());
-  EXPECT_EQ(stored.error().code, qcore::fonts::errors::kFontsIndexInvalid);
+TEST(FontsStoreRefusal, ParseFormatRefusesAnUnknownFormat) {
+  EXPECT_EQ(qcore::fonts::to_string(qcore::fonts::font_format::ttf), "ttf");
+  EXPECT_EQ(qcore::fonts::to_string(qcore::fonts::font_format::otf), "otf");
+  auto ttf = qcore::fonts::parse_format("ttf");
+  ASSERT_TRUE(ttf.has_value());
+  EXPECT_EQ(ttf.value(), qcore::fonts::font_format::ttf);
+  auto refused = qcore::fonts::parse_format("woff2");
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, qcore::fonts::errors::kFontsIndexInvalid);
 }
 
 TEST(FontsStoreRefusal, ReadReportsAMissAsMissing) {
@@ -171,7 +170,7 @@ TEST(FontsStoreRefusal, ReadReportsAMissAsMissing) {
   qcore::fonts::font_store store = std::move(opened).take_value();
 
   const auto address = address_of(bytes_of(kFontBytes));
-  auto read_back = store.read(address, "ttf");
+  auto read_back = store.read(address);
   ASSERT_FALSE(read_back.has_value());
   EXPECT_EQ(read_back.error().code, qcore::fonts::errors::kFontsFileMissing);
 }
@@ -184,7 +183,7 @@ TEST(FontsStoreRefusal, ReadReportsACorruptEntryAndErasesIt) {
 
   const auto payload = bytes_of(kFontBytes);
   const auto address = address_of(payload);
-  ASSERT_TRUE(store.put(address, "ttf", payload).has_value());
+  ASSERT_TRUE(store.put(address, payload).has_value());
 
   // Corrupt every entry file in place; index.json is the cache's own ledger
   // and is not an entry.
@@ -198,7 +197,7 @@ TEST(FontsStoreRefusal, ReadReportsACorruptEntryAndErasesIt) {
   }
   ASSERT_GT(corrupted, 0U);
 
-  auto read_back = store.read(address, "ttf");
+  auto read_back = store.read(address);
   ASSERT_FALSE(read_back.has_value());
   EXPECT_EQ(read_back.error().code, qcore::fonts::errors::kFontsCacheCorrupt);
   EXPECT_EQ(store.entry_count(), 0U);

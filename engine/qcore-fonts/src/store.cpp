@@ -21,8 +21,6 @@ qcore::error store_error(int code, std::string message) {
   return make_error(code, std::move(message), errors::kCategory);
 }
 
-bool known_format(std::string_view format) noexcept { return format == "ttf" || format == "otf"; }
-
 bool is_sha256_text(std::string_view text) noexcept {
   if (text.size() != 64) return false;
   for (const char ch : text) {
@@ -97,21 +95,28 @@ qcore::result<font_store> font_store::open(const std::filesystem::path& director
 
 std::filesystem::path font_store::served_root() const { return directory_ / "served"; }
 
-std::filesystem::path font_store::served_path(std::string_view sha256,
-                                             std::string_view format) const {
-  return served_root() / "files" / std::string(sha256.substr(0, 2)) /
-         (std::string(sha256) + "." + std::string(format));
+std::string_view to_string(font_format format) noexcept {
+  return format == font_format::ttf ? std::string_view("ttf") : std::string_view("otf");
 }
 
-qcore::result<void> font_store::put(std::string_view sha256, std::string_view format,
+qcore::result<font_format> parse_format(std::string_view text) {
+  if (text == "ttf") return qcore::result<font_format>::ok(font_format::ttf);
+  if (text == "otf") return qcore::result<font_format>::ok(font_format::otf);
+  std::string message = "format is neither ttf nor otf: ";
+  message.append(text);
+  return qcore::result<font_format>::err(store_error(errors::kFontsIndexInvalid, std::move(message)));
+}
+
+std::filesystem::path font_store::served_path(std::string_view sha256, font_format format) const {
+  return served_root() / "files" / std::string(sha256.substr(0, 2)) /
+         (std::string(sha256) + "." + std::string(to_string(format)));
+}
+
+qcore::result<void> font_store::put(std::string_view sha256,
                                     std::span<const std::uint8_t> bytes) {
   if (!is_sha256_text(sha256)) {
     return qcore::result<void>::err(store_error(
         errors::kFontsIndexInvalid, "content address is not 64 lowercase hex characters"));
-  }
-  if (!known_format(format)) {
-    return qcore::result<void>::err(
-        store_error(errors::kFontsIndexInvalid, "format is neither ttf nor otf"));
   }
   auto actual = hash_hex(bytes);
   if (!actual.has_value()) return qcore::result<void>::err(actual.error());
@@ -125,15 +130,10 @@ qcore::result<void> font_store::put(std::string_view sha256, std::string_view fo
   return qcore::result<void>::ok();
 }
 
-qcore::result<std::vector<std::uint8_t>> font_store::verified(std::string_view sha256,
-                                                             std::string_view format) {
+qcore::result<std::vector<std::uint8_t>> font_store::verified(std::string_view sha256) {
   if (!is_sha256_text(sha256)) {
     return qcore::result<std::vector<std::uint8_t>>::err(store_error(
         errors::kFontsIndexInvalid, "content address is not 64 lowercase hex characters"));
-  }
-  if (!known_format(format)) {
-    return qcore::result<std::vector<std::uint8_t>>::err(
-        store_error(errors::kFontsIndexInvalid, "format is neither ttf nor otf"));
   }
   auto payload = cache_.get(std::string(sha256));
   if (!payload.has_value()) {
@@ -161,14 +161,13 @@ qcore::result<std::vector<std::uint8_t>> font_store::verified(std::string_view s
   return qcore::result<std::vector<std::uint8_t>>::ok(std::move(payload).take_value());
 }
 
-qcore::result<std::vector<std::uint8_t>> font_store::read(std::string_view sha256,
-                                                          std::string_view format) {
-  return verified(sha256, format);
+qcore::result<std::vector<std::uint8_t>> font_store::read(std::string_view sha256) {
+  return verified(sha256);
 }
 
 qcore::result<std::filesystem::path> font_store::materialise(std::string_view sha256,
-                                                            std::string_view format) {
-  auto payload = verified(sha256, format);
+                                                            font_format format) {
+  auto payload = verified(sha256);
   if (!payload.has_value()) return qcore::result<std::filesystem::path>::err(payload.error());
   const std::filesystem::path path = served_path(sha256, format);
   auto written = write_file(path, payload.value());
@@ -176,17 +175,17 @@ qcore::result<std::filesystem::path> font_store::materialise(std::string_view sh
   return qcore::result<std::filesystem::path>::ok(path);
 }
 
-qcore::result<void> font_store::release(std::string_view sha256, std::string_view format) {
-  if (!is_sha256_text(sha256) || !known_format(format)) {
-    return qcore::result<void>::err(
-        store_error(errors::kFontsIndexInvalid, "content address or format is not valid"));
+qcore::result<void> font_store::release(std::string_view sha256, font_format format) {
+  if (!is_sha256_text(sha256)) {
+    return qcore::result<void>::err(store_error(
+        errors::kFontsIndexInvalid, "content address is not 64 lowercase hex characters"));
   }
   std::error_code ec;
   std::filesystem::remove(served_path(sha256, format), ec);
   return qcore::result<void>::ok();
 }
 
-qcore::result<void> font_store::erase(std::string_view sha256, std::string_view format) {
+qcore::result<void> font_store::erase(std::string_view sha256, font_format format) {
   auto released = release(sha256, format);
   if (!released.has_value()) return released;
   auto erased = cache_.erase(std::string(sha256));
