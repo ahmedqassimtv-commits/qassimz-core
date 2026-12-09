@@ -43,10 +43,14 @@ std::optional<T> parse_integer(std::string_view text) {
     if (text.empty()) {
         return std::nullopt;
     }
+    // MSVC's std::string_view::iterator is a class, not a pointer, so
+    // from_chars needs real pointers: data() and data() + size().
+    const char* const first = text.data();
+    const char* const last = first + text.size();
     if constexpr (std::is_signed_v<T>) {
         std::int64_t value = 0;
-        const auto parsed = std::from_chars(text.begin(), text.end(), value);
-        if (parsed.ec != std::errc{} || parsed.ptr != text.end()) {
+        const auto parsed = std::from_chars(first, last, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != last) {
             return std::nullopt;
         }
         if (value < static_cast<std::int64_t>(std::numeric_limits<T>::min()) ||
@@ -56,8 +60,8 @@ std::optional<T> parse_integer(std::string_view text) {
         return static_cast<T>(value);
     } else {
         std::uint64_t value = 0;
-        const auto parsed = std::from_chars(text.begin(), text.end(), value);
-        if (parsed.ec != std::errc{} || parsed.ptr != text.end()) {
+        const auto parsed = std::from_chars(first, last, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != last) {
             return std::nullopt;
         }
         if (value > static_cast<std::uint64_t>(std::numeric_limits<T>::max())) {
@@ -75,9 +79,11 @@ inline std::optional<double> parse_double(std::string_view text) {
     if (text.empty()) {
         return std::nullopt;
     }
+    const char* const first = text.data();
+    const char* const last = first + text.size();
     double value = 0.0;
-    const auto parsed = std::from_chars(text.begin(), text.end(), value);
-    if (parsed.ec != std::errc{} || parsed.ptr != text.end()) {
+    const auto parsed = std::from_chars(first, last, value);
+    if (parsed.ec != std::errc{} || parsed.ptr != last) {
         return std::nullopt;
     }
     if (!std::isfinite(value)) {
