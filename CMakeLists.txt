@@ -131,6 +131,9 @@ if(WIN32)
   add_subdirectory(apps/qassimz-ipc-worker)
   # ORDER 66 Stage B: FontDraft, the fonts app (Windows host + WebView2).
   add_subdirectory(apps/fontdraft)
+  # A real WebView2 in CI: hidden window, mapped temp folder, real navigation.
+  # Registered as a CTest test so the Windows legs run it.
+  add_subdirectory(apps/webview-smoke)
   # GAP-02 manual smoke binary (Issue #26): real-Defender / non-admin
   # DPAPI proof on the owner's machine. Not a shipped product.
   add_subdirectory(apps/qassimz-smoke)
