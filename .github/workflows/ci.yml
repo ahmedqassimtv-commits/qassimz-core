@@ -180,15 +180,24 @@ jobs:
       # SmartScreen warns once on first launch; that is expected, not a broken
       # build. Contents are exactly the exe, the WebView2 loader and the
       # synced panel, so the unzipped folder runs as-is.
+      # The import table, not a hand-written file list, decides what travels:
+      # the first artifact named only the exe, the WebView2 loader and ui/,
+      # and the owner got "libsodium.dll was not found" then "sqlite3.dll was
+      # not found". The script stages every non-system import beside the exe
+      # and fails the job if one cannot be found.
+      - name: Stage and verify the FontDraft artifact
+        if: matrix.preset == 'windows-msvc-release'
+        run: |
+          & .github/scripts/stage_fontdraft_artifact.ps1 `
+            -BuildDir out/build/windows-msvc-release `
+            -StageDir out/build/windows-msvc-release/fontdraft-artifact
+
       - name: Upload FontDraft (windows-x64)
         if: matrix.preset == 'windows-msvc-release'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fontdraft-windows-x64
-          path: |
-            out/build/windows-msvc-release/apps/fontdraft/fontdraft.exe
-            out/build/windows-msvc-release/apps/fontdraft/WebView2Loader.dll
-            out/build/windows-msvc-release/apps/fontdraft/ui/
+          path: out/build/windows-msvc-release/fontdraft-artifact/
           if-no-files-found: error
 
   # D-04: build the configuration that ships, and prove it
