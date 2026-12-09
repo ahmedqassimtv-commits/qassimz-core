@@ -22,6 +22,10 @@ target_link_libraries(qcore-interchange
     # model.hpp re-exports qcore::media::kTicksPerSecond (ORDER 65 item 1), so
     # the include is part of this module's public surface.
     qcore-media
+    # ORDER 65 §4.4 item 3: the .prproj reader produces qcore-project objects,
+    # so the model types are part of this module's public surface. Same-layer
+    # edge named by the order; nothing here includes qcore-doc.
+    qcore-project
   PRIVATE
     ZLIB::ZLIB
 )
@@ -37,6 +41,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_interchange_qdproj.cpp
     tests/test_interchange_prproj.cpp
     tests/test_interchange_constructs.cpp
+    tests/test_interchange_prproj_model.cpp
   )
   target_link_libraries(qcore-interchange-tests PRIVATE
     qcore-interchange
