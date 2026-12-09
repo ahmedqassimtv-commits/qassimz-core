@@ -78,6 +78,13 @@ struct excluded_entry {
 // One parsed, validated index. Immutable once built: refresh() replaces the
 // whole snapshot instead of mutating it.
 struct index_snapshot {
+  // Explicitly allowed to throw. The members allocate, so a default
+  // construction can throw; the pinned clang-tidy reads the implicit
+  // noexcept of such a constructor as an exception escaping a noexcept
+  // function. Saying the true exception specification is the fix, and it
+  // adds no suppression, so the suppression baseline stays where it is.
+  index_snapshot() noexcept(false) {}
+
   int schema = 0;
   std::string library;
   std::string library_version;

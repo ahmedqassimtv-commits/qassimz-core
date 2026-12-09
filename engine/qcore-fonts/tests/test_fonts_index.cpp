@@ -50,8 +50,13 @@ using qcore::fonts::parse_index;
 }
 
 void remove_tree(const std::filesystem::path& path) noexcept {
-  std::error_code ec;
-  std::filesystem::remove_all(path, ec);
+  try {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+  } catch (...) {
+    // Best-effort cleanup of a test directory: a failure here cannot change
+    // any assertion, and nothing may escape a noexcept function.
+  }
 }
 
 class temp_dir {

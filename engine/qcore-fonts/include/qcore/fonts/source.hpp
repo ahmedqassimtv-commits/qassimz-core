@@ -53,6 +53,7 @@ class file_source final : public source {
   file_source& operator=(const file_source&) = delete;
   file_source(file_source&&) = default;
   file_source& operator=(file_source&&) = default;
+  ~file_source() override = default;
 
  private:
 

@@ -86,7 +86,7 @@ result<void> file_source::fetch(std::string_view relative_path, const std::files
   }
 
   // On the heap, not the stack: a 64 KiB frame tripped MSVC's C6262 gate.
-  std::vector<char> buffer(64 * 1024);
+  std::vector<char> buffer(std::size_t{64} * 1024);
   while (input.good()) {
     input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
     const std::streamsize got = input.gcount();

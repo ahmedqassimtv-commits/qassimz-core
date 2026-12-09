@@ -321,22 +321,21 @@ result<index_snapshot> parse_index(std::string_view text) {
     return result<index_snapshot>::err(invalid("$.schema", "not a supported schema number"));
   }
 
+  index_snapshot snapshot;
+  snapshot.schema = static_cast<int>(schema.value());
+
   auto library = required_string(root, "library", "$");
   if (!library.has_value()) return result<index_snapshot>::err(library.error());
+  snapshot.library = library.value();
   auto version = required_string(root, "library_version", "$");
   if (!version.has_value()) return result<index_snapshot>::err(version.error());
+  snapshot.library_version = version.value();
   auto generated = required_string(root, "generated_at", "$");
   if (!generated.has_value()) return result<index_snapshot>::err(generated.error());
+  snapshot.generated_at = generated.value();
   auto notice = optional_string(root, "notice", "$");
   if (!notice.has_value()) return result<index_snapshot>::err(notice.error());
-
-  // Built by aggregate initialisation on purpose: no implicit default
-  // constructor is called here, which keeps the pinned clang-tidy's
-  // bugprone-exception-escape false positive (a default constructor that
-  // allocates through std::string/std::map and is treated as noexcept) out
-  // of this translation unit without adding a suppression.
-  index_snapshot snapshot{static_cast<int>(schema.value()), library.value(), version.value(),
-                          generated.value(), notice.value(), {}, {}, {}};
+  snapshot.notice = notice.value();
 
   auto families = required_object(root, "families", "$");
   if (!families.has_value()) return result<index_snapshot>::err(families.error());
