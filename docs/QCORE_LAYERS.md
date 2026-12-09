@@ -1,0 +1,70 @@
+# QCore layer map
+
+> Record, not a decision. This is the layer map for ORDER 65 Stage A.
+> It restates section 2 of `docs/ORDER-65.md` exactly: the six-layer
+> table from section 2.1 with its evidence column kept, and the
+> dependency rule from section 2.2 as numbered rules. Existing
+> modules are inventoried from `engine/` on branch `order65-docs`
+> at `a8b450db45a7ff1679a0f04eb3a549def9f47a03`; every existing
+> engine module appears exactly once. Modules marked planned do
+> not exist in `engine/` today.
+
+## 1. The six layers (ORDER-65 section 2.1)
+
+| Layer | qcore modules | Owns | Adobe analogue, and the evidence |
+| --- | --- | --- | --- |
+| **L0 process shell** | `apps/qassimz-host` (`qassimz-host.exe`), `qassimz-ipc-worker.exe`, a headless entry when one is needed | Entry point, window and WebView2 creation, process lifetime, nothing reusable and nothing testable outside a running process | `Adobe Premiere Pro.exe` 7.6 MB importing 14 libraries, plus `PProHeadless.exe` 214 KB `[D01 §4]`. The thin exe is the fact; the boot sequence is that the exe loads the framework and the framework loads everything else `[D02 §4]` |
+| **L1 foundation** | `qcore-base` (types, `result`/error model, module registry), `qcore-logging`, `qcore-json`, `qcore-diagnostics` | Everything with no dependency beyond the standard library and the OS: values, errors, identity of modules, log, crash, JSON | `dvacore` imported by 576 binaries, `ASLFoundation` 154, `U` 145 `[D02 §2]`. One registry every module registers with, rather than a link graph `[D02 §4]` |
+| **L2 platform services** | `qcore-ipc`, `qcore-storage`, `qcore-security` | Crossing a process boundary, surviving a reboot, proving who is on the other end | `dynamiclinkmanager.exe` + `PProDynamicLinkServer.dll` as a separate process `[D02 §7]`; `TeamProjectsLocalHub.exe` as a local server `[D02 §7]`; `dvaappsupport` 144 for preferences and paths `[D02 §2]` |
+| **L3 media and document core** | `qcore-media` (new), `qcore-image`, `qcore-color`, `qcore-doc`, `qcore-project` (new), `qcore-interchange` | Pixels, ticks, typed properties, sequences, and the file formats that are documents rather than media | `dvamediatypes` 199 and `VideoFrame` 191 `[D02 §2]`; `Backend.dll` as the project and editing engine, 33.3 MB and 3,515 exports `[D02 §3]`; the `.prproj` property model `[D05 §1]` |
+| **L4 hosts** | `qcore-host` (UI bridge, worker supervision), `qcore-plugin` (new: registry, ABI, lifecycle) | Turning a foreign artifact into a participant: a web page behind a message bridge, a third-party DLL behind a versioned ABI | `ImporterHost` 650 exports, `ExporterHost` 45, `VideoFilterHost`, `AudioFilterHost`, `TransmitHost`, `PlayerHost`, `dvaaudiopluginhost` `[D03 §7]`; `prm.dll` discovery and metadata-before-load `[D03 §2][D03 §7]`; `dvauxphost` and `csxsmanager` for the web surfaces `[D02 §4]` |
+| **L5 backends** | `qcore-codec` (new), `qcore-gpu` (new, deferred), `qcore-ml` (deferred) | The platform-specific heavy lifting behind one narrow interface each: decode and encode, GPU submission, model inference | The codec stack as separate vendor libraries behind `CodecSupport`/`MCSupport` `[D06 §1]`; `GPUFoundation` 162 with five backends behind `GPUSniffer` `[D06 §2]`; `onnxruntime` + `DirectML` + `MLFoundation` `[D06 §3]` |
+
+## 2. Dependency rule (ORDER-65 section 2.2)
+
+1. A module may include headers from its own layer or any lower layer.
+2. A module may not include a header from a higher layer.
+3. A public header may not name a higher-layer type, even in a forward declaration.
+4. L5 modules are loaded by L4 and L3 through an interface L3 owns; nothing in L3 links an L5 library, so a build without a codec backend still links and a test of L3 runs with no backend present.
+5. L0 may include anything, because it is the composition root, and nothing may include L0.
+6. The rule is enforced by review and by the layer map in `QCORE_LAYERS.md`; a module that needs a higher layer's type is in the wrong layer, and the fix is to move the type down or the module up, never to add an include.
+
+Because nothing may include L0, an L1 module may in practice include L1 headers only, beyond the standard library and the OS.
+
+## 3. Existing modules, one row each
+
+Every module under `engine/` at the inventory point appears exactly once in this table. L0 is not an engine module: today it is the `apps/qassimz-host` executables (`qassimz-host.exe`, `qassimz-ipc-worker.exe`) named in the layer table above.
+
+| Module | Layer | What it may include |
+|---|---|---|
+| `qcore-base` | L1 foundation | `qcore-base` is in L1 and may include L1 headers only. |
+| `qcore-logging` | L1 foundation | `qcore-logging` is in L1 and may include L1 headers only. |
+| `qcore-json` | L1 foundation | `qcore-json` is in L1 and may include L1 headers only. |
+| `qcore-diagnostics` | L1 foundation | `qcore-diagnostics` is in L1 and may include L1 headers only. |
+| `qcore-ipc` | L2 platform services | `qcore-ipc` is in L2 and may include L2 and L1 headers. |
+| `qcore-storage` | L2 platform services | `qcore-storage` is in L2 and may include L2 and L1 headers. |
+| `qcore-security` | L2 platform services | `qcore-security` is in L2 and may include L2 and L1 headers. |
+| `qcore-image` | L3 media and document core | `qcore-image` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-color` | L3 media and document core | `qcore-color` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-doc` | L3 media and document core | `qcore-doc` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-interchange` | L3 media and document core | `qcore-interchange` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-host` | L4 hosts | `qcore-host` is in L4 and may include L4, L3, L2 and L1 headers. |
+
+## 4. Planned modules
+
+These modules are named as new in the section 2.1 table. They are planned, not existing: none of them is present under `engine/` today.
+
+| Module | Planned layer | Status |
+|---|---|---|
+| `qcore-media` | L3 media and document core | planned |
+| `qcore-project` | L3 media and document core | planned |
+| `qcore-plugin` | L4 hosts | planned |
+| `qcore-codec` | L5 backends | planned |
+| `qcore-gpu` | L5 backends | planned (deferred) |
+| `qcore-ml` | L5 backends | planned (deferred) |
+
+## 5. Notes from section 2
+
+Why L3 is one layer (section 2.3): the media types, the project model, the colour pipeline and the still codecs are one layer because a frame and a sequence are read together by everything above them; splitting them would put the frame type in two places, and the dossier's frame type is the most-imported type in the product.
+
+What L0 must not do (section 2.4): L0 never owns a type, a register, a file format or a policy; if a second executable would need it, it belongs in L1 or above.
