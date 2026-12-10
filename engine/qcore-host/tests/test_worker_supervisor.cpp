@@ -292,6 +292,7 @@ TEST(WorkerManifest, MalformedManifestRejected) {
 #ifdef _WIN32
 
 #include <atomic>
+#include <cctype>
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
@@ -337,6 +338,78 @@ std::filesystem::path worker_exe_path() {
              .parent_path() /
          "qassimz-ipc-worker-test.exe";
 }
+
+// A per-test WebView2 user-data folder.
+//
+// Without an override the host derives the profile from app_id:
+// %LOCALAPPDATA%\QASSIMZ.Test\host\WebView2. Every host test in this
+// binary uses app_id "QASSIMZ.Test", nothing wipes that folder, and each
+// ctest entry is its own process, so each test's teardown walked a profile
+// tree that the earlier test processes had built up.
+//
+// That tree is what window::save_state() was paying for: the save secures
+// the state file's parent directory, %LOCALAPPDATA%\QASSIMZ.Test\host, and
+// securing a directory re-applies the DACL to every child at every depth,
+// so the walk covered the whole profile. Its cost is O(files), it has no
+// deadline of its own, and on a loaded runner it crossed the 15 s teardown
+// watchdog deadline: the intermittent `teardown watchdog fired ...
+// step=save_state` failure (REG-196). With the profile under the test's own
+// temp directory the state file's parent holds one file, and teardown stops
+// depending on what earlier tests left behind.
+//
+// The directory name comes from the running test, so every test (and every
+// ctest entry, in or out of parallel) gets its own folder and nothing has
+// to be kept in sync by hand. Removed on scope exit, so a test that fails
+// before its own cleanup still leaves nothing behind.
+class scoped_webview_profile {
+ public:
+  scoped_webview_profile() {
+    const ::testing::TestInfo* info =
+        ::testing::UnitTest::GetInstance()->current_test_info();
+    std::string name =
+        info != nullptr ? std::string(info->name()) : std::string("unknown");
+    for (char& c : name) {
+      if (std::isalnum(static_cast<unsigned char>(c)) == 0) {
+        c = '-';
+      }
+    }
+    dir_ = std::filesystem::temp_directory_path() /
+           ("qassimz-wv2-" + name + "-" +
+            std::to_string(
+                static_cast<unsigned long>(::GetCurrentProcessId())));
+    std::error_code ignored;
+    std::filesystem::remove_all(dir_, ignored);
+  }
+  // REG-196: the constructor throws on purpose — a guard that cannot make its
+  // directory should fail loudly — and the destructor does not. It catches
+  // everything, because a cleanup path has nowhere to report to and its only
+  // alternative is terminating the process. The error_code overload suppresses
+  // filesystem errors, not an allocation failure while building the path, and
+  // an implicitly noexcept destructor would turn that into std::terminate.
+  ~scoped_webview_profile() noexcept {
+    try {
+      std::error_code ignored;
+      std::filesystem::remove_all(dir_, ignored);
+    } catch (...) {
+      // Nothing to report to, and nothing worth terminating for. The return is
+      // what keeps the catch non-empty for bugprone-empty-catch: a comment is
+      // not a statement. It is the same statement the cleanup helper in
+      // test_fonts_index.cpp uses, so the family reads the same way, and in a
+      // destructor it says the body is finished rather than pretending to do
+      // something.
+      return;
+    }
+  }
+  scoped_webview_profile(const scoped_webview_profile&) = delete;
+  scoped_webview_profile& operator=(const scoped_webview_profile&) = delete;
+  scoped_webview_profile(scoped_webview_profile&&) = delete;
+  scoped_webview_profile& operator=(scoped_webview_profile&&) = delete;
+
+  [[nodiscard]] const std::filesystem::path& path() const { return dir_; }
+
+ private:
+  std::filesystem::path dir_;
+};
 
 std::unique_ptr<worker_supervisor> make_supervisor(
     const std::vector<std::pair<std::string, std::string>>& extra_env) {
@@ -1135,8 +1208,10 @@ TEST(WorkerSupervisor, SecondInstanceRefusedBeforeWorker) {
   std::filesystem::remove_all(root, ignored);
   std::filesystem::create_directories(root);
 
+  scoped_webview_profile profile;
   qcore::host::host_options options;
   options.app_id = "QASSIMZ.Test";
+  options.webview.user_data_folder = profile.path();
   options.storage_root = root;
   options.enable_worker = true;
   options.worker_exe_path = worker_exe_path();
@@ -1408,8 +1483,10 @@ TEST(WorkerSupervisor, D26_WorkerFailureAfterStartupNotifiesOnce) {
   std::atomic<qcore::host::host*> published{nullptr};
   std::atomic<int> exit_code{-1};
 
+  scoped_webview_profile profile;
   qcore::host::host_options options;
   options.app_id = "QASSIMZ.Test";
+  options.webview.user_data_folder = profile.path();
   options.storage_root = root;
   options.enable_worker = true;
   options.worker_exe_path = root / "no-such-worker.exe";
@@ -1547,8 +1624,10 @@ TEST(WorkerSupervisor, D26_WorkerFailureAfterStartupNotifiesOnce) {
 // matching prose fragments). Storage is off here, so no rollback
 // guard exists and the signed-worker gate makes creation fail.
 TEST(WorkerSupervisor, D25_WorkerCreationFailureSurfacesInStatus) {
+  scoped_webview_profile profile;
   qcore::host::host_options options;
   options.app_id = "QASSIMZ.Test";
+  options.webview.user_data_folder = profile.path();
   options.enable_worker = true;
   // storage_root stays empty (storage disabled) and
   // require_signed_worker stays at its secure default.
@@ -1772,8 +1851,10 @@ TEST(WorkerSupervisor, D24_JobHandleExposedOnlyViaTestSeam) {
 // "disabled" rather than "stopped", distinguishing "never requested"
 // from a requested worker whose supervisor stopped cleanly.
 TEST(WorkerSupervisor, D27_UnrequestedWorkerReportsDisabledState) {
+  scoped_webview_profile profile;
   qcore::host::host_options options;
   options.app_id = "QASSIMZ.Test";
+  options.webview.user_data_folder = profile.path();
   options.enable_worker = false;
 
   auto created = qcore::host::host::create(options);
@@ -1793,8 +1874,10 @@ TEST(WorkerSupervisor, D27_UnrequestedWorkerReportsDisabledState) {
 // ORDER 57 (section 6.3): call_worker_sync returns kIpcNotConnected when
 // the host was created with enable_worker = false.
 TEST(WorkerSupervisor, CallWorkerSyncDisabledReturnsNotConnected) {
+  scoped_webview_profile profile;
   qcore::host::host_options options;
   options.app_id = "QASSIMZ.Test";
+  options.webview.user_data_folder = profile.path();
   options.enable_worker = false;
 
   auto created = qcore::host::host::create(options);
@@ -1814,8 +1897,10 @@ TEST(WorkerSupervisor, CallWorkerSyncDisabledReturnsNotConnected) {
 // ORDER 57 (section 6.3): call_worker_sync completes a worker.ping round
 // trip against the test worker when the host has an active supervisor.
 TEST(WorkerSupervisor, CallWorkerSyncPingRoundTrip) {
+  scoped_webview_profile profile;
   qcore::host::host_options options;
   options.app_id = "QASSIMZ.Test";
+  options.webview.user_data_folder = profile.path();
   options.enable_worker = true;
   options.worker_exe_path = worker_exe_path();
   options.require_signed_worker = false;
