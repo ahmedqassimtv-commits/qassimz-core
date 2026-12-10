@@ -128,6 +128,15 @@ struct host_options {
   // then unbounded, as before). The default is generous: a healthy
   // teardown finishes in well under a second.
   std::chrono::milliseconds teardown_watchdog_deadline{15000};
+  // REG-197: the window-state save's file work runs on a helper thread and is
+  // abandoned when it overruns this deadline, so a stalled filesystem costs
+  // the saved frame instead of the process. Deliberately far below
+  // teardown_watchdog_deadline: a skipped save is logged and restores
+  // nothing, while the watchdog's answer to a slow teardown is the process
+  // disappearing. Zero means the write runs inline with no bound of its own
+  // (the watchdog is then the only bound), the same meaning zero has for
+  // teardown_watchdog_deadline.
+  std::chrono::milliseconds window_state_write_deadline{2000};
   // Storage bring-up (Phase 06 Step 1): the secured data directory
   // the host opens its storage stack under (instance lock, journal,
   // settings, database, cache — see storage_runtime.hpp). Empty =
@@ -252,6 +261,23 @@ class storage_runtime;
 // Same pattern for the worker supervisor (worker_supervisor.hpp).
 class worker_supervisor;
 
+// REG-197: the record a teardown-watchdog termination leaves behind. The
+// watchdog terminates the process without unwinding anything, so nothing in
+// the exiting process can report what happened: storage never gets to write
+// its clean-shutdown flag, the app never sees kExitTeardownFailure, and the
+// user sees the window disappear. The watchdog writes this record before it
+// terminates, and the next start can read it and say what happened instead
+// of treating the exit as a mystery.
+struct teardown_failure_record {
+  // The teardown step that overran, e.g. "save_state".
+  std::string step;
+  // Why the process was terminated, as a short machine-readable token:
+  // "teardown-watchdog".
+  std::string reason;
+  // The exit code the process was terminated with (kExitTeardownFailure).
+  int exit_code = 0;
+};
+
 class host {
  public:
   // Builds the host: COM init, window, WebView2 adapter, bridge handlers,
@@ -301,6 +327,15 @@ class host {
   // (WM_CLOSE callback, host.shutdown, ProcessFailed) belong to
   // objects the teardown destroys.
   qcore::result<void> request_shutdown();
+
+  // REG-197: reads and removes the record a teardown-watchdog termination left
+  // next to the window-state file. Returns nullopt when the last exit was
+  // clean, when no window-state file is configured, or when the record cannot
+  // be read; the record is removed on read, so one termination is reported
+  // once. Safe to call any time after create(): the file belongs to a
+  // previous process, not to this host's teardown.
+  [[nodiscard]] std::optional<teardown_failure_record>
+  take_teardown_failure_record();
 
   // Current lifecycle state (HOST-09: tests and diagnostics read
   // the state machine without owning it).
@@ -574,6 +609,15 @@ class host {
   bridge bridge_;
   recovery recovery_;
   host_options options_;
+  // REG-197: where the teardown watchdog writes its record, frozen at the end
+  // of create() from options_.window.state_file. Shared and immutable, so the
+  // watchdog and its detached helper can hold it past this host. Null when
+  // there is no state file, or when create() did not get that far.
+  std::shared_ptr<const std::filesystem::path> teardown_record_path_;
+  // REG-197: the window-state file the teardown save writes, frozen at the
+  // same point and for the same reason. Null: no state file, or create() did
+  // not get that far; the save is then skipped and nothing else changes.
+  std::shared_ptr<const std::filesystem::path> window_state_path_;
   pending_activation_state pending_activation_;
   activation_dedupe activation_dedupe_;
   // Pending process exit code (the named kExit* constants above).

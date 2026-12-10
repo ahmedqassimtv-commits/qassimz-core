@@ -67,6 +67,7 @@
 #include <new>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -177,6 +178,115 @@ inline constexpr std::uint32_t kTestActionAppMessage = 4;
 // The Debug-only renderer-crash URL (§6.3).
 inline constexpr const char* kDebugCrashUrl = "chrome://crash";
 
+// REG-197: the file the teardown watchdog leaves next to the window-state
+// file when it has to terminate the process. One line per field, fixed order,
+// written and read only by this file:
+//   reason=teardown-watchdog
+//   step=save_state
+//   exit_code=2
+// Not JSON on purpose: host.cpp does not otherwise depend on qcore-json, and
+// the reader only has to survive a record its own writer produced.
+inline constexpr const char* kTeardownFailureFileName =
+    "teardown_failure.txt";
+inline constexpr std::size_t kTeardownFailureRecordMaxBytes = 512;
+
+// Bounds what the watchdog may write into the record: the step name arrives
+// as a string literal from the watchdog's atomic pointer, but a future step
+// name with a space or a quote must not be able to produce a record the
+// reader misparses.
+std::string teardown_record_safe(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (const char c : text) {
+    const bool safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+                      c == '.';
+    out.push_back(safe ? c : '_');
+  }
+  return out;
+}
+
+// REG-197: writes the record the next start reads. Called on the watchdog
+// thread from inside run_bounded, so it touches nothing but its own path copy
+// and the file: no host member, no logger, no lock. Best effort by
+// construction: termination follows whether or not this succeeds.
+void write_teardown_failure_record(const std::filesystem::path* record_path,
+                                   const char* step) noexcept {
+  if (record_path == nullptr || record_path->empty()) {
+    return;
+  }
+  try {
+    const std::filesystem::path& path = *record_path;
+    // The directory is created by the save that may never have finished (a
+    // watchdog that fires at save_state fires before the walk that creates
+    // it), so the record cannot assume it exists.
+    std::error_code directory_error;
+    std::filesystem::create_directories(path.parent_path(), directory_error);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) {
+      return;
+    }
+    out << "reason=teardown-watchdog\n"
+        << "step=" << teardown_record_safe(step != nullptr ? step : "teardown")
+        << "\n"
+        << "exit_code=" << kExitTeardownFailure << "\n";
+    out.flush();
+  } catch (...) {
+    // Best effort: the process is terminated either way. The return keeps the
+    // catch non-empty for bugprone-empty-catch: a comment is not a statement.
+    return;
+  }
+}
+
+// REG-197: where the teardown watchdog leaves its record: next to the
+// window-state file, or empty when the host has none. One definition, so the
+// watchdog sites and the reader cannot drift apart.
+std::filesystem::path teardown_failure_record_path(
+    const host_options& options) {
+  if (!options.window.state_file.has_value()) {
+    return {};
+  }
+  return options.window.state_file->parent_path() /
+         kTeardownFailureFileName;
+}
+
+// REG-197: the window-state file the teardown save writes, frozen the same way
+// and for the same reason as the record path below: the save callable is
+// handed to a detached helper and must own its path without copying one.
+std::shared_ptr<const std::filesystem::path> make_window_state_path(
+    const host_options& options) noexcept {
+  try {
+    if (!options.window.state_file.has_value()) {
+      return nullptr;
+    }
+    return std::make_shared<const std::filesystem::path>(
+        *options.window.state_file);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+// REG-197: the path the watchdog writes to, built ONCE at the end of create()
+// from the finished options and held as shared, immutable ownership. A
+// destructor and a noexcept watchdog action must not allocate or copy a path,
+// so they only copy this pointer (no allocation, cannot throw) and the helper
+// that outlives the host keeps the path alive through its own reference.
+// Null means no record: no state file, or the allocation failed here, where a
+// failure only costs the record. Building it can throw, so it is built here
+// and never in the destructor.
+std::shared_ptr<const std::filesystem::path> make_teardown_record_path(
+    const host_options& options) noexcept {
+  try {
+    if (!options.window.state_file.has_value()) {
+      return nullptr;
+    }
+    return std::make_shared<const std::filesystem::path>(
+        teardown_failure_record_path(options));
+  } catch (...) {
+    return nullptr;
+  }
+}
+
 // The fallback page URL (§6.4) is DERIVED from the security policy's
 // allowed_host at the use site ("https://" + allowed_host +
 // "/fallback.html") — never a hardcoded host string. The default host
@@ -187,6 +297,86 @@ void log_host(qcore::logging::level severity, const std::string& message,
               std::vector<qcore::logging::field> fields = {}) {
   qcore::logging::logger::instance().log(severity, message, kLogSource,
                                          std::move(fields));
+}
+
+// REG-197: what one watchdog site tells the diagnostics, as named fields so
+// two adjacent strings cannot be passed in the wrong order. Every member is a
+// string literal or the step pointer the watchdog already stores (a literal),
+// so the bundle is trivially copyable and safe to copy into a detached helper.
+struct teardown_report {
+  const char* step;     // the teardown step that was running; may be null
+  const char* message;  // the fatal log line for this site
+  const char* context;  // where the site is, for the stderr fallback line
+};
+
+// REG-197: what a teardown watchdog does after it fires, as one noexcept
+// function, so the three watchdog actions cannot drift apart and none of them
+// can let an exception escape: the action runs on the watchdog thread and
+// its last step is TerminateProcess, which must be reached whatever the
+// diagnostics do.
+//
+// announce_teardown_failure runs on the bounded helper thread. The record is
+// written first and the fatal log second, so a logger that hangs on a lock
+// the stuck UI thread holds cannot lose the record. Everything the log needs
+// (the message, the field vector, the std::string) is built inside the try:
+// an allocation failure there costs the log line and nothing else.
+void announce_teardown_failure(
+    const std::shared_ptr<const std::filesystem::path>& record_path,
+    const teardown_report& report) noexcept {
+  write_teardown_failure_record(record_path.get(), report.step);
+  try {
+    log_host(qcore::logging::level::fatal, report.message,
+             {{"step", std::string(report.step != nullptr ? report.step
+                                                           : "<unknown>")}});
+    const qcore::result<void> flushed =
+        qcore::logging::logger::instance().flush();
+    static_cast<void>(flushed);  // best effort: termination follows
+  } catch (...) {
+    // The process is terminated either way. The return keeps the catch
+    // non-empty for bugprone-empty-catch.
+    return;
+  }
+}
+
+// The whole watchdog action. `clean_shutdown_done` is re-checked before
+// terminating so a clean exit that finished while the bounded work ran is
+// never killed. The callable handed to run_bounded holds its own
+// reference to the immutable path: the helper may be abandoned at the
+// deadline and must not reach anything the teardown destroys, and copying a
+// shared_ptr neither allocates nor throws. A null path skips the record only;
+// the decision below still runs. Constructing that callable and starting the helper can
+// throw; if they do the diagnostics are skipped and the process is still
+// terminated, which is the one thing this function exists to guarantee.
+void terminate_after_teardown_failure(
+    const std::shared_ptr<std::atomic<bool>>& clean_shutdown_done,
+    const std::shared_ptr<const std::filesystem::path>& record_path,
+    const teardown_report& report) noexcept {
+  if (clean_shutdown_done->load(std::memory_order_acquire)) {
+    return;
+  }
+  bool announced = false;
+  try {
+    announced = detail::run_bounded(
+        [record_path, report] {
+          announce_teardown_failure(record_path, report);
+        },
+        std::chrono::milliseconds(2000));
+  } catch (...) {
+    announced = false;
+  }
+  if (!announced) {
+    std::fprintf(stderr,
+                 "qcore-host: teardown watchdog bounded log/flush failed or "
+                 "timed out %s (step=%s)\n",
+                 report.context,
+                 report.step != nullptr ? report.step : "<unknown>");
+    std::fflush(stderr);
+  }
+  if (clean_shutdown_done->load(std::memory_order_acquire)) {
+    return;
+  }
+  TerminateProcess(GetCurrentProcess(),
+                   static_cast<UINT>(kExitTeardownFailure));
 }
 
 qcore::error host_error(int code, const std::string& message) {
@@ -322,35 +512,19 @@ host::~host() {
     // other teardown step, so a hang here cannot freeze the
     // process without a deadline.
     auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
+    const std::shared_ptr<const std::filesystem::path> teardown_record_path =
+        teardown_record_path_;
     detail::teardown_watchdog watchdog(
         options_.teardown_watchdog_deadline,
-        [clean_shutdown_done](const char* step) {
-          if (clean_shutdown_done->load(std::memory_order_acquire)) {
-            return;
-          }
-          const bool logged = detail::run_bounded(
-              [step] {
-                log_host(qcore::logging::level::fatal,
-                         "teardown watchdog fired in host destructor; "
-                         "terminating the process",
-                         {{"step", std::string(step)}});
-                const qcore::result<void> flushed =
-                    qcore::logging::logger::instance().flush();
-                (void)flushed;
-              },
-              std::chrono::milliseconds(2000));
-          if (!logged) {
-            std::fprintf(stderr,
-                         "qcore-host: teardown watchdog bounded log/flush "
-                         "failed or timed out in destructor (step=%s)\n",
-                         step != nullptr ? step : "<unknown>");
-            std::fflush(stderr);
-          }
-          if (clean_shutdown_done->load(std::memory_order_acquire)) {
-            return;
-          }
-          TerminateProcess(GetCurrentProcess(),
-                           static_cast<UINT>(kExitTeardownFailure));
+        [clean_shutdown_done, teardown_record_path](const char* step) noexcept {
+          terminate_after_teardown_failure(
+              clean_shutdown_done, teardown_record_path,
+              teardown_report{
+                  .step = step,
+                  .message =
+                      "teardown watchdog fired in host destructor; "
+                      "terminating the process",
+                  .context = "in destructor"});
         });
     static_cast<void>(watchdog.start());
     watchdog.set_step("worker-stop-destructor");
@@ -738,6 +912,14 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
                {{"error", buffer}});
     }
   }
+  // REG-197: freeze the watchdog's record path from the finished options. It
+  // is the only place it is built and nothing below changes
+  // options_.window.state_file, so the cached path cannot disagree with the
+  // configuration it describes. A host that fails create() before this line
+  // has a null path: its watchdog still terminates, it just writes no record.
+  instance->teardown_record_path_ =
+      make_teardown_record_path(instance->options_);
+  instance->window_state_path_ = make_window_state_path(instance->options_);
   // Bridge logging: attach the process-wide logger BEFORE registering any
   // handler, so bridge rejections are logged (type+id+size only, never
   // payload contents). Assignment, not a member initializer: host.hpp may
@@ -1604,35 +1786,19 @@ int host::run() {
   // watchdog like the ordered path's steps.
   if (worker_ != nullptr) {
     auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
+    const std::shared_ptr<const std::filesystem::path> teardown_record_path =
+        teardown_record_path_;
     detail::teardown_watchdog watchdog(
         options_.teardown_watchdog_deadline,
-        [clean_shutdown_done](const char* step) {
-          if (clean_shutdown_done->load(std::memory_order_acquire)) {
-            return;
-          }
-          const bool logged = detail::run_bounded(
-              [step] {
-                log_host(qcore::logging::level::fatal,
-                         "teardown watchdog fired after the message "
-                         "loop; terminating the process",
-                         {{"step", std::string(step)}});
-                const qcore::result<void> flushed =
-                    qcore::logging::logger::instance().flush();
-                (void)flushed;
-              },
-              std::chrono::milliseconds(2000));
-          if (!logged) {
-            std::fprintf(stderr,
-                         "qcore-host: teardown watchdog bounded log/flush "
-                         "failed or timed out after loop (step=%s)\n",
-                         step != nullptr ? step : "<unknown>");
-            std::fflush(stderr);
-          }
-          if (clean_shutdown_done->load(std::memory_order_acquire)) {
-            return;
-          }
-          TerminateProcess(GetCurrentProcess(),
-                           static_cast<UINT>(kExitTeardownFailure));
+        [clean_shutdown_done, teardown_record_path](const char* step) noexcept {
+          terminate_after_teardown_failure(
+              clean_shutdown_done, teardown_record_path,
+              teardown_report{
+                  .step = step,
+                  .message =
+                      "teardown watchdog fired after the message loop; "
+                      "terminating the process",
+                  .context = "after loop"});
         });
     static_cast<void>(watchdog.start());
     watchdog.set_step("worker-stop-after-loop");
@@ -1870,41 +2036,25 @@ qcore::result<void> host::perform_shutdown() {
   // literals, the deadline) — never an object this teardown destroys.
   // Each step is timed and logged so a hang is diagnosable from the
   // log alone.
+  // REG-197: the record the next start reads is written before the fatal
+  // log, so a hung log cannot lose it, and both run under the same bounded
+  // helper so neither can delay termination. The path is shared immutable
+  // state, not a host member: the watchdog thread must not touch an object this
+  // teardown destroys.
+  const std::shared_ptr<const std::filesystem::path> teardown_record_path =
+      teardown_record_path_;
   auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
   detail::teardown_watchdog watchdog(
       options_.teardown_watchdog_deadline,
-      [clean_shutdown_done](const char* step) {
-        if (clean_shutdown_done->load(std::memory_order_acquire)) {
-          return;
-        }
-        // The log + flush are bounded: the stuck UI thread may hold
-        // the logger mutex, and a hung flush must never delay
-        // termination. run_bounded gives them 2s on a helper thread.
-        const bool logged = detail::run_bounded(
-            [step] {
-              log_host(qcore::logging::level::fatal,
-                       "teardown watchdog fired: teardown did not finish "
-                       "within the deadline; terminating the process",
-                       {{"step", std::string(step)}});
-              const qcore::result<void> flushed =
-                  qcore::logging::logger::instance().flush();
-              (void)flushed;  // best effort: termination follows
-            },
-            std::chrono::milliseconds(2000));
-        if (!logged) {
-          std::fprintf(stderr,
-                       "qcore-host: teardown watchdog bounded log/flush "
-                       "failed or timed out during shutdown (step=%s)\n",
-                       step != nullptr ? step : "<unknown>");
-          std::fflush(stderr);
-        }
-        // If clean shutdown finished while the bounded log/flush ran,
-        // abort hard termination so a clean exit is never killed.
-        if (clean_shutdown_done->load(std::memory_order_acquire)) {
-          return;
-        }
-        TerminateProcess(GetCurrentProcess(),
-                         static_cast<UINT>(kExitTeardownFailure));
+      [clean_shutdown_done, teardown_record_path](const char* step) noexcept {
+        terminate_after_teardown_failure(
+            clean_shutdown_done, teardown_record_path,
+            teardown_report{
+                .step = step,
+                .message =
+                    "teardown watchdog fired: teardown did not finish "
+                    "within the deadline; terminating the process",
+                .context = "during shutdown"});
       });
   if (!watchdog.start() && watchdog.arm_failed()) {
     log_host(qcore::logging::level::warning,
@@ -1914,6 +2064,13 @@ qcore::result<void> host::perform_shutdown() {
   const auto teardown_step = [&watchdog](const char* step, auto&& fn) {
     watchdog.set_step(step);
     const auto started = std::chrono::steady_clock::now();
+    // REG-197: the start is logged as its own record, so a step the watchdog
+    // kills is no longer a censored observation. The completion line below is
+    // only written when the step returns; without this one, a stuck step left
+    // the log with the watchdog's fatal line and nothing to measure it
+    // against, which is why 15 s was never sized from evidence.
+    log_host(qcore::logging::level::info, "teardown step started",
+             {{"step", std::string(step)}});
     fn();
     const auto elapsed_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1928,12 +2085,95 @@ qcore::result<void> host::perform_shutdown() {
   // (the window is destroyed further down in this function). Both close
   // paths — WM_CLOSE -> close-requested callback, and the bridge's
   // host.shutdown — funnel through request_shutdown(), so this one call
-  // covers both (Step 4, note 2). Best-effort: save_state() never fails
+  // covers both (Step 4, note 2). Best-effort: a failed save never fails
   // shutdown.
+  //
+  // REG-197: the capture stays on this thread and only the file write is
+  // bounded. The capture may ask the window for its monitor, and that query
+  // must not move to a helper thread (REG-191 removed exactly that shape);
+  // the write is a free function of its arguments that touches no window, no
+  // host member and no logger, so it may run anywhere and be abandoned. The
+  // outcome is logged here, after the bound has returned or expired, because
+  // a detached helper must not call into a logger the teardown may already
+  // have flushed.
   teardown_step("save_state", [this] {
-    if (window_ != nullptr) {
-      window_->save_state();
+    using state_write_outcome = window::state_write_outcome;
+    using state_write_result = window::state_write_result;
+    if (window_ == nullptr || !options_.window.state_file.has_value()) {
+      return;
     }
+    // The path was frozen at the end of create(). Without it (the allocation
+    // failed there) only this write is skipped; nothing here decides the
+    // watchdog.
+    const std::shared_ptr<const std::filesystem::path> state_file =
+        window_state_path_;
+    if (state_file == nullptr) {
+      log_host(qcore::logging::level::warning,
+               "window state path unavailable; window state not saved");
+      return;
+    }
+    const window::state_to_save state = window_->capture_state_to_save();
+    if (!state.valid) {
+      return;  // capture logged why; nothing to write
+    }
+    // The helper writes its outcome through a shared_ptr it holds a reference
+    // to, so an abandoned helper writes into an object that outlives it and
+    // nothing it captured can dangle.
+    auto result = std::make_shared<std::optional<state_write_result>>();
+    if (options_.window_state_write_deadline.count() <= 0) {
+      *result = write_window_state_file(*state_file, state);
+    } else if (!detail::run_bounded(
+                   [state_file, state, result] {
+                     *result = write_window_state_file(*state_file, state);
+                   },
+                   options_.window_state_write_deadline)) {
+      log_host(qcore::logging::level::warning,
+               "window state write did not finish within its deadline; "
+               "window state not saved",
+               {{"deadline_ms",
+                 std::to_string(options_.window_state_write_deadline.count())}});
+      return;
+    }
+    if (!result->has_value()) {
+      return;  // the bound reported completion but the write recorded nothing
+    }
+    const state_write_result outcome = result->value();
+    if (outcome.outcome == state_write_outcome::written) {
+      log_host(qcore::logging::level::debug,
+               "window state saved",
+               {{"size", std::to_string(state.width) + "x" +
+                             std::to_string(state.height)},
+                {"position", std::to_string(state.x) + "," +
+                                 std::to_string(state.y)}});
+      return;
+    }
+    if (outcome.outcome == state_write_outcome::nothing_to_write) {
+      return;
+    }
+    const char* reason = "unknown";
+    switch (outcome.outcome) {
+      case state_write_outcome::directory_unavailable:
+        reason = "directory_unavailable";
+        break;
+      case state_write_outcome::temp_open_failed:
+        reason = "temp_open_failed";
+        break;
+      case state_write_outcome::temp_write_failed:
+        reason = "temp_write_failed";
+        break;
+      case state_write_outcome::replace_failed:
+        reason = "replace_failed";
+        break;
+      case state_write_outcome::write_threw:
+        reason = "write_threw";
+        break;
+      case state_write_outcome::written:
+      case state_write_outcome::nothing_to_write:
+        break;  // handled above
+    }
+    log_host(qcore::logging::level::warning, "window state not saved",
+             {{"reason", std::string(reason)},
+              {"code", std::to_string(outcome.code)}});
   });
 
   // Kill the memory timer first: no sampling callback may fire during
@@ -2011,6 +2251,71 @@ qcore::result<void> host::perform_shutdown() {
   // on teardown failure).
   PostQuitMessage(exit_code_);
   return qcore::result<void>::ok();
+}
+
+// REG-197: reads and removes the record a teardown-watchdog termination left
+// behind. Everything here is tolerant by design: a record this code did not
+// write, a truncated record, or a record whose fields do not parse yields
+// nullopt rather than an error, because the only caller is a startup path
+// that must not fail over a diagnostic file.
+std::optional<teardown_failure_record> host::take_teardown_failure_record() {
+  if (!options_.window.state_file.has_value()) {
+    return std::nullopt;
+  }
+  const std::filesystem::path record_path =
+      teardown_failure_record_path(options_);
+  std::ifstream in(record_path, std::ios::binary);
+  if (!in) {
+    return std::nullopt;  // clean last exit, or no record was written
+  }
+  std::string text(kTeardownFailureRecordMaxBytes, '\0');
+  in.read(text.data(), static_cast<std::streamsize>(text.size()));
+  text.resize(static_cast<std::size_t>(in.gcount()));
+  in.close();
+  // Consumed on read: one termination is reported once, even if the app
+  // crashes before it finishes showing the notice.
+  std::error_code remove_error;
+  std::filesystem::remove(record_path, remove_error);
+
+  teardown_failure_record record;
+  bool saw_reason = false;
+  std::size_t pos = 0;
+  while (pos < text.size()) {
+    const std::size_t line_end = text.find('\n', pos);
+    const std::string_view line(
+        text.data() + pos,
+        (line_end == std::string::npos ? text.size() : line_end) - pos);
+    pos = line_end == std::string::npos ? text.size() : line_end + 1;
+    const std::size_t equals = line.find('=');
+    if (equals == std::string_view::npos) {
+      continue;
+    }
+    const std::string_view key = line.substr(0, equals);
+    const std::string_view value = line.substr(equals + 1);
+    if (key == "reason") {
+      record.reason.assign(value);
+      saw_reason = true;
+    } else if (key == "step") {
+      record.step.assign(value);
+    } else if (key == "exit_code") {
+      int code = 0;
+      bool any_digit = false;
+      for (const char c : value) {
+        if (c < '0' || c > '9') {
+          break;
+        }
+        code = code * 10 + (c - '0');
+        any_digit = true;
+      }
+      if (any_digit) {
+        record.exit_code = code;
+      }
+    }
+  }
+  if (!saw_reason) {
+    return std::nullopt;
+  }
+  return record;
 }
 
 void host::release_window() {

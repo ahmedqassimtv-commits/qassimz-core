@@ -57,7 +57,7 @@ struct window_options {
   // Optional window-state file (Step 4): when set, window::create
   // restores the last saved rect + maximized flag from it (validated
   // against the connected monitors, falling back to the centered
-  // default), and save_state() writes the current rect + maximized
+  // default), and the teardown save writes the current rect + maximized
   // flag back to it (atomic temp-file + replace, best-effort). The
   // host computes this path from the app_id-derived app-data folder
   // (%LOCALAPPDATA%\<app_id>\host\window_state.json); when unset, the
@@ -116,16 +116,54 @@ class window {
 
   void show();
   void hide();
-  // Saves the current window rect + maximized flag to
-  // options_.state_file (Step 4), atomically (temp file + replace) and
-  // best-effort: any failure is logged and ignored — a failed save must
-  // never fail shutdown. The host calls this from request_shutdown()
-  // while the HWND is still valid, before any teardown; both close
-  // paths (WM_CLOSE -> close-requested callback, and the bridge's
-  // host.shutdown) funnel through request_shutdown(), so one call
-  // covers both. No-op when state_file is unset or the window has no
-  // native handle. Never throws.
-  void save_state() noexcept;
+  // REG-197: what to write, as plain integers — no Windows type and no
+  // HWND leaves this header (isolation rule, plan §2.1).
+  struct state_to_save {
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+    bool maximized = false;
+    // False when there is nothing to save: no state file configured, no
+    // native handle, or no frame recorded yet. capture_state_to_save()
+    // logs the reason it can act on and stays silent on the two cases
+    // that are normal (an embedder with no state file, a window that
+    // never became visible).
+    bool valid = false;
+  };
+  // REG-197: the teardown save is two calls, not one, so its file work can
+  // be bounded. capture_state_to_save() MUST run on the thread that owns the
+  // window, and the monitor query is the whole reason: for a maximized or
+  // minimized window it calls MonitorFromWindow/GetMonitorInfoW, which is the
+  // same kind of window call REG-191 took off the save path. It stays on the
+  // owning thread rather than moving to a helper in the name of bounding the
+  // save. It reads the REG-191 frame snapshot and sends the window no message;
+  // the snapshot is what keeps the capture free of synchronous messages, not
+  // what would let it run elsewhere. That query is the one unbounded call left
+  // on the capture side: on the UI thread, under no deadline, and closing it
+  // is a change to the snapshot's shape (record the monitor rects there)
+  // rather than to this one. Never throws.
+  [[nodiscard]] state_to_save capture_state_to_save() noexcept;
+  // REG-197: the write's outcome, returned rather than logged.
+  enum class state_write_outcome : std::uint8_t {
+    written,
+    nothing_to_write,       // no state file, or nothing valid to write
+    directory_unavailable,  // secure_data_directory refused (code = qcore error)
+    temp_open_failed,
+    temp_write_failed,
+    replace_failed,  // code = the Win32 error from MoveFileExW
+    // Something was thrown that is not a filesystem error: an allocation
+    // failure, or a std::system_error the overload does not convert. It is
+    // its own value rather than folded into temp_write_failed, because a
+    // record whose job is to say why must not say the wrong why.
+    write_threw,
+  };
+  // REG-197: `code` is the qcore error code for directory_unavailable and the
+  // Win32 error for replace_failed; 0 otherwise.
+  struct state_write_result {
+    state_write_outcome outcome = state_write_outcome::nothing_to_write;
+    int code = 0;
+  };
   // Minimum client size (Step 4): the Win32 window procedure is a free
   // function and cannot read the private options_, so the
   // WM_GETMINMAXINFO handler reads the configured minimum through
@@ -183,7 +221,7 @@ class window {
   // calls this directly.
   void handle_window_message(window_message message);
   // REG-191: records the frame the window reports (placement + rect) for
-  // save_state() to read. MUST be called on the thread that owns the
+  // capture_state_to_save() to read. MUST be called on the thread that owns the
   // window — the window procedure does, on every move, resize, show and
   // position change, and create() does once. Calling it from another
   // thread reintroduces exactly the unbounded cross-thread read this
@@ -226,14 +264,21 @@ class window {
   // REG-191: the frame the window last reported, in plain integers so no
   // Windows type appears in this header. The window thread writes it
   // (WM_MOVE / WM_SIZE / WM_SHOWWINDOW / WM_WINDOWPOSCHANGED, and once
-  // after creation); save_state() reads this copy instead of asking the
+  // after creation); capture_state_to_save() reads this copy instead of asking the
   // window for its placement. GetWindowPlacement and GetWindowRect are
   // synchronous messages into the thread that owns the window and block
-  // with no timeout when that thread is not pumping, so a save issued
-  // from another thread could hold teardown open until the watchdog
-  // killed the process. Reading a copy cannot block at all; the price is
-  // a frame that is at most one resize stale, which a best-effort
-  // restore does not mind.
+  // with no timeout when that thread is not pumping, so a capture that called
+  // them could hold teardown open until the watchdog killed the process.
+  // Reading a copy cannot block at all; the price is a frame that is at most
+  // one resize stale, which a best-effort restore does not mind.
+  //
+  // What this snapshot does NOT do is make the capture safe to run off the
+  // owning thread. The capture still has to run there, because for a maximized
+  // or minimized window it asks the window for its monitor (MonitorFromWindow
+  // / GetMonitorInfoW), and that query is a window call. The snapshot removes
+  // the synchronous message calls from the capture; the owning-thread
+  // requirement stands on the monitor query, which is the one call left on
+  // that side and is unbounded in principle (see REG-197).
   struct frame_snapshot {
     std::int32_t x = 0;
     std::int32_t y = 0;
@@ -249,5 +294,15 @@ class window {
   mutable std::mutex frame_mutex_;
   frame_snapshot frame_;
 };
+
+// REG-197: writes `state` to `state_file` atomically (temp file + replace) and
+// returns what happened. A free function of its arguments on purpose: it holds
+// no window, no host object and no logger reference, so the caller may run it
+// on a helper thread and abandon it on a deadline without a detached thread
+// touching anything the process is tearing down. It logs nothing; the caller
+// logs the result after the bound has returned or expired. Never throws.
+[[nodiscard]] window::state_write_result write_window_state_file(
+    const std::filesystem::path& state_file,
+    window::state_to_save state) noexcept;
 
 }  // namespace qcore::host
