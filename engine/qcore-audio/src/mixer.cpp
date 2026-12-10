@@ -76,7 +76,7 @@ namespace {
 }  // namespace
 
 result<void> mix(audio_buffer& destination, std::span<const mix_input> inputs) {
-  const auto destination_checked = validate(destination);
+  auto destination_checked = validate(destination);
   if (!destination_checked.has_value()) {
     return destination_checked;
   }
