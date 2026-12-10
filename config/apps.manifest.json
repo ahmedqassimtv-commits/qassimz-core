@@ -1,0 +1,162 @@
+{
+  "schemaVersion": "1.0.0",
+  "suiteName": "QASSIMZ Draft",
+  "apps": [
+    {
+      "id": "qassimz-draft",
+      "displayName": "QASSIMZ Draft",
+      "adobeEquivalent": "Creative Cloud Desktop",
+      "category": "manager",
+      "wave": 0,
+      "maturity": "L0",
+      "status": "planned",
+      "nativeExtension": null,
+      "workerProfile": "suite-manager",
+      "engineDependencies": ["qcore-host", "qcore-storage", "qcore-security", "qcore-ipc"]
+    },
+    {
+      "id": "photodraft",
+      "displayName": "PhotoDraft",
+      "adobeEquivalent": "Adobe Photoshop",
+      "category": "creative",
+      "wave": 1,
+      "maturity": "L0",
+      "status": "planned",
+      "nativeExtension": ".qpd",
+      "workerProfile": "raster-imaging",
+      "engineDependencies": ["qcore-image", "qcore-color", "qcore-text", "qcore-doc", "qcore-render"]
+    },
+    {
+      "id": "vectordraft",
+      "displayName": "VectorDraft",
+      "adobeEquivalent": "Adobe Illustrator",
+      "category": "creative",
+      "wave": 1,
+      "maturity": "L0",
+      "status": "planned",
+      "nativeExtension": ".qvd",
+      "workerProfile": "vector-graphics",
+      "engineDependencies": ["qcore-vector", "qcore-text", "qcore-pdf", "qcore-color", "qcore-render"]
+    },
+    {
+      "id": "fontdraft",
+      "displayName": "FontDraft",
+      "adobeEquivalent": "Adobe Fonts",
+      "category": "utility",
+      "wave": 1,
+      "maturity": "L1",
+      "status": "active_on_main",
+      "nativeExtension": null,
+      "workerProfile": "font-indexer",
+      "engineDependencies": ["qcore-fonts", "qcore-text", "qcore-storage"]
+    },
+    {
+      "id": "mediadraft",
+      "displayName": "MediaDraft",
+      "adobeEquivalent": "Adobe Media Encoder",
+      "category": "utility",
+      "wave": 2,
+      "maturity": "L0",
+      "status": "planned",
+      "nativeExtension": ".qmdq",
+      "workerProfile": "media-encoder",
+      "engineDependencies": ["qcore-codec", "qcore-video", "qcore-audio", "qcore-media"]
+    },
+    {
+      "id": "assetdraft",
+      "displayName": "AssetDraft",
+      "adobeEquivalent": "Adobe Bridge",
+      "category": "utility",
+      "wave": 2,
+      "maturity": "L0",
+      "status": "planned",
+      "nativeExtension": null,
+      "workerProfile": "asset-browser",
+      "engineDependencies": ["qcore-assets", "qcore-image", "qcore-media", "qcore-storage"]
+    },
+    {
+      "id": "filmcraft",
+      "displayName": "FilmCraft",
+      "adobeEquivalent": "Adobe Premiere Pro",
+      "category": "creative",
+      "wave": 2,
+      "maturity": "L0",
+      "status": "planned",
+      "nativeExtension": ".qfc",
+      "workerProfile": "video-nle",
+      "engineDependencies": ["qcore-codec", "qcore-video", "qcore-audio", "qcore-project", "qcore-render"]
+    },
+    {
+      "id": "audiodraft",
+      "displayName": "AudioDraft",
+      "adobeEquivalent": "Adobe Audition",
+      "category": "creative",
+      "wave": 2,
+      "maturity": "L0",
+      "status": "planned",
+      "nativeExtension": ".qad",
+      "workerProfile": "audio-dsp",
+      "engineDependencies": ["qcore-audio", "qcore-codec", "qcore-plugin"]
+    },
+    {
+      "id": "effectdraft",
+      "displayName": "EffectDraft",
+      "adobeEquivalent": "Adobe After Effects",
+      "category": "creative",
+      "wave": 3,
+      "maturity": "L0",
+      "status": "planned",
+      "nativeExtension": ".qed",
+      "workerProfile": "vfx-compositor",
+      "engineDependencies": ["qcore-animation", "qcore-gpu", "qcore-render", "qcore-plugin"]
+    },
+    {
+      "id": "lightdraft",
+      "displayName": "LightDraft",
+      "adobeEquivalent": "Adobe Lightroom Classic",
+      "category": "creative",
+      "wave": 3,
+      "maturity": "L0",
+      "status": "planned",
+      "nativeExtension": ".qld",
+      "workerProfile": "raw-catalog",
+      "engineDependencies": ["qcore-raw", "qcore-image", "qcore-color", "qcore-assets"]
+    },
+    {
+      "id": "pagedraft",
+      "displayName": "PageDraft",
+      "adobeEquivalent": "Adobe InDesign",
+      "category": "creative",
+      "wave": 4,
+      "maturity": "L0",
+      "status": "planned",
+      "nativeExtension": ".qpg",
+      "workerProfile": "page-layout",
+      "engineDependencies": ["qcore-layout", "qcore-text", "qcore-image", "qcore-pdf"]
+    },
+    {
+      "id": "docdraft",
+      "displayName": "DocDraft",
+      "adobeEquivalent": "Adobe Acrobat Pro",
+      "category": "creative",
+      "wave": 4,
+      "maturity": "L0",
+      "status": "planned",
+      "nativeExtension": ".pdf",
+      "workerProfile": "pdf-processor",
+      "engineDependencies": ["qcore-pdf", "qcore-text", "qcore-security"]
+    },
+    {
+      "id": "uidraft",
+      "displayName": "UIDraft",
+      "adobeEquivalent": "Adobe XD",
+      "category": "creative",
+      "wave": 4,
+      "maturity": "L0",
+      "status": "planned",
+      "nativeExtension": ".qui",
+      "workerProfile": "ui-prototype",
+      "engineDependencies": ["qcore-vector", "qcore-layout", "qcore-project"]
+    }
+  ]
+}
