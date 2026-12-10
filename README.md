@@ -7,7 +7,7 @@ durable storage underneath.
 
 ![QASSIMZ Core engine architecture: ten libraries in seven dependency bands, three apps on top, and the parts that do not exist yet](docs/engine-map.png)
 
-**Version 0.3.0** · tree at `main` · **971** tests on Linux, **1380** on Windows, every count pinned in
+**Version 0.3.0** · tree at `main` · **1021** tests on Linux, **1431** on Windows, every count pinned in
 `.github/scripts/expected_counts.json` · **17** CI jobs plus the engine-register gate.
 
 ## What this repository is
@@ -53,7 +53,7 @@ Dependencies point one way, upwards. A library may use anything below it and not
 | 00 | `qcore-base` | Result and error model, config, version and build identity, RAII helpers, UTF-8 paths. | 9 | 83 cases, 12 suites |
 
 Case counts are `TEST`/`TEST_F` declarations in the sources. The numbers CI enforces are larger,
-because gtest expands typed and parameterised tests and three CTest entries are not gtest cases at
+because gtest expands typed and parameterised tests and four CTest entries are not gtest cases at
 all: see [Tests](#tests).
 
 Dependency direction, in the form the headers use:
@@ -132,10 +132,10 @@ cmake --preset linux-gcc-debug && ctest --preset linux-gcc-debug
 
 | Report | Tests |
 |---|---|
-| `linux-gcc-debug`, `linux-gcc-asan` | 971 each |
-| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1380 each |
-| `windows-msvc-asan` | 1378 |
-| Portable suites pinned by name | 134 |
+| `linux-gcc-debug`, `linux-gcc-asan` | 1021 each |
+| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1431 each |
+| `windows-msvc-asan` | 1429 |
+| Portable suites pinned by name | 138 |
 
 Windows ASan is two short by design: the diagnostics Arabic-path crash test and the security
 secret-leak canary are both excluded under ASan, because its vectored exception handler intercepts
