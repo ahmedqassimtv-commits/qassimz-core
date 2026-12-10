@@ -7,12 +7,12 @@ durable storage underneath.
 
 ![QASSIMZ Core engine architecture: ten libraries in seven dependency bands, three apps on top, and the parts that do not exist yet](docs/engine-map.png)
 
-**Version 0.3.0** · tree at `main` · **1070** tests on Linux, **1481** on Windows, every count pinned in
+**Version 0.3.0** · tree at `main` · **1096** tests on Linux, **1508** on Windows, every count pinned in
 `.github/scripts/expected_counts.json` · **17** CI jobs plus the engine-register gate.
 
 ## What this repository is
 
-Eighteen static libraries, four executables and one Python package. It is not an application: it is the
+Nineteen static libraries, four executables and one Python package. It is not an application: it is the
 part every QASSIMZ application will share. The honest summary is in [What does not exist](#what-does-not-exist).
 
 | Path | What lives there |
@@ -42,6 +42,7 @@ Dependencies point one way, upwards. A library may use anything below it and not
 | 04 | `qcore-media` | The time base and a validated frame descriptor. | 3 | 27 cases, 2 suites |
 | 04 | `qcore-audio` | The audio engine: sample formats, channel layouts, buffer and block descriptors, the f32 mix bus and the metering path. | 6 | 50 cases, 4 suites |
 | 04 | `qcore-video` | The video engine: the owning frame over the media descriptor, the frame request/response pair, a bounded frame cache and the decode scheduler skeleton. | 5 | 49 cases, 3 suites |
+| 04 | `qcore-text` | The text engine: styles, glyphs, shaped runs and lines. Stage A carries the types and the empty-input shaping contract; no font is opened yet. | 5 | 26 cases, 6 suites |
 | 04 | `qcore-project` | The typed property model: properties, keyframe tracks, objects and the two reference kinds over them. | 5 | 25 cases, 4 suites |
 | 04 | `qcore-interchange` | Integer-tick timeline interchange and project readers/writers: XMEML, OTIO, FCPXML, EDL CMX 3600, .fcproj, .prproj. | 5 | 29 cases, 6 suites |
 | 04 | `qcore-fonts` | The font library: index, store and activation. | 4 | 32 cases, 6 suites |
@@ -54,7 +55,7 @@ Dependencies point one way, upwards. A library may use anything below it and not
 | 00 | `qcore-base` | Result and error model, config, version and build identity, RAII helpers, UTF-8 paths. | 9 | 83 cases, 12 suites |
 
 Case counts are `TEST`/`TEST_F` declarations in the sources. The numbers CI enforces are larger,
-because gtest expands typed and parameterised tests and five CTest entries are not gtest cases at
+because gtest expands typed and parameterised tests and six CTest entries are not gtest cases at
 all: see [Tests](#tests).
 
 Dependency direction, in the form the headers use:
@@ -132,10 +133,10 @@ cmake --preset linux-gcc-debug && ctest --preset linux-gcc-debug
 
 | Report | Tests |
 |---|---|
-| `linux-gcc-debug`, `linux-gcc-asan` | 1070 each |
-| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1481 each |
-| `windows-msvc-asan` | 1479 |
-| Portable suites pinned by name | 138 |
+| `linux-gcc-debug`, `linux-gcc-asan` | 1096 each |
+| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1508 each |
+| `windows-msvc-asan` | 1506 |
+| Portable suites pinned by name | 147 |
 
 Windows ASan is two short by design: the diagnostics Arabic-path crash test and the security
 secret-leak canary are both excluded under ASan, because its vectored exception handler intercepts

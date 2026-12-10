@@ -67,6 +67,11 @@ MANIFEST: dict[str, tuple[int, int, tuple[str, ...]]] = {
         12099,
         ("engine/qcore-audio/include/qcore/audio/errors.hpp",),
     ),
+    "text": (
+        13001,
+        13099,
+        ("engine/qcore-text/include/qcore/text/errors.hpp",),
+    ),
     "video": (
         14001,
         14099,

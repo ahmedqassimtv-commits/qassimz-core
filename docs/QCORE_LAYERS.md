@@ -47,6 +47,7 @@ Every module under `engine/` at the inventory point appears exactly once in this
 | `qcore-security` | L2 platform services | `qcore-security` is in L2 and may include L2 and L1 headers. |
 | `qcore-image` | L3 media and document core | `qcore-image` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
 | `qcore-color` | L3 media and document core | `qcore-color` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-text` | L3 media and document core | `qcore-text` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
 | `qcore-fonts` | L3 media and document core | `qcore-fonts` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
 | `qcore-doc` | L3 media and document core | `qcore-doc` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
 | `qcore-interchange` | L3 media and document core | `qcore-interchange` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
@@ -64,6 +65,7 @@ These modules are named as new in the section 2.1 table. Three of them now exist
 | `qcore-fonts` | L3 media and document core | new in ORDER 66 Stage B, on branch `stage-b-qcore-fonts`; not on `main` yet. Index, `file_source` and the store; it links `qcore-base`, `qcore-json`, `qcore-logging`, `qcore-storage` (the cache the store is built on) and `qcore-security` (SHA-256 for content verification, a direct include of a library `qcore-storage` already links PUBLIC) |
 | `qcore-audio` | L3 media and document core | exists on branch `feat/qcore-audio` (audio Stage A, REG-190); sample formats, channel layouts, buffer and block descriptors, the f32 mix bus and the metering path. It links `qcore-base` only, and carries no codec, no file I/O and no device yet |
 | `qcore-video` | L3 media and document core | exists on branch `feat/qcore-video` (video Stage A, REG-192); the owning frame over `qcore-media`'s descriptor, the frame request/response pair, a bounded frame cache with one documented eviction rule, and the decode scheduler skeleton. It links `qcore-base` and `qcore-media`, and carries no container, no decoder, no GPU surface and no audio sync yet |
+| `qcore-text` | L3 media and document core | ORDER 68 Stage A (REG-194); styles, glyphs, shaped runs and lines as value types, with the empty-input shaping contract. It depends on `qcore-base` and `qcore-image` headers only, and carries no shaping engine, no opened font and no pixels yet; FreeType and HarfBuzz arrive statically linked in Stage B |
 | `qcore-codec` | L5 backends | planned; ORDER 65 Stage G waits on the FFmpeg licence decision (pick 5.5) |
 | `qcore-gpu` | L5 backends | planned (deferred) |
 | `qcore-ml` | L5 backends | planned (deferred) |
