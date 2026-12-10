@@ -50,6 +50,11 @@ CI في `static-analysis (clang-tidy)` بنفس `.clang-tidy` و`-warnings-as-er
   `std::move(...).take_value()`.
   (الدرس: تشغيل #32 فشل بالخطأ C2662 لأن `created` أُعلن `const` ثم
   نُقل منه عبر `take_value()` ذي المؤهل `&&`.)
+- **الرفض بلا أثر (`refusal is a no-op`)**: كل عملية يمكن أن ترفض تترك الكائن
+  كما كان بالضبط، وكل فحص يمكن أن يرفض يُنفّذ قبل أي تعديل. القاعدة كاملة مع
+  مثالين من `qcore-video` في `docs/ENGINE_API.md` §2. سؤال المراجعة، بالحرف:
+  "for every path that returns an error, what has changed by then?" — إن كان
+  الجواب أي شيء، فمكان الفحص أبكر.
 - **دعم المسارات العربية دائمًا** عبر Win32 Wide APIs
   (`GetEnvironmentVariableW` وما شابهها) وليس `std::getenv`.
 
