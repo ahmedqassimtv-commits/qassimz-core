@@ -112,6 +112,8 @@ add_subdirectory(engine/qcore-media)
 # the f32 mix bus, the metering path). L3, portable, links qcore-base only.
 add_subdirectory(engine/qcore-audio)
 add_subdirectory(engine/qcore-video)
+# ORDER 65 media backend boundary, Stage A: QCore-owned stream metadata.
+add_subdirectory(engine/qcore-codec)
 # ORDER 68 Stage A: the text engine (styles, glyphs, shaped runs, lines).
 # L3, portable; Stage A links no shaping engine and opens no font.
 add_subdirectory(engine/qcore-text)
