@@ -108,6 +108,9 @@ add_subdirectory(engine/qcore-color)
 # descriptor). L3, portable. qcore-interchange re-exports the tick constant
 # from here, so this directory is added before it.
 add_subdirectory(engine/qcore-media)
+# audio Stage A: the audio engine (sample formats, buffer and block descriptors,
+# the f32 mix bus, the metering path). L3, portable, links qcore-base only.
+add_subdirectory(engine/qcore-audio)
 # ORDER 65 item 2: the typed property model (properties, keyframe tracks,
 # objects). L3, portable, built on qcore-media for the tick.
 add_subdirectory(engine/qcore-project)

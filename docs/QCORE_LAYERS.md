@@ -62,6 +62,7 @@ These modules are named as new in the section 2.1 table. Three of them now exist
 | `qcore-project` | L3 media and document core | exists on `main`, landed in PR #111 (`7d9af34`, 2026-12-09) |
 | `qcore-plugin` | L4 hosts | exists on `main`, merged in PR #116 (`0ecf833`, 2026-12-09) |
 | `qcore-fonts` | L3 media and document core | new in ORDER 66 Stage B, on branch `stage-b-qcore-fonts`; not on `main` yet. Index, `file_source` and the store; it links `qcore-base`, `qcore-json`, `qcore-logging`, `qcore-storage` (the cache the store is built on) and `qcore-security` (SHA-256 for content verification, a direct include of a library `qcore-storage` already links PUBLIC) |
+| `qcore-audio` | L3 media and document core | exists on branch `feat/qcore-audio` (audio Stage A, REG-190); sample formats, channel layouts, buffer and block descriptors, the f32 mix bus and the metering path. It links `qcore-base` only, and carries no codec, no file I/O and no device yet |
 | `qcore-codec` | L5 backends | planned; ORDER 65 Stage G waits on the FFmpeg licence decision (pick 5.5) |
 | `qcore-gpu` | L5 backends | planned (deferred) |
 | `qcore-ml` | L5 backends | planned (deferred) |
