@@ -8,7 +8,10 @@
 //      (format, width, height). The same frame at two sizes is two entries,
 //      because those are two different sets of bytes.
 //   2. find() on a present key marks that entry most recently used and returns
-//      it. contains() answers the same question without touching recency.
+//      it. contains() answers the same question without touching recency. What
+//      find() returns is std::shared_ptr<const frame>: a cache hit has more
+//      than one holder by construction, so the compiler, not a comment, is what
+//      stops a holder writing pixels another holder is reading.
 //   3. insert() of a key that is already present replaces the stored frame,
 //      corrects the byte total, and marks it most recently used. A replacement
 //      is not an eviction and does not raise evictions().
@@ -66,8 +69,9 @@ class frame_cache {
 
   [[nodiscard]] bool contains(const frame_key& key) const noexcept;
 
-  // A hit marks the entry most recently used. A miss returns nullptr.
-  [[nodiscard]] std::shared_ptr<frame> find(const frame_key& key);
+  // A hit marks the entry most recently used. A miss returns nullptr. The
+  // frame comes back const: see rule 2 in the file header.
+  [[nodiscard]] std::shared_ptr<const frame> find(const frame_key& key);
 
   // Stores a frame under its key, applying the rule above. Refuses a null
   // frame (kInvalidArgument), a frame whose format or shape is not the key's
@@ -75,7 +79,7 @@ class frame_cache {
   // hold), and a frame larger than the whole budget
   // (kVideoFrameTooLargeForCache).
   [[nodiscard]] result<void> insert(const frame_key& key,
-                                    std::shared_ptr<frame> image);
+                                    std::shared_ptr<const frame> image);
 
   void clear() noexcept;
 
@@ -86,7 +90,7 @@ class frame_cache {
 
  private:
   struct entry {
-    std::shared_ptr<frame> image;
+    std::shared_ptr<const frame> image;
     std::uint64_t used_at = 0;
   };
 

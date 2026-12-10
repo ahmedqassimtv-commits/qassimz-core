@@ -78,7 +78,7 @@ result<std::int64_t> ticks_for_frame(std::int64_t frame_number,
 }
 
 result<frame_response> make_response(const frame_request& request,
-                                     std::shared_ptr<frame> image) {
+                                     std::shared_ptr<const frame> image) {
   const auto checked = validate(request);
   if (!checked.has_value()) {
     return result<frame_response>::err(checked.error());

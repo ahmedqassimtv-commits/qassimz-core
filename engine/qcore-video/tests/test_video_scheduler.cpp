@@ -321,6 +321,46 @@ TEST(VideoScheduler, ACacheRefusalDoesNotLoseTheFrame) {
   EXPECT_EQ(ready.frame_number, 1);
 }
 
+TEST(VideoScheduler, ADeliveryCommitsTheFrameToTheCacheFirst) {
+  // deliver() stores the frame before it releases the request, so the cache and
+  // the caller hold the same frame rather than two copies of it.
+  auto scheduler = make_scheduler(options_for(kMiB, 4));
+  const auto one = request_of(1, 1, small_shape());
+  ASSERT_TRUE(scheduler.submit(one).has_value());
+  ASSERT_TRUE(scheduler.next_request().has_value());
+  ASSERT_TRUE(scheduler.deliver(answer_for(one)).has_value());
+  EXPECT_EQ(scheduler.cache().count(), std::size_t{1});
+  EXPECT_EQ(scheduler.in_flight(), std::size_t{0});
+  const auto ready = required(scheduler.take_ready(), "the delivered frame");
+  EXPECT_EQ(ready.frame_number, 1);
+  // The frame is stored under the key the request asked for, which is what a
+  // later submit() of the same frame is answered from instead of decoding it
+  // again.
+  EXPECT_TRUE(scheduler.cache().contains(qcore::video::key_for(one)));
+}
+
+TEST(VideoScheduler, ADeliveryReleasesTheRequestOnlyOnce) {
+  // The other half of the ordering: the request leaves the in-flight set after
+  // the commit and exactly once. A refused cache insert is the case where the
+  // two could disagree, so it is the case that is pinned: the frame is still
+  // delivered, the cache holds nothing, and a second delivery of the same
+  // response is an unknown request rather than a second frame.
+  auto scheduler = make_scheduler(options_for(16, 4));
+  const auto one = request_of(1, 1, large_shape());
+  ASSERT_TRUE(scheduler.submit(one).has_value());
+  ASSERT_TRUE(scheduler.next_request().has_value());
+  EXPECT_EQ(scheduler.in_flight(), std::size_t{1});
+  const auto answer = answer_for(one);
+  ASSERT_TRUE(scheduler.deliver(answer).has_value());
+  EXPECT_EQ(scheduler.in_flight(), std::size_t{0});
+  EXPECT_EQ(scheduler.ready(), std::size_t{1});
+  EXPECT_EQ(scheduler.cache().count(), std::size_t{0});
+  EXPECT_EQ(refusal_code(scheduler.deliver(answer)),
+            qcore::video::errors::kVideoUnknownRequest);
+  const auto ready = required(scheduler.take_ready(), "the delivered frame");
+  EXPECT_EQ(ready.frame_number, 1);
+}
+
 TEST(VideoScheduler, CountsWhatItHolds) {
   auto scheduler = make_scheduler(options_for(kMiB, 4));
   ASSERT_TRUE(scheduler.submit(request_of(1, 1, small_shape())).has_value());

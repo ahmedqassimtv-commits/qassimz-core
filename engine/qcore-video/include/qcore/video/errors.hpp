@@ -71,4 +71,30 @@ inline constexpr int kVideoSequenceMismatch = 14011;
 // error.
 inline constexpr int kVideoInvalidSchedulerOptions = 14012;
 
+// A backend that will not take a request: it has already ended or failed, or it
+// is not accepting work right now. The request stays the driver's problem, and
+// the driver reports this rather than handing it to a backend that has said no.
+inline constexpr int kVideoBackendRefused = 14013;
+
+// A backend that reported ended while requests it was given are still
+// unanswered. Taking the end at its word would hand the caller a truncated
+// sequence, so it is an error, not an end.
+inline constexpr int kVideoBackendEndedEarly = 14014;
+
+// A backend that stopped without reporting ended or failed: it accepts no more
+// work and has left requests unanswered. The seam requires a terminal state, so
+// this is a broken contract, and the driver says so instead of polling on.
+inline constexpr int kVideoBackendStalled = 14015;
+
+// A backend that reported failed. The driver's message carries the backend's
+// own code and text, so a log line names what the decoder said rather than
+// only that something went wrong.
+inline constexpr int kVideoBackendFailed = 14016;
+
+// An allocation this module could not satisfy while growing one of its own
+// queues. Converted from std::bad_alloc at the API boundary, as qcore-image
+// does (kImageAllocationFailed 4011), because no exception crosses a public
+// surface and a noexcept that can terminate is worse than no noexcept at all.
+inline constexpr int kVideoAllocationFailed = 14018;
+
 }  // namespace qcore::video::errors

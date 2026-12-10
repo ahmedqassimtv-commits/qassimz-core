@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <optional>
 #include <string>
 #include <utility>
@@ -42,7 +43,16 @@ result<decode_scheduler> decode_scheduler::create(scheduler_options options) {
 }
 
 decode_scheduler::decode_scheduler(scheduler_options options)
-    : options_(options), cache_(options.cache_bytes) {}
+    : options_(options), cache_(options.cache_bytes) {
+  // Both vectors are bounded by max_in_flight: at most that many requests are
+  // out at once, and at most that many frames can be ready, since a frame only
+  // becomes ready once its request left the queue. Reserving here means the
+  // push_backs on the hot path cannot reallocate and therefore cannot throw,
+  // which closes the same allocation hole in next_request() without changing
+  // its signature.
+  in_flight_.reserve(options.max_in_flight);
+  ready_.reserve(options.max_in_flight);
+}
 
 bool decode_scheduler::holds_request_id(std::uint64_t request_id) const noexcept {
   const auto request_matches = [request_id](const frame_request& held) {
@@ -102,7 +112,7 @@ result<void> decode_scheduler::submit(frame_request request) {
                                  " is already held");
   }
   // A hit is answered here and never becomes a decode request.
-  std::shared_ptr<frame> cached = cache_.find(key_for(request));
+  std::shared_ptr<const frame> cached = cache_.find(key_for(request));
   if (cached != nullptr) {
     const auto response = make_response(request, std::move(cached));
     if (!response.has_value()) {
@@ -119,8 +129,16 @@ result<void> decode_scheduler::submit(frame_request request) {
                                  std::to_string(pending_.size()) +
                                  " requests, which is its limit");
   }
+  // The same allocation hole as return_to_queue's, on the more travelled path:
+  // a push_back that throws must leave the scheduler as it was, which it does
+  // as long as nothing is mutated before it.
+  try {
+    pending_.push_back(request);
+  } catch (const std::bad_alloc&) {
+    return scheduler_refused(errors::kVideoAllocationFailed,
+                             "the pending queue could not grow to take the request");
+  }
   sequence_ = request.sequence_id;
-  pending_.push_back(request);
   return result<void>::ok();
 }
 
@@ -192,13 +210,45 @@ result<void> decode_scheduler::deliver(frame_response response) {
                                  " ticks and the response says " +
                                  std::to_string(response.presentation_ticks));
   }
-  in_flight_.erase(outstanding);
-  // The cache is an optimisation, so a frame it refuses (larger than its whole
-  // budget) is still a delivered frame: the refusal is dropped here on
-  // purpose, and a second request for that frame is a miss that decodes again.
+  // Commit first, release the request last. The cache is an optimisation, so a
+  // frame it refuses (larger than its whole budget) is still a delivered frame:
+  // that refusal is dropped here on purpose, and a second request for the frame
+  // is a miss that decodes again. But an allocation failure in either commit is
+  // not dropped: because the request leaves the in-flight set only after both
+  // the cache and the ready queue have taken the frame, a throw anywhere above
+  // leaves the request in flight and the frame deliverable, and the error
+  // surfaces at the API boundary as it does elsewhere in the engine
+  // (qcore-image converts std::bad_alloc there rather than treating it as
+  // fatal). Erasing first, as this did, would lose the frame instead.
   const auto stored = cache_.insert(key_for(request), response.image);
   (void)stored;
   ready_.push_back(std::move(response));
+  in_flight_.erase(outstanding);
+  return result<void>::ok();
+}
+
+result<void> decode_scheduler::return_to_queue(const frame_request& request) {
+  const auto held = std::find_if(
+      in_flight_.begin(), in_flight_.end(),
+      [&request](const frame_request& outstanding) {
+        return outstanding.request_id == request.request_id;
+      });
+  if (held == in_flight_.end()) {
+    return result<void>::ok();
+  }
+  const frame_request restored = *held;
+  // Queue first, erase second: if growing the queue fails, the request stays
+  // where it was and the undo is a no-op rather than a loss. A push_back that
+  // throws on allocation leaves the vector unchanged, which is what makes the
+  // order matter.
+  try {
+    pending_.push_back(restored);
+  } catch (const std::bad_alloc&) {
+    return result<void>::err(detail::video_error(
+        errors::kVideoAllocationFailed,
+        "the pending queue could not grow to take the request back"));
+  }
+  in_flight_.erase(held);
   return result<void>::ok();
 }
 

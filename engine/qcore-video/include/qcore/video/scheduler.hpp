@@ -83,7 +83,24 @@ class decode_scheduler {
   // (kVideoTimestampMismatch). A delivered frame is inserted into the cache;
   // a cache that refuses it (larger than the whole budget) does not fail the
   // delivery, because the cache is an optimisation and the frame is real.
+  //
+  // A delivery commits before it releases: the frame is stored in the cache
+  // and queued for the caller first, and the request leaves the in-flight set
+  // last, so a failure while committing leaves the request deliverable instead
+  // of losing the frame.
   [[nodiscard]] result<void> deliver(frame_response response);
+
+  // Puts a request that was handed out back in the queue. The scheduler moves a
+  // request from the queue to the in-flight set inside next_request(), before
+  // the caller has done anything with it, so a caller whose hand-off failed
+  // (a backend that refused the request) owns the undo. A request that is not
+  // in flight is ignored, so this is safe to call on any refusal path.
+  //
+  // It returns a result because growing the queue can fail: a bad_alloc is
+  // reported as kVideoAllocationFailed rather than escaping, and when it
+  // happens the request is left where it was, in flight, so a failed undo is
+  // still a no-op on the scheduler.
+  [[nodiscard]] result<void> return_to_queue(const frame_request& request);
 
   // The next finished frame in presentation order, or nullopt when the lowest
   // finished frame is still waiting for a lower-numbered one.
