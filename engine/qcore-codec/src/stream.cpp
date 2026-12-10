@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <utility>
 
 #include "qcore/error.hpp"
 
@@ -81,6 +82,8 @@ result<void> validate(const media_descriptor& media) {
           return invalid("non-audio/video stream must not carry audio/video details");
         }
         break;
+      default:
+        return invalid("stream kind is not recognised");
     }
   }
   return result<void>::ok();
