@@ -148,7 +148,14 @@ class window {
   enum class state_write_outcome : std::uint8_t {
     written,
     nothing_to_write,       // no state file, or nothing valid to write
-    directory_unavailable,  // secure_data_directory refused (code = qcore error)
+    // REG-198: the save never creates or secures the state file's parent
+    // directory; host::create() provisions it at start. These three say why
+    // the parent could not be used, so a failed query is not reported as a
+    // missing directory.
+    directory_missing,         // nothing at the parent path
+    directory_not_a_directory,  // something is there and it is not a directory
+    directory_reparse_point,   // the parent or an ancestor is a junction/symlink
+    directory_query_failed,    // the query failed; code = the error value
     temp_open_failed,
     temp_write_failed,
     replace_failed,  // code = the Win32 error from MoveFileExW
@@ -158,8 +165,8 @@ class window {
     // record whose job is to say why must not say the wrong why.
     write_threw,
   };
-  // REG-197: `code` is the qcore error code for directory_unavailable and the
-  // Win32 error for replace_failed; 0 otherwise.
+  // REG-197: `code` is the Win32 error for replace_failed and the error value
+  // for directory_query_failed; 0 otherwise.
   struct state_write_result {
     state_write_outcome outcome = state_write_outcome::nothing_to_write;
     int code = 0;
