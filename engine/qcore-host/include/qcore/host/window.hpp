@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -181,6 +182,13 @@ class window {
   // callback dispatch. Not part of the host contract — the host never
   // calls this directly.
   void handle_window_message(window_message message);
+  // REG-191: records the frame the window reports (placement + rect) for
+  // save_state() to read. MUST be called on the thread that owns the
+  // window — the window procedure does, on every move, resize, show and
+  // position change, and create() does once. Calling it from another
+  // thread reintroduces exactly the unbounded cross-thread read this
+  // exists to remove.
+  void record_frame_snapshot() noexcept;
   // Runs the Win32 message loop until WM_QUIT. Returns the process exit code.
   int run_message_loop();
 
@@ -214,6 +222,32 @@ class window {
   // has_saved_placement_ is true exactly while fullscreen_ is true.
   saved_placement fullscreen_placement_;
   bool has_saved_placement_ = false;
+
+  // REG-191: the frame the window last reported, in plain integers so no
+  // Windows type appears in this header. The window thread writes it
+  // (WM_MOVE / WM_SIZE / WM_SHOWWINDOW / WM_WINDOWPOSCHANGED, and once
+  // after creation); save_state() reads this copy instead of asking the
+  // window for its placement. GetWindowPlacement and GetWindowRect are
+  // synchronous messages into the thread that owns the window and block
+  // with no timeout when that thread is not pumping, so a save issued
+  // from another thread could hold teardown open until the watchdog
+  // killed the process. Reading a copy cannot block at all; the price is
+  // a frame that is at most one resize stale, which a best-effort
+  // restore does not mind.
+  struct frame_snapshot {
+    std::int32_t x = 0;
+    std::int32_t y = 0;
+    std::int32_t width = 0;
+    std::int32_t height = 0;
+    std::int32_t normal_left = 0;
+    std::int32_t normal_top = 0;
+    std::int32_t normal_right = 0;
+    std::int32_t normal_bottom = 0;
+    std::int32_t show_cmd = 0;
+    bool valid = false;
+  };
+  mutable std::mutex frame_mutex_;
+  frame_snapshot frame_;
 };
 
 }  // namespace qcore::host

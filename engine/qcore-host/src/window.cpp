@@ -490,10 +490,21 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
       self->handle_window_message({message, w_param});
       return 0;
     }
+    case WM_MOVE:
+    case WM_SHOWWINDOW:
+    case WM_WINDOWPOSCHANGED: {
+      // REG-191: the window thread is the only thread allowed to ask the
+      // window for its frame, so it records the frame here.
+      self->record_frame_snapshot();
+      return DefWindowProcW(hwnd, message, w_param, l_param);
+    }
     case WM_SIZE:
     case WM_SETFOCUS:
     case WM_TIMER:
     case WM_CLOSE: {
+      if (message == WM_SIZE) {
+        self->record_frame_snapshot();
+      }
       self->handle_window_message({message, w_param});
       return 0;
     }
@@ -695,6 +706,7 @@ qcore::result<std::unique_ptr<window>> window::create(const window_options& opti
   }
   instance->handle_ = hwnd;
   instance->start_maximized_ = initial.maximized;
+  instance->record_frame_snapshot();
 
   // Dark title bar (Windows 11, amendment 5). Best-effort: failure is
   // ignored — older Windows has no DWMWA_USE_IMMERSIVE_DARK_MODE.
@@ -870,6 +882,44 @@ int window::min_client_height() const { return options_.min_height; }
 // which is in workspace coordinates and is converted with the
 // (rcWork - rcMonitor) offset of the window's monitor — so a top or
 // left taskbar never makes the window drift on restore.
+// REG-191: only the thread that owns the window may ask it for its frame.
+// GetWindowPlacement and GetWindowRect are synchronous messages into that
+// thread, so a caller on another thread blocks with no timeout whenever the
+// owner is not pumping — which is what happens when the host is shut down
+// from a thread that owns no window (the supervisor test does exactly that,
+// and any busy UI thread produces the same shape). The window thread records
+// the frame whenever it changes and save_state() reads that copy, so teardown
+// never sends the owning thread anything.
+void window::record_frame_snapshot() noexcept {
+  const HWND hwnd = to_hwnd(handle_);
+  if (hwnd == nullptr) {
+    return;
+  }
+  WINDOWPLACEMENT placement{};
+  placement.length = sizeof(placement);
+  if (GetWindowPlacement(hwnd, &placement) == 0) {
+    return;  // Keep the last good snapshot; the next change records again.
+  }
+  RECT rect{};
+  if (GetWindowRect(hwnd, &rect) == 0) {
+    return;
+  }
+  frame_snapshot next;
+  next.x = static_cast<std::int32_t>(rect.left);
+  next.y = static_cast<std::int32_t>(rect.top);
+  next.width = static_cast<std::int32_t>(rect.right - rect.left);
+  next.height = static_cast<std::int32_t>(rect.bottom - rect.top);
+  next.normal_left = static_cast<std::int32_t>(placement.rcNormalPosition.left);
+  next.normal_top = static_cast<std::int32_t>(placement.rcNormalPosition.top);
+  next.normal_right = static_cast<std::int32_t>(placement.rcNormalPosition.right);
+  next.normal_bottom =
+      static_cast<std::int32_t>(placement.rcNormalPosition.bottom);
+  next.show_cmd = static_cast<std::int32_t>(placement.showCmd);
+  next.valid = true;
+  const std::lock_guard<std::mutex> lock(frame_mutex_);
+  frame_ = next;
+}
+
 void window::save_state() noexcept {
   try {
     if (handle_ == nullptr || !options_.state_file.has_value()) {
@@ -913,22 +963,26 @@ void window::save_state() noexcept {
           fullscreen_placement_.show_cmd ==
               static_cast<std::int32_t>(SW_SHOWMAXIMIZED)};
     } else {
-      WINDOWPLACEMENT placement{};
-      placement.length = sizeof(placement);
-      if (GetWindowPlacement(hwnd, &placement) == 0) {
-        const DWORD code = GetLastError();
-        detail::log_best_effort_noexcept([code] {
+      // REG-191: the frame comes from the copy the window thread recorded.
+      // Nothing on this path sends the owning thread a message, so teardown
+      // cannot block on a window that is not pumping.
+      frame_snapshot frame;
+      {
+        const std::lock_guard<std::mutex> lock(frame_mutex_);
+        frame = frame_;
+      }
+      if (!frame.valid) {
+        detail::log_best_effort_noexcept([] {
           log_window(qcore::logging::level::warning,
-                     "GetWindowPlacement failed while saving state (Win32 "
-                     "error " +
-                         std::to_string(code) + "); window state not saved");
+                     "window frame not recorded yet while saving state; "
+                     "window state not saved and no state file was touched");
         });
         return;
       }
-      if (placement.showCmd == SW_SHOWMAXIMIZED ||
-          placement.showCmd == SW_SHOWMINIMIZED ||
-          placement.showCmd == SW_SHOWMINNOACTIVE) {
-        // Maximized or minimized: rcNormalPosition is workspace
+      if (frame.show_cmd == SW_SHOWMAXIMIZED ||
+          frame.show_cmd == SW_SHOWMINIMIZED ||
+          frame.show_cmd == SW_SHOWMINNOACTIVE) {
+        // Maximized or minimized: the normal rect is workspace
         // coordinates — convert with the monitor's offset. A minimized
         // window restores to its normal rect (maximized=false).
         const std::optional<monitor_rects> monitor =
@@ -941,29 +995,22 @@ void window::save_state() noexcept {
           });
           return;
         }
+        const RECT normal_rect{static_cast<LONG>(frame.normal_left),
+                               static_cast<LONG>(frame.normal_top),
+                               static_cast<LONG>(frame.normal_right),
+                               static_cast<LONG>(frame.normal_bottom)};
         const detail::window_rect screen =
             detail::placement_to_screen_rect(
-                rect_to_window_rect(placement.rcNormalPosition),
-                monitor->monitor, monitor->work);
-        state = detail::window_state{screen.x, screen.y, screen.width,
-                                     screen.height,
-                                     placement.showCmd == SW_SHOWMAXIMIZED};
+                rect_to_window_rect(normal_rect), monitor->monitor,
+                monitor->work);
+        state = detail::window_state{
+            screen.x, screen.y, screen.width, screen.height,
+            frame.show_cmd == static_cast<std::int32_t>(SW_SHOWMAXIMIZED)};
       } else {
-        // Normal state: GetWindowRect is already in screen coordinates
-        // — use it directly.
-        RECT rect{};
-        if (GetWindowRect(hwnd, &rect) == 0) {
-          const DWORD code = GetLastError();
-          detail::log_best_effort_noexcept([code] {
-            log_window(qcore::logging::level::warning,
-                       "GetWindowRect failed while saving state (Win32 "
-                       "error " +
-                           std::to_string(code) +
-                           "); window state not saved");
-          });
-          return;
-        }
-        const detail::window_rect screen = rect_to_window_rect(rect);
+        // Normal state: the recorded rect is already in screen
+        // coordinates — use it directly.
+        const detail::window_rect screen{frame.x, frame.y, frame.width,
+                                         frame.height};
         state = detail::window_state{screen.x, screen.y, screen.width,
                                      screen.height, false};
       }
