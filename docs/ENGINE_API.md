@@ -63,6 +63,17 @@ struct qcore::error { int code; std::string message; std::string category; };
 - **Misuse aborts.** `value()` on an error result, or `error()` on a value result, calls `QCORE_VERIFY` and aborts in every build type. Always check `has_value()` first. `QCORE_VERIFY` is for programmer errors, never for validating input.
 - `error::to_string()` gives `"[category:code] message"`.
 
+### A refusal is a no-op
+
+Every operation that can refuse leaves its object exactly as it was, and every check that can refuse runs before anything is mutated. This is a rule, not a preference: a caller that gets an error is entitled to fix its arguments and try again, and a partial mutation behind an error is the one failure a caller can neither see nor undo.
+
+Two instances in `qcore-video`, both found by a test rather than by review, and both the same shape:
+
+- `frame_cache::insert` on the replacement path removed the old entry and corrected the byte total before the eviction loop ran, so a cache could end up holding more than its budget (REG-192).
+- `frame_pool::acquire` ran the "drop a free buffer to make room" loop before checking whether the buffer could fit at all, so asking a 32-byte pool for a 64-byte buffer emptied the free list and then refused (buffer-pool stage).
+
+A reviewer holds a new module to it with one question: for every path that returns an error, what has changed by then? If the answer is anything at all, the check belongs earlier.
+
 ### Error codes
 
 Codes are plain ints. Match on `category` and `code` together. The blocks in the table below are a partition: no two modules share a number, and `.github/scripts/check_error_code_blocks.py`, a CI step on the Windows and Linux jobs, fails when two modules claim one block or a code falls outside its module's block. The host's WebView2 and activation codes used to sit at 1001-1010, inside the IPC block (REG-157); they now live in the host block 9001-9099.
