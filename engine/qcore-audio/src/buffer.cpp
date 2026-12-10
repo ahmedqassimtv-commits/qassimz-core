@@ -97,7 +97,7 @@ result<std::int64_t> end_frame(const audio_block& block) {
 }
 
 result<void> validate(const audio_block& block) {
-  const auto checked = validate(block.buffer);
+  auto checked = validate(block.buffer);
   if (!checked.has_value()) {
     return checked;
   }

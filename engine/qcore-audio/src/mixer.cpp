@@ -86,7 +86,7 @@ result<void> mix(audio_buffer& destination, std::span<const mix_input> inputs) {
                            std::to_string(static_cast<std::uint32_t>(destination.format)));
   }
   for (std::size_t index = 0; index < inputs.size(); ++index) {
-    const auto checked = check_input(destination, inputs[index], index);
+    auto checked = check_input(destination, inputs[index], index);
     if (!checked.has_value()) {
       return checked;
     }
