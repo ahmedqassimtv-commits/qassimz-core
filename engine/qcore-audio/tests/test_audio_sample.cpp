@@ -66,8 +66,9 @@ TEST(AudioSample, F32ToS16DefinesTheNonFiniteCases) {
 TEST(AudioSample, RoundTripKeepsEveryIntegerSample) {
   // The pair is exact for every s16 value because 32768 is a power of two. A
   // divisor of 32767 would fail the -32768 case by one step.
-  for (const std::int16_t value :
+  for (const int value :
        {-32768, -32767, -16384, -1, 0, 1, 16384, 32766, 32767}) {
-    EXPECT_EQ(f32_to_s16(s16_to_f32(value)), value);
+    const auto sample = static_cast<std::int16_t>(value);
+    EXPECT_EQ(f32_to_s16(s16_to_f32(sample)), sample);
   }
 }

@@ -89,7 +89,7 @@ TEST(AudioBuffer, RejectsShortSampleCount) {
   ASSERT_FALSE(checked.has_value());
   EXPECT_EQ(checked.error().code, qcore::audio::errors::kAudioBufferShapeMismatch);
   EXPECT_NE(checked.error().message.find("sample_count 7"), std::string::npos);
-  EXPECT_NE(checked.error().message.find("8"), std::string::npos);
+  EXPECT_NE(checked.error().message.find('8'), std::string::npos);
 }
 
 TEST(AudioBuffer, RejectsNullData) {
