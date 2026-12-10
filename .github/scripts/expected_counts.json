@@ -1,11 +1,11 @@
 {
-  "junit-linux-gcc-asan.xml": 1119,
-  "junit-linux-gcc-debug.xml": 1119,
-  "junit-windows-msvc-analyze.xml": 1531,
-  "junit-windows-msvc-asan.xml": 1529,
-  "junit-windows-msvc-debug.xml": 1531,
-  "junit-windows-msvc-release-cxx23.xml": 1531,
-  "junit-windows-msvc-release.xml": 1531,
+  "junit-linux-gcc-asan.xml": 1126,
+  "junit-linux-gcc-debug.xml": 1126,
+  "junit-windows-msvc-analyze.xml": 1539,
+  "junit-windows-msvc-asan.xml": 1537,
+  "junit-windows-msvc-debug.xml": 1539,
+  "junit-windows-msvc-release-cxx23.xml": 1539,
+  "junit-windows-msvc-release.xml": 1539,
   "_portable_suites": [
     "AexDescribe",
     "AexPe",
@@ -155,6 +155,7 @@
     "WorkerDemoHandlers",
     "WorkerDocumentPayload",
     "WorkerTokenLoad",
-    "WriteCrashReport"
+    "WriteCrashReport",
+    "CodecStream"
   ]
 }
