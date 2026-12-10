@@ -891,6 +891,10 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // opens centered at the default size — the failure must not fail
   // startup (and an explicit webview.user_data_folder override must
   // not newly fail either).
+  // Explicit (embedder-supplied) or derived by the host below: the REG-198
+  // existing-directory check applies to the derived path only.
+  const bool state_file_explicit =
+      instance->options_.window.state_file.has_value();
   if (!instance->options_.window.state_file.has_value()) {
     wil::unique_cotaskmem_string local_app_data;
     const HRESULT folder_hr = SHGetKnownFolderPath(
@@ -961,6 +965,28 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
                 {"temporary_left",
                  provisioned.temporary_left ? "true" : "false"}});
       instance->options_.window.state_file.reset();
+    } else if (provisioned.outcome ==
+                   detail::provision_outcome::already_present &&
+               detail::should_check_state_directory(state_file_explicit)) {
+      // An existing DERIVED directory is accepted as it is, never modified;
+      // nothing repairs it now, so it must be verifiably private or the run
+      // goes without window-state persistence. Read-only, start-up only,
+      // before either path cache is built. An explicit embedder path is not
+      // checked: its permissions are the embedder's policy.
+      const detail::directory_policy_verdict verdict =
+          detail::check_existing_state_directory(state_dir);
+      if (!detail::persistence_allowed(state_file_explicit, verdict)) {
+        log_host(qcore::logging::level::warning,
+                 "the existing window-state directory is not verifiably "
+                 "private; window state will not be saved. It is not "
+                 "repaired automatically: remove the directory to let the "
+                 "host recreate it",
+                 {{"path", detail::path_to_utf8(state_dir)
+                               .value_or("<unrepresentable path>")},
+                  {"verdict",
+                   detail::directory_policy_verdict_name(verdict)}});
+        instance->options_.window.state_file.reset();
+      }
     }
   }
   // REG-197: freeze the watchdog's record path and the state-save path from

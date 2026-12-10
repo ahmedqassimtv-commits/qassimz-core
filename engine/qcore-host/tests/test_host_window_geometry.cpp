@@ -769,8 +769,175 @@ TEST(StateDirectoryProvision, FinalPathCarriesTheProtectedDaclAfterPublication) 
   ::LocalFree(descriptor);
 }
 
-// How a UNC path is split into the components that get inspected. This
-// proves the splitting only; a live share is needed to prove UNC end to end.
+// The owner and DACL of `path` as one string, so a test can prove that a
+// check changed nothing.
+std::wstring security_text(const fs::path& path) {
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (::GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT,
+                              OWNER_SECURITY_INFORMATION |
+                                  DACL_SECURITY_INFORMATION,
+                              nullptr, nullptr, nullptr, nullptr,
+                              &descriptor) != ERROR_SUCCESS) {
+    return L"<unreadable>";
+  }
+  LPWSTR text = nullptr;
+  std::wstring out;
+  if (::ConvertSecurityDescriptorToStringSecurityDescriptorW(
+          descriptor, SDDL_REVISION_1,
+          OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &text,
+          nullptr) != 0 &&
+      text != nullptr) {
+    out = text;
+    ::LocalFree(text);
+  }
+  ::LocalFree(descriptor);
+  return out;
+}
+
+// A directory made the plain way inherits its DACL from the temp folder: it is
+// not protected, so the check must call it weak.
+TEST(StateDirectoryPolicy, AnInheritedUnprotectedDirectoryIsWeak) {
+  const state_dir_sandbox sandbox;
+  const fs::path dir = sandbox.root() / "weak";
+  ASSERT_TRUE(fs::create_directory(dir));
+  EXPECT_EQ(check_existing_state_directory(dir),
+            directory_policy_verdict::weak);
+}
+
+// A directory hardened by secure_data_directory is the private policy.
+TEST(StateDirectoryPolicy, AHardenedDirectoryIsVerifiedPrivate) {
+  const state_dir_sandbox sandbox;
+  const fs::path dir = sandbox.root() / "hardened";
+  ASSERT_TRUE(fs::create_directory(dir));
+  ASSERT_TRUE(qcore::security::secure_data_directory(dir).has_value());
+  EXPECT_EQ(check_existing_state_directory(dir),
+            directory_policy_verdict::verified_private);
+}
+
+// The check only reads: owner and DACL are identical afterwards, for both a
+// weak and a hardened directory, and no child is touched.
+TEST(StateDirectoryPolicy, TheCheckChangesNothing) {
+  const state_dir_sandbox sandbox;
+  const fs::path weak = sandbox.root() / "weak";
+  const fs::path hardened = sandbox.root() / "hardened";
+  ASSERT_TRUE(fs::create_directory(weak));
+  ASSERT_TRUE(fs::create_directory(hardened));
+  ASSERT_TRUE(qcore::security::secure_data_directory(hardened).has_value());
+  std::ofstream(weak / "child") << "x";
+  const std::wstring weak_before = security_text(weak);
+  const std::wstring child_before = security_text(weak / "child");
+  const std::wstring hardened_before = security_text(hardened);
+  ASSERT_NE(weak_before, L"<unreadable>");
+  static_cast<void>(check_existing_state_directory(weak));
+  static_cast<void>(check_existing_state_directory(hardened));
+  EXPECT_EQ(security_text(weak), weak_before);
+  EXPECT_EQ(security_text(weak / "child"), child_before);
+  EXPECT_EQ(security_text(hardened), hardened_before);
+}
+
+// Not a directory, or missing: nothing to verify.
+TEST(StateDirectoryPolicy, AMissingPathIsNotVerified) {
+  const state_dir_sandbox sandbox;
+  EXPECT_EQ(check_existing_state_directory(sandbox.root() / "absent"),
+            directory_policy_verdict::not_verified);
+}
+#endif  // _WIN32
+
+// The decision, from facts alone: runs on any host. The private shape is the
+// one secure_data_directory writes.
+policy_facts private_policy() {
+  policy_facts facts;
+  facts.query_ok = true;
+  facts.dacl_present = true;
+  facts.dacl_protected = true;
+  facts.owner_trusted = true;
+  for (const bool user : {true, false}) {
+    ace_facts ace;
+    ace.allow = true;
+    ace.trusted_trustee = true;
+    ace.user_trustee = user;
+    ace.mask = kPolicyFullAccessMask;
+    ace.flags = static_cast<std::uint8_t>(kPolicyObjectInherit |
+                                          kPolicyContainerInherit);
+    facts.aces.push_back(ace);
+  }
+  return facts;
+}
+
+TEST(StateDirectoryPolicyDecision, AcceptsThePrivatePolicy) {
+  EXPECT_EQ(evaluate_directory_policy(private_policy()),
+            directory_policy_verdict::verified_private);
+}
+
+TEST(StateDirectoryPolicyDecision, RejectsANullUnprotectedOrForeignOwnedDacl) {
+  policy_facts null_dacl = private_policy();
+  null_dacl.dacl_present = false;
+  null_dacl.aces.clear();
+  EXPECT_EQ(evaluate_directory_policy(null_dacl),
+            directory_policy_verdict::weak);
+  policy_facts unprotected = private_policy();
+  unprotected.dacl_protected = false;
+  EXPECT_EQ(evaluate_directory_policy(unprotected),
+            directory_policy_verdict::weak);
+  policy_facts foreign_owner = private_policy();
+  foreign_owner.owner_trusted = false;
+  EXPECT_EQ(evaluate_directory_policy(foreign_owner),
+            directory_policy_verdict::weak);
+}
+
+TEST(StateDirectoryPolicyDecision, RejectsAnyOtherTrusteeOrAceType) {
+  policy_facts other_trustee = private_policy();
+  ace_facts everyone;
+  everyone.allow = true;
+  everyone.trusted_trustee = false;
+  everyone.mask = kPolicyFullAccessMask;
+  other_trustee.aces.push_back(everyone);
+  EXPECT_EQ(evaluate_directory_policy(other_trustee),
+            directory_policy_verdict::weak);
+  policy_facts other_type = private_policy();
+  ace_facts denied;
+  denied.allow = false;
+  denied.trusted_trustee = true;
+  other_type.aces.push_back(denied);
+  EXPECT_EQ(evaluate_directory_policy(other_type),
+            directory_policy_verdict::weak);
+}
+
+TEST(StateDirectoryPolicyDecision, RequiresFullInheritableAccessForTheUser) {
+  policy_facts no_user = private_policy();
+  no_user.aces.erase(no_user.aces.begin());  // the user's ACE is first
+  EXPECT_EQ(evaluate_directory_policy(no_user),
+            directory_policy_verdict::weak);
+  policy_facts narrow_mask = private_policy();
+  narrow_mask.aces[0].mask = 0x00120089U;  // read-only
+  EXPECT_EQ(evaluate_directory_policy(narrow_mask),
+            directory_policy_verdict::weak);
+  policy_facts not_inheritable = private_policy();
+  not_inheritable.aces[0].flags = kPolicyContainerInherit;
+  EXPECT_EQ(evaluate_directory_policy(not_inheritable),
+            directory_policy_verdict::weak);
+}
+
+TEST(StateDirectoryPolicyDecision, AFailedReadIsNotVerifiedNeverAccepted) {
+  policy_facts failed = private_policy();
+  failed.query_ok = false;
+  EXPECT_EQ(evaluate_directory_policy(failed),
+            directory_policy_verdict::not_verified);
+  EXPECT_FALSE(persistence_allowed(false, directory_policy_verdict::not_verified));
+  EXPECT_FALSE(persistence_allowed(false, directory_policy_verdict::weak));
+  EXPECT_TRUE(persistence_allowed(false,
+                                  directory_policy_verdict::verified_private));
+}
+
+TEST(StateDirectoryPolicyDecision, AnExplicitPathIsNeverCheckedOrDisabled) {
+  EXPECT_FALSE(should_check_state_directory(true));
+  EXPECT_TRUE(should_check_state_directory(false));
+  // Whatever the verdict would have been, an explicit path keeps persistence:
+  // its permissions are the embedder's policy.
+  EXPECT_TRUE(persistence_allowed(true, directory_policy_verdict::weak));
+  EXPECT_TRUE(persistence_allowed(true, directory_policy_verdict::not_verified));
+}
+
 // Queries the classification would issue for `path`, in order. A rejected
 // path is reported as a single "REJECTED" entry. Pure text, so it runs on any
 // host; it proves how paths are split, not what Win32 does with the result.

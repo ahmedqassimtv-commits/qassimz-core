@@ -40,6 +40,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+
+#include <aclapi.h>
 #endif
 
 #include "qcore/result.hpp"
@@ -422,5 +424,284 @@ using secure_directory_fn =
   }
   return {provision_outcome::created_and_secured, 0, false};
 }
+
+// ---------------------------------------------------------------------------
+// Startup-only, READ-ONLY check of an EXISTING, host-derived state directory.
+//
+// provision_state_directory accepts a directory that already exists and never
+// changes it. The old teardown save rewrote its DACL on every run, so a
+// derived directory (%LOCALAPPDATA%\<app_id>\host) that was never hardened
+// used to be repaired at the first teardown. Nothing repairs it now, so
+// create() verifies it and, if it is not verifiably private, turns window
+// state persistence OFF for the run instead. The check reads one DACL and
+// changes nothing, and it touches no child.
+//
+// What "private" means is the policy secure_data_directory applies, checked
+// on the access control itself and not on names alone:
+//   * a DACL exists (a NULL DACL grants everyone full access) and it is
+//     PROTECTED (inherited ACEs from a looser parent are not mixed in);
+//   * the owner is the current user, SYSTEM or Administrators (an owner can
+//     always rewrite the DACL);
+//   * every ACE is an ACCESS_ALLOWED ACE for the current user, SYSTEM or
+//     Administrators: no other trustee and no other ACE type;
+//   * the current user holds FILE_ALL_ACCESS and the ACE is inheritable by
+//     files and directories, so the state file written into it stays
+//     private.
+// The decision is a pure function of the facts read, so it is tested on any
+// host; the Win32 read is tested natively.
+// ---------------------------------------------------------------------------
+
+// FILE_ALL_ACCESS and the two inherit flags, spelled out so the evaluator
+// needs no Windows header.
+inline constexpr std::uint32_t kPolicyFullAccessMask = 0x001F01FFU;
+inline constexpr std::uint8_t kPolicyObjectInherit = 0x01U;
+inline constexpr std::uint8_t kPolicyContainerInherit = 0x02U;
+
+struct ace_facts {
+  bool allow = false;             // ACCESS_ALLOWED_ACE_TYPE
+  bool trusted_trustee = false;   // current user, SYSTEM or Administrators
+  bool user_trustee = false;      // the current user
+  std::uint32_t mask = 0;
+  std::uint8_t flags = 0;
+};
+
+struct policy_facts {
+  bool query_ok = false;       // every read below succeeded
+  bool dacl_present = false;   // false: a NULL DACL
+  bool dacl_protected = false;
+  bool owner_trusted = false;
+  std::vector<ace_facts> aces;
+};
+
+enum class directory_policy_verdict : std::uint8_t {
+  verified_private,
+  weak,          // read fine, and the policy is not the private one
+  not_verified,  // could not be read: treated the same as weak
+};
+
+[[nodiscard]] inline const char* directory_policy_verdict_name(
+    directory_policy_verdict verdict) noexcept {
+  switch (verdict) {
+    case directory_policy_verdict::verified_private:
+      return "verified_private";
+    case directory_policy_verdict::weak:
+      return "weak";
+    case directory_policy_verdict::not_verified:
+      return "not_verified";
+  }
+  return "unknown";
+}
+
+[[nodiscard]] inline directory_policy_verdict evaluate_directory_policy(
+    const policy_facts& facts) {
+  if (!facts.query_ok) {
+    return directory_policy_verdict::not_verified;
+  }
+  if (!facts.dacl_present || !facts.dacl_protected || !facts.owner_trusted) {
+    return directory_policy_verdict::weak;
+  }
+  bool user_has_full_inheritable_access = false;
+  for (const ace_facts& ace : facts.aces) {
+    if (!ace.allow || !ace.trusted_trustee) {
+      return directory_policy_verdict::weak;
+    }
+    const auto both = static_cast<std::uint8_t>(kPolicyObjectInherit |
+                                                kPolicyContainerInherit);
+    if (ace.user_trustee &&
+        (ace.mask & kPolicyFullAccessMask) == kPolicyFullAccessMask &&
+        (ace.flags & both) == both) {
+      user_has_full_inheritable_access = true;
+    }
+  }
+  return user_has_full_inheritable_access
+             ? directory_policy_verdict::verified_private
+             : directory_policy_verdict::weak;
+}
+
+// Whether create() runs the check at all, and what its verdict allows. An
+// EXPLICITLY supplied state_file belongs to the embedder: its permissions are
+// the embedder's policy, so it is never checked here (the old recursive
+// rewrite of it is gone, and the entry says so). A DERIVED one is host-managed
+// and keeps persistence only when verified private. There is deliberately no
+// exemption by path: a derived directory that sits under the storage root is
+// checked like any other, and passes because the storage open hardened it.
+[[nodiscard]] inline bool should_check_state_directory(
+    bool state_file_explicit) noexcept {
+  return !state_file_explicit;
+}
+
+[[nodiscard]] inline bool persistence_allowed(
+    bool state_file_explicit, directory_policy_verdict verdict) noexcept {
+  return state_file_explicit ||
+         verdict == directory_policy_verdict::verified_private;
+}
+
+#ifdef _WIN32
+namespace detail_policy {
+
+struct local_free_guard {
+  HLOCAL pointer = nullptr;
+  local_free_guard() = default;
+  local_free_guard(const local_free_guard&) = delete;
+  local_free_guard& operator=(const local_free_guard&) = delete;
+  ~local_free_guard() {
+    if (pointer != nullptr) {
+      ::LocalFree(pointer);
+    }
+  }
+};
+
+struct handle_guard {
+  HANDLE handle = INVALID_HANDLE_VALUE;
+  handle_guard() = default;
+  handle_guard(const handle_guard&) = delete;
+  handle_guard& operator=(const handle_guard&) = delete;
+  ~handle_guard() {
+    if (handle != INVALID_HANDLE_VALUE && handle != nullptr) {
+      ::CloseHandle(handle);
+    }
+  }
+};
+
+// The three trustees the private policy allows, as raw SIDs.
+struct trusted_sids {
+  std::vector<unsigned char> user;
+  std::vector<unsigned char> system;
+  std::vector<unsigned char> administrators;
+  bool ok = false;
+};
+
+[[nodiscard]] inline std::vector<unsigned char> well_known_sid(
+    WELL_KNOWN_SID_TYPE type) {
+  DWORD size = SECURITY_MAX_SID_SIZE;
+  std::vector<unsigned char> sid(size);
+  if (::CreateWellKnownSid(type, nullptr, sid.data(), &size) == FALSE) {
+    return {};
+  }
+  sid.resize(size);
+  return sid;
+}
+
+[[nodiscard]] inline trusted_sids load_trusted_sids() {
+  trusted_sids sids;
+  handle_guard token;
+  if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY,
+                         &token.handle) == FALSE) {
+    return sids;
+  }
+  DWORD size = 0;
+  ::GetTokenInformation(token.handle, TokenUser, nullptr, 0, &size);
+  if (size == 0) {
+    return sids;
+  }
+  std::vector<unsigned char> buffer(size);
+  if (::GetTokenInformation(token.handle, TokenUser, buffer.data(), size,
+                            &size) == FALSE) {
+    return sids;
+  }
+  PSID user = reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid;
+  const DWORD user_length = ::GetLengthSid(user);
+  const unsigned char* user_bytes = reinterpret_cast<const unsigned char*>(user);
+  sids.user.assign(user_bytes, user_bytes + user_length);
+  sids.system = well_known_sid(WinLocalSystemSid);
+  sids.administrators = well_known_sid(WinBuiltinAdministratorsSid);
+  sids.ok = !sids.user.empty() && !sids.system.empty() &&
+            !sids.administrators.empty();
+  return sids;
+}
+
+[[nodiscard]] inline bool same_sid(const std::vector<unsigned char>& expected,
+                                   PSID actual) {
+  return actual != nullptr && !expected.empty() &&
+         ::EqualSid(const_cast<unsigned char*>(expected.data()), actual) !=
+             FALSE;
+}
+
+}  // namespace detail_policy
+
+// Reads the owner and DACL of `directory` itself, through a handle opened
+// WITHOUT following a reparse point and with READ_CONTROL only. Never writes.
+[[nodiscard]] inline policy_facts inspect_directory_policy(
+    const std::filesystem::path& directory) noexcept {
+  policy_facts facts;
+  try {
+    using namespace detail_policy;
+    const trusted_sids sids = load_trusted_sids();
+    if (!sids.ok) {
+      return facts;
+    }
+    handle_guard opened;
+    opened.handle = ::CreateFileW(
+        directory.c_str(), READ_CONTROL,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (opened.handle == INVALID_HANDLE_VALUE) {
+      return facts;
+    }
+    BY_HANDLE_FILE_INFORMATION information{};
+    if (::GetFileInformationByHandle(opened.handle, &information) == FALSE ||
+        (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+        (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+      return facts;
+    }
+    PSID owner = nullptr;
+    PACL dacl = nullptr;
+    local_free_guard descriptor;
+    PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
+    if (::GetSecurityInfo(opened.handle, SE_FILE_OBJECT,
+                          OWNER_SECURITY_INFORMATION |
+                              DACL_SECURITY_INFORMATION,
+                          &owner, nullptr, &dacl, nullptr,
+                          &raw_descriptor) != ERROR_SUCCESS) {
+      return facts;
+    }
+    descriptor.pointer = raw_descriptor;
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    if (::GetSecurityDescriptorControl(raw_descriptor, &control, &revision) ==
+        FALSE) {
+      return facts;
+    }
+    facts.dacl_protected = (control & SE_DACL_PROTECTED) != 0;
+    facts.owner_trusted = same_sid(sids.user, owner) ||
+                          same_sid(sids.system, owner) ||
+                          same_sid(sids.administrators, owner);
+    facts.dacl_present = dacl != nullptr;
+    if (dacl != nullptr) {
+      for (DWORD index = 0; index < dacl->AceCount; ++index) {
+        void* raw_ace = nullptr;
+        if (::GetAce(dacl, index, &raw_ace) == FALSE || raw_ace == nullptr) {
+          return facts;  // query_ok stays false
+        }
+        ace_facts ace;
+        const auto* header = static_cast<const ACE_HEADER*>(raw_ace);
+        ace.flags = header->AceFlags;
+        if (header->AceType == ACCESS_ALLOWED_ACE_TYPE) {
+          const auto* allow = static_cast<const ACCESS_ALLOWED_ACE*>(raw_ace);
+          PSID trustee = reinterpret_cast<PSID>(
+              const_cast<DWORD*>(&allow->SidStart));
+          ace.allow = true;
+          ace.mask = allow->Mask;
+          ace.user_trustee = same_sid(sids.user, trustee);
+          ace.trusted_trustee = ace.user_trustee ||
+                                same_sid(sids.system, trustee) ||
+                                same_sid(sids.administrators, trustee);
+        }
+        facts.aces.push_back(ace);
+      }
+    }
+    facts.query_ok = true;
+    return facts;
+  } catch (...) {
+    return policy_facts{};  // query_ok false: not verified
+  }
+}
+
+[[nodiscard]] inline directory_policy_verdict check_existing_state_directory(
+    const std::filesystem::path& directory) noexcept {
+  return evaluate_directory_policy(inspect_directory_policy(directory));
+}
+#endif  // _WIN32
 
 }  // namespace qcore::host::detail
