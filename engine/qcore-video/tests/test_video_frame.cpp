@@ -84,6 +84,34 @@ TEST(VideoFrame, ViewIsAValidMediaDescriptorForBothFormats) {
   }
 }
 
+TEST(VideoFrame, AConstFrameOffersOnlyTheReadOnlyView) {
+  // The const overload is a compile-time rule, so the static assertion is the
+  // real test: a holder of a shared frame cannot reach a writable descriptor.
+  // The expectations below pin that the read-only view is a view of the same
+  // bytes rather than a copy with the same numbers.
+  auto created = frame::create(pixel_format::rgba8, shape_of(3, 2));
+  ASSERT_TRUE(created.has_value());
+  frame image = std::move(created).take_value();
+  image.mutable_bytes()[5] = std::byte{0x2a};
+
+  const frame& shared = image;
+  static_assert(std::is_same_v<decltype(shared.view()), qcore::video::frame_view>,
+                "a const frame hands out the read-only view");
+  const auto read_only = shared.view();
+  EXPECT_EQ(read_only.width, 3U);
+  EXPECT_EQ(read_only.height, 2U);
+  EXPECT_EQ(read_only.stride, image.stride());
+  EXPECT_EQ(read_only.format, pixel_format::rgba8);
+  EXPECT_EQ(read_only.data_bytes, image.size_bytes());
+  EXPECT_EQ(read_only.data,
+            reinterpret_cast<const std::uint8_t*>(image.bytes().data()));
+  EXPECT_EQ(read_only.data[5], static_cast<std::uint8_t>(0x2a));
+  // The writable descriptor and the read-only one describe one buffer.
+  const auto writable = image.view();
+  EXPECT_EQ(static_cast<const void*>(writable.data),
+            static_cast<const void*>(read_only.data));
+}
+
 TEST(VideoFrame, RefusesAZeroWidth) {
   EXPECT_EQ(refusal_code(frame::create(pixel_format::rgba8, shape_of(0, 2))),
             qcore::video::errors::kVideoFrameShapeRefused);
@@ -138,6 +166,33 @@ TEST(VideoFrame, ZeroesTheStorageOnCreation) {
   for (const std::byte value : image.bytes()) {
     EXPECT_EQ(value, std::byte{0});
   }
+}
+
+TEST(VideoFrame, UninitialisedCreationHasTheSameLayoutAndIsWritable) {
+  // The path a decoder uses: same layout, same descriptor validity, no zero
+  // fill. That the bytes are not zeroed is deliberately not asserted - the
+  // allocator may hand back a zeroed page - so what is pinned is the layout,
+  // the descriptor, and that every byte is writable, which is all a decoder
+  // needs from it.
+  auto created = frame::create_uninitialised(pixel_format::rgba8, shape_of(3, 2));
+  ASSERT_TRUE(created.has_value());
+  frame image = std::move(created).take_value();
+  EXPECT_EQ(image.stride(), 12U);
+  EXPECT_EQ(image.size_bytes(), std::size_t{24});
+  EXPECT_EQ(image.view().data_bytes, image.size_bytes());
+  EXPECT_TRUE(qcore::media::validate(image.view()).has_value());
+  auto pixels = image.mutable_bytes();
+  for (std::size_t i = 0; i < pixels.size(); ++i) {
+    pixels[i] = static_cast<std::byte>(i + 1U);
+  }
+  EXPECT_EQ(image.bytes()[0], std::byte{1});
+  EXPECT_EQ(image.bytes()[23], std::byte{24});
+  // The same refusals as create(): the uninitialised path is a storage
+  // decision, not a way past the shape checks.
+  EXPECT_EQ(refusal_code(frame::create_uninitialised(pixel_format::rgba8, shape_of(0, 2))),
+            qcore::video::errors::kVideoFrameShapeRefused);
+  EXPECT_EQ(refusal_code(frame::create_uninitialised(pixel_format::rgba8, shape_of(2, 2), 4U)),
+            qcore::video::errors::kVideoFrameShapeRefused);
 }
 
 TEST(VideoFrame, MutableBytesAreWritable) {

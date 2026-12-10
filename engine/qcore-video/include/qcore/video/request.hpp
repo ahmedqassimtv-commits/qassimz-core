@@ -41,12 +41,18 @@ struct frame_request {
 // reports as an error rather than as a response; `presentation_ticks` is the
 // frame's position on the sequence's timeline, computed by ticks_for_frame()
 // from the frame number and the rate.
+//
+// The image is std::shared_ptr<const frame>: a response is a hand-off, and a
+// frame that has been handed off has more than one holder (the scheduler's
+// cache, the ready queue, the consumer), so the pixels are read-only from the
+// moment the frame is answered. A producer fills the frame through
+// frame::mutable_bytes() while it still owns it, then converts on the way in.
 struct frame_response {
   std::uint64_t request_id = 0;
   std::uint64_t sequence_id = 0;
   std::int64_t frame_number = 0;
   std::int64_t presentation_ticks = 0;
-  std::shared_ptr<frame> image;
+  std::shared_ptr<const frame> image;
 };
 
 // Checks that a request can be answered: a usable rate (both terms positive), a
@@ -68,7 +74,7 @@ struct frame_response {
 // Refuses a null image (the common kInvalidArgument) and an image whose format
 // or shape is not the one the request asked for (kVideoResponseMismatch), so a
 // wrong frame cannot enter a pipeline through the honest path.
-[[nodiscard]] result<frame_response> make_response(const frame_request& request,
-                                                   std::shared_ptr<frame> image);
+[[nodiscard]] result<frame_response> make_response(
+    const frame_request& request, std::shared_ptr<const frame> image);
 
 }  // namespace qcore::video

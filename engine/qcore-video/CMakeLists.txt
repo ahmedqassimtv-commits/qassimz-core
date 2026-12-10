@@ -8,6 +8,8 @@
 # sync, no file I/O, no Win32 path. Dependencies are qcore-base and
 # qcore-media, both at this layer or below (docs/QCORE_LAYERS.md).
 add_library(qcore-video STATIC
+  src/backend.cpp
+  src/driver.cpp
   src/frame.cpp
   src/frame_cache.cpp
   src/request.cpp
@@ -28,6 +30,7 @@ if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
 
   add_executable(qcore-video-tests
+    tests/test_video_backend.cpp
     tests/test_video_cache.cpp
     tests/test_video_frame.cpp
     tests/test_video_scheduler.cpp

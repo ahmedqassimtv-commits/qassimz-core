@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <memory>
 #include <utility>
 
@@ -77,6 +78,23 @@ TEST(VideoCache, ReturnsTheStoredFrameOnAHit) {
   EXPECT_EQ(cache.find(key_of(1, small_shape())), image);
   EXPECT_EQ(cache.count(), std::size_t{1});
   EXPECT_EQ(cache.size_bytes(), kSmallFrameBytes);
+}
+
+TEST(VideoCache, AFindHandsOutAConstFrame) {
+  // Rule 2 says a hit is shared, so it comes back const. The static assertion
+  // is the test that cannot rot: if find() ever hands out a writable frame
+  // again, this file stops compiling rather than the convention quietly going
+  // back to being a comment.
+  frame_cache cache(kSmallFrameBytes * 2);
+  const auto image = make_frame(small_shape());
+  ASSERT_TRUE(cache.insert(key_of(1, small_shape()), image).has_value());
+  static_assert(std::is_same_v<decltype(cache.find(key_of(1, small_shape()))),
+                               std::shared_ptr<const frame>>,
+                "a cache hit is const");
+  const auto hit = cache.find(key_of(1, small_shape()));
+  ASSERT_NE(hit, nullptr);
+  EXPECT_EQ(hit.get(), image.get());
+  EXPECT_EQ(hit->size_bytes(), kSmallFrameBytes);
 }
 
 TEST(VideoCache, ContainsDoesNotChangeRecency) {

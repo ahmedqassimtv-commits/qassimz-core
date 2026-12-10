@@ -7,7 +7,7 @@ durable storage underneath.
 
 ![QASSIMZ Core engine architecture: ten libraries in seven dependency bands, three apps on top, and the parts that do not exist yet](docs/engine-map.png)
 
-**Version 0.3.0** · tree at `main` · **1070** tests on Linux, **1481** on Windows, every count pinned in
+**Version 0.3.0** · tree at `main` · **1083** tests on Linux, **1494** on Windows, every count pinned in
 `.github/scripts/expected_counts.json` · **17** CI jobs plus the engine-register gate.
 
 ## What this repository is
@@ -41,7 +41,7 @@ Dependencies point one way, upwards. A library may use anything below it and not
 | 04 | `qcore-doc` | The undoable command stack: push, merge, macros, clean state, undo limit. | 5 | 58 cases, 3 suites |
 | 04 | `qcore-media` | The time base and a validated frame descriptor. | 3 | 27 cases, 2 suites |
 | 04 | `qcore-audio` | The audio engine: sample formats, channel layouts, buffer and block descriptors, the f32 mix bus and the metering path. | 6 | 50 cases, 4 suites |
-| 04 | `qcore-video` | The video engine: the owning frame over the media descriptor, the frame request/response pair, a bounded frame cache and the decode scheduler skeleton. | 5 | 49 cases, 3 suites |
+| 04 | `qcore-video` | The video engine: the owning frame over the media descriptor, the frame request/response pair, a bounded frame cache, the decode scheduler skeleton, the decoder backend seam with its explicit terminal state and the driver that joins the two. | 5 | 62 cases, 4 suites |
 | 04 | `qcore-project` | The typed property model: properties, keyframe tracks, objects and the two reference kinds over them. | 5 | 25 cases, 4 suites |
 | 04 | `qcore-interchange` | Integer-tick timeline interchange and project readers/writers: XMEML, OTIO, FCPXML, EDL CMX 3600, .fcproj, .prproj. | 5 | 29 cases, 6 suites |
 | 04 | `qcore-fonts` | The font library: index, store and activation. | 4 | 32 cases, 6 suites |
@@ -132,9 +132,9 @@ cmake --preset linux-gcc-debug && ctest --preset linux-gcc-debug
 
 | Report | Tests |
 |---|---|
-| `linux-gcc-debug`, `linux-gcc-asan` | 1070 each |
-| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1481 each |
-| `windows-msvc-asan` | 1479 |
+| `linux-gcc-debug`, `linux-gcc-asan` | 1083 each |
+| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1494 each |
+| `windows-msvc-asan` | 1492 |
 | Portable suites pinned by name | 138 |
 
 Windows ASan is two short by design: the diagnostics Arabic-path crash test and the security

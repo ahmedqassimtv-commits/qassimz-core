@@ -45,7 +45,7 @@ bool frame_cache::contains(const frame_key& key) const noexcept {
   return index_of(key) != entries_.size();
 }
 
-std::shared_ptr<frame> frame_cache::find(const frame_key& key) {
+std::shared_ptr<const frame> frame_cache::find(const frame_key& key) {
   const std::size_t index = index_of(key);
   if (index == entries_.size()) {
     return nullptr;
@@ -57,7 +57,8 @@ std::shared_ptr<frame> frame_cache::find(const frame_key& key) {
   return entries_[index].second.image;
 }
 
-result<void> frame_cache::insert(const frame_key& key, std::shared_ptr<frame> image) {
+result<void> frame_cache::insert(const frame_key& key,
+                                 std::shared_ptr<const frame> image) {
   if (image == nullptr) {
     return cache_refused(qcore::errors::kInvalidArgument,
                          "a cache entry needs a frame");
