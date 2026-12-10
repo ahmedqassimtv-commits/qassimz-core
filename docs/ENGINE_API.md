@@ -62,6 +62,7 @@ struct qcore::error { int code; std::string message; std::string category; };
 - Chain: `and_then`, `transform`, `or_else`. Callables get a const reference.
 - **Misuse aborts.** `value()` on an error result, or `error()` on a value result, calls `QCORE_VERIFY` and aborts in every build type. Always check `has_value()` first. `QCORE_VERIFY` is for programmer errors, never for validating input.
 - `error::to_string()` gives `"[category:code] message"`.
+- **A cleanup path catches everything.** A destructor, or any path whose job is to put something back, catches `...` and swallows: it has nowhere to report to, and its only alternative is terminating the process. Mark it `noexcept`. An `error_code` overload suppresses filesystem errors, not an allocation failure, so the catch is what makes the guarantee real rather than the signature. A constructor is the opposite case and keeps throwing: one that cannot do its job should fail where someone can see it.
 
 ### A refusal is a no-op
 
