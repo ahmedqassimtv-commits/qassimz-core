@@ -11,7 +11,7 @@ target_include_directories(qcore-codec PUBLIC
 )
 
 qassimz_configure_target(qcore-codec)
-target_link_libraries(qcore-codec PUBLIC qcore-base)
+target_link_libraries(qcore-codec PUBLIC qcore-base qcore-media qcore-video qcore-audio)
 
 if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
