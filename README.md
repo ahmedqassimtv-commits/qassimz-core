@@ -1,220 +1,147 @@
-# QASSIMZ Core
+# QASSIMZ Core & QASSIMZ Draft Suite
 
-The native C++20 foundation under the QASSIMZ desktop applications: a hardened Win32 host that
-renders the interface in a locked-down WebView2, an isolated worker process that does the heavy
-work, the IPC between them, the security primitives that make the isolation mean something, and
-durable storage underneath.
+**Version:** `0.3.0` (`main`) · **Language:** Native C++20 · **Platform:** Windows (Win32 + WebView2) & Linux (headless engine CI) · **Build:** CMake + Ninja + vcpkg · **CI:** 18 required checks (`1,119` Linux tests · `1,531` Windows tests)
 
-![QASSIMZ Core engine architecture: ten libraries in seven dependency bands, three apps on top, and the parts that do not exist yet](docs/engine-map.png)
+**QASSIMZ Core** is a hardened, native C++20 desktop platform and shared media engine powering **QASSIMZ Draft** — a modular suite of standalone creative applications modeled on the workflow architecture of Adobe Creative Cloud (independent specialized apps, shared runtime & IPC worker, Live Link, shared libraries, unified plugin model, and suite manager).
 
-**Version 0.3.0** · tree at `main` · **1119** tests on Linux, **1531** on Windows, every count pinned in
-`.github/scripts/expected_counts.json` · **17** CI jobs plus the engine-register gate.
+---
 
-## What this repository is
+## Architecture & How the Suite Works
 
-Nineteen static libraries, four executables and one Python package. It is not an application: it is the
-part every QASSIMZ application will share. The honest summary is in [What does not exist](#what-does-not-exist).
+```mermaid
+flowchart TB
+    subgraph L5["Layer 5: Standalone Applications (apps/)"]
+        Hub["QASSIMZ Draft<br/>(Suite Manager)"]
+        W1["Wave 1: PhotoDraft · VectorDraft · FontDraft"]
+        W2["Wave 2: FilmCraft · AudioDraft · MediaDraft · AssetDraft"]
+        W3["Wave 3: EffectDraft · LightDraft"]
+        W4["Wave 4: PageDraft · DocDraft · UIDraft"]
+    end
 
-| Path | What lives there |
-|---|---|
-| `engine/` | Eighteen libraries, in dependency order below. |
-| `apps/` | `fontdraft` (FontDraft, the fonts app), `qassimz-host` (the shipping Windows app), `qassimz-ipc-worker` (the isolated worker), `qassimz-smoke` (manual verification binary, not shipped). |
-| `packages/qassimz_qdt` | Python reference implementation of the QDT document container, with a 14-file hostile corpus. Not part of the CMake build. |
-| `docs/` | 37 documents: API reference, change register, CI guardrails, phase plans, threat model, standing rules. |
-| `experiments/` | Exploratory work, deliberately outside every gate. |
-| `tools/local_gate.py` | Local mirror of the CI matrix, run before a push. |
+    subgraph L4["Layer 4: Shared UI & Desktop Host"]
+        UI["Shared Design System & Panels (WebView2 Locked Origin)"]
+        Host["qcore-host / qassimz-host<br/>(Win32 Shell + 64 KiB Strict JSON Bridge)"]
+    end
 
-## The module map
+    subgraph L3["Layer 3: Isolated Execution & Product Engines"]
+        Prod["Product Engines (products/*-engine)<br/>Tools, Workspaces, Commands, Live Link"]
+        Worker["qassimz-ipc-worker<br/>(Job Object Limit=1 · Per-Run 32B Token · Authenticode/SHA-256 Pin)"]
+    end
 
-Dependencies point one way, upwards. A library may use anything below it and nothing above it.
+    subgraph L2["Layer 2: Domain Engines (engine/qcore-* — Band 04–05)"]
+        Img["Imaging & Color:<br/>qcore-image · qcore-color · qcore-doc"]
+        Txt["Text & Fonts:<br/>qcore-text · qcore-fonts"]
+        Med["Media & Projects:<br/>qcore-media · qcore-audio · qcore-video · qcore-project · qcore-interchange"]
+        Ext["Extensibility:<br/>qcore-plugin (UXP-class Commands/Panels + Native SDK)"]
+        Plan["Planned Domain Engines:<br/>qcore-render · qcore-gpu · qcore-codec · qcore-vector · qcore-pdf · qcore-layout · qcore-raw · qcore-assets · qcore-animation"]
+    end
 
-| Band | Module | What it is for | Public headers | Tests |
+    subgraph L1["Layer 1: Core Platform & Security (engine/qcore-* — Band 00–03)"]
+        IPC["Band 03: qcore-ipc (Named Pipes · PID/SID Check)"]
+        Sec["Band 02: qcore-security (Ed25519 · DPAPI · WinVerifyTrust) · qcore-storage (SQLite WAL · Atomic Save · Recovery Journal)"]
+        Diag["Band 01: qcore-logging · qcore-json · qcore-diagnostics"]
+        Base["Band 00: qcore-base"]
+    end
+
+    Hub --> Host
+    W1 --> Host
+    W2 --> Host
+    W3 --> Host
+    W4 --> Host
+    Host <--> UI
+    Host <--> Prod
+    Host <--> IPC
+    IPC <--> Worker
+    Prod --> Img & Txt & Med & Ext
+    Worker --> Img & Txt & Med & Plan
+    Img & Txt & Med & Ext --> Sec & Diag & Base
+```
+
+### Execution Flow (End-to-End)
+1. **Launch & Isolation:** Each standalone app boots with its own App ID, manifest (`config/apps.manifest.json`), isolated settings/data paths, and hardened Win32 + WebView2 host (`https://app.qassimz.local`, strict 64 KiB JSON bridge).
+2. **Untrusted I/O in Worker:** Opening or decoding any external file (PSD, TIFF, PDF, media containers) is dispatched over `qcore-ipc` (Named Pipe with PID/SID validation and constant-time 32-byte session token) to `qassimz-ipc-worker` running inside a 1-process Job Object.
+3. **Domain & Product Processing:** Domain engines (`engine/qcore-*`) provide library-independent C++20 contracts; product engines (`products/*-engine`) manage tools, layers, timelines, and `qcore-doc` Undo/Redo commands.
+4. **Durable Persistence & Recovery:** Saves use atomic replacement, single-instance locking, `.bak` settings backups, crash recovery journals, and SQLite in `WAL` + `synchronous=FULL` mode.
+5. **Cross-App Integration:** Designed for **QASSIMZ Live Link** (Dynamic Link equivalent over `qcore-ipc`), **QASSIMZ Libraries** (`qcore-assets`), unified color (`qcore-color`), and suite-wide font activation (`fontdraft`).
+
+---
+
+## Suite Applications (`config/apps.manifest.json`)
+
+| Application | Adobe Equivalent | Domain | Wave | Current Maturity |
 |---|---|---|---|---|
-| 06 | `qassimz-host` | The shipping application: window, bridge handlers, single-instance handoff, document open, crash notice. Windows only. | — | 56 cases, 11 suites |
-| 06 | `qassimz-ipc-worker` | The isolated process. Answers `worker.ping`, `worker.shutdown` and `image.open_document`. Windows only. | — | 13 cases, 4 suites |
-| 06 | `qassimz-smoke` | Manual GAP-02 verification binary. Built, never shipped, never run by CI. | — | none |
-| 06 | `fontdraft` | FontDraft, the fonts app: the Win32 and WebView2 host for the font panel, with index fetch, store and activation. Windows only. | — | 22 cases, 3 suites |
-| 05 | `qcore-host` | Win32 window, locked-down WebView2, bridge protocol, lifecycle and recovery machines, storage runtime, worker supervisor. Windows only. | 11 | 378 cases, 67 suites |
-| 05 | `qcore-plugin` | The plugin boundary: one ABI, a registry, a loader, two built-in adapters and a sample plugin. | 7 | 59 cases, 7 suites |
-| 04 | `qcore-image` | Layered document model, ten image formats, pixel formats, ICC reader, colour transform. | 15 | 122 cases, 19 suites |
-| 04 | `qcore-color` | Linear-light colour grading, presets and still-image encode. | 5 | 20 cases, 4 suites |
-| 04 | `qcore-doc` | The undoable command stack: push, merge, macros, clean state, undo limit. | 5 | 58 cases, 3 suites |
-| 04 | `qcore-media` | The time base and a validated frame descriptor. | 3 | 27 cases, 2 suites |
-| 04 | `qcore-audio` | The audio engine: sample formats, channel layouts, buffer and block descriptors, the f32 mix bus and the metering path. | 6 | 50 cases, 4 suites |
-| 04 | `qcore-video` | The video engine: the owning frame over the media descriptor, the frame request/response pair, a bounded frame cache, the decode scheduler skeleton, the decoder backend seam with its explicit terminal state, the driver that joins the two, and the buffer pool a decoder takes its frames from. | 6 | 72 cases, 5 suites |
-| 04 | `qcore-text` | The text engine: styles, glyphs, shaped runs and lines. Stage A carries the types and the empty-input shaping contract; no font is opened yet. | 5 | 26 cases, 6 suites |
-| 04 | `qcore-project` | The typed property model: properties, keyframe tracks, objects and the two reference kinds over them. | 5 | 25 cases, 4 suites |
-| 04 | `qcore-interchange` | Integer-tick timeline interchange and project readers/writers: XMEML, OTIO, FCPXML, EDL CMX 3600, .fcproj, .prproj. | 5 | 29 cases, 6 suites |
-| 04 | `qcore-fonts` | The font library: index, store and activation. | 4 | 32 cases, 6 suites |
-| 03 | `qcore-ipc` | Envelope, framing, channel state machine, router, Named Pipes transport, Job Objects. | 7 | 172 cases, 36 suites |
-| 02 | `qcore-storage` | Atomic files, settings, SQLite with migrations, cache, instance lock, recovery journal, rollback guard. | 8 | 120 cases, 8 suites |
-| 02 | `qcore-security` | DLL hardening, DPAPI, Credential Manager, Ed25519 with rollback protection, Authenticode, IPC peer identity. | 9 | 71 cases, 14 suites |
-| 01 | `qcore-logging` | Rotating, redacting logger with breadcrumbs for the crash report; memory snapshots, plus a best-effort mirror file sink. | 2 | 35 cases, 2 suites |
-| 01 | `qcore-json` | Strict JSON value, reader and writer. No arrays, depth capped at 32. | 1 | 23 cases, 2 suites |
-| 01 | `qcore-diagnostics` | Crash handler, minidump plus JSON report, stack capture. Win32 backend. | 1 | 19 cases, 7 suites |
-| 00 | `qcore-base` | Result and error model, config, version and build identity, RAII helpers, UTF-8 paths. | 9 | 83 cases, 12 suites |
+| **QASSIMZ Draft** (`qassimz-draft`) | Creative Cloud Desktop | Launcher, updates, licensing, fonts, plugins, assets | Wave 0 | L0 (Planned) |
+| **PhotoDraft** (`photodraft`) | Adobe Photoshop | Raster imaging, layers, masks, retouching | Wave 1 | L0 (Planned) |
+| **VectorDraft** (`vectordraft`) | Adobe Illustrator | Vector paths, artboards, typography, SVG/PDF | Wave 1 | L0 (Planned) |
+| **FontDraft** (`fontdraft`) | Adobe Fonts | Local font indexing, preview, variable axes, activation | Wave 1 | **L1 (Active on `main`)** |
+| **MediaDraft** (`mediadraft`) | Adobe Media Encoder | Background encoding queue, presets, watch folders | Wave 2 | L0 (Planned) |
+| **AssetDraft** (`assetdraft`) | Adobe Bridge | Universal asset browser, XMP metadata, review | Wave 2 | L0 (Planned) |
+| **FilmCraft** (`filmcraft`) | Adobe Premiere Pro | Non-linear video editing (NLE), timeline, export | Wave 2 | L0 (Planned) |
+| **AudioDraft** (`audiodraft`) | Adobe Audition | Waveform & multitrack audio editing, DSP, mixing | Wave 2 | L0 (Planned) |
+| **EffectDraft** (`effectdraft`) | Adobe After Effects | Motion graphics, VFX compositing, keyframes | Wave 3 | L0 (Planned) |
+| **LightDraft** (`lightdraft`) | Adobe Lightroom Classic | Photo catalog, RAW development, non-destructive grading | Wave 3 | L0 (Planned) |
+| **PageDraft** (`pagedraft`) | Adobe InDesign | Multi-page layout, publishing, print PDF | Wave 4 | L0 (Planned) |
+| **DocDraft** (`docdraft`) | Adobe Acrobat Pro | PDF creation, editing, forms, redaction, signing | Wave 4 | L0 (Planned) |
+| **UIDraft** (`uidraft`) | Adobe XD | UI/UX components, auto-layout, prototyping | Wave 4 | L0 (Planned) |
 
-Case counts are `TEST`/`TEST_F` declarations in the sources. The numbers CI enforces are larger,
-because gtest expands typed and parameterised tests and six CTest entries are not gtest cases at
-all: see [Tests](#tests).
+Internal platform binaries (not user-facing products): `apps/qassimz-host`, `apps/qassimz-ipc-worker`, `apps/qassimz-smoke`, `apps/webview-smoke`.
 
-Dependency direction, in the form the headers use:
-`base <- logging <- diagnostics`, `base <- json`, `base <- security <- storage`,
-`base/logging/security <- ipc`, `base/logging <- image`, `base/logging <- doc`, everything `<- host`.
+---
 
-## What the engine does today
+## Engine Module Map (`engine/` — 19 Static Libraries)
 
-- **A hardened host.** One Win32 window, one locked-down WebView2, a strict JSON bridge (64 KiB
-  messages, origin restricted to `https://app.qassimz.local`, exact-match type allowlist). DLL
-  loading is hardened first thing in `main`; the data directory is created with a current-user-only
-  DACL.
-- **Isolation that is verified, not assumed.** The worker runs inside a Job Object with a
-  one-process limit, handshakes with a per-launch session token delivered through the environment,
-  proves liveness, and restarts with bounded backoff. Its binary is verified before every launch by a
-  build-generated SHA-256 pin or by Authenticode against a pinned signer thumbprint.
-- **Visible degradation instead of a silent crash.** Unrecoverable storage failures stop startup with
-  a readable error; recoverable ones run in a degraded mode that the interface shows. A third
-  renderer failure inside 60 seconds shows the fallback page; a browser-process failure exits with
-  code 4.
-- **Durable storage.** Atomic replace with a sharing-violation retry, single-instance lock, recovery
-  journal with torn-tail detection, versioned settings with a `.bak` fallback, SQLite in WAL mode with
-  `synchronous=FULL` and one transaction per migration step, quota-bounded SHA-256 cache.
-- **Documents.** A layered document model with PNG, JPEG, PSD/PSB, TIFF, OpenRaster, Paint.NET,
-  Krita, XCF, SVG and PDF readers, seven pixel formats, a portable ICC v2/v4 reader and a six-step
-  colour transform whose identity case is bit-exact. An undoable command stack with macros, merging,
-  clean state and a 10,000-step property test.
-- **Opening a document end to end.** The interface asks `host.open_document`, the host forwards
-  `image.open_document` to the worker, and the reply paints the layer tree without transferring a
-  single pixel.
+| Band | Modules | Role |
+|---|---|---|
+| **Band 00** | `qcore-base` | Core primitives, results/errors, memory & string utilities |
+| **Band 01** | `qcore-logging`, `qcore-json`, `qcore-diagnostics` | Structured logging, strict JSON parsing, crash & health diagnostics |
+| **Band 02** | `qcore-security`, `qcore-storage` | Ed25519 verification (`libsodium`), DPAPI, rollback guard, `WinVerifyTrust`, SQLite WAL, atomic storage, SHA-256 cache |
+| **Band 03** | `qcore-ipc` | Hardened Named Pipe IPC, framing, PID/SID checks, session token auth |
+| **Band 04** | `qcore-image`, `qcore-color`, `qcore-doc`, `qcore-text`, `qcore-fonts`, `qcore-media`, `qcore-audio`, `qcore-video`, `qcore-project`, `qcore-interchange` | 10 format readers (PNG, JPEG, PSD/PSB, TIFF, OpenRaster, Paint.NET, Krita, XCF, SVG, PDF), 7 pixel formats, ICC v2/v4, Undo/Redo command stack, media/timeline/project contracts |
+| **Band 05** | `qcore-host`, `qcore-plugin` | Win32/WebView2 host shell runtime, sandboxed plugin host & contracts |
+| **Band 06** | `apps/*` | `fontdraft`, `qassimz-host`, `qassimz-ipc-worker`, `qassimz-smoke`, `webview-smoke` |
 
-## What does not exist
+Additional repository directories: `packages/qassimz_qdt` (Python QDT container reference + 14 adversarial test fixtures), `docs/` (API docs, `ENGINE_CHANGE_REGISTER.md`, `THREAT_MODEL.md`, `CI_GUARDRAILS.md`, `docs/products/`, `docs/architecture/`), `config/`, `schemas/`, `experiments/`, and `tools/local_gate.py`.
 
-Stated plainly, because the difference between the chassis and an editor is the whole point:
+---
 
-- **No playback.** No render graph, no compositor and no playback surface: `qcore-video` carries a bounded frame cache and the scheduler that orders a sequence, not a player, and nothing drives a presentation clock yet.
-- **No video or audio pipeline.** The image module decodes still images only; there is no container parsing, no video codec, no audio codec, no decoder binding, no GPU surface and no audio device. `qcore-video` holds the frame, the request/response pair, the cache and the scheduler, and `qcore-audio` the mix bus and the meter; the decoders and the device are later stages.
-- **No timeline.** No media clock, keyframes, transforms, masks or time remap.
-- **No GPU path.** The colour transform is CPU float32.
-- **No document save.** `qcore-doc` is the undo stack; the document model and save are the next step
-  in its order.
-- **No AAF or IMF.** The interchange module reads and writes XMEML, OTIO, EDL CMX 3600 and the
-  native `.qdproj`, reads FCPXML 1.9-1.11 and FilmCraft `.fcproj`, and round-trips `.prproj`;
-  AAF and IMF are not implemented.
-- **No updater**, so runtime revocation delivery (Issues #33-35) is not implemented.
-- **No out-of-tree consumption.** There are no `install()` or `export()` rules; the libraries are
-  consumed inside this repository only.
+## Security Architecture & Open Hardening Gates
 
-## Build
+### Enforced Today
+- **Host Hardening:** Win32 DLL search-order hardening in `main`, CurrentUser-only DACL, locked WebView2 origin (`https://app.qassimz.local`), strict 64 KiB typed JSON bridge.
+- **Process Isolation:** `qassimz-ipc-worker` runs inside a Job Object capped at 1 process, authenticated via per-run 32-byte session token (constant-time compare) and verified via SHA-256 or pinned Authenticode signer thumbprint.
+- **Path & File Integrity:** Canonical path checks rejecting symlinks, junctions, reparse points, and `../` traversal; `SecureZeroMemory` for secrets; monotonic rollback counter; fail-closed zeroed production Ed25519 key until key ceremony.
 
-Prerequisites: Visual Studio 2022 or newer with the MSVC C++ workload, CMake 3.28+, Ninja, and the
-vcpkg submodule (`git submodule update --init --depth 1`, then
-`third_party/vcpkg/bootstrap-vcpkg.bat` once). vcpkg runs in manifest mode against the baseline in
-`vcpkg.json`; the submodule is pinned to the same commit.
+### Active Security Gaps Tracked Before Production Release
+- **`SEC-05` (`#33`, `#34`, `#35`):** Wire `verify_revocation_payload` into the runtime update flow, support runtime key rejection without a rebuild, and enforce the 30-day offline revocation-check cap (`fail-closed`).
+- **`GAP-02` (`#72`):** Complete Windows Defender lock smoke validation.
+- **Installer Requirement:** `qassimz-host` imports `WebView2Loader.dll` alongside the binary (`/DEPENDENTLOADFLAG:0xA00`), so production installers must deploy to a non-user-writable directory (e.g., `Program Files`).
+- **Threat Model Boundary (A2):** Same-user malware cannot be stopped by `CurrentUser` DPAPI/DACLs (explicitly documented in `docs/THREAT_MODEL.md`).
 
-```powershell
-cmake --preset windows-msvc-debug
-cmake --build --preset windows-msvc-debug
-ctest --preset windows-msvc-debug --output-on-failure
-```
+---
 
-Presets: `windows-msvc-debug`, `windows-msvc-release`, `windows-msvc-asan` (RelWithDebInfo plus
-AddressSanitizer), `windows-msvc-release-cxx23`, `windows-msvc-analyze` (`/W4 /analyze`),
-`windows-msvc-clang-tidy`, `windows-msvc-release-prod` (the shipped worker configuration, no test
-surface), `linux-gcc-debug` and `linux-gcc-asan`.
+## What Exists Today vs. Active Engineering Gaps
 
-The portable half — base, logging, json, the pure IPC layers, storage's POSIX backend, security's
-portable crypto, image and doc — also builds and tests on Linux:
+- **Implemented & Tested:** Hardened Win32/WebView2 host, isolated IPC worker, durable SQLite/atomic storage, security primitives, 10 image/document readers, ICC v2/v4 color parsing (CPU float32), `qcore-doc` Undo/Redo, `fontdraft` foundation, and 18-check cross-platform CI.
+- **Not Yet Implemented (Next Milestones):** Real media codec decoders (FFmpeg 9.1 LGPL dynamic build approved conceptually in `ADR-001`, not yet linked), playback clock/loop, WASAPI audio output, executable timeline & GPU render graph (`qcore-render`, `qcore-gpu`), video muxing/export, native document save, updater service, and CMake `install()`/`export()` packaging.
 
-```bash
-cmake --preset linux-gcc-debug && ctest --preset linux-gcc-debug
-```
+---
 
-## Tests
+## Build, Tests & CI
 
-| Report | Tests |
-|---|---|
-| `linux-gcc-debug`, `linux-gcc-asan` | 1119 each |
-| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1531 each |
-| `windows-msvc-asan` | 1529 |
-| Portable suites pinned by name | 149 |
+Configure and build using CMake presets (`CMakePresets.json`) with Ninja and vcpkg:
+- **Windows:** `windows-msvc-debug`, `windows-msvc-release`, `windows-msvc-asan`, `windows-msvc-release-cxx23`, `windows-msvc-analyze`, `windows-msvc-clang-tidy`, `windows-msvc-release-prod`
+- **Linux:** `linux-gcc-debug`, `linux-gcc-asan`
 
-Windows ASan is two short by design: the diagnostics Arabic-path crash test and the security
-secret-leak canary are both excluded under ASan, because its vectored exception handler intercepts
-the deliberate access violation before the crash filter runs.
+Pinned test counts in `.github/scripts/expected_counts.json`: **1,119** tests on Linux, **1,531** on Windows (**1,529** under `windows-msvc-asan`), **149** portable suites, enforced across **17 CI jobs + `engine-register`**.
 
-The counts are not documentation, they are a gate. `.github/scripts/expected_counts.json` pins the
-number of tests every report must contain, so a run that gains or loses one test without that file
-moving fails. A GTEST_SKIP allow-list, empty by default, permits no skips at all.
+---
 
-## CI
+## Rules That Govern a Change
 
-Seventeen jobs on GitHub Actions, plus `engine-register` as its own workflow:
-
-| Job | What a green run proves |
-|---|---|
-| `build+test (windows-msvc-debug / release / asan / release-cxx23)` | Four Windows configurations build and run the full suite. Release also verifies CFG, CET and `/DEPENDENTLOADFLAG` in all three executables, and runs the standard-user suites under a throwaway local account. |
-| `build+test-linux (linux-gcc-debug / asan)` | The portable half under GCC, plus the non-Windows tidy gate over the 7 translation units Windows never compiles, the suppression ratchet, and the QDT package tests. |
-| `static-analysis (clang-tidy shard 0…5)` | Six shards over the Windows compilation database with a pinned LLVM 22.1.8 and warnings as errors. Full on `main`, changed files on a pull request, skipped when no C++ changed. |
-| `static-analysis (clang-tidy coverage)` | The six shard counts sum to the database size, so no file escapes analysis silently. |
-| `static-analysis (MSVC /analyze)` | `/W4` and `/analyze` with warnings as errors over every target including tests, then the suite runs on the analyzed build. |
-| `crash-test (release, no ASan)` | A real access violation produces an analysable dump, a JSON report and a matching PDB, on the configuration that ships. |
-| `production worker` | The shipped worker is built without test surface and carries no demo string, in ASCII or UTF-16. |
-| `unsigned-worker override` | The development override is refused outside a single-config Debug build, and its true branch works where it is allowed. |
-| `engine-register` | A change under `engine/` adds a REG entry to `docs/ENGINE_CHANGE_REGISTER.md` in the same pull request (a module's own `tests/` is exempt). |
-
-Sixteen scripts under `.github/scripts/` gate the runs: the skip allow-list, the JUnit count gate, the
-UI sync check, the test-seam gate over 19 `*_for_test` seams, three node render checks, the timeout
-gates, the hardening checker, the suppression ratchet, the tidy coverage proof, the demo-string
-rejection, the engine register check and the standard-user runner.
-
-`python tools/local_gate.py` mirrors the matrix locally so a push can be checked before it costs a
-run; `--full` adds the opt-in steps, `--linux` covers the portable half.
-
-The local gate is not the whole gate: `local_gate.py` records the tidy shards as CI-only unless
-local clang-tidy is exactly the pinned 22.1.8, so before a push run clang-tidy yourself over the
-module's sources and tests with the project `.clang-tidy` and warnings as errors. CI enforces the
-same check over the Windows compilation database, so a local pass is a required check rather than
-a substitute for it, and the version drift in `docs/CI_GUARDRAILS.md` §12 says which findings
-belong to the newer tool.
-
-## Rules that govern a change
-
-- **No push, tag, release or merge without the owner's explicit approval.** A green run is permission
-  to ask, not permission to merge.
-- **Tests ship with the change.** No later test pass, no "tests later" branch. Exploratory work lives
-  in `experiments/`, is never built or counted, and nothing moves from there into the gated tree
-  without a test.
-- **Win32 code is unverified until Windows CI runs it.** A local Linux build never compiles a
-  `_win32.cpp` file, so "passed locally" must name the platform, and every pull request declares
-  whether its Win32 paths are executed on CI, partially covered through a seam, or not executed.
-- **The dependency set is closed.** zlib is the one approved exception, for a specific order. Any
-  other library is an owner decision with a licence review, a supply-chain review and an update
-  policy in writing before the pull request that adds it.
-- **No suppressions.** No `/wd`, no `#pragma warning(disable)`, no `NOLINT`, no `GTEST_SKIP`, no
-  `DISABLED_`, no `#if 0`. One documented false positive is allowed through a single helper. The
-  suppression ratchet fails the build if any count rises above its baseline.
-- **Push once.** A newer push cancels the run in flight; report the run whose head is the current
-  head of the branch.
-
-The full record, each rule with the run that proves it, is in `docs/CI_GUARDRAILS.md` and
-`docs/MUSE_STANDING_RULES.md`.
-
-## Documentation
-
-| Document | What it answers |
-|---|---|
-| [`docs/ENGINE_API.md`](docs/ENGINE_API.md) | What an app developer needs from each library, written from the headers. |
-| [`docs/ENGINE_CHANGE_REGISTER.md`](docs/ENGINE_CHANGE_REGISTER.md) | Every change under `engine/`, REG-001 onwards, with constants, verification and revert steps. |
-| [`docs/CI_GUARDRAILS.md`](docs/CI_GUARDRAILS.md) | Every gate, and the failure that created it. |
-| [`docs/MUSE_STANDING_RULES.md`](docs/MUSE_STANDING_RULES.md) | Recurring mistakes, each with the run that proves it. |
-| [`docs/ACCEPTED_OPEN_ITEMS.md`](docs/ACCEPTED_OPEN_ITEMS.md) | The four things the project knowingly closes without. |
-| [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | What the isolation defends against. |
-| [`docs/PHASE_0*_*.md`](docs/) | The plan and closure record of each phase, 01 through 06. |
-
-`docs/ENGINE_API.md` and `docs/ENGINE_CHANGE_REGISTER.md` are the in-tree sources of truth for the
-surface and the history; the architecture document produced alongside this README is a reading of
-them plus the tree, and is not committed here.
-
-## License
-
-Proprietary. All rights reserved. No license is granted for use, copying or distribution of this code.
+1. **No push, tag, release, or merge without explicit owner approval:** A green CI run is permission to request approval, not permission to merge.
+2. **Tests accompany every change:** There is no "tests later" phase. Exploratory code lives in `experiments/` and is never moved into protected trees without tests.
+3. **Win32 code is unverified until Windows CI runs it:** Local Linux builds do not compile `_win32.cpp`; every PR must explicitly state Win32 path coverage.
+4. **The dependency set is closed:** Only `zlib` is currently grandfathered. Any additional third-party library requires written owner approval, license review, supply-chain assessment, and update policy before a PR.
+5. **No suppressions:** `/wd`, `#pragma warning(disable)`, `NOLINT`, `GTEST_SKIP`, `DISABLED_`, and `#if 0` are forbidden and fail CI if increased above baseline.
+6. **Push once:** Newer pushes cancel in-flight CI runs; always report the run tied to the final branch head.
+7. **Update `docs/ENGINE_CHANGE_REGISTER.md`** whenever any path under `engine/` is modified.
