@@ -6,6 +6,7 @@
 // are asserted too, but they would pass on a pool that remapped every time.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -194,4 +195,62 @@ TEST(VideoPool, RefusesALayoutTheFrameRefuses) {
             qcore::video::errors::kVideoFrameShapeRefused);
   EXPECT_EQ(refusal_code(pool.acquire(pixel_format::rgba8, small_shape(), 4U)),
             qcore::video::errors::kVideoFrameShapeRefused);
+}
+
+TEST(VideoPool, HandsOutABufferWithThePreviousBytesStillInIt) {
+  // The claim this stage rests on is an absence: the pooled path does no zero
+  // fill and no copy on hand-out, so a decoder that writes every byte it reads
+  // pays for the write and nothing else. A timing comparison can pass for the
+  // wrong reason, so the absence is pinned here directly. A buffer that held
+  // known bytes comes back at the same address with those bytes still in it,
+  // and the bytes the second holder did not write are still the first holder's.
+  auto pool = make_pool(options_for(kLargeFrameBytes * 4, 4));
+  constexpr auto kFirst = std::byte{0x5A};
+  constexpr auto kSecond = std::byte{0xA5};
+  const void* address = nullptr;
+  {
+    const auto first = required(pool.acquire(pixel_format::rgba8, large_shape()),
+                                "the first buffer");
+    address = first->bytes().data();
+    auto writable = first->mutable_bytes();
+    std::fill(writable.begin(), writable.end(), kFirst);
+  }
+
+  const auto second = required(pool.acquire(pixel_format::rgba8, large_shape()),
+                               "the reused buffer");
+  EXPECT_EQ(static_cast<const void*>(second->bytes().data()), address);
+  EXPECT_EQ(pool.reuses(), std::size_t{1});
+  EXPECT_EQ(pool.created(), std::size_t{1});
+
+  // Nothing was zeroed or copied on the way out.
+  const auto kept = second->bytes();
+  EXPECT_EQ(kept.size(), kLargeFrameBytes);
+  for (std::size_t i = 0; i < kept.size(); ++i) {
+    EXPECT_EQ(static_cast<unsigned>(kept[i]), static_cast<unsigned>(kFirst))
+        << "byte " << i << " was overwritten on hand-out";
+  }
+
+  // A decoder writes its frame. The bytes it wrote are its own and the bytes it
+  // did not write are still the previous holder's, which is what "no fill"
+  // means in the only place it is observable.
+  const std::size_t written = kept.size() / 2;
+  auto writable = second->mutable_bytes();
+  std::fill(writable.begin(), writable.begin() + static_cast<std::ptrdiff_t>(written), kSecond);
+  const auto after = second->bytes();
+  for (std::size_t i = 0; i < written; ++i) {
+    EXPECT_EQ(static_cast<unsigned>(after[i]), static_cast<unsigned>(kSecond)) << "byte " << i;
+  }
+  for (std::size_t i = written; i < after.size(); ++i) {
+    EXPECT_EQ(static_cast<unsigned>(after[i]), static_cast<unsigned>(kFirst))
+        << "byte " << i << " past the write was not the previous holder's";
+  }
+
+  // The contrast that makes this a test about the pool rather than about
+  // frames: the zeroing creation path would have handed out zeros here.
+  const auto zeroed = frame::create(pixel_format::rgba8, large_shape());
+  if (!zeroed.has_value()) {
+    ADD_FAILURE() << "expected a created frame, and the call refused: " << zeroed.error().message;
+    return;
+  }
+  EXPECT_EQ(static_cast<unsigned>(zeroed.value().bytes()[0]), 0U);
 }
