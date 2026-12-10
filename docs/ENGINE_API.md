@@ -1,6 +1,6 @@
 # QCore engine API
 
-What an app developer needs from the fifteen engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
+What an app developer needs from the seventeen engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
 
 Windows is the shipping platform. Pure-logic parts (result, config, json, bridge protocol, IPC channel/router/framing, storage) also build and test on Linux. Win32-only classes are marked.
 
@@ -21,6 +21,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-image` | `qcore/image/` `colour.hpp`, `decode.hpp`, `document.hpp`, `errors.hpp`, `format_errors.hpp`, `identify.hpp`, `jpeg.hpp`, `kra_xcf.hpp`, `ora_pdn.hpp`, `pdf.hpp`, `pixel.hpp`, `png.hpp`, `psd.hpp`, `svg.hpp`, `tiff.hpp` | `qcore::image` |
 | `qcore-doc` | `qcore/doc/` `command.hpp`, `commands.hpp`, `document.hpp`, `errors.hpp`, `stack.hpp` | `qcore::doc` |
 | `qcore-media` | `qcore/media/` `errors.hpp`, `frame.hpp`, `time.hpp` | `qcore::media` |
+| `qcore-audio` | `qcore/audio/` `buffer.hpp`, `channel_layout.hpp`, `errors.hpp`, `meter.hpp`, `mixer.hpp`, `sample.hpp` | `qcore::audio` |
 | `qcore-project` | `qcore/project/` `class_id.hpp`, `errors.hpp`, `keyframe.hpp`, `object.hpp`, `property.hpp` | `qcore::project` |
 | `qcore-color` | `qcore/color/` `colour_space.hpp`, `encode.hpp`, `errors.hpp`, `evaluator.hpp`, `preset.hpp` | `qcore::color` |
 | `qcore-interchange` | `qcore/interchange/` `errors.hpp`, `formats.hpp`, `model.hpp`, `xml_dom.hpp` | `qcore::interchange` |
@@ -33,6 +34,7 @@ Dependency direction, read from the `#include` lines (`A` <- `B` means B include
 - `qcore-base`/`qcore-logging` <- `qcore-security` <- `qcore-storage`; `qcore-base`/`qcore-logging`/`qcore-security` <- `qcore-ipc`
 - `qcore-base`/`qcore-ipc`/`qcore-json`/`qcore-logging`/`qcore-security`/`qcore-storage` <- `qcore-host`
 - `qcore-base` <- `qcore-media` <- `qcore-project` <- `qcore-doc`
+- `qcore-base` <- `qcore-audio`
 - `qcore-base` <- `qcore-image`; `qcore-base`/`qcore-image`/`qcore-json` <- `qcore-color`
 - `qcore-base`/`qcore-json`/`qcore-media` <- `qcore-interchange`
 - `qcore-base`/`qcore-color`/`qcore-image`/`qcore-logging`/`qcore-media`/`qcore-security` <- `qcore-plugin`
@@ -77,6 +79,7 @@ Codes are plain ints. Match on `category` and `code` together. The blocks in the
 | 9001-9099 | host (9001-9010 assigned) | `qcore/host/webview.hpp`, `qcore/host/activation.hpp` | `host.webview` for the two WebView2 codes |
 | 10001-10099 | plugin (10001-10021 assigned) | `qcore/plugin/errors.hpp` (10001-10014), `qcore/plugin/aex/errors.hpp` (10015-10021) | `qcore.plugin` |
 | 11001-11099 | fonts (11001-11014 assigned) | `qcore/fonts/errors.hpp` (`qcore::fonts::errors`) | `qcore.fonts` |
+| 12001-12099 | audio (12001-12012 assigned) | `qcore/audio/errors.hpp` (`qcore::audio::errors`) | `qcore.audio` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
@@ -93,6 +96,8 @@ Host (9001-9010 assigned of 9001-9099): `kErrorWebView2RuntimeMissing` 9001 and 
 Plugin (10001-10021 of 10001-10099): `kMissingMetadata` 10001 through the fourteen codes in `qcore/plugin/errors.hpp` (REG-166), then the After Effects adapter's seven in `qcore/plugin/aex/errors.hpp`: `kPluginFileUnreadable` 10015, `kPluginNotPeImage` 10016, `kPluginImageTruncated` 10017, `kPluginImageUnsupported` 10018, `kPluginExportTableUnreadable` 10019, `kPluginResourceTableUnreadable` 10020, `kPluginPiplMalformed` 10021 (REG-169).
 
 Fonts (11001-11014 of 11001-11099): `kFontsIndexStale` 11001, `kFontsIndexUnreachable` 11002, `kFontsSchemaUnsupported` 11003, `kFontsIndexInvalid` 11004, `kFontsFileMissing` 11005, `kFontsHashMismatch` 11006, `kFontsFaceMismatch` 11007, `kFontsCacheCorrupt` 11008, `kFontsLicenceMissing` 11009 in `qcore/fonts/errors.hpp` (ORDER 66 section 2.4), then the module's own five: `kFontsIndexUnreadable` 11010, `kFontsSourceRejected` 11011, `kFontsSourceFailed` 11012, `kFontsDuplicateId` 11013, `kFontsCursorInvalid` 11014. The first nine are the states the library screen shows; the last five explain why an operation could not start.
+
+Audio (12001-12012 of 12001-12099): `kAudioInvalidSampleRate` 12001, `kAudioInvalidChannelLayout` 12002, `kAudioUnsupportedSampleFormat` 12003, `kAudioBufferShapeMismatch` 12004, `kAudioBufferMisaligned` 12005, `kAudioLayoutMismatch` 12006, `kAudioFrameCountMismatch` 12007, `kAudioSampleRateMismatch` 12008, `kAudioGainOutOfRange` 12009, `kAudioNonFiniteSample` 12010, `kAudioSampleIndexOutOfRange` 12011, `kAudioBlockOverflow` 12012 in `qcore/audio/errors.hpp` (audio Stage A, REG-190). A null `mix_input::buffer` is the common `kInvalidArgument` carried in the `qcore.audio` category, because a caller with no buffer has made a caller mistake rather than reached a module state.
 Two specifics worth knowing: a DPAPI envelope written by another Windows user fails with `kSecurityAccessDenied` (2005), while a corrupt or tampered envelope is `kSecurityDpapiFailed` (2011). The host exit codes are named constants in `host.hpp`: `kExitClean` 0, `kExitStartupFailure` 1, `kExitTeardownFailure` 2, `kExitRuntimeMissing` 3, `kExitBrowserFailure` 4; use `exit_code_for_startup_error(error)` to map a `host::create` failure.
 
 ## 3. Threading rules
@@ -111,6 +116,7 @@ Two specifics worth knowing: a DPAPI envelope written by another Windows user fa
 | `host::worker_supervisor` | `start()`, `stop()`, `status()`, `wait_first_outcome()` are safe from any thread. `call()` queues the request; its callback runs on the supervisor's pump thread (or on the caller's thread with `kIpcNotConnected` when no pump thread exists). `start()`/`stop()` from a `call()` callback return `kInvalidArgument`. |
 | `host::host` | Create and `run()` on the same thread; it becomes the UI thread (STA). `run()` on another thread fails with `kExitStartupFailure`. `request_shutdown()` and `worker_status()` are safe from any thread. `register_handler()`, `emit_event()`, `window_handle()` are UI thread only. `lifecycle::state()` is an atomic read from any thread. |
 | `host::bridge`, `recovery`, `window`, `webview` | UI thread only. |
+| `audio::audio_buffer`, `mixer`, `meter` | Plain values over memory the caller owns. Nothing here locks or allocates, so two mixes into the same destination from two threads race on the caller's samples; one bus belongs to one thread. |
 
 ## 4. Library reference
 
@@ -413,3 +419,18 @@ the index published, because `qcore-storage`'s own headers expose no hashing.
   anywhere: verification is content hashes only.
 - `page_families` exists because a full library does not fit the 64 KiB bridge
   message; families are ordered by id and the cursor is the last id returned.
+
+---
+
+## `qcore-audio` (the audio engine: formats, buffers, mix bus, metering — audio Stage A, REG-190)
+
+Headers under `engine/qcore-audio/include/qcore/audio/`:
+
+- `errors.hpp`: error category `"qcore.audio"`, block `12001`-`12099`, codes `12001`-`12012` (`kAudioInvalidSampleRate`, `kAudioInvalidChannelLayout`, `kAudioUnsupportedSampleFormat`, `kAudioBufferShapeMismatch`, `kAudioBufferMisaligned`, `kAudioLayoutMismatch`, `kAudioFrameCountMismatch`, `kAudioSampleRateMismatch`, `kAudioGainOutOfRange`, `kAudioNonFiniteSample`, `kAudioSampleIndexOutOfRange`, `kAudioBlockOverflow`). A null `mix_input::buffer` is the common `kInvalidArgument`, carried in this category.
+- `sample.hpp`: `sample_format` (`f32`, `s16`), `bytes_per_sample`, `kS16FullScale` = 32768, and the conversion pair `s16_to_f32` / `f32_to_s16`. Float samples are normalised to [-1, 1] with +1.0 as full scale. The integer side divides by 32768, so -32768 is exactly -1.0 and +32767 is one step short of it; the float-to-integer direction rounds half away from zero, clips at both ends, and defines the cases a cast leaves undefined (NaN becomes 0, +infinity 32767, -infinity -32768).
+- `channel_layout.hpp`: `channel_layout` (`mono`, `stereo`, `surround_5_1`, `surround_7_1`) and `channel_count`. The channel order per layout is fixed in the header and is not a caller's choice: mono C; stereo L R; 5.1 L R C LFE Ls Rs; 7.1 L R C LFE Ls Rs Lrs Rrs.
+- `buffer.hpp`: `audio_buffer` (format, layout, `sample_rate`, `frames`, `data`, `sample_count`, interleaved, owning nothing), `validate(buffer)`, `audio_block` (a buffer plus the `start_frame` it begins at), `end_frame(block)`, `validate(block)`, `sample_at(buffer, frame, channel)`. `kMinSampleRate` 8000 and `kMaxSampleRate` 384000. `validate` refuses, in this order, a rate outside that range, an unknown layout, an unknown format, a shape that does not describe the memory (non-positive frames, a frame count whose product overflows, `sample_count` that is not frames times channels, null data), and a data pointer not aligned for the sample size. A block may start at a negative frame, because a block is a window on a stream and not an index into an array; its end is refused when the sum leaves int64.
+- `mixer.hpp`: `mix_input` (a buffer and a linear gain) and `mix(destination, span<const mix_input>)`, which writes `destination = sum(input * gain)`. The bus is f32 only and does not clamp: an integer buffer is refused rather than summed with an accumulator nobody defined, and a value past full scale stays past it so the overdrive reaches the meter meant to show it. Every input is validated before a sample is written, so a refused mix leaves the destination exactly as it was, and no inputs at all is silence. Layout, frame count and sample rate must match the destination exactly: up-mixing, resampling and a partial bus are later stages, not guesses.
+- `meter.hpp`: `channel_meter` (peak, RMS), `meter_reading` (up to `kMaxMeterChannels` = 8 channels, `channel_count`, `frames`), `measure(buffer)` and `db_from_linear(linear)`, with `kSilenceDb` = -144.0 dB as the floor for silence. Squares accumulate in double; a NaN or infinite sample is refused with the frame and channel that carried it, because a peak of NaN compares false against every threshold downstream.
+
+Stage A deliberately carries no codec, no file I/O and no playback device. A decoder and a device backend are later stages, and neither belongs inside the types above.

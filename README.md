@@ -17,7 +17,7 @@ part every QASSIMZ application will share. The honest summary is in [What does n
 
 | Path | What lives there |
 |---|---|
-| `engine/` | Sixteen libraries, in dependency order below. |
+| `engine/` | Seventeen libraries, in dependency order below. |
 | `apps/` | `fontdraft` (FontDraft, the fonts app), `qassimz-host` (the shipping Windows app), `qassimz-ipc-worker` (the isolated worker), `qassimz-smoke` (manual verification binary, not shipped). |
 | `packages/qassimz_qdt` | Python reference implementation of the QDT document container, with a 14-file hostile corpus. Not part of the CMake build. |
 | `docs/` | 37 documents: API reference, change register, CI guardrails, phase plans, threat model, standing rules. |
@@ -40,6 +40,7 @@ Dependencies point one way, upwards. A library may use anything below it and not
 | 04 | `qcore-color` | Linear-light colour grading, presets and still-image encode. | 5 | 20 cases, 4 suites |
 | 04 | `qcore-doc` | The undoable command stack: push, merge, macros, clean state, undo limit. | 5 | 58 cases, 3 suites |
 | 04 | `qcore-media` | The time base and a validated frame descriptor. | 3 | 27 cases, 2 suites |
+| 04 | `qcore-audio` | The audio engine: sample formats, channel layouts, buffer and block descriptors, the f32 mix bus and the metering path. | 6 | 50 cases, 4 suites |
 | 04 | `qcore-project` | The typed property model: properties, keyframe tracks, objects and the two reference kinds over them. | 5 | 25 cases, 4 suites |
 | 04 | `qcore-interchange` | Integer-tick timeline interchange and project readers/writers: XMEML, OTIO, FCPXML, EDL CMX 3600, .fcproj, .prproj. | 5 | 29 cases, 6 suites |
 | 04 | `qcore-fonts` | The font library: index, store and activation. | 4 | 32 cases, 6 suites |
