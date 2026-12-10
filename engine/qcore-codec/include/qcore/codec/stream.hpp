@@ -45,7 +45,8 @@ struct stream_descriptor {
   stream_kind kind = stream_kind::data;
   std::string codec_name;
   rational_time_base time_base;
-  std::optional<std::int64_t> duration_ticks;
+  // Duration measured in this stream's time_base units (not project ticks).
+  std::optional<std::int64_t> duration_units;
   stream_details details;
   bool operator==(const stream_descriptor&) const = default;
 };
