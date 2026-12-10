@@ -473,43 +473,62 @@ TEST(SecurityHardeningTest, SecureDataDirectoryReappliesDaclToChildren) {
 void assert_dacl_is_inherited_from_secured_parent(
     const std::filesystem::path& path, const bool is_directory = false) {
   std::vector<std::uint8_t> expected_user_sid;
-  ASSERT_TRUE(get_current_user_sid(expected_user_sid));
+  if (!get_current_user_sid(expected_user_sid) || expected_user_sid.empty()) {
+    FAIL() << "could not read the current user SID";
+  }
 
   SID_IDENTIFIER_AUTHORITY nt_authority = SECURITY_NT_AUTHORITY;
   sid_guard system_sid;
-  ASSERT_NE(::AllocateAndInitializeSid(&nt_authority, 1,
-                                       SECURITY_LOCAL_SYSTEM_RID, 0, 0, 0, 0, 0,
-                                       0, 0, &system_sid.sid),
-            FALSE);
+  if (::AllocateAndInitializeSid(&nt_authority, 1, SECURITY_LOCAL_SYSTEM_RID, 0,
+                                 0, 0, 0, 0, 0, 0, &system_sid.sid) == FALSE ||
+      system_sid.sid == nullptr) {
+    FAIL() << "could not build the SYSTEM SID";
+  }
   sid_guard admins_sid;
-  ASSERT_NE(::AllocateAndInitializeSid(&nt_authority, 2,
-                                       SECURITY_BUILTIN_DOMAIN_RID,
-                                       DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0,
-                                       0, &admins_sid.sid),
-            FALSE);
+  if (::AllocateAndInitializeSid(&nt_authority, 2, SECURITY_BUILTIN_DOMAIN_RID,
+                                 DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0,
+                                 &admins_sid.sid) == FALSE ||
+      admins_sid.sid == nullptr) {
+    FAIL() << "could not build the Administrators SID";
+  }
 
   PACL dacl = nullptr;
   PSECURITY_DESCRIPTOR raw_sd = nullptr;
   const DWORD status = ::GetNamedSecurityInfoW(
       path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
       &dacl, nullptr, &raw_sd);
-  ASSERT_EQ(status, static_cast<DWORD>(ERROR_SUCCESS));
   local_free_guard sd_guard;
   sd_guard.ptr = raw_sd;
-  ASSERT_NE(dacl, nullptr);
+  // Every out-pointer is checked with plain control flow before it is used:
+  // the analysis pass does not follow an ASSERT-only guard, so a null DACL or
+  // ACE would be reported as a dereference instead of as a failed test.
+  if (status != static_cast<DWORD>(ERROR_SUCCESS)) {
+    FAIL() << "GetNamedSecurityInfoW failed with error " << status;
+  }
+  if (raw_sd == nullptr) {
+    FAIL() << "the path has no security descriptor";
+  }
+  if (dacl == nullptr) {
+    FAIL() << "the path has no DACL";
+  }
 
   ACL_SIZE_INFORMATION acl_info{};
-  ASSERT_NE(::GetAclInformation(dacl, &acl_info, sizeof(acl_info),
-                                AclSizeInformation),
-            FALSE);
-  ASSERT_GE(acl_info.AceCount, 1U);
+  if (::GetAclInformation(dacl, &acl_info, sizeof(acl_info),
+                          AclSizeInformation) == FALSE) {
+    FAIL() << "GetAclInformation failed";
+  }
+  if (acl_info.AceCount < 1) {
+    FAIL() << "the DACL has no ACEs";
+  }
 
   bool saw_user = false;
   bool saw_system = false;
   bool saw_admins = false;
   for (DWORD i = 0; i < acl_info.AceCount; ++i) {
     LPVOID ace_ptr = nullptr;
-    ASSERT_NE(::GetAce(dacl, i, &ace_ptr), FALSE);
+    if (::GetAce(dacl, i, &ace_ptr) == FALSE || ace_ptr == nullptr) {
+      FAIL() << "GetAce returned no ACE for index " << i;
+    }
     const auto* ace_header = static_cast<const ACE_HEADER*>(ace_ptr);
     EXPECT_EQ(ace_header->AceType, ACCESS_ALLOWED_ACE_TYPE);
     // The ACE came from the parent, not from this object's own security

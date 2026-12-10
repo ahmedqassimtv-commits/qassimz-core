@@ -766,14 +766,30 @@ TEST(StateDirectoryProvision, FinalPathCarriesTheProtectedDaclAfterPublication) 
 
   PACL dacl = nullptr;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
-  ASSERT_EQ(::GetNamedSecurityInfoW(target.c_str(), SE_FILE_OBJECT,
-                                    DACL_SECURITY_INFORMATION, nullptr,
-                                    nullptr, &dacl, nullptr, &descriptor),
-            static_cast<DWORD>(ERROR_SUCCESS));
-  ASSERT_NE(dacl, nullptr);
+  const DWORD status = ::GetNamedSecurityInfoW(
+      target.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr,
+      nullptr, &dacl, nullptr, &descriptor);
+  // The descriptor is released on every way out of this test, including the
+  // FAIL()s below, so an early return cannot leak it.
+  detail_policy::local_free_guard descriptor_guard;
+  descriptor_guard.pointer = descriptor;
+  // Each out-pointer is checked with plain control flow before it is used:
+  // the analysis pass does not follow an ASSERT-only guard, so a null DACL
+  // would be reported as a dereference rather than as a failed test.
+  if (status != static_cast<DWORD>(ERROR_SUCCESS)) {
+    FAIL() << "GetNamedSecurityInfoW failed with error " << status;
+  }
+  if (descriptor == nullptr) {
+    FAIL() << "the final path has no security descriptor";
+  }
+  if (dacl == nullptr) {
+    FAIL() << "the final path has no DACL";
+  }
   SECURITY_DESCRIPTOR_CONTROL control = 0;
   DWORD revision = 0;
-  ASSERT_NE(::GetSecurityDescriptorControl(descriptor, &control, &revision), 0);
+  if (::GetSecurityDescriptorControl(descriptor, &control, &revision) == 0) {
+    FAIL() << "GetSecurityDescriptorControl failed";
+  }
   EXPECT_NE(control & SE_DACL_PROTECTED, 0);
 
   const std::wstring user = current_user_sid_text();
@@ -783,7 +799,9 @@ TEST(StateDirectoryProvision, FinalPathCarriesTheProtectedDaclAfterPublication) 
   bool saw_user = false;
   for (DWORD i = 0; i < dacl->AceCount; ++i) {
     void* ace = nullptr;
-    ASSERT_NE(::GetAce(dacl, i, &ace), 0);
+    if (::GetAce(dacl, i, &ace) == 0 || ace == nullptr) {
+      FAIL() << "GetAce returned no ACE for index " << i;
+    }
     const auto* header = static_cast<ACE_HEADER*>(ace);
     EXPECT_EQ(header->AceType, ACCESS_ALLOWED_ACE_TYPE);
     const auto* allow = static_cast<ACCESS_ALLOWED_ACE*>(ace);
@@ -799,7 +817,6 @@ TEST(StateDirectoryProvision, FinalPathCarriesTheProtectedDaclAfterPublication) 
     saw_user = saw_user || trustee == user;
   }
   EXPECT_TRUE(saw_user);
-  ::LocalFree(descriptor);
 }
 
 // The owner and DACL of `path` as one string, so a test can prove that a
