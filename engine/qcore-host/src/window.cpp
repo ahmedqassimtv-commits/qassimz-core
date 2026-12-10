@@ -53,7 +53,7 @@
 //   * Window state (Step 4): when options.state_file is set, create()
 //     restores the last saved rect + maximized flag from it (validated
 //     against the connected monitors, falling back to the centered
-//     default); save_state() writes the current rect + maximized flag
+//     default); the teardown save writes the current rect + maximized flag
 //     back atomically (temp file + replace, best-effort), called by
 //     the host during shutdown while the HWND is still valid.
 //   * One UI thread, STA (plan §2.2): every call here runs on the UI
@@ -888,7 +888,7 @@ int window::min_client_height() const { return options_.min_height; }
 // owner is not pumping — which is what happens when the host is shut down
 // from a thread that owns no window (the supervisor test does exactly that,
 // and any busy UI thread produces the same shape). The window thread records
-// the frame whenever it changes and save_state() reads that copy, so teardown
+// the frame whenever it changes and capture_state_to_save() reads that copy
 // never sends the owning thread anything.
 void window::record_frame_snapshot() noexcept {
   const HWND hwnd = to_hwnd(handle_);
@@ -920,10 +920,21 @@ void window::record_frame_snapshot() noexcept {
   frame_ = next;
 }
 
-void window::save_state() noexcept {
+// REG-197: the save is split in two so its file work can be bounded.
+//
+// capture_state_to_save() runs on the window thread: it reads the REG-191
+// frame snapshot and asks the window for its monitor only when the window is
+// maximized or minimized (MonitorFromWindow/GetMonitorInfoW). Everything
+// that can block on a filesystem (securing the directory, the temp file, the
+// replace) is in write_state_file(), which touches no window and no member
+// of this class, so host::perform_shutdown can run it on a helper thread and
+// abandon it when the disk stalls. Bounding the whole save instead would put
+// the monitor query back on a thread that does not own the window, which is
+// exactly what REG-191 removed.
+window::state_to_save window::capture_state_to_save() noexcept {
   try {
     if (handle_ == nullptr || !options_.state_file.has_value()) {
-      return;
+      return {};
     }
     const HWND hwnd = to_hwnd(handle_);
     detail::window_state state{0, 0, 0, 0, false};
@@ -937,7 +948,7 @@ void window::save_state() noexcept {
                      "no saved placement while saving state from fullscreen; "
                      "window state not saved");
         });
-        return;
+        return {};
       }
       const std::optional<monitor_rects> monitor =
           monitor_rects_for_window(hwnd);
@@ -948,7 +959,7 @@ void window::save_state() noexcept {
               "monitor not resolved while saving state from fullscreen; "
               "window state not saved");
         });
-        return;
+        return {};
       }
       const RECT normal_rect{static_cast<LONG>(fullscreen_placement_.normal_left),
                              static_cast<LONG>(fullscreen_placement_.normal_top),
@@ -977,7 +988,7 @@ void window::save_state() noexcept {
                      "window frame not recorded yet while saving state; "
                      "window state not saved and no state file was touched");
         });
-        return;
+        return {};
       }
       if (frame.show_cmd == SW_SHOWMAXIMIZED ||
           frame.show_cmd == SW_SHOWMINIMIZED ||
@@ -993,7 +1004,7 @@ void window::save_state() noexcept {
                        "monitor not resolved while saving state; window "
                        "state not saved");
           });
-          return;
+          return {};
         }
         const RECT normal_rect{static_cast<LONG>(frame.normal_left),
                                static_cast<LONG>(frame.normal_top),
@@ -1015,47 +1026,59 @@ void window::save_state() noexcept {
                                      screen.height, false};
       }
     }
+    return state_to_save{state.x, state.y, state.width, state.height,
+                         state.maximized, true};
+  } catch (...) {
+    detail::log_best_effort_noexcept([] {
+      log_window(qcore::logging::level::warning,
+                 "window state capture threw; window state not saved");
+    });
+    return {};
+  }
+}
 
-    // Atomic best-effort write (Step 4, note 3): temp file + replace,
-    // so a crash mid-write can never corrupt the last good state. The
-    // parent directory is created best-effort first (the host creates
-    // it when it creates the WebView2 folder, but an explicit
-    // webview.user_data_folder override skips that creation).
-    const std::filesystem::path& state_file = *options_.state_file;
+// REG-197: the write, as a free function of its arguments. It logs nothing on
+// either path: it may run on a helper thread that the caller abandons when the
+// bound expires, and a detached thread calling into a logger the teardown has
+// already flushed is a use-after-free. The outcome goes back by value and the
+// caller logs it.
+window::state_write_result write_window_state_file(
+    std::filesystem::path state_file, window::state_to_save state) noexcept {
+  // The outcome types are nested in window; at namespace scope they are
+  // reachable only through it. These aliases keep the body reading the same
+  // way it would inside the class.
+  using state_write_outcome = window::state_write_outcome;
+  using state_write_result = window::state_write_result;
+  if (state_file.empty() || !state.valid) {
+    return state_write_result{state_write_outcome::nothing_to_write, 0};
+  }
+  try {
+    const detail::window_state to_write{state.x, state.y, state.width,
+                                        state.height, state.maximized};
+    // Atomic best-effort write (Step 4, note 3): temp file + replace, so a
+    // crash mid-write can never corrupt the last good state. The parent
+    // directory is created best-effort first (the host creates it when it
+    // creates the WebView2 folder, but an explicit webview.user_data_folder
+    // override skips that creation).
     const qcore::result<void> dir_secured =
         qcore::security::secure_data_directory(state_file.parent_path());
     if (!dir_secured.has_value()) {
-      detail::log_best_effort_noexcept([&dir_secured] {
-        log_window(qcore::logging::level::warning,
-                   "window state directory could not be secured; window state "
-                   "not saved: " +
-                       dir_secured.error().to_string());
-      });
-      return;
+      return state_write_result{state_write_outcome::directory_unavailable,
+                                dir_secured.error().code};
     }
     std::filesystem::path tmp_file = state_file;
     tmp_file += ".tmp";
     {
       std::ofstream out(tmp_file, std::ios::binary | std::ios::trunc);
       if (!out) {
-        detail::log_best_effort_noexcept([] {
-          log_window(qcore::logging::level::warning,
-                     "window state temp file could not be opened; window "
-                     "state not saved");
-        });
-        return;
+        return state_write_result{state_write_outcome::temp_open_failed, 0};
       }
-      out << detail::serialize_window_state(state);
+      out << detail::serialize_window_state(to_write);
       out.flush();
       if (!out) {
         std::error_code remove_error;
         std::filesystem::remove(tmp_file, remove_error);
-        detail::log_best_effort_noexcept([] {
-          log_window(qcore::logging::level::warning,
-                     "window state temp file could not be written; window "
-                     "state not saved");
-        });
-        return;
+        return state_write_result{state_write_outcome::temp_write_failed, 0};
       }
     }
     if (MoveFileExW(tmp_file.c_str(), state_file.c_str(),
@@ -1063,24 +1086,16 @@ void window::save_state() noexcept {
       const DWORD code = GetLastError();
       std::error_code remove_error;
       std::filesystem::remove(tmp_file, remove_error);
-      detail::log_best_effort_noexcept([code] {
-        log_window(qcore::logging::level::warning,
-                   "window state replace failed (Win32 error " +
-                       std::to_string(code) + "); window state not saved");
-      });
-      return;
+      return state_write_result{state_write_outcome::replace_failed,
+                                static_cast<int>(code)};
     }
-    log_window(qcore::logging::level::debug,
-               "window state saved (" + std::to_string(state.width) + "x" +
-                   std::to_string(state.height) + " at (" +
-                   std::to_string(state.x) + "," + std::to_string(state.y) +
-                   ")" + (state.maximized ? ", maximized" : "") + ")");
+    return state_write_result{state_write_outcome::written, 0};
   } catch (...) {
-    // noexcept boundary: the save must never throw into shutdown.
-    detail::log_best_effort_noexcept([] {
-      log_window(qcore::logging::level::warning,
-                 "window state save threw; window state not saved");
-    });
+    // noexcept boundary: the save must never throw into shutdown. The outcome
+    // says an exception was thrown, not which one, and specifically does not
+    // claim temp_write_failed: this record's job is to say why, and a
+    // mislabelled why is worse than a vague one.
+    return state_write_result{state_write_outcome::write_threw, 0};
   }
 }
 

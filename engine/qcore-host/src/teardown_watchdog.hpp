@@ -157,12 +157,22 @@ class teardown_watchdog {
 
 // Runs `fn` on a helper thread and waits at most `deadline` for it.
 // Returns true when fn completed in time. On timeout the helper is
-// detached (its captures must outlive it — callers use this only on
-// paths that terminate the process immediately after, so a detached
-// helper never outlives its captures in practice) and false is
-// returned. Used by the watchdog's production action so a hung log
-// or flush (e.g. the stuck UI thread holding the logger mutex) can
-// never delay process termination past the bound.
+// detached and false is returned.
+//
+// THE CALLER'S CONTRACT, because a detached helper can outlive the call:
+//   - `fn` must capture only values (or objects it shares by ownership,
+//     such as a std::shared_ptr it may still write through), never a
+//     reference to a caller local, `this`, or anything the caller frees
+//     when the bound expires;
+//   - `fn` must not touch state the process tears down after the bound.
+//     The logger is the case that matters: the watchdog's own actions
+//     run on paths that terminate the process immediately after, so a
+//     detached helper there cannot reach a flushed logger, but a caller
+//     that carries on running must not let an abandoned helper log.
+//     Do the work in the helper, return its outcome by value, and log
+//     it in the caller once the bound has returned or expired.
+// The watchdog's production action relies on the first rule for its
+// captures and satisfies the second by terminating the process.
 [[nodiscard]] inline bool run_bounded(std::function<void()> fn,
                                       std::chrono::milliseconds deadline) {
   struct completion {

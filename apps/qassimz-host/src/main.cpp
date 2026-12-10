@@ -604,6 +604,30 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
           "qassimz.host.activation");
     }
   }
+  // REG-197: the previous exit. The teardown watchdog terminates the process
+  // without unwinding anything, so the record it writes is the only account
+  // of it; without this the user sees the window vanish and the next start
+  // says nothing at all. Reported once (the record is consumed on read) and
+  // before the degradation box, because it explains the previous run rather
+  // than this one.
+  if (const std::optional<qcore::host::teardown_failure_record> previous =
+          app_host->take_teardown_failure_record();
+      previous.has_value()) {
+    qcore::logging::logger::instance().warning(
+        "the previous exit was terminated by the teardown watchdog (step " +
+            previous->step + ", exit code " +
+            std::to_string(previous->exit_code) + ")",
+        "qassimz.host.teardown");
+    const std::string message =
+        "QASSIMZ Host did not close cleanly last time.\n\n"
+        "Shutdown stopped responding at step \"" +
+        previous->step + "\" and the process was ended (exit code " +
+        std::to_string(previous->exit_code) +
+        ").\n\nThe window's last position may not have been saved.";
+    report_message(message, MB_ICONWARNING,
+                   static_cast<HWND>(app_host->window_handle()));
+  }
+
   // Degraded features are visible at startup (Phase 06 Steps 1
   // and 2): the host runs with the affected feature disabled, and
   // the user sees exactly what is degraded before the window
