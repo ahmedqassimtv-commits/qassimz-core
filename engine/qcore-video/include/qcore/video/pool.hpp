@@ -1,12 +1,30 @@
 // qcore::video::frame_pool — decoder buffers that are reused instead of
 // remapped (video Stage C).
 //
-// Why this exists, in the numbers that put it on the plan: allocating a fresh
-// frame and touching it at 4K costs 6.6 ms per frame on one core of an EPYC
-// 9655, twenty-eight times the zero fill it also pays for, and 16% of a 24 fps
-// budget on its own (REG-193, measured). Almost all of that is the kernel
-// mapping pages and the first write faulting them in. A pool keeps the pages
-// and the mapping, so the second frame of a given shape costs a lookup.
+// Why this exists, and the measurement that qualifies it (REG-193):
+//
+// A frame the allocator hands back to the kernel is paid for on every frame: the
+// mapping, and the first write's page faults. Measured on one core of an EPYC
+// 9655, a 33.8 MiB frame (4096x2160 rgba8) costs 6.8 ms that way and 0.60 ms
+// from a pooled buffer; a 63.3 MiB frame (4K rgba16) costs 12.8 ms and 1.32 ms.
+// The pooled figures are the decoder write alone; finding the buffer is 0.04
+// microseconds.
+//
+// The saving is conditional, and the condition belongs to the allocator, not to
+// us. glibc raises its dynamic mmap threshold to the size of a freed mapping,
+// capped at 32 MiB, so below that cap a repeated same-size allocation stops
+// being a mapping after the first two frames: at 4K rgba8 (31.6 MiB, just under
+// the cap) a fresh frame costs 0.24 ms in steady state, the same as a pooled
+// one, and the pool saves nothing at all. Above the cap it never stops paying:
+// 33.8 MiB and 63.3 MiB pay the mapping on every frame. The same 33.8 MiB frame
+// also measured 0.6 ms when the kernel served the mapping with huge pages and
+// 6.8 ms when it did not, so the per-frame cost of a fresh mapping is not
+// something a caller can predict.
+//
+// What the pool buys is the predictable number rather than the fast one: a
+// reused buffer costs the decoder write and nothing else, at every size,
+// whatever the allocator and the kernel are doing, and the budget bounds the
+// working set instead of leaving it to what the decoder happens to leave behind.
 //
 // The rules, in full, because a pool whose rule is "keep some buffers" is a
 // pool whose behaviour depends on which test ran first:
