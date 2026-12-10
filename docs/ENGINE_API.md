@@ -1,6 +1,6 @@
 # QCore engine API
 
-What an app developer needs from the eighteen engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
+What an app developer needs from the nineteen engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
 
 Windows is the shipping platform. Pure-logic parts (result, config, json, bridge protocol, IPC channel/router/framing, storage) also build and test on Linux. Win32-only classes are marked.
 
@@ -23,6 +23,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-media` | `qcore/media/` `errors.hpp`, `frame.hpp`, `time.hpp` | `qcore::media` |
 | `qcore-audio` | `qcore/audio/` `buffer.hpp`, `channel_layout.hpp`, `errors.hpp`, `meter.hpp`, `mixer.hpp`, `sample.hpp` | `qcore::audio` |
 | `qcore-video` | `qcore/video/` `backend.hpp`, `driver.hpp`, `errors.hpp`, `frame.hpp`, `frame_cache.hpp`, `pool.hpp`, `request.hpp`, `scheduler.hpp` | `qcore::video` |
+| `qcore-text` | `qcore/text/` `errors.hpp`, `glyph.hpp`, `line.hpp`, `shaped_run.hpp`, `style.hpp` | `qcore::text` |
 | `qcore-project` | `qcore/project/` `class_id.hpp`, `errors.hpp`, `keyframe.hpp`, `object.hpp`, `property.hpp` | `qcore::project` |
 | `qcore-color` | `qcore/color/` `colour_space.hpp`, `encode.hpp`, `errors.hpp`, `evaluator.hpp`, `preset.hpp` | `qcore::color` |
 | `qcore-interchange` | `qcore/interchange/` `errors.hpp`, `formats.hpp`, `model.hpp`, `xml_dom.hpp` | `qcore::interchange` |
@@ -37,6 +38,7 @@ Dependency direction, read from the `#include` lines (`A` <- `B` means B include
 - `qcore-base` <- `qcore-media` <- `qcore-project` <- `qcore-doc`
 - `qcore-base` <- `qcore-audio`
 - `qcore-base`/`qcore-media` <- `qcore-video`
+- `qcore-base`/`qcore-image` <- `qcore-text`
 - `qcore-base` <- `qcore-image`; `qcore-base`/`qcore-image`/`qcore-json` <- `qcore-color`
 - `qcore-base`/`qcore-json`/`qcore-media` <- `qcore-interchange`
 - `qcore-base`/`qcore-color`/`qcore-image`/`qcore-logging`/`qcore-media`/`qcore-security` <- `qcore-plugin`
@@ -95,6 +97,7 @@ Codes are plain ints. Match on `category` and `code` together. The blocks in the
 | 11001-11099 | fonts (11001-11014 assigned) | `qcore/fonts/errors.hpp` (`qcore::fonts::errors`) | `qcore.fonts` |
 | 12001-12099 | audio (12001-12012 assigned) | `qcore/audio/errors.hpp` (`qcore::audio::errors`) | `qcore.audio` |
 | 14001-14099 | video (14001-14018 assigned) | `qcore/video/errors.hpp` (`qcore::video::errors`) | `qcore.video` |
+| 13001-13099 | text (13001-13008 assigned) | `qcore/text/errors.hpp` (`qcore::text::errors`) | `qcore.text` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
@@ -115,6 +118,7 @@ Fonts (11001-11014 of 11001-11099): `kFontsIndexStale` 11001, `kFontsIndexUnreac
 Audio (12001-12012 of 12001-12099): `kAudioInvalidSampleRate` 12001, `kAudioInvalidChannelLayout` 12002, `kAudioUnsupportedSampleFormat` 12003, `kAudioBufferShapeMismatch` 12004, `kAudioBufferMisaligned` 12005, `kAudioLayoutMismatch` 12006, `kAudioFrameCountMismatch` 12007, `kAudioSampleRateMismatch` 12008, `kAudioGainOutOfRange` 12009, `kAudioNonFiniteSample` 12010, `kAudioSampleIndexOutOfRange` 12011, `kAudioBlockOverflow` 12012 in `qcore/audio/errors.hpp` (audio Stage A, REG-190). A null `mix_input::buffer` is the common `kInvalidArgument` carried in the `qcore.audio` category, because a caller with no buffer has made a caller mistake rather than reached a module state.
 
 Video (14001-14018 of 14001-14099): `kVideoInvalidRate` 14001, `kVideoInvalidFrameNumber` 14002, `kVideoFrameShapeRefused` 14003, `kVideoFrameTooLarge` 14004, `kVideoFrameTooLargeForCache` 14005, `kVideoDuplicateRequest` 14006, `kVideoUnknownRequest` 14007, `kVideoResponseMismatch` 14008, `kVideoTimestampMismatch` 14009, `kVideoPendingLimitReached` 14010, `kVideoSequenceMismatch` 14011, `kVideoInvalidSchedulerOptions` 14012 (video Stage A, REG-192), `kVideoBackendRefused` 14013, `kVideoBackendEndedEarly` 14014, `kVideoBackendStalled` 14015, `kVideoBackendFailed` 14016, `kVideoAllocationFailed` 14018 (video Stage B, REG-193) in `qcore/video/errors.hpp`. A null image handed to `make_response` is the common `kInvalidArgument`, and a request id of 0 is the same code, carried in the `qcore.video` category. The frame descriptor is not re-validated by this module: a descriptor `qcore::media::validate` refuses is reported as 14003 with the media message kept in the text.
+Text (13001-13008 of 13001-13099): `kTextInvalidStyle` 13001, `kTextInvalidUtf8` 13002, `kTextUnsupportedScript` 13003, `kTextUnsupportedFeature` 13004, `kTextShapingUnavailable` 13005, `kTextShapingFailed` 13006, `kTextMetricOverflow` 13007, `kTextInternal` 13008 in `qcore/text/errors.hpp` (ORDER 68 Stage A, REG-194). The block starts at 13001 because 11001-11099 is fonts and 12001-12099 is audio; the gate manifest carries its own `"text"` row, so the partition holds for it the same way it holds for every other module. A negative line metric is the common `kInvalidArgument` carried in the `qcore.text` category, because a caller with a negative ascent has made a caller mistake rather than reached a module state. Codes 13003, 13004 and 13006 are reserved for the shaping stage and no Stage A path returns them.
 Two specifics worth knowing: a DPAPI envelope written by another Windows user fails with `kSecurityAccessDenied` (2005), while a corrupt or tampered envelope is `kSecurityDpapiFailed` (2011). The host exit codes are named constants in `host.hpp`: `kExitClean` 0, `kExitStartupFailure` 1, `kExitTeardownFailure` 2, `kExitRuntimeMissing` 3, `kExitBrowserFailure` 4; use `exit_code_for_startup_error(error)` to map a `host::create` failure.
 
 ## 3. Threading rules
@@ -135,6 +139,7 @@ Two specifics worth knowing: a DPAPI envelope written by another Windows user fa
 | `host::bridge`, `recovery`, `window`, `webview` | UI thread only. |
 | `audio::audio_buffer`, `mixer`, `meter` | Plain values over memory the caller owns. Nothing here locks or allocates, so two mixes into the same destination from two threads race on the caller's samples; one bus belongs to one thread. |
 | `video::frame`, `frame_cache`, `decode_scheduler` | No internal locking and no threads: the scheduler does not decode, time or pump anything, so one scheduler belongs to one thread and the caller owns the loop between `next_request()` and `deliver()`. A `frame` is shared through `std::shared_ptr` and is treated as immutable once it is in a cache; writing through `mutable_bytes()` of a shared frame changes what every holder sees. |
+| `text::style`, `glyph`, `shaped_run`, `line` | Plain values. No internal locking and no shared state; `shape()` reads only its arguments. Share only if you only read. |
 
 ## 4. Library reference
 
@@ -469,3 +474,15 @@ Headers under `engine/qcore-video/include/qcore/video/`. This module adds no sec
 - `driver.hpp`: `decode_driver`, created through `decode_driver::create(options)`, which owns a `decode_scheduler` and borrows a backend for one `pump()`: it hands out every request the scheduler will hand out, then takes every frame the backend has, then checks the state. A backend that reports `ended` with requests submitted to it and unanswered is 14014; a backend that has stopped accepting work with requests submitted to it and unanswered is 14015; a backend that reports `failed` is 14016 with the backend's own code in the text. A backend that is still accepting work and still answering nothing is not an error here: that is a slow decoder, and the guard for it is a clock, which belongs to the host.
 
 Stage A deliberately carries no container parsing, no decoder binding, no GPU surface and no audio sync. It does not decode, thread, time or decide how far ahead to read: `next_request()` is the hand-out, `deliver()` is the hand-back, and the caller owns the loop in between. Stage B adds the seam a decoder will sit behind and one portable reference backend, and still binds no real decoder: choosing one is an architecture decision that has not been made. Stage C adds the buffer pool a decoder takes its frames from, with the measurement of what reuse is worth and the platform it is still owed for; nothing wires the pool into the driver yet, because the decoder that would need it does not exist.
+
+## `qcore-text` (the text engine: styles, glyphs, shaped runs, lines — ORDER 68 Stage A, REG-194)
+
+Headers under `engine/qcore-text/include/qcore/text/`:
+
+- `errors.hpp`: error category `"qcore.text"`, block `13001`-`13099`, codes `13001`-`13008` (`kTextInvalidStyle`, `kTextInvalidUtf8`, `kTextUnsupportedScript`, `kTextUnsupportedFeature`, `kTextShapingUnavailable`, `kTextShapingFailed`, `kTextMetricOverflow`, `kTextInternal`). A negative line metric is the common `kInvalidArgument`, carried in this category. Codes `13003`, `13004` and `13006` are reserved for the shaping stage; no Stage A path returns them.
+- `style.hpp`: `direction` (`left_to_right`, `right_to_left`, `automatic`), `style` (family, `size_26_6`, weight, italic, direction, language), `kFixedPointScale` = 64, `kMaxSize26_6`, `kMinWeight`/`kMaxWeight`, and `validate_style(style)`. Sizes and advances across the module are 26.6 fixed point, the unit FreeType and HarfBuzz both speak. The default family is IBM Plex Sans Arabic at 16 points, weight 400, language `"ar"` (owner decision D5). `validate_style` is the one place a style is judged: a size outside 1..`kMaxSize26_6`, a weight outside 100-900, or an empty family or language name is `kTextInvalidStyle`.
+- `glyph.hpp`: `glyph` (`glyph_id`, `cluster`, x/y advance and offset in 26.6 fixed point). A glyph is numbers only and owns no pixels; the default `glyph_id` 0 is `.notdef`, so a default glyph is the missing-glyph box rather than a plausible letter. Rasterising a glyph is a later stage.
+- `shaped_run.hpp`: `shaped_run` (a vector of `glyph`, a direction, and a `style` snapshot carried by value), `width_26_6(run)`, and `shape(text, style)`. The width sums x advances wide, so a long run cannot wrap the total; offsets move a glyph, not the pen, and do not count. `shape` judges in order: a style `validate_style` refuses is `kTextInvalidStyle`, bytes that are not well-formed UTF-8 (stray continuations, overlong forms, surrogate halves, code points past U+10FFFF) are `kTextInvalidUtf8`, and any other non-empty input is `kTextShapingUnavailable` until Stage B. An empty string shapes to an empty run carrying the style snapshot and its direction — empty text is a normal state, never an error.
+- `line.hpp`: `line` (a vector of `shaped_run` plus ascent, descent and leading in 26.6 fixed point), `width_26_6(line)`, `height_26_6(line)`, and `make_line(runs, ascent, descent, leading)`. `make_line` refuses a negative metric with the common `kInvalidArgument` and a height past the int32 range with `kTextMetricOverflow`, computed wide rather than wrapped. Breaking text into lines is a later stage (greedy breaking for v1, owner decision D4); Stage A carries the type a breaker will produce.
+
+Stage A deliberately opens no font, links no shaping engine and produces no glyph. FreeType (FTL) and HarfBuzz (MIT) are approved as statically linked dependencies for Stage B (owner decisions D1-D6, answered "as written"); there is no ICU, bidi is implemented in-house from the Unicode algorithm in a later stage, and the Unicode version is recorded with its SHA-256 when Stage D starts.
