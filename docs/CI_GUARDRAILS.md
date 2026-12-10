@@ -18,6 +18,15 @@
 تُترجم على لينكس تخضع للمراجعة الجافة في §3، وليست معفاة من البوابة —
 هي فقط تُراجَع بوسيلة أخرى.
 
+البوابة تغطي وحدة جديدة كاملةً: كل `src/*.cpp` و`tests/*.cpp` و`detail/*.hpp`
+التابعة لها، لا الملفات التي تغيّرت أسماؤها فقط. وهي نفس البوابة التي يفرضها
+CI في `static-analysis (clang-tidy)` بنفس `.clang-tidy` و`-warnings-as-errors`
+(بـ LLVM 22.1.8 المثبّت، §12)،
+فلا يوجد تحذير متروك للـ CI كي يجده. وتأكّد أن `clang-tidy` نفسه على `PATH`
+قبل أن تعتمد على البوابة: أداة مثبّتة خارج `PATH` ليست بوابة.
+(درس 2026-12-10: أربعة عشر خطأ `bugprone-unchecked-optional-access` في
+`qcore-video` مرّت محليًا لأن `~/.local/bin` لم يكن على `PATH`، وأوقفها CI.)
+
 ## 2. قائمة المنع الثابتة (Zero-Surprise Rules)
 
 هذه أخطاء تكرر ظهورها في تشغيلات CI سابقة. ممنوعة منعًا باتًا في أي كود
@@ -26,9 +35,13 @@
 - **منع المعاملات المتجاورة القابلة للتبديل**
   (`bugprone-easily-swappable-parameters`): استخدم `struct` مسمّى،
   أو أرجع `std::optional<T>`.
-- **منع `opt->` في الاختبارات**
-  (`bugprone-unchecked-optional-access`): استخدم
-  `const auto& v = opt.value();` بعد `ASSERT_TRUE(opt.has_value())`.
+- **منع `opt->` و`opt.value()` في الاختبارات**
+  (`bugprone-unchecked-optional-access`): `ASSERT_TRUE(opt.has_value())`
+  ثم `opt.value()` **لا يكفي** — الأداة لا ترى عبر الـ macro، وتُبلّغ عن
+  `opt.value()` كخطأ. اقرأ الاختياري عبر دالة مساعدة واحدة تُرجع القيمة أو
+  تستدعي `ADD_FAILURE()` وتعود مبكرًا (مثال العقد: `required()` في
+  `engine/qcore-video/tests/test_video_scheduler.cpp`)، ولا تستخدم
+  `NOLINT` ولا تكتم التحذير.
 - **منع هروب الاستثناءات و`catch` الفارغة**: أي تسجيل داخل `noexcept`
   أو destructor أو COM/Win32 callback يمر عبر `log_best_effort_noexcept`.
 - **منع النسخ غير الضروري و`const` الخاطئ**: مرّر `const T&` للمعاملات

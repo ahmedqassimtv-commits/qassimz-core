@@ -1,6 +1,6 @@
 # QCore engine API
 
-What an app developer needs from the seventeen engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
+What an app developer needs from the eighteen engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
 
 Windows is the shipping platform. Pure-logic parts (result, config, json, bridge protocol, IPC channel/router/framing, storage) also build and test on Linux. Win32-only classes are marked.
 
@@ -22,6 +22,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-doc` | `qcore/doc/` `command.hpp`, `commands.hpp`, `document.hpp`, `errors.hpp`, `stack.hpp` | `qcore::doc` |
 | `qcore-media` | `qcore/media/` `errors.hpp`, `frame.hpp`, `time.hpp` | `qcore::media` |
 | `qcore-audio` | `qcore/audio/` `buffer.hpp`, `channel_layout.hpp`, `errors.hpp`, `meter.hpp`, `mixer.hpp`, `sample.hpp` | `qcore::audio` |
+| `qcore-video` | `qcore/video/` `errors.hpp`, `frame.hpp`, `frame_cache.hpp`, `request.hpp`, `scheduler.hpp` | `qcore::video` |
 | `qcore-project` | `qcore/project/` `class_id.hpp`, `errors.hpp`, `keyframe.hpp`, `object.hpp`, `property.hpp` | `qcore::project` |
 | `qcore-color` | `qcore/color/` `colour_space.hpp`, `encode.hpp`, `errors.hpp`, `evaluator.hpp`, `preset.hpp` | `qcore::color` |
 | `qcore-interchange` | `qcore/interchange/` `errors.hpp`, `formats.hpp`, `model.hpp`, `xml_dom.hpp` | `qcore::interchange` |
@@ -35,6 +36,7 @@ Dependency direction, read from the `#include` lines (`A` <- `B` means B include
 - `qcore-base`/`qcore-ipc`/`qcore-json`/`qcore-logging`/`qcore-security`/`qcore-storage` <- `qcore-host`
 - `qcore-base` <- `qcore-media` <- `qcore-project` <- `qcore-doc`
 - `qcore-base` <- `qcore-audio`
+- `qcore-base`/`qcore-media` <- `qcore-video`
 - `qcore-base` <- `qcore-image`; `qcore-base`/`qcore-image`/`qcore-json` <- `qcore-color`
 - `qcore-base`/`qcore-json`/`qcore-media` <- `qcore-interchange`
 - `qcore-base`/`qcore-color`/`qcore-image`/`qcore-logging`/`qcore-media`/`qcore-security` <- `qcore-plugin`
@@ -80,6 +82,7 @@ Codes are plain ints. Match on `category` and `code` together. The blocks in the
 | 10001-10099 | plugin (10001-10021 assigned) | `qcore/plugin/errors.hpp` (10001-10014), `qcore/plugin/aex/errors.hpp` (10015-10021) | `qcore.plugin` |
 | 11001-11099 | fonts (11001-11014 assigned) | `qcore/fonts/errors.hpp` (`qcore::fonts::errors`) | `qcore.fonts` |
 | 12001-12099 | audio (12001-12012 assigned) | `qcore/audio/errors.hpp` (`qcore::audio::errors`) | `qcore.audio` |
+| 14001-14099 | video (14001-14012 assigned) | `qcore/video/errors.hpp` (`qcore::video::errors`) | `qcore.video` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
@@ -98,6 +101,8 @@ Plugin (10001-10021 of 10001-10099): `kMissingMetadata` 10001 through the fourte
 Fonts (11001-11014 of 11001-11099): `kFontsIndexStale` 11001, `kFontsIndexUnreachable` 11002, `kFontsSchemaUnsupported` 11003, `kFontsIndexInvalid` 11004, `kFontsFileMissing` 11005, `kFontsHashMismatch` 11006, `kFontsFaceMismatch` 11007, `kFontsCacheCorrupt` 11008, `kFontsLicenceMissing` 11009 in `qcore/fonts/errors.hpp` (ORDER 66 section 2.4), then the module's own five: `kFontsIndexUnreadable` 11010, `kFontsSourceRejected` 11011, `kFontsSourceFailed` 11012, `kFontsDuplicateId` 11013, `kFontsCursorInvalid` 11014. The first nine are the states the library screen shows; the last five explain why an operation could not start.
 
 Audio (12001-12012 of 12001-12099): `kAudioInvalidSampleRate` 12001, `kAudioInvalidChannelLayout` 12002, `kAudioUnsupportedSampleFormat` 12003, `kAudioBufferShapeMismatch` 12004, `kAudioBufferMisaligned` 12005, `kAudioLayoutMismatch` 12006, `kAudioFrameCountMismatch` 12007, `kAudioSampleRateMismatch` 12008, `kAudioGainOutOfRange` 12009, `kAudioNonFiniteSample` 12010, `kAudioSampleIndexOutOfRange` 12011, `kAudioBlockOverflow` 12012 in `qcore/audio/errors.hpp` (audio Stage A, REG-190). A null `mix_input::buffer` is the common `kInvalidArgument` carried in the `qcore.audio` category, because a caller with no buffer has made a caller mistake rather than reached a module state.
+
+Video (14001-14012 of 14001-14099): `kVideoInvalidRate` 14001, `kVideoInvalidFrameNumber` 14002, `kVideoFrameShapeRefused` 14003, `kVideoFrameTooLarge` 14004, `kVideoFrameTooLargeForCache` 14005, `kVideoDuplicateRequest` 14006, `kVideoUnknownRequest` 14007, `kVideoResponseMismatch` 14008, `kVideoTimestampMismatch` 14009, `kVideoPendingLimitReached` 14010, `kVideoSequenceMismatch` 14011, `kVideoInvalidSchedulerOptions` 14012 in `qcore/video/errors.hpp` (video Stage A, REG-192). A null image handed to `make_response` is the common `kInvalidArgument`, and a request id of 0 is the same code, carried in the `qcore.video` category. The frame descriptor is not re-validated by this module: a descriptor `qcore::media::validate` refuses is reported as 14003 with the media message kept in the text.
 Two specifics worth knowing: a DPAPI envelope written by another Windows user fails with `kSecurityAccessDenied` (2005), while a corrupt or tampered envelope is `kSecurityDpapiFailed` (2011). The host exit codes are named constants in `host.hpp`: `kExitClean` 0, `kExitStartupFailure` 1, `kExitTeardownFailure` 2, `kExitRuntimeMissing` 3, `kExitBrowserFailure` 4; use `exit_code_for_startup_error(error)` to map a `host::create` failure.
 
 ## 3. Threading rules
@@ -117,6 +122,7 @@ Two specifics worth knowing: a DPAPI envelope written by another Windows user fa
 | `host::host` | Create and `run()` on the same thread; it becomes the UI thread (STA). `run()` on another thread fails with `kExitStartupFailure`. `request_shutdown()` and `worker_status()` are safe from any thread. `register_handler()`, `emit_event()`, `window_handle()` are UI thread only. `lifecycle::state()` is an atomic read from any thread. |
 | `host::bridge`, `recovery`, `window`, `webview` | UI thread only. |
 | `audio::audio_buffer`, `mixer`, `meter` | Plain values over memory the caller owns. Nothing here locks or allocates, so two mixes into the same destination from two threads race on the caller's samples; one bus belongs to one thread. |
+| `video::frame`, `frame_cache`, `decode_scheduler` | No internal locking and no threads: the scheduler does not decode, time or pump anything, so one scheduler belongs to one thread and the caller owns the loop between `next_request()` and `deliver()`. A `frame` is shared through `std::shared_ptr` and is treated as immutable once it is in a cache; writing through `mutable_bytes()` of a shared frame changes what every holder sees. |
 
 ## 4. Library reference
 
@@ -434,3 +440,17 @@ Headers under `engine/qcore-audio/include/qcore/audio/`:
 - `meter.hpp`: `channel_meter` (peak, RMS), `meter_reading` (up to `kMaxMeterChannels` = 8 channels, `channel_count`, `frames`), `measure(buffer)` and `db_from_linear(linear)`, with `kSilenceDb` = -144.0 dB as the floor for silence. Squares accumulate in double; a NaN or infinite sample is refused with the frame and channel that carried it, because a peak of NaN compares false against every threshold downstream.
 
 Stage A deliberately carries no codec, no file I/O and no playback device. A decoder and a device backend are later stages, and neither belongs inside the types above.
+
+---
+
+## `qcore-video` (the video engine: the owning frame, the request/response pair, the frame cache and the decode scheduler — video Stage A, REG-192)
+
+Headers under `engine/qcore-video/include/qcore/video/`. This module adds no second frame type: the frame type the engine speaks is `qcore::media::frame_desc`, and `frame` is only the owner of the bytes behind one.
+
+- `errors.hpp`: error category `"qcore.video"`, block `14001`-`14099`, codes `14001`-`14012` (`kVideoInvalidRate`, `kVideoInvalidFrameNumber`, `kVideoFrameShapeRefused`, `kVideoFrameTooLarge`, `kVideoFrameTooLargeForCache`, `kVideoDuplicateRequest`, `kVideoUnknownRequest`, `kVideoResponseMismatch`, `kVideoTimestampMismatch`, `kVideoPendingLimitReached`, `kVideoSequenceMismatch`, `kVideoInvalidSchedulerOptions`).
+- `frame.hpp`: `frame_shape` (width and height together), `kMaxFrameBytes` 268435456 (the same cap `qcore-image` puts on one decoded buffer), and `frame`: `create(format, shape)` for packed rows and `create(format, shape, stride)` for a padded producer, plus `format`, `shape`, `width`, `height`, `stride`, `size_bytes`, `bytes`, `mutable_bytes` and `view()`. `view()` returns the `media::frame_desc` over the frame's storage, and `create` runs `media::validate` over exactly that descriptor before it hands the frame out, so what leaves this module is a descriptor qcore-media accepts. Move-only: two owners of one buffer would each believe they could write to it. `create` refuses a shape whose byte count exceeds the cap (14004) before allocating, and a shape `media::validate` refuses (14003), including a stride shorter than a row or not a whole number of pixels.
+- `request.hpp`: `frame_request` (request id, sequence id, frame number, rate, format, shape) and `frame_response` (the same three identities, `presentation_ticks`, the image), plus `validate(request)`, `ticks_for_frame(frame_number, rate)` and `make_response(request, image)`. This is the pair a host and a worker exchange; it is a value pair, not a bridge message, so the scheduler can be tested with no envelope and no thread. Time is `qcore::media::time`: a position is int64 ticks at `kTicksPerSecond`, a rate is `rational_rate`, and the timestamp is `frames_to_ticks` at the request's rate. `make_response` computes the timestamp itself rather than taking one from the caller, and refuses an image whose format or shape is not the request's (14008).
+- `frame_cache.hpp`: `frame_key` (sequence, frame number, and the exact format and shape asked for) and `frame_cache(max_bytes)`. The eviction rule is written out in the header as six numbered rules: a hit is a use; `contains` is not; replacing a present key is not an eviction; a new key, and a replacement whose frame is larger, evict least-recently-used entries until the admitted frame fits; a frame larger than the whole budget is refused (14005) and evicts nothing; and recency is a strictly increasing counter, so the order is total and a test can assert it. `insert` also refuses a frame whose shape is not the key's (14003) and a null frame (`kInvalidArgument`).
+- `scheduler.hpp`: `scheduler_options` (`cache_bytes`, `max_in_flight` 4, `max_pending` 4096 with `kMaxPendingRequests`) and `decode_scheduler`, which is created through `decode_scheduler::create(options)` (refusing a `max_in_flight` or `max_pending` of zero, 14012): `submit`, `next_request`, `deliver`, `take_ready`, with `pending`, `in_flight`, `ready` and `cache()` for inspection. Requests leave in ascending frame number at most `max_in_flight` at a time; a request whose frame is cached is answered from the cache and never handed out; finished frames are handed back in ascending frame number, held while any lower-numbered request is still queued or in flight; and a response whose `presentation_ticks` is not `frames_to_ticks(frame_number, rate)` is refused (14009) rather than passed on. One scheduler serves one sequence, which is what makes "the next frame" a single answer.
+
+Stage A deliberately carries no container parsing, no decoder binding, no GPU surface and no audio sync. It does not decode, thread, time or decide how far ahead to read: `next_request()` is the hand-out, `deliver()` is the hand-back, and the caller owns the loop in between.

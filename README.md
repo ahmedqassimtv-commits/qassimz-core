@@ -7,17 +7,17 @@ durable storage underneath.
 
 ![QASSIMZ Core engine architecture: ten libraries in seven dependency bands, three apps on top, and the parts that do not exist yet](docs/engine-map.png)
 
-**Version 0.3.0** · tree at `main` · **1021** tests on Linux, **1431** on Windows, every count pinned in
+**Version 0.3.0** · tree at `main` · **1070** tests on Linux, **1481** on Windows, every count pinned in
 `.github/scripts/expected_counts.json` · **17** CI jobs plus the engine-register gate.
 
 ## What this repository is
 
-Sixteen static libraries, four executables and one Python package. It is not an application: it is the
+Eighteen static libraries, four executables and one Python package. It is not an application: it is the
 part every QASSIMZ application will share. The honest summary is in [What does not exist](#what-does-not-exist).
 
 | Path | What lives there |
 |---|---|
-| `engine/` | Seventeen libraries, in dependency order below. |
+| `engine/` | Eighteen libraries, in dependency order below. |
 | `apps/` | `fontdraft` (FontDraft, the fonts app), `qassimz-host` (the shipping Windows app), `qassimz-ipc-worker` (the isolated worker), `qassimz-smoke` (manual verification binary, not shipped). |
 | `packages/qassimz_qdt` | Python reference implementation of the QDT document container, with a 14-file hostile corpus. Not part of the CMake build. |
 | `docs/` | 37 documents: API reference, change register, CI guardrails, phase plans, threat model, standing rules. |
@@ -41,6 +41,7 @@ Dependencies point one way, upwards. A library may use anything below it and not
 | 04 | `qcore-doc` | The undoable command stack: push, merge, macros, clean state, undo limit. | 5 | 58 cases, 3 suites |
 | 04 | `qcore-media` | The time base and a validated frame descriptor. | 3 | 27 cases, 2 suites |
 | 04 | `qcore-audio` | The audio engine: sample formats, channel layouts, buffer and block descriptors, the f32 mix bus and the metering path. | 6 | 50 cases, 4 suites |
+| 04 | `qcore-video` | The video engine: the owning frame over the media descriptor, the frame request/response pair, a bounded frame cache and the decode scheduler skeleton. | 5 | 49 cases, 3 suites |
 | 04 | `qcore-project` | The typed property model: properties, keyframe tracks, objects and the two reference kinds over them. | 5 | 25 cases, 4 suites |
 | 04 | `qcore-interchange` | Integer-tick timeline interchange and project readers/writers: XMEML, OTIO, FCPXML, EDL CMX 3600, .fcproj, .prproj. | 5 | 29 cases, 6 suites |
 | 04 | `qcore-fonts` | The font library: index, store and activation. | 4 | 32 cases, 6 suites |
@@ -53,7 +54,7 @@ Dependencies point one way, upwards. A library may use anything below it and not
 | 00 | `qcore-base` | Result and error model, config, version and build identity, RAII helpers, UTF-8 paths. | 9 | 83 cases, 12 suites |
 
 Case counts are `TEST`/`TEST_F` declarations in the sources. The numbers CI enforces are larger,
-because gtest expands typed and parameterised tests and four CTest entries are not gtest cases at
+because gtest expands typed and parameterised tests and five CTest entries are not gtest cases at
 all: see [Tests](#tests).
 
 Dependency direction, in the form the headers use:
@@ -89,9 +90,8 @@ Dependency direction, in the form the headers use:
 
 Stated plainly, because the difference between the chassis and an editor is the whole point:
 
-- **No playback.** No render graph, frame cache, compositor or presentation clock.
-- **No video or audio.** The image module decodes still images only; there is no container parsing,
-  no video codec, no audio codec, and no audio device.
+- **No playback.** No render graph, no compositor and no playback surface: `qcore-video` carries a bounded frame cache and the scheduler that orders a sequence, not a player, and nothing drives a presentation clock yet.
+- **No video or audio pipeline.** The image module decodes still images only; there is no container parsing, no video codec, no audio codec, no decoder binding, no GPU surface and no audio device. `qcore-video` holds the frame, the request/response pair, the cache and the scheduler, and `qcore-audio` the mix bus and the meter; the decoders and the device are later stages.
 - **No timeline.** No media clock, keyframes, transforms, masks or time remap.
 - **No GPU path.** The colour transform is CPU float32.
 - **No document save.** `qcore-doc` is the undo stack; the document model and save are the next step
@@ -132,9 +132,9 @@ cmake --preset linux-gcc-debug && ctest --preset linux-gcc-debug
 
 | Report | Tests |
 |---|---|
-| `linux-gcc-debug`, `linux-gcc-asan` | 1021 each |
-| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1431 each |
-| `windows-msvc-asan` | 1429 |
+| `linux-gcc-debug`, `linux-gcc-asan` | 1070 each |
+| `windows-msvc-debug`, `-release`, `-release-cxx23`, `-analyze` | 1481 each |
+| `windows-msvc-asan` | 1479 |
 | Portable suites pinned by name | 138 |
 
 Windows ASan is two short by design: the diagnostics Arabic-path crash test and the security
@@ -168,6 +168,13 @@ rejection, the engine register check and the standard-user runner.
 
 `python tools/local_gate.py` mirrors the matrix locally so a push can be checked before it costs a
 run; `--full` adds the opt-in steps, `--linux` covers the portable half.
+
+The local gate is not the whole gate: `local_gate.py` records the tidy shards as CI-only unless
+local clang-tidy is exactly the pinned 22.1.8, so before a push run clang-tidy yourself over the
+module's sources and tests with the project `.clang-tidy` and warnings as errors. CI enforces the
+same check over the Windows compilation database, so a local pass is a required check rather than
+a substitute for it, and the version drift in `docs/CI_GUARDRAILS.md` §12 says which findings
+belong to the newer tool.
 
 ## Rules that govern a change
 
