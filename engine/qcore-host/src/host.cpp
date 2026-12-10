@@ -210,12 +210,13 @@ std::string teardown_record_safe(std::string_view text) {
 // thread from inside run_bounded, so it touches nothing but its own path copy
 // and the file: no host member, no logger, no lock. Best effort by
 // construction: termination follows whether or not this succeeds.
-void write_teardown_failure_record(const std::filesystem::path& path,
+void write_teardown_failure_record(const std::filesystem::path* record_path,
                                    const char* step) noexcept {
-  if (path.empty()) {
+  if (record_path == nullptr || record_path->empty()) {
     return;
   }
   try {
+    const std::filesystem::path& path = *record_path;
     // The directory is created by the save that may never have finished (a
     // watchdog that fires at save_state fires before the walk that creates
     // it), so the record cannot assume it exists.
@@ -239,7 +240,7 @@ void write_teardown_failure_record(const std::filesystem::path& path,
 
 // REG-197: where the teardown watchdog leaves its record: next to the
 // window-state file, or empty when the host has none. One definition, so the
-// three watchdog sites and the reader cannot drift apart.
+// watchdog sites and the reader cannot drift apart.
 std::filesystem::path teardown_failure_record_path(
     const host_options& options) {
   if (!options.window.state_file.has_value()) {
@@ -247,6 +248,43 @@ std::filesystem::path teardown_failure_record_path(
   }
   return options.window.state_file->parent_path() /
          kTeardownFailureFileName;
+}
+
+// REG-197: the window-state file the teardown save writes, frozen the same way
+// and for the same reason as the record path below: the save callable is
+// handed to a detached helper and must own its path without copying one.
+std::shared_ptr<const std::filesystem::path> make_window_state_path(
+    const host_options& options) noexcept {
+  try {
+    if (!options.window.state_file.has_value()) {
+      return nullptr;
+    }
+    return std::make_shared<const std::filesystem::path>(
+        *options.window.state_file);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+// REG-197: the path the watchdog writes to, built ONCE at the end of create()
+// from the finished options and held as shared, immutable ownership. A
+// destructor and a noexcept watchdog action must not allocate or copy a path,
+// so they only copy this pointer (no allocation, cannot throw) and the helper
+// that outlives the host keeps the path alive through its own reference.
+// Null means no record: no state file, or the allocation failed here, where a
+// failure only costs the record. Building it can throw, so it is built here
+// and never in the destructor.
+std::shared_ptr<const std::filesystem::path> make_teardown_record_path(
+    const host_options& options) noexcept {
+  try {
+    if (!options.window.state_file.has_value()) {
+      return nullptr;
+    }
+    return std::make_shared<const std::filesystem::path>(
+        teardown_failure_record_path(options));
+  } catch (...) {
+    return nullptr;
+  }
 }
 
 // The fallback page URL (§6.4) is DERIVED from the security policy's
@@ -282,9 +320,10 @@ struct teardown_report {
 // the stuck UI thread holds cannot lose the record. Everything the log needs
 // (the message, the field vector, the std::string) is built inside the try:
 // an allocation failure there costs the log line and nothing else.
-void announce_teardown_failure(const std::filesystem::path& record_path,
-                               const teardown_report& report) noexcept {
-  write_teardown_failure_record(record_path, report.step);
+void announce_teardown_failure(
+    const std::shared_ptr<const std::filesystem::path>& record_path,
+    const teardown_report& report) noexcept {
+  write_teardown_failure_record(record_path.get(), report.step);
   try {
     log_host(qcore::logging::level::fatal, report.message,
              {{"step", std::string(report.step != nullptr ? report.step
@@ -301,14 +340,16 @@ void announce_teardown_failure(const std::filesystem::path& record_path,
 
 // The whole watchdog action. `clean_shutdown_done` is re-checked before
 // terminating so a clean exit that finished while the bounded work ran is
-// never killed. The callable handed to run_bounded owns its path by value:
-// the helper may be abandoned at the deadline and must not reach anything the
-// teardown destroys. Constructing that callable and starting the helper can
+// never killed. The callable handed to run_bounded holds its own
+// reference to the immutable path: the helper may be abandoned at the
+// deadline and must not reach anything the teardown destroys, and copying a
+// shared_ptr neither allocates nor throws. A null path skips the record only;
+// the decision below still runs. Constructing that callable and starting the helper can
 // throw; if they do the diagnostics are skipped and the process is still
 // terminated, which is the one thing this function exists to guarantee.
 void terminate_after_teardown_failure(
     const std::shared_ptr<std::atomic<bool>>& clean_shutdown_done,
-    const std::filesystem::path& record_path,
+    const std::shared_ptr<const std::filesystem::path>& record_path,
     const teardown_report& report) noexcept {
   if (clean_shutdown_done->load(std::memory_order_acquire)) {
     return;
@@ -471,8 +512,8 @@ host::~host() {
     // other teardown step, so a hang here cannot freeze the
     // process without a deadline.
     auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
-    const std::filesystem::path teardown_record_path =
-        teardown_failure_record_path(options_);
+    const std::shared_ptr<const std::filesystem::path> teardown_record_path =
+        teardown_record_path_;
     detail::teardown_watchdog watchdog(
         options_.teardown_watchdog_deadline,
         [clean_shutdown_done, teardown_record_path](const char* step) noexcept {
@@ -871,6 +912,14 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
                {{"error", buffer}});
     }
   }
+  // REG-197: freeze the watchdog's record path from the finished options. It
+  // is the only place it is built and nothing below changes
+  // options_.window.state_file, so the cached path cannot disagree with the
+  // configuration it describes. A host that fails create() before this line
+  // has a null path: its watchdog still terminates, it just writes no record.
+  instance->teardown_record_path_ =
+      make_teardown_record_path(instance->options_);
+  instance->window_state_path_ = make_window_state_path(instance->options_);
   // Bridge logging: attach the process-wide logger BEFORE registering any
   // handler, so bridge rejections are logged (type+id+size only, never
   // payload contents). Assignment, not a member initializer: host.hpp may
@@ -1737,8 +1786,8 @@ int host::run() {
   // watchdog like the ordered path's steps.
   if (worker_ != nullptr) {
     auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
-    const std::filesystem::path teardown_record_path =
-        teardown_failure_record_path(options_);
+    const std::shared_ptr<const std::filesystem::path> teardown_record_path =
+        teardown_record_path_;
     detail::teardown_watchdog watchdog(
         options_.teardown_watchdog_deadline,
         [clean_shutdown_done, teardown_record_path](const char* step) noexcept {
@@ -1989,10 +2038,11 @@ qcore::result<void> host::perform_shutdown() {
   // log alone.
   // REG-197: the record the next start reads is written before the fatal
   // log, so a hung log cannot lose it, and both run under the same bounded
-  // helper so neither can delay termination. The path is a value copy: the
-  // watchdog thread must not touch an object this teardown destroys.
-  const std::filesystem::path teardown_record_path =
-      teardown_failure_record_path(options_);
+  // helper so neither can delay termination. The path is shared immutable
+  // state, not a host member: the watchdog thread must not touch an object this
+  // teardown destroys.
+  const std::shared_ptr<const std::filesystem::path> teardown_record_path =
+      teardown_record_path_;
   auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
   detail::teardown_watchdog watchdog(
       options_.teardown_watchdog_deadline,
@@ -2052,20 +2102,29 @@ qcore::result<void> host::perform_shutdown() {
     if (window_ == nullptr || !options_.window.state_file.has_value()) {
       return;
     }
+    // The path was frozen at the end of create(). Without it (the allocation
+    // failed there) only this write is skipped; nothing here decides the
+    // watchdog.
+    const std::shared_ptr<const std::filesystem::path> state_file =
+        window_state_path_;
+    if (state_file == nullptr) {
+      log_host(qcore::logging::level::warning,
+               "window state path unavailable; window state not saved");
+      return;
+    }
     const window::state_to_save state = window_->capture_state_to_save();
     if (!state.valid) {
       return;  // capture logged why; nothing to write
     }
-    const std::filesystem::path state_file = *options_.window.state_file;
     // The helper writes its outcome through a shared_ptr it holds a reference
     // to, so an abandoned helper writes into an object that outlives it and
     // nothing it captured can dangle.
     auto result = std::make_shared<std::optional<state_write_result>>();
     if (options_.window_state_write_deadline.count() <= 0) {
-      *result = write_window_state_file(state_file, state);
+      *result = write_window_state_file(*state_file, state);
     } else if (!detail::run_bounded(
                    [state_file, state, result] {
-                     *result = write_window_state_file(state_file, state);
+                     *result = write_window_state_file(*state_file, state);
                    },
                    options_.window_state_write_deadline)) {
       log_host(qcore::logging::level::warning,

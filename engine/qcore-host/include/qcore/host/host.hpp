@@ -609,6 +609,15 @@ class host {
   bridge bridge_;
   recovery recovery_;
   host_options options_;
+  // REG-197: where the teardown watchdog writes its record, frozen at the end
+  // of create() from options_.window.state_file. Shared and immutable, so the
+  // watchdog and its detached helper can hold it past this host. Null when
+  // there is no state file, or when create() did not get that far.
+  std::shared_ptr<const std::filesystem::path> teardown_record_path_;
+  // REG-197: the window-state file the teardown save writes, frozen at the
+  // same point and for the same reason. Null: no state file, or create() did
+  // not get that far; the save is then skipped and nothing else changes.
+  std::shared_ptr<const std::filesystem::path> window_state_path_;
   pending_activation_state pending_activation_;
   activation_dedupe activation_dedupe_;
   // Pending process exit code (the named kExit* constants above).
