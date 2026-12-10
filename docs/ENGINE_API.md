@@ -23,6 +23,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-media` | `qcore/media/` `errors.hpp`, `frame.hpp`, `time.hpp` | `qcore::media` |
 | `qcore-audio` | `qcore/audio/` `buffer.hpp`, `channel_layout.hpp`, `errors.hpp`, `meter.hpp`, `mixer.hpp`, `sample.hpp` | `qcore::audio` |
 | `qcore-video` | `qcore/video/` `backend.hpp`, `driver.hpp`, `errors.hpp`, `frame.hpp`, `frame_cache.hpp`, `pool.hpp`, `request.hpp`, `scheduler.hpp` | `qcore::video` |
+| `qcore-codec` | `qcore/codec/stream.hpp` | `qcore::codec` |
 | `qcore-text` | `qcore/text/` `errors.hpp`, `glyph.hpp`, `line.hpp`, `shaped_run.hpp`, `style.hpp` | `qcore::text` |
 | `qcore-project` | `qcore/project/` `class_id.hpp`, `errors.hpp`, `keyframe.hpp`, `object.hpp`, `property.hpp` | `qcore::project` |
 | `qcore-color` | `qcore/color/` `colour_space.hpp`, `encode.hpp`, `errors.hpp`, `evaluator.hpp`, `preset.hpp` | `qcore::color` |
@@ -37,7 +38,7 @@ Dependency direction, read from the `#include` lines (`A` <- `B` means B include
 - `qcore-base`/`qcore-ipc`/`qcore-json`/`qcore-logging`/`qcore-security`/`qcore-storage` <- `qcore-host`
 - `qcore-base` <- `qcore-media` <- `qcore-project` <- `qcore-doc`
 - `qcore-base` <- `qcore-audio`
-- `qcore-base`/`qcore-media` <- `qcore-video`
+- `qcore-base`/`qcore-media` <- `qcore-video` <- `qcore-codec`; `qcore-audio` <- `qcore-codec`
 - `qcore-base`/`qcore-image` <- `qcore-text`
 - `qcore-base` <- `qcore-image`; `qcore-base`/`qcore-image`/`qcore-json` <- `qcore-color`
 - `qcore-base`/`qcore-json`/`qcore-media` <- `qcore-interchange`
