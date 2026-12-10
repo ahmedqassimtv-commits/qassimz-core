@@ -91,6 +91,11 @@ inline constexpr int kVideoBackendStalled = 14015;
 // only that something went wrong.
 inline constexpr int kVideoBackendFailed = 14016;
 
+// A buffer a pool cannot hold: it does not fit the pool's byte budget with what
+// is already live, or the pool already holds its maximum number of buffers. The
+// pool is unchanged when it refuses.
+inline constexpr int kVideoPoolBudgetExhausted = 14017;
+
 // An allocation this module could not satisfy while growing one of its own
 // queues. Converted from std::bad_alloc at the API boundary, as qcore-image
 // does (kImageAllocationFailed 4011), because no exception crosses a public
