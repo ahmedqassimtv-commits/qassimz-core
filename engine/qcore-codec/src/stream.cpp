@@ -1,6 +1,6 @@
 #include "qcore/codec/stream.hpp"
 
-#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -42,8 +42,8 @@ result<void> validate(const media_descriptor& media) {
     if (stream.time_base.num <= 0 || stream.time_base.den <= 0) {
       return invalid("stream time base must have positive numerator and denominator");
     }
-    if (!has_nonnegative_duration(stream.duration_ticks)) {
-      return invalid("stream duration must not be negative");
+    if (!has_nonnegative_duration(stream.duration_units)) {
+      return invalid("stream duration units must not be negative");
     }
     for (std::size_t j = 0; j < i; ++j) {
       if (media.streams[j].stream_index == stream.stream_index) {
