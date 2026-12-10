@@ -25,7 +25,7 @@ using qcore::codec::video_stream_info;
               .kind = stream_kind::video,
               .codec_name = "h264",
               .time_base = rational_time_base{1, 90000},
-              .duration_ticks = 900000,
+              .duration_units = 900000,
               .details = video_stream_info{1920, 1080, 30000, 1001, "yuv420p", false}},
           stream_descriptor{
               .stream_index = 1,
