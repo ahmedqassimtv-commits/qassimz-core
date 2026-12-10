@@ -978,9 +978,9 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
       if (!detail::persistence_allowed(state_file_explicit, verdict)) {
         log_host(qcore::logging::level::warning,
                  "the existing window-state directory is not verifiably "
-                 "private; window state will not be saved. It is not "
-                 "repaired automatically: remove the directory to let the "
-                 "host recreate it",
+                 "private; window geometry and the teardown record are "
+                 "disabled for this run until its permissions can be "
+                 "verified. The host does not change the directory",
                  {{"path", detail::path_to_utf8(state_dir)
                                .value_or("<unrepresentable path>")},
                   {"verdict",

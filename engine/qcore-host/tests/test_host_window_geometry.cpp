@@ -107,8 +107,8 @@ TEST(WindowGeometryCenter, OddDifferenceRoundsDown) {
 TEST(WindowGeometryCenter, LargerThanAreaClampsToArea) {
   // Small laptop / 125% scaling: a 1280x800 window on a 1024x600 work
   // area opens filling the area, not off-screen.
-  const work_area small{0, 0, 1024, 600};
-  const window_rect out = center_rect_in_work_area(1280, 800, small);
+  const work_area narrow_area{0, 0, 1024, 600};
+  const window_rect out = center_rect_in_work_area(1280, 800, narrow_area);
   EXPECT_EQ(out.x, 0);
   EXPECT_EQ(out.y, 0);
   EXPECT_EQ(out.width, 1024);
@@ -415,6 +415,8 @@ class state_dir_sandbox {
   }
   state_dir_sandbox(const state_dir_sandbox&) = delete;
   state_dir_sandbox& operator=(const state_dir_sandbox&) = delete;
+  state_dir_sandbox(state_dir_sandbox&&) = delete;
+  state_dir_sandbox& operator=(state_dir_sandbox&&) = delete;
   ~state_dir_sandbox() noexcept {
     try {
       std::error_code ec;
@@ -440,13 +442,46 @@ window::state_to_save valid_state() {
   return state;
 }
 
-// Makes a directory junction at `link` pointing at `target` (no privilege
-// needed, unlike a directory symlink). Returns false if it could not be made.
+// Makes a directory junction at `link` pointing at `target`: no privilege
+// needed, unlike a directory symlink. The tests ASSERT on the result, so a
+// runner that cannot make one fails loudly instead of passing silently. The
+// command is run the way qcore-security's own junction fixture does it
+// (cmd.exe by absolute path, bounded wait, exit code checked), and the result
+// is confirmed by reading the reparse attribute back.
 bool make_junction(const fs::path& link, const fs::path& target) {
 #ifdef _WIN32
-  const std::string command = "mklink /J \"" + link.string() + "\" \"" +
-                              target.string() + "\" >nul 2>&1";
-  return std::system(command.c_str()) == 0 && fs::exists(link);
+  wchar_t system_directory[MAX_PATH];
+  const UINT length = ::GetSystemDirectoryW(system_directory, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) {
+    return false;
+  }
+  const std::wstring cmd_exe =
+      std::wstring(system_directory, length) + L"\\cmd.exe";
+  std::wstring command_line = L"\"" + cmd_exe + L"\" /c mklink /J \"" +
+                              link.native() + L"\" \"" + target.native() +
+                              L"\"";
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  if (::CreateProcessW(cmd_exe.c_str(), command_line.data(), nullptr, nullptr,
+                       FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
+                       &process) == FALSE) {
+    return false;
+  }
+  constexpr DWORD kWaitMilliseconds = 10000;
+  DWORD exit_code = 1;
+  const bool finished =
+      ::WaitForSingleObject(process.hProcess, kWaitMilliseconds) ==
+          WAIT_OBJECT_0 &&
+      ::GetExitCodeProcess(process.hProcess, &exit_code) != FALSE;
+  ::CloseHandle(process.hThread);
+  ::CloseHandle(process.hProcess);
+  if (!finished || exit_code != 0) {
+    return false;
+  }
+  const DWORD attributes = ::GetFileAttributesW(link.c_str());
+  return attributes != INVALID_FILE_ATTRIBUTES &&
+         (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 #else
   static_cast<void>(link);
   static_cast<void>(target);
@@ -500,9 +535,8 @@ TEST(StateDirectoryClassify, RejectsAJunctionAsTheDirectoryAndAsAnAncestor) {
   const fs::path real = sandbox.root() / "real";
   fs::create_directories(real / "child");
   const fs::path link = sandbox.root() / "link";
-  if (!make_junction(link, real)) {
-    GTEST_SKIP() << "could not create a junction on this platform/runner";
-  }
+  ASSERT_TRUE(make_junction(link, real))
+      << "the junction fixture could not be created";
   EXPECT_EQ(classify_state_directory(link).status,
             state_directory_status::reparse_point);
   EXPECT_EQ(classify_state_directory(link / "child").status,
@@ -632,9 +666,8 @@ TEST(StateDirectoryProvision, RefusesAJunction) {
   const fs::path real = sandbox.root() / "real";
   fs::create_directories(real);
   const fs::path link = sandbox.root() / "link";
-  if (!make_junction(link, real)) {
-    GTEST_SKIP() << "could not create a junction on this platform/runner";
-  }
+  ASSERT_TRUE(make_junction(link, real))
+      << "the junction fixture could not be created";
   int calls = 0;
   const auto count = [&](const fs::path&) {
     ++calls;
@@ -1035,13 +1068,11 @@ TEST(StateDirectoryPlan, ExtendedDrivePathClassifiesLikeTheOrdinaryOne) {
   EXPECT_EQ(classify_state_directory(extended / "absent").status,
             state_directory_status::missing);
   const fs::path link = sandbox.root() / "link";
-  if (make_junction(link, dir)) {
-    EXPECT_EQ(classify_state_directory(fs::path(L"\\\\?\\") /
-                                       fs::absolute(link)).status,
-              state_directory_status::reparse_point);
-  } else {
-    GTEST_SKIP() << "could not create the junction fixture";
-  }
+  ASSERT_TRUE(make_junction(link, dir))
+      << "the junction fixture could not be created";
+  EXPECT_EQ(classify_state_directory(fs::path(L"\\\\?\\") /
+                                     fs::absolute(link)).status,
+            state_directory_status::reparse_point);
 }
 #endif  // _WIN32
 
@@ -1070,9 +1101,8 @@ TEST(WindowStateSave, JunctionParentIsRejectedAndNothingIsWrittenThroughIt) {
   const fs::path real = sandbox.root() / "real";
   fs::create_directories(real);
   const fs::path link = sandbox.root() / "link";
-  if (!make_junction(link, real)) {
-    GTEST_SKIP() << "could not create a junction on this platform/runner";
-  }
+  ASSERT_TRUE(make_junction(link, real))
+      << "the junction fixture could not be created";
   const window::state_write_result result =
       write_window_state_file(link / "window_state.json", valid_state());
   EXPECT_EQ(result.outcome, window::state_write_outcome::directory_reparse_point);

@@ -544,6 +544,8 @@ struct local_free_guard {
   local_free_guard() = default;
   local_free_guard(const local_free_guard&) = delete;
   local_free_guard& operator=(const local_free_guard&) = delete;
+  local_free_guard(local_free_guard&&) = delete;
+  local_free_guard& operator=(local_free_guard&&) = delete;
   ~local_free_guard() {
     if (pointer != nullptr) {
       ::LocalFree(pointer);
@@ -556,6 +558,8 @@ struct handle_guard {
   handle_guard() = default;
   handle_guard(const handle_guard&) = delete;
   handle_guard& operator=(const handle_guard&) = delete;
+  handle_guard(handle_guard&&) = delete;
+  handle_guard& operator=(handle_guard&&) = delete;
   ~handle_guard() {
     if (handle != INVALID_HANDLE_VALUE && handle != nullptr) {
       ::CloseHandle(handle);

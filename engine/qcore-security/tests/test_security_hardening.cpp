@@ -4,10 +4,8 @@
 // integration tests run on Windows.
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -569,111 +567,6 @@ TEST(SecurityHardeningTest, SecureDataDirectoryIsInheritedByChildrenCreatedAfter
   assert_dacl_is_inherited_from_secured_parent(subdir, /*is_directory=*/true);
   assert_dacl_is_inherited_from_secured_parent(grandchild_file);
 }
-
-// REG-198: the measurement behind the register entry's argument, for a real
-// machine rather than a paragraph. Point QASSIMZ_PROFILE_AUDIT_DIR at a
-// populated profile (for example %LOCALAPPDATA%\QASSIMZ.Host\host\WebView2
-// after a session) and this walks every object under it and lists the ones
-// whose DACL does not carry the protected ACEs as inherited ACEs. Those are
-// the objects a creator made with its own security descriptor: the case
-// REG-198 does not cover, because such an object does not inherit and the walk
-// used to overwrite it on every teardown.
-//
-// Not part of CI and not a product feature: it skips unless the variable is
-// set. A failure here is a finding to read, not a build break.
-bool has_inherited_protected_ace(const std::filesystem::path& path) {
-  std::vector<std::uint8_t> expected_user_sid;
-  if (!get_current_user_sid(expected_user_sid)) {
-    return false;
-  }
-  PACL dacl = nullptr;
-  PSECURITY_DESCRIPTOR raw_sd = nullptr;
-  if (::GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT,
-                              DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl,
-                              nullptr, &raw_sd) != ERROR_SUCCESS) {
-    return false;  // unreadable is itself worth listing
-  }
-  local_free_guard sd_guard;
-  sd_guard.ptr = raw_sd;
-  if (dacl == nullptr) {
-    return false;  // a NULL DACL grants everyone: list it
-  }
-  ACL_SIZE_INFORMATION acl_info{};
-  if (::GetAclInformation(dacl, &acl_info, sizeof(acl_info),
-                          AclSizeInformation) == FALSE) {
-    return false;
-  }
-  for (DWORD i = 0; i < acl_info.AceCount; ++i) {
-    LPVOID ace_ptr = nullptr;
-    if (::GetAce(dacl, i, &ace_ptr) == FALSE) {
-      continue;
-    }
-    const auto* ace_header = static_cast<const ACE_HEADER*>(ace_ptr);
-    if (ace_header->AceType != ACCESS_ALLOWED_ACE_TYPE) {
-      continue;
-    }
-    if ((ace_header->AceFlags & INHERITED_ACE) == 0) {
-      continue;
-    }
-    const auto* allowed_ace = static_cast<const ACCESS_ALLOWED_ACE*>(ace_ptr);
-    if (allowed_ace->Mask != static_cast<ACCESS_MASK>(FILE_ALL_ACCESS)) {
-      continue;
-    }
-    auto* ace_sid = reinterpret_cast<PSID>(
-        const_cast<DWORD*>(&allowed_ace->SidStart));
-    if (::EqualSid(ace_sid, expected_user_sid.data()) != FALSE) {
-      return true;
-    }
-  }
-  return false;
-}
-
-TEST(SecurityHardeningTest, SecureDataDirectoryProfileInheritanceAudit) {
-  const char* audit_dir = std::getenv("QASSIMZ_PROFILE_AUDIT_DIR");
-  if (audit_dir == nullptr || *audit_dir == '\0') {
-    GTEST_SKIP() << "set QASSIMZ_PROFILE_AUDIT_DIR to a populated profile to run";
-  }
-  const std::filesystem::path root(audit_dir);
-  std::error_code ec;
-  ASSERT_TRUE(std::filesystem::is_directory(root, ec))
-      << "QASSIMZ_PROFILE_AUDIT_DIR is not a directory";
-
-  std::vector<std::string> offenders;
-  std::size_t scanned = 0;
-  std::filesystem::recursive_directory_iterator it(
-      root, std::filesystem::directory_options::skip_permission_denied, ec);
-  const std::filesystem::recursive_directory_iterator end;
-  while (it != end) {
-    const std::filesystem::path entry_path = it->path();
-    std::error_code entry_ec;
-    if (it->is_symlink(entry_ec)) {
-      it.disable_recursion_pending();
-    } else {
-      ++scanned;
-      if (!has_inherited_protected_ace(entry_path)) {
-        offenders.push_back(entry_path.string());
-      }
-    }
-    it.increment(ec);
-    if (ec) {
-      ec.clear();  // skip what cannot be enumerated rather than aborting
-    }
-  }
-
-  std::cout << "profile inheritance audit: scanned " << scanned
-            << " objects under " << root.string() << ", " << offenders.size()
-            << " without an inherited protected ACE\n";
-  for (std::size_t i = 0; i < offenders.size() && i < 50; ++i) {
-    std::cout << "  " << offenders[i] << "\n";
-  }
-  if (offenders.size() > 50) {
-    std::cout << "  ... " << (offenders.size() - 50) << " more\n";
-  }
-  EXPECT_TRUE(offenders.empty())
-      << "objects whose DACL does not carry the protected ACEs as inherited "
-         "ACEs: those are the ones REG-198 does not cover";
-}
-
 
 TEST(SecurityHardeningTest, SecureDataDirectoryUncAncestorPath) {
   // UNC paths start with a root name (\\server\share) that has no
