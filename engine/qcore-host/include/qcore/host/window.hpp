@@ -116,7 +116,6 @@ class window {
 
   void show();
   void hide();
-  // Saves the current window rect + maximized flag to
   // REG-197: what to write, as plain integers — no Windows type and no
   // HWND leaves this header (isolation rule, plan §2.1).
   struct state_to_save {
@@ -146,7 +145,7 @@ class window {
   // rather than to this one. Never throws.
   [[nodiscard]] state_to_save capture_state_to_save() noexcept;
   // REG-197: the write's outcome, returned rather than logged.
-  enum class state_write_outcome {
+  enum class state_write_outcome : std::uint8_t {
     written,
     nothing_to_write,       // no state file, or nothing valid to write
     directory_unavailable,  // secure_data_directory refused (code = qcore error)
@@ -303,6 +302,7 @@ class window {
 // touching anything the process is tearing down. It logs nothing; the caller
 // logs the result after the bound has returned or expired. Never throws.
 [[nodiscard]] window::state_write_result write_window_state_file(
-    std::filesystem::path state_file, window::state_to_save state) noexcept;
+    const std::filesystem::path& state_file,
+    window::state_to_save state) noexcept;
 
 }  // namespace qcore::host

@@ -261,6 +261,83 @@ void log_host(qcore::logging::level severity, const std::string& message,
                                          std::move(fields));
 }
 
+// REG-197: what one watchdog site tells the diagnostics, as named fields so
+// two adjacent strings cannot be passed in the wrong order. Every member is a
+// string literal or the step pointer the watchdog already stores (a literal),
+// so the bundle is trivially copyable and safe to copy into a detached helper.
+struct teardown_report {
+  const char* step;     // the teardown step that was running; may be null
+  const char* message;  // the fatal log line for this site
+  const char* context;  // where the site is, for the stderr fallback line
+};
+
+// REG-197: what a teardown watchdog does after it fires, as one noexcept
+// function, so the three watchdog actions cannot drift apart and none of them
+// can let an exception escape: the action runs on the watchdog thread and
+// its last step is TerminateProcess, which must be reached whatever the
+// diagnostics do.
+//
+// announce_teardown_failure runs on the bounded helper thread. The record is
+// written first and the fatal log second, so a logger that hangs on a lock
+// the stuck UI thread holds cannot lose the record. Everything the log needs
+// (the message, the field vector, the std::string) is built inside the try:
+// an allocation failure there costs the log line and nothing else.
+void announce_teardown_failure(const std::filesystem::path& record_path,
+                               const teardown_report& report) noexcept {
+  write_teardown_failure_record(record_path, report.step);
+  try {
+    log_host(qcore::logging::level::fatal, report.message,
+             {{"step", std::string(report.step != nullptr ? report.step
+                                                           : "<unknown>")}});
+    const qcore::result<void> flushed =
+        qcore::logging::logger::instance().flush();
+    static_cast<void>(flushed);  // best effort: termination follows
+  } catch (...) {
+    // The process is terminated either way. The return keeps the catch
+    // non-empty for bugprone-empty-catch.
+    return;
+  }
+}
+
+// The whole watchdog action. `clean_shutdown_done` is re-checked before
+// terminating so a clean exit that finished while the bounded work ran is
+// never killed. The callable handed to run_bounded owns its path by value:
+// the helper may be abandoned at the deadline and must not reach anything the
+// teardown destroys. Constructing that callable and starting the helper can
+// throw; if they do the diagnostics are skipped and the process is still
+// terminated, which is the one thing this function exists to guarantee.
+void terminate_after_teardown_failure(
+    const std::shared_ptr<std::atomic<bool>>& clean_shutdown_done,
+    const std::filesystem::path& record_path,
+    const teardown_report& report) noexcept {
+  if (clean_shutdown_done->load(std::memory_order_acquire)) {
+    return;
+  }
+  bool announced = false;
+  try {
+    announced = detail::run_bounded(
+        [record_path, report] {
+          announce_teardown_failure(record_path, report);
+        },
+        std::chrono::milliseconds(2000));
+  } catch (...) {
+    announced = false;
+  }
+  if (!announced) {
+    std::fprintf(stderr,
+                 "qcore-host: teardown watchdog bounded log/flush failed or "
+                 "timed out %s (step=%s)\n",
+                 report.context,
+                 report.step != nullptr ? report.step : "<unknown>");
+    std::fflush(stderr);
+  }
+  if (clean_shutdown_done->load(std::memory_order_acquire)) {
+    return;
+  }
+  TerminateProcess(GetCurrentProcess(),
+                   static_cast<UINT>(kExitTeardownFailure));
+}
+
 qcore::error host_error(int code, const std::string& message) {
   return qcore::make_error(code, message, kLogSource);
 }
@@ -398,34 +475,15 @@ host::~host() {
         teardown_failure_record_path(options_);
     detail::teardown_watchdog watchdog(
         options_.teardown_watchdog_deadline,
-        [clean_shutdown_done, teardown_record_path](const char* step) {
-          if (clean_shutdown_done->load(std::memory_order_acquire)) {
-            return;
-          }
-          const bool logged = detail::run_bounded(
-              [step, teardown_record_path] {
-                write_teardown_failure_record(teardown_record_path, step);
-                log_host(qcore::logging::level::fatal,
-                         "teardown watchdog fired in host destructor; "
-                         "terminating the process",
-                         {{"step", std::string(step)}});
-                const qcore::result<void> flushed =
-                    qcore::logging::logger::instance().flush();
-                (void)flushed;
-              },
-              std::chrono::milliseconds(2000));
-          if (!logged) {
-            std::fprintf(stderr,
-                         "qcore-host: teardown watchdog bounded log/flush "
-                         "failed or timed out in destructor (step=%s)\n",
-                         step != nullptr ? step : "<unknown>");
-            std::fflush(stderr);
-          }
-          if (clean_shutdown_done->load(std::memory_order_acquire)) {
-            return;
-          }
-          TerminateProcess(GetCurrentProcess(),
-                           static_cast<UINT>(kExitTeardownFailure));
+        [clean_shutdown_done, teardown_record_path](const char* step) noexcept {
+          terminate_after_teardown_failure(
+              clean_shutdown_done, teardown_record_path,
+              teardown_report{
+                  .step = step,
+                  .message =
+                      "teardown watchdog fired in host destructor; "
+                      "terminating the process",
+                  .context = "in destructor"});
         });
     static_cast<void>(watchdog.start());
     watchdog.set_step("worker-stop-destructor");
@@ -1683,34 +1741,15 @@ int host::run() {
         teardown_failure_record_path(options_);
     detail::teardown_watchdog watchdog(
         options_.teardown_watchdog_deadline,
-        [clean_shutdown_done, teardown_record_path](const char* step) {
-          if (clean_shutdown_done->load(std::memory_order_acquire)) {
-            return;
-          }
-          const bool logged = detail::run_bounded(
-              [step, teardown_record_path] {
-                write_teardown_failure_record(teardown_record_path, step);
-                log_host(qcore::logging::level::fatal,
-                         "teardown watchdog fired after the message "
-                         "loop; terminating the process",
-                         {{"step", std::string(step)}});
-                const qcore::result<void> flushed =
-                    qcore::logging::logger::instance().flush();
-                (void)flushed;
-              },
-              std::chrono::milliseconds(2000));
-          if (!logged) {
-            std::fprintf(stderr,
-                         "qcore-host: teardown watchdog bounded log/flush "
-                         "failed or timed out after loop (step=%s)\n",
-                         step != nullptr ? step : "<unknown>");
-            std::fflush(stderr);
-          }
-          if (clean_shutdown_done->load(std::memory_order_acquire)) {
-            return;
-          }
-          TerminateProcess(GetCurrentProcess(),
-                           static_cast<UINT>(kExitTeardownFailure));
+        [clean_shutdown_done, teardown_record_path](const char* step) noexcept {
+          terminate_after_teardown_failure(
+              clean_shutdown_done, teardown_record_path,
+              teardown_report{
+                  .step = step,
+                  .message =
+                      "teardown watchdog fired after the message loop; "
+                      "terminating the process",
+                  .context = "after loop"});
         });
     static_cast<void>(watchdog.start());
     watchdog.set_step("worker-stop-after-loop");
@@ -1957,39 +1996,15 @@ qcore::result<void> host::perform_shutdown() {
   auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
   detail::teardown_watchdog watchdog(
       options_.teardown_watchdog_deadline,
-      [clean_shutdown_done, teardown_record_path](const char* step) {
-        if (clean_shutdown_done->load(std::memory_order_acquire)) {
-          return;
-        }
-        // The record + log + flush are bounded: the stuck UI thread may
-        // hold the logger mutex, and a hung flush must never delay
-        // termination. run_bounded gives them 2s on a helper thread.
-        const bool logged = detail::run_bounded(
-            [step, teardown_record_path] {
-              write_teardown_failure_record(teardown_record_path, step);
-              log_host(qcore::logging::level::fatal,
-                       "teardown watchdog fired: teardown did not finish "
-                       "within the deadline; terminating the process",
-                       {{"step", std::string(step)}});
-              const qcore::result<void> flushed =
-                  qcore::logging::logger::instance().flush();
-              (void)flushed;  // best effort: termination follows
-            },
-            std::chrono::milliseconds(2000));
-        if (!logged) {
-          std::fprintf(stderr,
-                       "qcore-host: teardown watchdog bounded log/flush "
-                       "failed or timed out during shutdown (step=%s)\n",
-                       step != nullptr ? step : "<unknown>");
-          std::fflush(stderr);
-        }
-        // If clean shutdown finished while the bounded log/flush ran,
-        // abort hard termination so a clean exit is never killed.
-        if (clean_shutdown_done->load(std::memory_order_acquire)) {
-          return;
-        }
-        TerminateProcess(GetCurrentProcess(),
-                         static_cast<UINT>(kExitTeardownFailure));
+      [clean_shutdown_done, teardown_record_path](const char* step) noexcept {
+        terminate_after_teardown_failure(
+            clean_shutdown_done, teardown_record_path,
+            teardown_report{
+                .step = step,
+                .message =
+                    "teardown watchdog fired: teardown did not finish "
+                    "within the deadline; terminating the process",
+                .context = "during shutdown"});
       });
   if (!watchdog.start() && watchdog.arm_failed()) {
     log_host(qcore::logging::level::warning,

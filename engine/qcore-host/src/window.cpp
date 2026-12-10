@@ -1043,7 +1043,8 @@ window::state_to_save window::capture_state_to_save() noexcept {
 // already flushed is a use-after-free. The outcome goes back by value and the
 // caller logs it.
 window::state_write_result write_window_state_file(
-    std::filesystem::path state_file, window::state_to_save state) noexcept {
+    const std::filesystem::path& state_file,
+    window::state_to_save state) noexcept {
   // The outcome types are nested in window; at namespace scope they are
   // reachable only through it. These aliases keep the body reading the same
   // way it would inside the class.
