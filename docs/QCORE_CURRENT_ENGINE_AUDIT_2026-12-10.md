@@ -188,10 +188,14 @@ The following is a proposed execution order, not a claim that the work has alrea
 
 ## 7. Decisions and blockers
 
-The following decisions must not be silently inferred:
+### 7.1 Codec direction — owner decision recorded
 
-- **Codec dependency:** ORDER 65 Stage G explicitly requires an owner decision on FFmpeg 5.5 dynamic LGPL linking (or an alternative). No codec dependency should be added until this is recorded.
-- **GPU backend:** the architecture records this as deferred; choose the backend and licensing only after the CPU path and measured workload justify it.
+The owner has authorised proceeding with **FFmpeg 9.1 dynamically linked, LGPL-only build configuration**. The selected release is FFmpeg 9.1, not the previously mentioned FFmpeg 5.5 (which is not a published FFmpeg release in the official release list). The decision and implementation gates are recorded in `docs/decisions/ADR-001-MEDIA-CODEC-PLAYBACK.md`.
+
+This approval selects the architecture and licensing direction; it does **not** mean FFmpeg has been downloaded, built, linked, or shipped. The actual enabled components, third-party dependencies, LGPL replacement path, and patent/redistribution obligations still require verification. The built-in FFmpeg adapter will use a QCore-owned codec-provider contract rather than the current narrow third-party `.qplug` v1 importer ABI, whose frame descriptor cannot represent the full high-bit-depth/planar/HDR/audio/hardware-surface needs.
+
+The following decisions must not be silently inferred:
+- **GPU backend:** D3D11 is selected as the first Windows effect/compositor backend after a measured CPU baseline; D3D11VA is optional for hardware decode with mandatory software fallback. Implementation remains deferred until the decode/playback correctness path and CPU measurements justify it. No CUDA/OpenCL/Vulkan/DirectML backend is selected for v1.
 - **Audio scope:** choose the first product requirement and target output device before implementing a broad audio subsystem.
 - **Premiere project interoperability:** generated `.prproj` output remains unverified until opened and checked in the target Premiere version.
 - **Studio repository:** the private repository is not in the current GitHub installation; no edits were made to it.
@@ -200,7 +204,7 @@ The following decisions must not be silently inferred:
 
 At the audited ref, QASSIMZ Core is a strong **desktop/platform and media-document foundation**, with tested contracts and a successful 17-job CI run. It is not yet a complete video editor engine. The highest-priority missing path is:
 
-**real decoder → playback clock/scheduler → presentation → audio synchronization → executable timeline/render graph → save/reopen → encode/mux/export.**
+**FFmpeg 9.1 dynamic LGPL adapter → real decoder → playback clock/scheduler → presentation → audio synchronization → executable timeline/render graph → save/reopen → encode/mux/export.**
 
 The correct next move is to settle the codec decision and implement one real media path end to end, while keeping the UI shell and design system separate. No claim of Premiere parity, real-time speed, or production readiness is supported until those paths are implemented and tested.
 
