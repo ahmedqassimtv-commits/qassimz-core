@@ -88,7 +88,7 @@ Internal platform binaries (not user-facing products): `apps/qassimz-host`, `app
 
 ---
 
-## Engine Module Map (`engine/` — 19 Static Libraries)
+## Engine Module Map (`engine/` — 20 Static Libraries)
 
 | Band | Modules | Role |
 |---|---|---|
@@ -96,7 +96,7 @@ Internal platform binaries (not user-facing products): `apps/qassimz-host`, `app
 | **Band 01** | `qcore-logging`, `qcore-json`, `qcore-diagnostics` | Structured logging, strict JSON parsing, crash & health diagnostics |
 | **Band 02** | `qcore-security`, `qcore-storage` | Ed25519 verification (`libsodium`), DPAPI, rollback guard, `WinVerifyTrust`, SQLite WAL, atomic storage, SHA-256 cache |
 | **Band 03** | `qcore-ipc` | Hardened Named Pipe IPC, framing, PID/SID checks, session token auth |
-| **Band 04** | `qcore-image`, `qcore-color`, `qcore-doc`, `qcore-text`, `qcore-fonts`, `qcore-media`, `qcore-audio`, `qcore-video`, `qcore-project`, `qcore-interchange` | 10 format readers (PNG, JPEG, PSD/PSB, TIFF, OpenRaster, Paint.NET, Krita, XCF, SVG, PDF), 7 pixel formats, ICC v2/v4, Undo/Redo command stack, media/timeline/project contracts |
+| **Band 04** | `qcore-image`, `qcore-color`, `qcore-doc`, `qcore-text`, `qcore-fonts`, `qcore-media`, `qcore-audio`, `qcore-video`, `qcore-project`, `qcore-interchange`, `qcore-app` | 10 format readers (PNG, JPEG, PSD/PSB, TIFF, OpenRaster, Paint.NET, Krita, XCF, SVG, PDF), 7 pixel formats, ICC v2/v4, Undo/Redo command stack, media/timeline/project contracts, suite app registry (`qcore-app`: manifest validation, per-app paths) |
 | **Band 05** | `qcore-host`, `qcore-plugin` | Win32/WebView2 host shell runtime, sandboxed plugin host & contracts |
 | **Band 06** | `apps/*` | `fontdraft`, `qassimz-host`, `qassimz-ipc-worker`, `qassimz-smoke`, `webview-smoke` |
 
@@ -122,11 +122,26 @@ Additional repository directories: `packages/qassimz_qdt` (Python QDT container 
 ## What Exists Today vs. Active Engineering Gaps
 
 - **Implemented & Tested:** Hardened Win32/WebView2 host, isolated IPC worker, durable SQLite/atomic storage, security primitives, 10 image/document readers, ICC v2/v4 color parsing (CPU float32), `qcore-doc` Undo/Redo, `fontdraft` foundation, and 18-check cross-platform CI.
-- **Not Yet Implemented (Next Milestones):** Real media codec decoders (FFmpeg 9.1 LGPL dynamic build approved conceptually in `ADR-001`, not yet linked), playback clock/loop, WASAPI audio output, executable timeline & GPU render graph (`qcore-render`, `qcore-gpu`), video muxing/export, native document save, updater service, and CMake `install()`/`export()` packaging.
+- **Not Yet Implemented (Next Milestones):** Real media codec decoders (the recommended pick is a dynamically linked LGPL FFmpeg behind `qcore-codec`, ORDER 65 §5.5; the owner decision is still pending, see [`docs/adr/ADR-001-codec-boundary.md`](docs/adr/ADR-001-codec-boundary.md); nothing is linked yet), playback clock/loop, WASAPI audio output, executable timeline & GPU render graph (`qcore-render`, `qcore-gpu`), video muxing/export, native document save, updater service, and CMake `install()`/`export()` packaging.
 
 ---
 
 ## Build, Tests & CI
+
+### Building from a fresh clone
+
+vcpkg is a Git submodule pinned to the `builtin-baseline` in `vcpkg.json`; a plain `git clone` leaves `third_party/vcpkg` empty and the configure step fails. The commands CI runs on Linux:
+
+```bash
+git clone --recurse-submodules https://github.com/ahmedqassimtv-commits/qassimz-core
+cd qassimz-core            # already cloned without submodules? run: git submodule update --init third_party/vcpkg
+./third_party/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+cmake --preset linux-gcc-debug
+cmake --build --preset linux-gcc-debug
+ctest --preset linux-gcc-debug --output-on-failure
+```
+
+On Windows use `third_party/vcpkg/bootstrap-vcpkg.bat` and one of the `windows-msvc-*` presets. The first configure downloads and builds every vcpkg dependency (gtest, libsodium, sqlite3, zlib 1.4, WebView2 on Windows), so it needs network access and takes a while.
 
 Configure and build using CMake presets (`CMakePresets.json`) with Ninja and vcpkg:
 - **Windows:** `windows-msvc-debug`, `windows-msvc-release`, `windows-msvc-asan`, `windows-msvc-release-cxx23`, `windows-msvc-analyze`, `windows-msvc-clang-tidy`, `windows-msvc-release-prod`
