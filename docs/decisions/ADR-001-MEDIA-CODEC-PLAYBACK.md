@@ -1,13 +1,13 @@
 # ADR-001: Media codec and playback foundation
 
-**Status:** Accepted by project owner on 2026-12-10
+**Status:** Proposed. Owner decision pending. No owner decision has been recorded. See `docs/adr/ADR-001-codec-boundary.md` (added by PR #168) for the accurate status.
 **Scope:** Windows x64 first; portable public engine contracts
 **Applies to:** `qcore-codec`, `qcore-video`, `qcore-audio`, future `qcore-gpu`, host playback integration
-**Supersedes:** The unresolved owner-decision wording in ORDER 65 Stage G only. It does not rewrite the historical order or imply that implementation is complete.
+**Supersedes:** Nothing. An earlier version of this line claimed to supersede the unresolved owner-decision wording in ORDER 65 Stage G; no decision has been recorded, so that claim is withdrawn. The historical order stands unchanged and implementation is not complete.
 
 ## 1. Decision
 
-Proceed with **FFmpeg 9.1, dynamically linked, built and distributed as an LGPL-only configuration**, behind QASSIMZ-owned codec interfaces. The owner has authorized the direction. FFmpeg 5.5 is not a valid release target and is not selected.
+Proceed with **FFmpeg 9.1, dynamically linked, built and distributed as an LGPL-only configuration**, behind QASSIMZ-owned codec interfaces. No owner decision has been recorded: the direction below is a proposal awaiting the owner's decision, not an authorization. See `docs/adr/ADR-001-codec-boundary.md` (added by PR #168) for the accurate status. FFmpeg 5.5 is not a valid release target and is not selected.
 
 The official FFmpeg download page identifies 9.1 as the stable release dated 2026-11-20. FFmpeg's licence file states that the default codebase is LGPL v2.1-or-later, while optional GPL components are enabled explicitly and change the applicable licence. The actual configured build, enabled components, linked dependencies, and shipped binaries must still be audited before release.
 
@@ -112,4 +112,4 @@ FFmpeg is selected as the first broad media foundation because it provides separ
 - Adobe supported hardware-decoding codecs: https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html
 
 ---
-**Implementation state:** Decision accepted; no decoder or playback implementation is claimed by this document.
+**Implementation state:** Decision pending; no decoder or playback implementation is claimed by this document.
