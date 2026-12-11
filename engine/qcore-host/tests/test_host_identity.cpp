@@ -48,6 +48,11 @@ using qcore::host::host_options;
 using qcore::host::security_policy;
 using qcore::host::window_options;
 
+// ORDER F: startup waits sit clearly below the host's 20 s startup
+// deadline; the stall test waits for the deadline's verdict itself,
+// bounded by the same constant.
+constexpr int kStartupWaitSeconds = 15;
+
 // ---------------------------------------------------------------------------
 // Window identity: neutral title default, unset icon default.
 // ---------------------------------------------------------------------------
@@ -197,7 +202,8 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
     // always join-or-detach, then assert.
     std::string failure;
     const auto publish_deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        std::chrono::steady_clock::now() +
+        std::chrono::seconds(kStartupWaitSeconds);
     while (state->published.load(std::memory_order_acquire) == nullptr &&
            !state->create_failed.load(std::memory_order_acquire) &&
            std::chrono::steady_clock::now() < publish_deadline) {
@@ -208,12 +214,13 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
     if (state->create_failed.load(std::memory_order_acquire)) {
       failure = "host::create failed on the runner thread";
     } else if (host_instance == nullptr) {
-      failure = "host was not published within 20s";
+      failure = "host was not published within the startup wait (phase: create)";
     } else {
       // Request shutdown as soon as the lifecycle leaves `created`
       // (starting or running): either path must end the loop.
       const auto startup_deadline =
-          std::chrono::steady_clock::now() + std::chrono::seconds(20);
+          std::chrono::steady_clock::now() +
+        std::chrono::seconds(kStartupWaitSeconds);
       while (host_instance->current_state() ==
                  qcore::host::lifecycle_state::created &&
              std::chrono::steady_clock::now() < startup_deadline) {
@@ -221,7 +228,9 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
       }
       if (host_instance->current_state() ==
           qcore::host::lifecycle_state::created) {
-        failure = "lifecycle never left `created` within 20s";
+        failure = "lifecycle never left `created` within the startup wait (phase: startup); last startup hop: " +
+                  std::string(qcore::host::startup_hop_name(
+                      host_instance->startup_progress_for_test().last_hop));
       } else if (!host_instance->request_shutdown().has_value()) {
         failure = "request_shutdown failed";
       } else {
@@ -233,7 +242,7 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
         }
         if (state->exit_code.load(std::memory_order_acquire) == -1) {
           failure =
-              "run() did not return within 30s of request_shutdown; state=" +
+              "run() did not return within 30s of request_shutdown (phase: shutdown); state=" +
               std::string(qcore::host::lifecycle_state_name(
                   host_instance->current_state()));
         }
@@ -311,7 +320,7 @@ TEST(HostLifecycleWin32, DestroyDuringStartupOnOwningThread) {
   if (state->create_failed.load(std::memory_order_acquire)) {
     failure = "host::create failed on the runner thread";
   } else if (!state->finished.load(std::memory_order_acquire)) {
-    failure = "destroy did not complete within 30s";
+    failure = "destroy did not complete within 30s (phase: teardown)";
   }
   if (state->finished.load(std::memory_order_acquire)) {
     runner.join();
@@ -372,7 +381,8 @@ TEST(HostLifecycleWin32, TeardownStepRecordsNameEveryCoveredStep) {
   // above): record the first failure, always join-or-detach, then assert.
   std::string failure;
   const auto publish_deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(20);
+      std::chrono::steady_clock::now() +
+      std::chrono::seconds(kStartupWaitSeconds);
   while (state_ptr->published.load(std::memory_order_acquire) == nullptr &&
          !state_ptr->create_failed.load(std::memory_order_acquire) &&
          std::chrono::steady_clock::now() < publish_deadline) {
@@ -383,7 +393,7 @@ TEST(HostLifecycleWin32, TeardownStepRecordsNameEveryCoveredStep) {
   if (state_ptr->create_failed.load(std::memory_order_acquire)) {
     failure = "host::create failed on the runner thread";
   } else if (host_instance == nullptr) {
-    failure = "host was not published within 20s";
+    failure = "host was not published within the startup wait (phase: create)";
   } else if (!host_instance->request_shutdown().has_value()) {
     // Requested as soon as the host is published, while it is still in
     // `created`: create() has already recorded the UI thread as the owner, so
@@ -535,7 +545,7 @@ TEST(HostLifecycleWin32, BridgeShutdownDeliversReply) {
           },
           20) ||
       host_instance == nullptr) {
-    failure = "host was not published within 20s";
+    failure = "host was not published within the startup wait (phase: create)";
   } else if (!wait_until(
                  [&] {
                    return host_instance->current_state() ==
@@ -683,7 +693,7 @@ TEST(HostLifecycleWin32, DegradationBoxIsSingleAndShutdownClean) {
           },
           20) ||
       host_instance == nullptr) {
-    failure = "host was not published within 20s";
+    failure = "host was not published within the startup wait (phase: create)";
   } else if (!wait_until(
                  [&] {
                    return host_instance->current_state() ==
@@ -820,7 +830,7 @@ TEST(HostLifecycleWin32, DegradationDeliveryDefersShutdownUntilCallbackReturns) 
           },
           20) ||
       host_instance == nullptr) {
-    failure = "host was not published within 20s";
+    failure = "host was not published within the startup wait (phase: create)";
   } else if (!wait_until(
                  [&] {
                    return host_instance->current_state() ==
@@ -913,7 +923,7 @@ TEST(HostLifecycleWin32, StorageProbeFailureQueuesOneDegradation) {
           },
           20) ||
       host_instance == nullptr) {
-    failure = "host was not published within 20s";
+    failure = "host was not published within the startup wait (phase: create)";
   } else if (!wait_until(
                  [&] {
                    return host_instance->current_state() ==
@@ -1058,7 +1068,7 @@ TEST(HostLifecycleWin32,
           },
           20) ||
       host_instance == nullptr) {
-    failure = "host was not published within 20s";
+    failure = "host was not published within the startup wait (phase: create)";
   } else if (!wait_until(
                  [&] {
                    return host_instance->current_state() ==
@@ -1161,17 +1171,17 @@ TEST(HostLifecycleWin32, StalledStartupFailsAtDeadlineNamingTheHop) {
         return host_instance != nullptr ||
                state->create_failed.load(std::memory_order_acquire);
       },
-      20);
-  ASSERT_TRUE(published) << "host::create did not publish within 20s";
+      kStartupWaitSeconds);
+  ASSERT_TRUE(published) << "host::create did not publish within the startup wait (phase: create)";
   ASSERT_NE(host_instance, nullptr) << "host::create failed";
 
   // The deadline is 2 s; run() must end well inside the 30 s budget
   // with the startup-failure exit code, not by the test giving up.
   const bool exited = wait_for_state_deadline(
       [&] { return state->exit_code.load(std::memory_order_acquire) != -1; },
-      15);
+      kStartupWaitSeconds);
   ASSERT_TRUE(exited)
-      << "stalled startup did not end at its deadline within 15s; last hop: "
+      << "stalled startup did not end at its deadline within the startup wait (phase: startup); last hop: "
       << qcore::host::startup_hop_name(
              host_instance->startup_progress_for_test().last_hop);
   EXPECT_EQ(state->exit_code.load(std::memory_order_acquire),

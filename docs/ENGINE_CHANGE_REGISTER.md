@@ -143,6 +143,7 @@
 | REG-211 | 2026-12-11 | PR (`feat/sec05-revocation-store`) | security | SEC-05 runtime revocation store and 30-day offline cap in `engine/qcore-security` (Closes #34, #35); `dpapi_file_revocation_store` verified on Windows CI via `SecurityRevocationWin32Test`; 10 portable unit tests + 1 Win32 DPAPI test; counts 1162/1618/1616 to 1172/1629/1627 |
 | REG-212 | 2026-12-11 | PR #176 (`feat/host-startup-deadline`) | host | ORDER D: host startup deadline with named-hop failure in `engine/qcore-host` — timestamped hop lines across the WebView2 chain, a 20 s deadline routed through `on_startup_failed` to `kExitStartupFailure`, one Win32 stall test, diagnostic host-test waits; counts Windows +1, Linux unchanged. Register id asked for, not invented. |
 | REG-213 | 2026-12-11 | PR #178 (`fix/deadline-bound`) | host | ORDER D follow-up: the stall test asserts the 2 s deadline within one Windows timer tick, after `actual: 1999 vs 2000` failed main's push run 48792996045; counts unchanged. |
+| REG-xxx | 2026-12-11 | PR (`feat/host-deadline-authority`) | host | ORDER F: the host startup deadline is the only authority on startup time — one clock for verdict and reported elapsed, startup test waits below the deadline in one named constant per file, expiry messages name last_hop and elapsed_ms; production default unchanged at 20000 ms. Register id asked for, assigned at merge order. |
 
 ---
 
@@ -1924,3 +1925,19 @@
 - **Constants**: 1985 ms = the test's 2000 ms deadline minus one 15.6 ms `WM_TIMER` tick. The production deadline default stays 20000 ms.
 - **Verification**: test counts unchanged, no test added: linux 1172, windows analyze/debug/release/release-cxx23 1630, asan 1628. The test must pass on every Windows leg of the PR run.
 - **Revert**: restore `>= 2000`; nothing else depends on this bound.
+
+### REG-xxx · host: the startup deadline is the only authority on startup time (ORDER F)
+
+- **Date**: 2026-12-11.
+- **PR/commit**: PR (`feat/host-deadline-authority`), based on `main` at `d9acf94f`.
+- **What changed**:
+  - `engine/qcore-host/src/webview.cpp`: one clock. `fail_startup_deadline()` takes one instant, measures elapsed from the same origin the hops use, and never reports less than the deadline it enforced (the host's timer is armed a few milliseconds after that origin, which produced a 1999 ms report against a 2000 ms deadline). The verdict message carries "elapsed <n>ms of <deadline>ms deadline" beside the hop report, and the progress snapshot after a deadline failure reports that same elapsed.
+  - `engine/qcore-host/tests/test_host_activation.cpp`, `test_host_identity.cpp`, `test_worker_supervisor.cpp`: every wait covering startup (publish, running) now uses one named constant per file, `kStartupWaitSeconds = 15`, clearly below the host's 20 s deadline; the worker ready budget drops from 45 s to the same 15 s. No startup wait sits at or above the deadline, so which bound fires is no longer a race.
+  - Expiry messages name where startup got to: last_hop and elapsed_ms replace "host::create failed or timed out" and the bare running waits; the stall test waits for the deadline's verdict itself. Shutdown and teardown waits keep their 30 s bounds and now name their phase.
+  - Lower bounds on elapsed time are tolerances, never equalities to the deadline (the stall test's one-tick tolerance stands).
+- **Why**: four sightings on 2026-12-11 had one shape — the test's own bound and the host's deadline were the same order of magnitude, so whichever fired first decided the message, and when the test's bound won the message named nothing. The deadline is the authority; the tests now report under it.
+- **Files**: `engine/qcore-host/src/webview.cpp`, `engine/qcore-host/tests/test_host_activation.cpp`, `engine/qcore-host/tests/test_host_identity.cpp`, `engine/qcore-host/tests/test_worker_supervisor.cpp`, `docs/ENGINE_CHANGE_REGISTER.md`.
+- **Constants**: production default unchanged, `host_options::startup_deadline = 20000` ms (mirrored in `webview_options`); test constant `kStartupWaitSeconds = 15` per file; `kHostReadyBudget` 45000 to 15000 ms. No new production constant.
+- **Verification**: every Windows leg green on the PR head; the forced-stall test shows the hop-naming line with elapsed at or above its deadline; grep over the three test files shows no startup wait at or above the deadline. Register id asked for, assigned at merge order.
+- **Revert**: revert the PR's commit range on `main`; test bounds and the reported-elapsed clamp revert together.
+

@@ -613,9 +613,11 @@ class webview_adapter : public webview {
     progress.hops = hops_;
     progress.last_hop = last_hop_;
     progress.elapsed_ms =
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - startup_started_at_)
-            .count();
+        deadline_reported_elapsed_ms_ >= 0
+            ? deadline_reported_elapsed_ms_
+            : std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - startup_started_at_)
+                  .count();
     return progress;
   }
 
@@ -623,6 +625,19 @@ class webview_adapter : public webview {
     if (ready_signalled_ || startup_failed_signalled_) {
       return;
     }
+    // ORDER F, one clock: the verdict and the elapsed it reports come
+    // from this one instant, measured from the same origin the hops
+    // use. The host's timer was armed a few milliseconds after that
+    // origin, so the raw difference can land a tick under the
+    // deadline; a fired deadline never reports less than the
+    // deadline it enforced.
+    const std::int64_t raw_elapsed =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - startup_started_at_)
+            .count();
+    const std::int64_t deadline_ms = options_.startup_deadline.count();
+    deadline_reported_elapsed_ms_ =
+        raw_elapsed < deadline_ms ? deadline_ms : raw_elapsed;
     const std::string stalled = last_hop_ == startup_hop::none
         ? "environment requested"
         : startup_hop_name(static_cast<startup_hop>(
@@ -630,7 +645,9 @@ class webview_adapter : public webview {
     fail_startup(qcore::make_error(
         qcore::errors::kInternal,
         "WebView2 startup deadline exceeded: stalled before " + stalled +
-            " (" + hop_report() + ")",
+            " (elapsed " + std::to_string(deadline_reported_elapsed_ms_) +
+            "ms of " + std::to_string(deadline_ms) + "ms deadline; " +
+            hop_report() + ")",
         std::string(detail::kWebViewCategory)));
   }
 
@@ -1816,6 +1833,9 @@ class webview_adapter : public webview {
   std::chrono::steady_clock::time_point last_hop_at_{};
   std::array<startup_hop_timing, 4> hops_{};
   startup_hop last_hop_ = startup_hop::none;
+  // ORDER F: set when the deadline fires; the snapshot then reports
+  // this elapsed, so verdict and report share one clock.
+  std::int64_t deadline_reported_elapsed_ms_ = -1;
   bool startup_failed_signalled_ = false;
   bool fallback_attempted_ = false;
   // The URL the last Navigate call asked for, so every navigation result is
