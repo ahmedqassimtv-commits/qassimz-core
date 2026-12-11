@@ -36,13 +36,3 @@ set_tests_properties(spike-dcomp-webview PROPERTIES
   TIMEOUT 120
   RUN_SERIAL TRUE
 )
-
-# The CI runs ctest with --output-on-failure, so a passing test's stdout never
-# reaches the log - and the SPIKE-RESULT line is the whole deliverable of a
-# spike. Run the same binary once at build time so its measurement lands in the
-# build log next to the compile output.
-add_custom_command(TARGET spike-dcomp-webview POST_BUILD
-  COMMAND spike-dcomp-webview
-  COMMENT "Spike measurement: SPIKE-RESULT from spike-dcomp-webview"
-  VERBATIM
-)
