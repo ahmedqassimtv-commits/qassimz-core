@@ -21,6 +21,7 @@ using qcore::host::process_failure_kind;
 using qcore::host::recovery;
 using qcore::host::recovery_action;
 using qcore::host::security_policy;
+using qcore::host::startup_progress;
 using qcore::host::webview;
 using qcore::host::webview_bounds;
 
