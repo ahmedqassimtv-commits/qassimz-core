@@ -175,13 +175,13 @@ qcore::result<app_descriptor> parse_app_entry(const qcore::json::value& entry) {
   }
 
   app_descriptor desc;
-  desc.id = id.take_value();
-  desc.display_name = display_name.take_value();
+  desc.id = std::move(id).take_value();
+  desc.display_name = std::move(display_name).take_value();
   desc.category = category.value();
   desc.wave = static_cast<std::uint8_t>(wave_int.value());
   desc.maturity = maturity.value();
   desc.status = status.value();
-  desc.worker_profile = worker_profile.take_value();
+  desc.worker_profile = std::move(worker_profile).take_value();
 
   if (const qcore::json::value* adobe = entry.find("adobeEquivalent");
       adobe != nullptr) {
@@ -272,8 +272,8 @@ qcore::result<app_registry> app_registry::parse_manifest(
   }
 
   app_registry registry;
-  registry.schema_version_ = schema_version.take_value();
-  registry.suite_name_ = suite_name.take_value();
+  registry.schema_version_ = std::move(schema_version).take_value();
+  registry.suite_name_ = std::move(suite_name).take_value();
   registry.apps_.reserve(apps_field->as_array().size());
 
   std::unordered_set<std::string> seen_ids;
@@ -284,7 +284,7 @@ qcore::result<app_registry> app_registry::parse_manifest(
     if (!app_res.has_value()) {
       return qcore::result<app_registry>::err(app_res.error());
     }
-    auto desc = app_res.take_value();
+    auto desc = std::move(app_res).take_value();
     if (!seen_ids.insert(desc.id).second) {
       return qcore::result<app_registry>::err(
           make_invalid("duplicate app id in manifest: " + desc.id));
