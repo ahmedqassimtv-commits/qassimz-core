@@ -6,6 +6,7 @@ add_library(qcore-interchange STATIC
   src/otio_edl_fcproj.cpp
   src/qdproj.cpp
   src/prproj.cpp
+  src/evaluator.cpp
 )
 
 target_include_directories(qcore-interchange PUBLIC
@@ -42,6 +43,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_interchange_prproj.cpp
     tests/test_interchange_constructs.cpp
     tests/test_interchange_prproj_model.cpp
+    tests/test_interchange_evaluator.cpp
   )
   target_link_libraries(qcore-interchange-tests PRIVATE
     qcore-interchange
