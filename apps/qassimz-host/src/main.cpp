@@ -34,6 +34,7 @@
 #include "qcore/security/process_hardening.hpp"
 #include "qcore/storage/errors.hpp"
 
+#include "app_state.hpp"
 #include "association_win32.hpp"
 #include "command_line.hpp"
 #include "crash_notice.hpp"
@@ -602,6 +603,52 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
       qcore::logging::logger::instance().warning(
           "activation bridge handlers could not be registered",
           "qassimz.host.activation");
+    }
+  }
+  // app.get_state (UI-to-engine contract, APP-1): the Home screen's single
+  // snapshot of the application state. Every field is read from what the host
+  // already exposes - current_state(), storage_status(), worker_status() - so
+  // this adds a bridge type, not engine API. Empty payload validator, no
+  // throw, flat five-field object with no arrays (see app_state.hpp).
+  {
+    const auto registered_state = app_host->register_handler(
+        std::string(qassimz::host_app::kAppGetStateRequestType),
+        [host_cell](const qcore::host::json_value& /*payload*/) {
+          qassimz::host_app::app_state_snapshot snapshot;
+          try {
+            const qcore::host::host* const host_ptr = *host_cell;
+            if (host_ptr != nullptr) {
+              snapshot.lifecycle = std::string(
+                  qcore::host::lifecycle_state_name(host_ptr->current_state()));
+              const qcore::host::host_storage_status storage =
+                  host_ptr->storage_status();
+              snapshot.storage_enabled = storage.enabled;
+              snapshot.storage_degraded = storage.degraded;
+              snapshot.storage_notes =
+                  qassimz::host_app::join_storage_notes(storage.notes);
+              const qcore::host::host_worker_status worker =
+                  host_ptr->worker_status();
+              snapshot.worker_enabled = worker.enabled;
+              snapshot.worker_state = worker.state;
+              snapshot.worker_restart_count = worker.restart_count;
+              snapshot.worker_degraded = worker.degraded;
+              snapshot.worker_failure_reason = worker.failure_reason;
+              snapshot.worker_last_error = worker.last_error;
+              snapshot.worker_dropped_log_lines = worker.dropped_log_lines;
+            }
+          } catch (...) {
+            // No handler throws: a failed read leaves the snapshot at its
+            // defaults, whose lifecycle is the named "unknown" absence.
+            snapshot = qassimz::host_app::app_state_snapshot{};
+          }
+          return qcore::result<qcore::host::json_value>::ok(
+              qassimz::host_app::app_state_payload(snapshot));
+        },
+        qcore::host::validate_empty_payload);
+    if (!registered_state.has_value()) {
+      qcore::logging::logger::instance().warning(
+          "app.get_state could not be registered",
+          "qassimz.host.app_state");
     }
   }
   // REG-197: the previous exit. The teardown watchdog terminates the process

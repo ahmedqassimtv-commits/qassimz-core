@@ -5,6 +5,7 @@
 # stays Windows-only.
 find_package(GTest CONFIG REQUIRED)
 add_executable(qassimz-host-tests
+  test_app_state.cpp
   test_host_paths.cpp
   test_crash_notice.cpp
   test_command_line.cpp
@@ -12,6 +13,7 @@ add_executable(qassimz-host-tests
   test_protocol_url.cpp
   test_association_router.cpp
   test_document_open.cpp
+  ../src/app_state.cpp
   ../src/association_win32.cpp
   ../src/crash_notice.cpp
   ../src/command_line.cpp
@@ -44,8 +46,12 @@ if(WIN32)
 else()
   # On Linux qcore-host is not built; compile portable activation.cpp
   # directly (same pattern as engine/qcore-host/tests/CMakeLists.txt).
+  # bridge.cpp is portable too (pure protocol, no Win32), so the app.get_state
+  # dispatch test runs here against the real bridge instead of a stand-in.
   target_sources(qassimz-host-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/engine/qcore-host/src/activation.cpp
+    ${CMAKE_SOURCE_DIR}/engine/qcore-host/src/bridge.cpp
+    ${CMAKE_SOURCE_DIR}/engine/qcore-host/src/security.cpp
   )
   target_link_libraries(qassimz-host-tests PRIVATE
     qcore-base
