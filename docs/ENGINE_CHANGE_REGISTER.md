@@ -120,6 +120,7 @@
 | REG-203 | 2026-12-11 | PR (`fix/teardown-tail-watchdog`, on top of REG-201) | host teardown | The teardown tail after the message loop and the whole host destructor body now each run under one teardown watchdog, so a first Close of a webview that was never closed (the startup-abort path) has a deadline, and the three post-loop steps that had none (`webview_.reset()`, `storage_->shutdown()`, `CoUninitialize()`) are covered; `kStopDeadline` 10000 -> 6000 ms with a `static_assert` that refuses a value below grace + terminate + slack (6 s is exactly that sum), which moves 7 s of the 15 s watchdog budget to WebView2 Close instead of 3 s; one new test, Windows-only like the rest of the suite |
 | REG-204 | 2026-12-11 | PR (`test/teardown-step-records`, on top of REG-203) | host tests | The teardown step records are now asserted instead of argued: one Windows-only host test drives a real host through `run()` and the destructor and asserts, from the logger's ring buffer, the exact interleaved sequence of `teardown step started` and `teardown step completed` for the four post-loop steps and the three destructor steps, in order; the logger has no sink-registration API, so the ring is the capture path, and the entry says what that does and does not prove; Windows totals move by one, Linux unchanged |
 | REG-206 | 2026-12-11 | PR (`fix/count-gate-base-comparison`) | ci | The JUnit count gate now compares the branch against its base: a lowered expected count, a removed suite, or a deleted test source fails unless the PR's register row names the removal; failure lines name the file or suite with the base and branch numbers. Eight unit tests cover both cases, including a register-explained deletion. Counts unchanged |
+| REG-210 | 2026-12-11 | PR (`fix/count-gate-holes`) | ci | Two holes in the REG-206 base comparison closed: the gate's own unit tests now run in CI in the same jobs as the gate and fail the job, and a git diff that cannot run is a hard gate failure carrying the command's stderr instead of an empty deletion list. Two new unit tests cover the diff-failure cases. Counts unchanged |
 
 ---
 
@@ -1748,3 +1749,16 @@
 - **Files**: `.github/scripts/check_junit_counts.py`, `.github/scripts/test_check_junit_counts.py`, `.github/workflows/ci.yml`, `docs/ENGINE_CHANGE_REGISTER.md`.
 - **Constants**: no count changes; the manifest is untouched (Linux 1130, Windows 1581, ASan 1579 on this base). The id is REG-206: REG-202 is the qcore-gpu lane, REG-203 landed with the teardown tail fix, REG-204 is claimed by a teardown follow-up in another hand, and REG-205 by qcore-render — all ahead of this change in merge order.
 - **Verification**: the eight unit tests pass locally; run against the #162 branch tree the new comparison reports exactly the missing test file, and against the rebased GPU tree it reports nothing. The Windows and Linux gate steps on this PR's own run are the CI evidence.
+
+### REG-210 · ci: the count gate's own tests run in CI, and a broken diff fails loudly
+
+- **Date**: 2026-12-11.
+- **PR/commit**: branch `fix/count-gate-holes`, off `main` at `3aa277d`.
+- **What changed**:
+  - `.github/scripts/check_junit_counts.py`: `_git_deleted_paths` no longer returns an empty list when `git diff` fails. It raises with the command's exit code and stderr, and `check_against_base` turns that into a `base-diff` gate failure naming both refs — the same loud-failure shape the base-manifest read already had.
+  - `.github/scripts/test_check_junit_counts.py`: two new cases (ten total) — a diff against a nonexistent ref raises instead of returning an empty list, and a readable base with a bogus head ref surfaces as exactly one `base-diff` failure carrying the stderr text.
+  - `.github/workflows/ci.yml`: a `Count-gate unit tests (GATE-5)` step in each of the three jobs that run the gate, executing the unit tests with the job's own interpreter; a failing test fails the job before the gate step runs.
+- **Why**: both holes were the same kind — a check that passes when it should not. The unit tests existed but CI never ran them, so they proved nothing the day after they were written. And a `git diff` failure read as "no deleted files", which is the precise failure mode the base comparison was built to prevent: a gate whose measuring command broke would report a clean tree.
+- **Files**: `.github/scripts/check_junit_counts.py`, `.github/scripts/test_check_junit_counts.py`, `.github/workflows/ci.yml`, `docs/ENGINE_CHANGE_REGISTER.md`.
+- **Constants**: no count changes; the manifest is untouched. The id is REG-210, the next free at the moment this change started (205 render, 208 metadata, 209 docs, all ahead in the queue).
+- **Verification**: ten unit tests pass locally. Counts: no run yet for this head — the PR's own run is the authority and will be named with its run id and head sha.

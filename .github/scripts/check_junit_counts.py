@@ -147,7 +147,12 @@ def _git_deleted_paths(base_ref: str, head_ref: str) -> list[str]:
         capture_output=True, text=True,
     )
     if proc.returncode != 0:
-        return []
+        # A diff that cannot run proves nothing about deletions; passing
+        # here would be the exact failure this gate exists to prevent.
+        raise RuntimeError(
+            f"git diff {base_ref} {head_ref} failed "
+            f"(exit {proc.returncode}): {proc.stderr.strip()}"
+        )
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
@@ -246,10 +251,14 @@ def check_against_base(
         base_manifest = json.loads(base_text)
     except json.JSONDecodeError as exc:
         return [("base-manifest", base_ref, "valid JSON", str(exc))]
+    try:
+        deleted_paths = _git_deleted_paths(base_ref, head_ref)
+    except RuntimeError as exc:
+        return [("base-diff", f"{base_ref}..{head_ref}", "git diff succeeds", str(exc))]
     return compare_against_base(
         base_manifest,
         head_manifest,
-        _git_deleted_paths(base_ref, head_ref),
+        deleted_paths,
         _added_register_text(base_ref, head_ref),
     )
 

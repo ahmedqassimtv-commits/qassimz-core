@@ -105,6 +105,32 @@ class CompareAgainstBaseTest(unittest.TestCase):
         )
         self.assertEqual(len(failures), 1)
 
+    def test_failed_diff_is_a_hard_failure_not_an_empty_list(self) -> None:
+        # A git diff that cannot run (here: a ref that does not exist)
+        # must fail the gate with the command's stderr, never read as
+        # "no deleted files".
+        with self.assertRaises(RuntimeError) as ctx:
+            check_junit_counts._git_deleted_paths(
+                "refs/heads/does-not-exist-xyz", "HEAD"
+            )
+        self.assertIn("git diff", str(ctx.exception))
+        failures = check_junit_counts.check_against_base(
+            "refs/heads/does-not-exist-xyz", "HEAD", HEAD_SAME
+        )
+        # The base manifest read fails first for a bogus ref, which is
+        # also a hard failure; either way the gate must not pass.
+        self.assertTrue(failures)
+
+    def test_failed_diff_with_readable_base_manifest_fails(self) -> None:
+        # Base manifest readable (HEAD) but the head ref bogus: the diff
+        # failure must surface as a base-diff failure carrying stderr.
+        failures = check_junit_counts.check_against_base(
+            "HEAD", "refs/heads/does-not-exist-xyz", HEAD_SAME
+        )
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0][0], "base-diff")
+        self.assertIn("git diff", failures[0][3])
+
 
 if __name__ == "__main__":
     unittest.main()
