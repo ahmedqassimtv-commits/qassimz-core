@@ -4,7 +4,7 @@
 #pragma once
 
 #include <cstdint>
-#include <map>
+#include <utility>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -59,7 +59,8 @@ class xmp_packet {
   [[nodiscard]] std::optional<std::string> get_property(
       std::string_view key) const;
   bool remove_property(std::string_view key);
-  [[nodiscard]] const std::map<std::string, std::string, std::less<>>&
+  using property_list = std::vector<std::pair<std::string, std::string>>;
+[[nodiscard]] const property_list&
   properties() const noexcept {
     return properties_;
   }
@@ -72,7 +73,7 @@ class xmp_packet {
   std::uint8_t rating_ = 0;
   color_label label_ = color_label::none;
   std::vector<std::string> keywords_;
-  std::map<std::string, std::string, std::less<>> properties_;
+  property_list properties_;
 };
 
 }  // namespace qcore::metadata
