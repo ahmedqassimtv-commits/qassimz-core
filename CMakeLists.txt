@@ -139,6 +139,10 @@ add_subdirectory(engine/qcore-plugin)
 # qassimz-host executable. Other platforms skip them (Win32 + WebView2).
 if(WIN32)
   add_subdirectory(engine/qcore-host)
+  # Codec layer (Windows only for now): FFmpeg from vcpkg at the pinned
+  # baseline, GPL feature per the owner's 2026-12-11 decision. Decoding runs
+  # in the worker process, so the module sits beside the host that spawns it.
+  add_subdirectory(engine/qcore-codec)
   add_subdirectory(apps/qassimz-host)
   # Phase 4 Step 2 demo worker (Windows only: Named Pipes transport).
   add_subdirectory(apps/qassimz-ipc-worker)

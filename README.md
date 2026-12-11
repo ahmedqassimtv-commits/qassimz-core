@@ -90,7 +90,7 @@ Internal platform binaries (not user-facing products): `apps/qassimz-host`, `app
 
 ---
 
-## Engine Module Map (`engine/` — 25 Static Libraries)
+## Engine Module Map (`engine/` — 26 Static Libraries)
 
 | Band | Modules | Role |
 |---|---|---|

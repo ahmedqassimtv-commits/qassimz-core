@@ -146,6 +146,7 @@
 | REG-214 | 2026-12-11 | PR (`feat/host-deadline-authority`) | host | ORDER F: the host startup deadline is the only authority on startup time — one clock for verdict and reported elapsed, startup test waits below the deadline in one named constant per file, expiry messages name last_hop and elapsed_ms; production default unchanged at 20000 ms. Register id asked for, assigned at merge order. |
 | REG-215 | 2026-12-11 | PR (`spike/dcomp-webview`) | spike | SPIKE: Direct3D frame inside the WebView2 window via visual hosting (CompositionController + DirectComposition tree + swapchain-for-composition); separate spike target measuring fps, vsync and CPU per frame; no host behaviour change. Register id asked for. |
 | REG-216 | 2026-12-11 | PR (`fix/startup-wait-bounds`) | host | ORDER F correction: waits that expect `running` outlast the 20 s host deadline (25 s) so a stall reports the deadline's verdict, publication waits stay at 15 s; counts unchanged. |
+| REG-217 | 2026-12-11 | PR (`feat/ffmpeg-dependency`) | codec | ORDER: FFmpeg as a pinned vcpkg dependency with the GPL feature the owner chose, and `qcore-codec`, the Windows codec module that links it; no manual download step. Counts: Windows +3, Linux unchanged. |
 
 ---
 
@@ -1968,3 +1969,18 @@
 - **Constants**: `kStartupPublishSeconds = 15`, `kStartupRunningSeconds = 25` (host deadline 20000 ms plus 5 s of room to report), `kHostReadyBudget = 25000` ms.
 - **Verification**: test counts unchanged (no test added): linux 1172, windows 1633 with the codec module if it has merged, otherwise 1630, asan 1628. Every Windows leg green; a forced stall still prints the hop-naming line.
 - **Revert**: restore the single 15 s constant; nothing else depends on the split.
+### REG-217 · codec: FFmpeg as a pinned dependency, and the module that links it
+
+- **Date**: 2026-12-11.
+- **PR/commit**: PR (`feat/ffmpeg-dependency`), rebased onto `main` at `5c1a94c`.
+- **What changed**:
+  - `vcpkg.json`: `ffmpeg` added for Windows with the `gpl` feature on top of the port's default feature set (avcodec, avdevice, avfilter, avformat, swresample, swscale), pinned by an override to `9.1` and by the existing `builtin-baseline`; the port builds from source through vcpkg, so there is no manual download step.
+  - `engine/qcore-codec/` (new): `include/qcore/codec/ffmpeg.hpp` (the linked build: version, libavcodec major, licence, GPL flag), `src/ffmpeg.cpp`, `tests/test_ffmpeg.cpp`, and a CMake target that links `${FFMPEG_LIBRARIES}` PRIVATE so no libav type reaches a public header.
+  - Root `CMakeLists.txt`: the module is added under `if(WIN32)`, beside `qcore-host`, because the worker that will host decoding is Windows-only and the dependency is declared for Windows.
+  - `docs/ENGINE_API.md`: the library row. `README.md`: 25 static libraries becomes 26.
+  - `.github/scripts/expected_counts.json`: Windows reports 1634 (analyze, debug, release, release-cxx23), asan 1632; Linux unchanged at 1172.
+- **Why**: item 1 of the codec plan - a real, pinned, reproducible dependency before any decode code exists, so item 2 (MP4 + H.264 + AAC decode in the worker process) builds on a fixed foundation instead of a vendored copy. The GPL feature is the owner's decision of 2026-12-11: the product is not distributed for sale, so GPL components are acceptable, and the test asserts the GPL build is the one that linked rather than assuming it.
+- **Files**: `vcpkg.json`, `CMakeLists.txt`, `engine/qcore-codec/CMakeLists.txt`, `engine/qcore-codec/include/qcore/codec/ffmpeg.hpp`, `engine/qcore-codec/src/ffmpeg.cpp`, `engine/qcore-codec/tests/test_ffmpeg.cpp`, `docs/ENGINE_API.md`, `README.md`, `.github/scripts/expected_counts.json`, this register.
+- **Constants**: FFmpeg `9.1` (vcpkg override, baseline `ba33ef1a`); features `gpl` plus the port defaults; no other knobs, no local build flags.
+- **Verification**: two gtest cases on the Windows legs assert `av_version_info()` is non-empty, `LIBAVCODEC_VERSION_MAJOR > 0`, and that `avutil_license()` names the GPL - the licence decision is checked, not assumed. The MSVC PDB test is registered with the module. Count gates must read 1634/1634/1634/1634 Windows and 1632 asan with Linux at 1172.
+- **Revert**: revert the merge commit; `vcpkg.json` drops the dependency and the module directory goes with it, leaving counts back at 1631/1629/1172.
