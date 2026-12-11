@@ -18,6 +18,8 @@
 
 #include <gtest/gtest.h>
 
+#include "scoped_temp_tree.hpp"
+
 #include "qcore/error.hpp"
 #include "qcore/security/authenticode.hpp"
 #include "qcore/security/crypto.hpp"
@@ -228,11 +230,8 @@ struct auth_temp_dir {
     std::filesystem::create_directories(path, ec);
   }
   ~auth_temp_dir() noexcept {
-    try {
-      std::error_code ec;
-      std::filesystem::remove_all(path, ec);
-    } catch (...) {
-      std::fprintf(stderr, "auth_temp_dir: cleanup threw an exception\n");
+    if (!qcore::testing::remove_tree(path)) {
+      std::fprintf(stderr, "auth_temp_dir: cleanup did not complete\n");
     }
   }
   auth_temp_dir(const auth_temp_dir&) = delete;

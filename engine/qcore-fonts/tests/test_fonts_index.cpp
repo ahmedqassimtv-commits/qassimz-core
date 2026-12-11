@@ -9,6 +9,8 @@
 #include <string>
 #include <utility>
 
+#include "scoped_temp_tree.hpp"
+
 #include "qcore/fonts/errors.hpp"
 #include "qcore/fonts/index.hpp"
 #include "qcore/fonts/source.hpp"
@@ -49,18 +51,6 @@ using qcore::fonts::parse_index;
   return parsed.value();
 }
 
-void remove_tree(const std::filesystem::path& path) noexcept {
-  try {
-    std::error_code ec;
-    std::filesystem::remove_all(path, ec);
-  } catch (...) {
-    // Best-effort cleanup of a test directory: a failure here cannot change
-    // any assertion, and nothing may escape a noexcept function. The return
-    // keeps the catch non-empty for the analyzer.
-    return;
-  }
-}
-
 class temp_dir {
  public:
   temp_dir() {
@@ -70,7 +60,7 @@ class temp_dir {
     std::filesystem::remove_all(path_);
     std::filesystem::create_directories(path_);
   }
-  ~temp_dir() noexcept { remove_tree(path_); }
+  ~temp_dir() noexcept { static_cast<void>(qcore::testing::remove_tree(path_)); }
   temp_dir(const temp_dir&) = delete;
   temp_dir& operator=(const temp_dir&) = delete;
   temp_dir(temp_dir&&) = delete;

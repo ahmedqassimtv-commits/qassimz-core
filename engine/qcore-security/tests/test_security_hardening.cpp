@@ -13,6 +13,8 @@
 
 #include <gtest/gtest.h>
 
+#include "scoped_temp_tree.hpp"
+
 #include "qcore/error.hpp"
 #include "qcore/security/errors.hpp"
 #include "qcore/security/process_hardening.hpp"
@@ -169,11 +171,8 @@ struct temp_test_dir {
   }
 
   ~temp_test_dir() noexcept {
-    try {
-      std::error_code ec;
-      std::filesystem::remove_all(path, ec);
-    } catch (...) {
-      std::fprintf(stderr, "temp_test_dir: cleanup threw an exception\n");
+    if (!qcore::testing::remove_tree(path)) {
+      std::fprintf(stderr, "temp_test_dir: cleanup did not complete\n");
     }
   }
 

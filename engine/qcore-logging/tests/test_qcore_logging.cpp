@@ -11,6 +11,8 @@
 #include <thread>
 #include <vector>
 
+#include "scoped_temp_tree.hpp"
+
 #include "gtest/gtest.h"
 #include "qcore/logging.hpp"
 #include "qcore/memory_monitor.hpp"
@@ -48,14 +50,7 @@ class TempDir {
     EXPECT_FALSE(ec) << "could not create temp dir " << path_.string();
   }
 
-  ~TempDir() {
-    std::error_code ec;
-    try {
-      fs::remove_all(path_, ec);
-    } catch (...) {
-      ec.clear();
-    }
-  }
+  ~TempDir() noexcept { static_cast<void>(qcore::testing::remove_tree(path_)); }
 
   TempDir(const TempDir&) = delete;
   TempDir& operator=(const TempDir&) = delete;
