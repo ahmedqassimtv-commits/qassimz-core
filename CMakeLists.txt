@@ -98,6 +98,7 @@ add_subdirectory(engine/qcore-security)
 add_subdirectory(engine/qcore-diagnostics)
 add_subdirectory(engine/qcore-ipc)
 add_subdirectory(engine/qcore-json)
+add_subdirectory(engine/qcore-metadata)
 add_subdirectory(engine/qcore-app)
 add_subdirectory(engine/qcore-storage)
 add_subdirectory(engine/qcore-fonts)
@@ -106,6 +107,7 @@ add_subdirectory(engine/qcore-fonts)
 add_subdirectory(engine/qcore-image)
 add_subdirectory(engine/qcore-vector)
 add_subdirectory(engine/qcore-color)
+add_subdirectory(engine/qcore-render)
 # ORDER 65 item 1: the time base (ticks, rational rates, timecode, frame
 # descriptor). L3, portable. qcore-interchange re-exports the tick constant
 # from here, so this directory is added before it.
