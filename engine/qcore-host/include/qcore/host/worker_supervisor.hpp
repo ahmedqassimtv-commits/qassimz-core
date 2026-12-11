@@ -261,7 +261,19 @@ class worker_supervisor {
   // keeps the impl alive through shared ownership and exits at
   // its next stop check), and the worker remains bounded by the
   // job object's kill-on-close.
-  static constexpr std::chrono::milliseconds kStopDeadline{10000};
+  //
+  // REG-203 sizing (10000 -> 6000): the pump thread's own worst-case exit is
+  // kShutdownGrace (2 s) + kTerminateGrace (2 s) = 4 s, so 10 s left 6 s of
+  // pure slack inside a teardown whose whole budget is the host watchdog's
+  // 15 s. 6 s covers that 4 s and still leaves 2 s for the join itself. The
+  // ordered teardown's legitimate worst case is then bounded save (2 s) +
+  // this stop (6 s) = 8 s, which leaves 7 s of the 15 s for WebView2 Close,
+  // where the genuinely unbounded wait lives (it was 3 s at 10 s).
+  // The 15 s is not measured on any machine yet. If a legitimate teardown is
+  // ever observed near it, raise the watchdog to 20 s rather than shorten
+  // this bound again: it must stay above grace + terminate by construction,
+  // and the static_assert in worker_supervisor.cpp enforces that.
+  static constexpr std::chrono::milliseconds kStopDeadline{6000};
   // Order 52 / A-02: true only when qcore-host was compiled with
   // QASSIMZ_ALLOW_UNSIGNED_WORKER=ON (development override that
   // skips worker trust checks with a loud UNSIGNED warning). Defined
