@@ -84,10 +84,12 @@ target_link_libraries(qcore-host PRIVATE
 if(WIN32)
   # dwmapi: DWMWA_USE_IMMERSIVE_DARK_MODE (dark title bar, best-effort) —
   # used by window.cpp from Step 3 onward.
+  # advapi32: the read-only DACL check of an existing state directory
+  # (detail/state_directory.hpp) uses GetSecurityInfo and token SIDs.
   # shell32: SetCurrentProcessExplicitAppUserModelID (application
   # identity, Wave 2 item 4) + SHGetKnownFolderPath (user-data folder) —
   # used by host.cpp.
-  target_link_libraries(qcore-host PRIVATE dwmapi shell32)
+  target_link_libraries(qcore-host PRIVATE dwmapi shell32 advapi32)
 endif()
 
 qassimz_configure_target(qcore-host)

@@ -464,6 +464,129 @@ TEST(SecurityHardeningTest, SecureDataDirectoryReappliesDaclToChildren) {
                                              /*is_directory=*/false);
 }
 
+// REG-198: a child of a secured directory inherits the protected ACEs. The
+// child's own DACL is not SE_DACL_PROTECTED — it is auto-inherited — so this
+// checks the ACEs, their masks, their trustee set and their inherited flag,
+// and deliberately makes no claim about SE_DACL_PROTECTED. It says nothing
+// about objects whose creator supplied its own DACL: those do not inherit,
+// and that case is out of scope here on purpose.
+void assert_dacl_is_inherited_from_secured_parent(
+    const std::filesystem::path& path, const bool is_directory = false) {
+  std::vector<std::uint8_t> expected_user_sid;
+  if (!get_current_user_sid(expected_user_sid) || expected_user_sid.empty()) {
+    FAIL() << "could not read the current user SID";
+  }
+
+  SID_IDENTIFIER_AUTHORITY nt_authority = SECURITY_NT_AUTHORITY;
+  sid_guard system_sid;
+  if (::AllocateAndInitializeSid(&nt_authority, 1, SECURITY_LOCAL_SYSTEM_RID, 0,
+                                 0, 0, 0, 0, 0, 0, &system_sid.sid) == FALSE ||
+      system_sid.sid == nullptr) {
+    FAIL() << "could not build the SYSTEM SID";
+  }
+  sid_guard admins_sid;
+  if (::AllocateAndInitializeSid(&nt_authority, 2, SECURITY_BUILTIN_DOMAIN_RID,
+                                 DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0,
+                                 &admins_sid.sid) == FALSE ||
+      admins_sid.sid == nullptr) {
+    FAIL() << "could not build the Administrators SID";
+  }
+
+  PACL dacl = nullptr;
+  PSECURITY_DESCRIPTOR raw_sd = nullptr;
+  const DWORD status = ::GetNamedSecurityInfoW(
+      path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+      &dacl, nullptr, &raw_sd);
+  local_free_guard sd_guard;
+  sd_guard.ptr = raw_sd;
+  // Every out-pointer is checked with plain control flow before it is used:
+  // the analysis pass does not follow an ASSERT-only guard, so a null DACL or
+  // ACE would be reported as a dereference instead of as a failed test.
+  if (status != static_cast<DWORD>(ERROR_SUCCESS)) {
+    FAIL() << "GetNamedSecurityInfoW failed with error " << status;
+  }
+  if (raw_sd == nullptr) {
+    FAIL() << "the path has no security descriptor";
+  }
+  if (dacl == nullptr) {
+    FAIL() << "the path has no DACL";
+  }
+
+  ACL_SIZE_INFORMATION acl_info{};
+  if (::GetAclInformation(dacl, &acl_info, sizeof(acl_info),
+                          AclSizeInformation) == FALSE) {
+    FAIL() << "GetAclInformation failed";
+  }
+  if (acl_info.AceCount < 1) {
+    FAIL() << "the DACL has no ACEs";
+  }
+
+  bool saw_user = false;
+  bool saw_system = false;
+  bool saw_admins = false;
+  for (DWORD i = 0; i < acl_info.AceCount; ++i) {
+    LPVOID ace_ptr = nullptr;
+    if (::GetAce(dacl, i, &ace_ptr) == FALSE || ace_ptr == nullptr) {
+      FAIL() << "GetAce returned no ACE for index " << i;
+    }
+    const auto* ace_header = static_cast<const ACE_HEADER*>(ace_ptr);
+    EXPECT_EQ(ace_header->AceType, ACCESS_ALLOWED_ACE_TYPE);
+    // The ACE came from the parent, not from this object's own security
+    // descriptor. Without this flag the DACL was set explicitly somewhere.
+    EXPECT_NE(ace_header->AceFlags & INHERITED_ACE, 0);
+    if (!is_directory) {
+      EXPECT_EQ(ace_header->AceFlags & CONTAINER_INHERIT_ACE, 0);
+    }
+
+    auto* allowed_ace = static_cast<ACCESS_ALLOWED_ACE*>(ace_ptr);
+    EXPECT_EQ(allowed_ace->Mask, static_cast<ACCESS_MASK>(FILE_ALL_ACCESS));
+    PSID ace_sid = &allowed_ace->SidStart;
+    const bool is_user = ::EqualSid(ace_sid, expected_user_sid.data()) != FALSE;
+    const bool is_system = ::EqualSid(ace_sid, system_sid.sid) != FALSE;
+    const bool is_admins = ::EqualSid(ace_sid, admins_sid.sid) != FALSE;
+    EXPECT_TRUE(is_user || is_system || is_admins)
+        << "unexpected SID inherited by a child of a secured directory";
+    saw_user = saw_user || is_user;
+    saw_system = saw_system || is_system;
+    saw_admins = saw_admins || is_admins;
+  }
+
+  EXPECT_TRUE(saw_user);
+  EXPECT_TRUE(saw_system);
+  EXPECT_TRUE(saw_admins);
+}
+
+TEST(SecurityHardeningTest, SecureDataDirectoryIsInheritedByChildrenCreatedAfter) {
+  // REG-198: the window-state save no longer re-secures the subtree on every
+  // save, so the protection of everything created under a secured directory
+  // rests on inheritance alone. That property had never been asserted. This
+  // creates the objects after secure_data_directory() and checks the DACLs
+  // they ended up with.
+  temp_test_dir scratch(L"qcore-data-dir-inherit-");
+  const std::filesystem::path dir = scratch.path / "data";
+  ASSERT_TRUE(secure_data_directory(dir).has_value());
+
+  const std::filesystem::path child_file = dir / "child.txt";
+  {
+    std::ofstream out(child_file);
+    ASSERT_TRUE(out.is_open());
+    out << "inherited";
+  }
+  const std::filesystem::path subdir = dir / "sub";
+  std::error_code create_error;
+  ASSERT_TRUE(std::filesystem::create_directory(subdir, create_error));
+  const std::filesystem::path grandchild_file = subdir / "leaf.txt";
+  {
+    std::ofstream out(grandchild_file);
+    ASSERT_TRUE(out.is_open());
+    out << "inherited";
+  }
+
+  assert_dacl_is_inherited_from_secured_parent(child_file);
+  assert_dacl_is_inherited_from_secured_parent(subdir, /*is_directory=*/true);
+  assert_dacl_is_inherited_from_secured_parent(grandchild_file);
+}
+
 TEST(SecurityHardeningTest, SecureDataDirectoryUncAncestorPath) {
   // UNC paths start with a root name (\\server\share) that has no
   // root directory of its own: ancestor verification must skip that

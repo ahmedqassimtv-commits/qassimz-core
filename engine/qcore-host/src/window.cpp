@@ -63,6 +63,7 @@
 //     and an empty callback is never invoked.
 
 #include "detail/log_best_effort.hpp"
+#include "detail/state_directory.hpp"
 #include "detail/utf8.hpp"
 #include "detail/webview2_include.hpp"
 #include "detail/window_geometry.hpp"
@@ -1057,15 +1058,32 @@ window::state_write_result write_window_state_file(
     const detail::window_state to_write{state.x, state.y, state.width,
                                         state.height, state.maximized};
     // Atomic best-effort write (Step 4, note 3): temp file + replace, so a
-    // crash mid-write can never corrupt the last good state. The parent
-    // directory is created best-effort first (the host creates it when it
-    // creates the WebView2 folder, but an explicit webview.user_data_folder
-    // override skips that creation).
-    const qcore::result<void> dir_secured =
-        qcore::security::secure_data_directory(state_file.parent_path());
-    if (!dir_secured.has_value()) {
-      return state_write_result{state_write_outcome::directory_unavailable,
-                                dir_secured.error().code};
+    // crash mid-write can never corrupt the last good state.
+    // REG-198: this function does not create or secure the parent directory.
+    // It runs on the teardown path under a deadline, and securing a directory
+    // walks everything under it (secure_data_directory ends in a recursive
+    // DACL rewrite), which is where the teardown watchdog fired. Even an
+    // exists-then-secure guard is not safe here: the directory can appear
+    // between the check and the call, and the walk then runs at shutdown on
+    // a directory this code did not create. host::create() makes and secures
+    // the directory at start, so a missing parent here means that did not
+    // happen, and the save is skipped with an accurate outcome.
+    const detail::state_directory_result directory =
+        detail::classify_state_directory(state_file.parent_path());
+    switch (directory.status) {
+      case detail::state_directory_status::present:
+        break;
+      case detail::state_directory_status::missing:
+        return state_write_result{state_write_outcome::directory_missing, 0};
+      case detail::state_directory_status::not_a_directory:
+        return state_write_result{
+            state_write_outcome::directory_not_a_directory, 0};
+      case detail::state_directory_status::reparse_point:
+        return state_write_result{
+            state_write_outcome::directory_reparse_point, 0};
+      case detail::state_directory_status::query_failed:
+        return state_write_result{state_write_outcome::directory_query_failed,
+                                  directory.code};
     }
     std::filesystem::path tmp_file = state_file;
     tmp_file += ".tmp";
