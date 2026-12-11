@@ -447,22 +447,39 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 int main() {
-  CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  Spike spike;
-  WNDCLASSW wc{};
-  wc.lpfnWndProc = wnd_proc;
-  wc.hInstance = GetModuleHandleW(nullptr);
-  wc.lpszClassName = L"SpikeDCompWebView";
-  RegisterClassW(&wc);
-  spike.window = CreateWindowExW(
-      0, wc.lpszClassName, L"D3D in WebView2 spike", WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, kWindowWidth, kWindowHeight, nullptr,
-      nullptr, wc.hInstance, nullptr);
-  if (spike.window == nullptr) {
-    std::printf("SPIKE-FAIL CreateWindow\n");
+  // bugprone-exception-escape: report a failure rather than terminate, since a
+  // spike that dies silently answers nothing.
+  try {
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(com)) {
+      std::printf("SPIKE-FAIL CoInitializeEx hr=0x%08lx\n",
+                  static_cast<unsigned long>(com));
+      return 1;
+    }
+    Spike spike;
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = wnd_proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"SpikeDCompWebView";
+    RegisterClassW(&wc);
+    spike.window = CreateWindowExW(
+        0, wc.lpszClassName, L"D3D in WebView2 spike", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, kWindowWidth, kWindowHeight, nullptr,
+        nullptr, wc.hInstance, nullptr);
+    if (spike.window == nullptr) {
+      std::printf("SPIKE-FAIL CreateWindow\n");
+      return 1;
+    }
+    g_spike = &spike;
+    ShowWindow(spike.window, SW_SHOW);
+    const int exit_code = spike.run();
+    // Clear the file-scope pointer before `spike` leaves scope, so the window
+    // procedure can never reach a dead object (clang-analyzer
+    // stack-address-escape).
+    g_spike = nullptr;
+    return exit_code;
+  } catch (...) {
+    std::printf("SPIKE-FAIL exception escaped main\n");
     return 1;
   }
-  g_spike = &spike;
-  ShowWindow(spike.window, SW_SHOW);
-  return spike.run();
 }
