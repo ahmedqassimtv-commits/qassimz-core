@@ -11,7 +11,8 @@
 //
 // This proves a mechanism; it builds no UI and changes no host behaviour.
 
-#define NOMINMAX
+// NOMINMAX and WIN32_LEAN_AND_MEAN come from the compile line
+// (qassimz_configure_target); defining them here again is C4005 under /WX.
 #include <windows.h>
 
 #include <d3d11.h>
@@ -19,6 +20,7 @@
 #include <dcomp.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
+#include <wrl/event.h>
 #include <wrl/implements.h>
 
 #include <WebView2.h>
@@ -102,30 +104,40 @@ bool create_d3d() {
                            levels, 2, D3D11_SDK_VERSION, &g_device, nullptr,
                            &g_context);
   }
-  if (!check(hr, "D3D11CreateDevice")) return false;
+  if (!check(hr, "D3D11CreateDevice")) {
+    return false;
+  }
 
   ComPtr<IDXGIDevice> dxgi_device;
-  if (!check(g_device.As(&dxgi_device), "IDXGIDevice")) return false;
+  if (!check(g_device.As(&dxgi_device), "IDXGIDevice")) {
+    return false;
+  }
   if (!check(DCompositionCreateDevice(dxgi_device.Get(),
                                       IID_PPV_ARGS(&g_dcomp)),
-             "DCompositionCreateDevice"))
+             "DCompositionCreateDevice")) {
     return false;
+  }
   if (!check(g_dcomp->CreateTargetForHwnd(g_window, TRUE, &g_target),
-             "CreateTargetForHwnd"))
+             "CreateTargetForHwnd")) {
     return false;
-  if (!check(g_dcomp->CreateVisual(&g_root_visual), "CreateVisual root"))
+  }
+  if (!check(g_dcomp->CreateVisual(&g_root_visual), "CreateVisual root")) {
     return false;
-  if (!check(g_dcomp->CreateVisual(&g_web_visual), "CreateVisual web"))
+  }
+  if (!check(g_dcomp->CreateVisual(&g_web_visual), "CreateVisual web")) {
     return false;
-  if (!check(g_dcomp->CreateVisual(&g_d3d_visual), "CreateVisual d3d"))
+  }
+  if (!check(g_dcomp->CreateVisual(&g_d3d_visual), "CreateVisual d3d")) {
     return false;
+  }
   g_root_visual->AddVisual(g_web_visual.Get(), FALSE, nullptr);
   g_root_visual->AddVisual(g_d3d_visual.Get(), TRUE, g_web_visual.Get());
   g_target->SetRoot(g_root_visual.Get());
 
   ComPtr<IDXGIFactory2> factory;
-  if (!check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "DXGIFactory"))
+  if (!check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "DXGIFactory")) {
     return false;
+  }
   DXGI_SWAP_CHAIN_DESC1 desc{};
   desc.Width = static_cast<UINT>(g_video_rect.right - g_video_rect.left);
   desc.Height = static_cast<UINT>(g_video_rect.bottom - g_video_rect.top);
@@ -137,19 +149,23 @@ bool create_d3d() {
   desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
   if (!check(factory->CreateSwapChainForComposition(
                  g_device.Get(), &desc, nullptr, &g_swapchain),
-             "CreateSwapChainForComposition"))
+             "CreateSwapChainForComposition")) {
     return false;
-  if (!check(g_d3d_visual->SetContent(g_swapchain.Get()), "SetContent"))
+  }
+  if (!check(g_d3d_visual->SetContent(g_swapchain.Get()), "SetContent")) {
     return false;
+  }
   g_d3d_visual->SetOffsetX(static_cast<float>(g_video_rect.left));
   g_d3d_visual->SetOffsetY(static_cast<float>(g_video_rect.top));
 
   ComPtr<ID3D11Texture2D> back;
-  if (!check(g_swapchain->GetBuffer(0, IID_PPV_ARGS(&back)), "GetBuffer"))
+  if (!check(g_swapchain->GetBuffer(0, IID_PPV_ARGS(&back)), "GetBuffer")) {
     return false;
+  }
   if (!check(g_device->CreateRenderTargetView(back.Get(), nullptr, &g_rtv),
-             "CreateRenderTargetView"))
+             "CreateRenderTargetView")) {
     return false;
+  }
 
   const char* vs_src =
       "struct VSOut{float4 pos:SV_Position;float2 uv:TEXCOORD0;};"
@@ -162,13 +178,15 @@ bool create_d3d() {
   if (!check(D3DCompile(vs_src, std::string(vs_src).size(), nullptr,
                         nullptr, nullptr, "main", "vs_4_0", 0, 0, &vs_blob,
                         &err),
-             "D3DCompile vs"))
+             "D3DCompile vs")) {
     return false;
+  }
   if (!check(D3DCompile(ps_src, std::string(ps_src).size(), nullptr,
                         nullptr, nullptr, "main", "ps_4_0", 0, 0, &ps_blob,
                         &err),
-             "D3DCompile ps"))
+             "D3DCompile ps")) {
     return false;
+  }
   g_device->CreateVertexShader(vs_blob->GetBufferPointer(),
                                vs_blob->GetBufferSize(), nullptr, &g_vs);
   g_device->CreatePixelShader(ps_blob->GetBufferPointer(),
@@ -182,8 +200,9 @@ bool create_d3d() {
                                          vs_blob->GetBufferPointer(),
                                          vs_blob->GetBufferSize(),
                                          &g_layout),
-             "CreateInputLayout"))
+             "CreateInputLayout")) {
     return false;
+  }
   g_dcomp->Commit();
   return true;
 }
@@ -239,7 +258,9 @@ void render_frame(double t_seconds) {
 }
 
 void query_rect() {
-  if (!g_webview) return;
+  if (!g_webview) {
+    return;
+  }
   g_webview->ExecuteScript(
       L"(()=>{const r=document.getElementById('stage')"
       L".getBoundingClientRect();return [r.left,r.top,r.width,r.height]"
@@ -248,8 +269,8 @@ void query_rect() {
           [](HRESULT, LPCWSTR result) -> HRESULT {
             if (result != nullptr) {
               int l = 0, t = 0, w = 0, h = 0;
-              if (std::swscanf(result, L"\"%d,%d,%d,%d\"", &l, &t, &w, &h) ==
-                  4) {
+              if (swscanf_s(result, L"\"%d,%d,%d,%d\"", &l, &t, &w,
+                           &h) == 4) {
                 g_video_rect = {l, t, l + w, t + h};
                 g_rect_known = true;
                 g_d3d_visual->SetOffsetX(static_cast<float>(l));
@@ -263,16 +284,20 @@ void query_rect() {
 }
 
 HRESULT on_controller_created(HRESULT hr, ICoreWebView2Controller* controller) {
-  if (!check(hr, "CreateCoreWebView2Controller")) return S_OK;
+  if (!check(hr, "CreateCoreWebView2Controller")) {
+    return S_OK;
+  }
   g_controller = controller;
   ComPtr<ICoreWebView2CompositionController> comp;
   if (!check(controller->QueryInterface(IID_PPV_ARGS(&comp)),
-             "QueryInterface CompositionController"))
+             "QueryInterface CompositionController")) {
     return S_OK;
+  }
   g_composition_controller = comp;
   if (!check(comp->put_RootVisualTarget(g_web_visual.Get()),
-             "put_RootVisualTarget"))
+             "put_RootVisualTarget")) {
     return S_OK;
+  }
   RECT bounds{0, 0, kWindowWidth, kWindowHeight};
   g_controller->put_Bounds(bounds);
   g_controller->get_CoreWebView2(&g_webview);
@@ -294,10 +319,13 @@ HRESULT on_controller_created(HRESULT hr, ICoreWebView2Controller* controller) {
 }
 
 HRESULT on_environment_created(HRESULT hr, ICoreWebView2Environment* env) {
-  if (!check(hr, "CreateCoreWebView2Environment")) return S_OK;
-  ComPtr<ICoreWebView2Environment3> env3;
-  if (!check(env->QueryInterface(IID_PPV_ARGS(&env3)), "Environment3"))
+  if (!check(hr, "CreateCoreWebView2Environment")) {
     return S_OK;
+  }
+  ComPtr<ICoreWebView2Environment3> env3;
+  if (!check(env->QueryInterface(IID_PPV_ARGS(&env3)), "Environment3")) {
+    return S_OK;
+  }
   return env3->CreateCoreWebView2CompositionController(
       g_window,
       Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
@@ -328,73 +356,88 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 int main() {
-  QueryPerformanceFrequency(&g_qpc_freq);
-  CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  WNDCLASSW wc{};
-  wc.lpfnWndProc = wnd_proc;
-  wc.hInstance = GetModuleHandleW(nullptr);
-  wc.lpszClassName = L"SpikeDCompWebView";
-  RegisterClassW(&wc);
-  g_window = CreateWindowExW(0, wc.lpszClassName, L"D3D in WebView2 spike",
-                             WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                             kWindowWidth, kWindowHeight, nullptr, nullptr,
-                             wc.hInstance, nullptr);
-  if (g_window == nullptr) {
-    std::printf("SPIKE-FAIL CreateWindow\n");
-    return 1;
-  }
-  ShowWindow(g_window, SW_SHOW);
-  if (!create_d3d()) return 1;
-
-  HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
-      nullptr, nullptr, nullptr,
-      Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-          [](HRESULT e, ICoreWebView2Environment* env) -> HRESULT {
-            return on_environment_created(e, env);
-          })
-          .Get());
-  if (!check(hr, "CreateCoreWebView2EnvironmentWithOptions")) return 1;
-
-  LARGE_INTEGER run_start{};
-  QueryPerformanceCounter(&run_start);
-  bool running = true;
-  while (running) {
-    MSG msg{};
-    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-      if (msg.message == WM_QUIT) running = false;
-      TranslateMessage(&msg);
-      DispatchMessageW(&msg);
+  try {
+    QueryPerformanceFrequency(&g_qpc_freq);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = wnd_proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"SpikeDCompWebView";
+    RegisterClassW(&wc);
+    g_window = CreateWindowExW(0, wc.lpszClassName, L"D3D in WebView2 spike",
+                               WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                               kWindowWidth, kWindowHeight, nullptr, nullptr,
+                               wc.hInstance, nullptr);
+    if (g_window == nullptr) {
+      std::printf("SPIKE-FAIL CreateWindow\n");
+      return 1;
     }
-    LARGE_INTEGER now{};
-    QueryPerformanceCounter(&now);
-    const double elapsed_s = qpc_ms(run_start, now) / 1000.0;
-    if (g_navigation_done) {
-      render_frame(elapsed_s);
+    ShowWindow(g_window, SW_SHOW);
+    if (!create_d3d()) {
+      return 1;
     }
-    if (elapsed_s >= kRunSeconds) break;
-    if (!g_navigation_done) Sleep(5);
-  }
 
-  LARGE_INTEGER run_end{};
-  QueryPerformanceCounter(&run_end);
-  const double total_s = qpc_ms(run_start, run_end) / 1000.0;
-  const double fps =
-      g_frames > 0 ? static_cast<double>(g_frames) / total_s : 0.0;
-  const double cpu_ms = g_frames > 0 ? g_cpu_ms_total / g_frames : 0.0;
-  const double present_ms =
-      g_frames > 0 ? g_present_ms_total / g_frames : 0.0;
-  std::printf(
-      "SPIKE-RESULT navigation=%d rect_known=%d frames=%llu fps=%.2f "
-      "cpu_ms_per_frame=%.3f present_ms_per_frame=%.3f vsync=Present(1,0)\n",
-      g_navigation_done ? 1 : 0, g_rect_known ? 1 : 0,
-      static_cast<unsigned long long>(g_frames), fps, cpu_ms, present_ms);
-  if (!g_navigation_done || g_frames == 0) {
+    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
+        nullptr, nullptr, nullptr,
+        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+            [](HRESULT e, ICoreWebView2Environment* env) -> HRESULT {
+              return on_environment_created(e, env);
+            })
+            .Get());
+    if (!check(hr, "CreateCoreWebView2EnvironmentWithOptions")) {
+      return 1;
+    }
+
+    LARGE_INTEGER run_start{};
+    QueryPerformanceCounter(&run_start);
+    bool running = true;
+    while (running) {
+      MSG msg{};
+      while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) running = false;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+      }
+      LARGE_INTEGER now{};
+      QueryPerformanceCounter(&now);
+      const double elapsed_s = qpc_ms(run_start, now) / 1000.0;
+      if (g_navigation_done) {
+        render_frame(elapsed_s);
+      }
+      if (elapsed_s >= kRunSeconds) {
+        break;
+      }
+      if (!g_navigation_done) Sleep(5);
+    }
+
+    LARGE_INTEGER run_end{};
+    QueryPerformanceCounter(&run_end);
+    const double total_s = qpc_ms(run_start, run_end) / 1000.0;
+    const double fps =
+        g_frames > 0 ? static_cast<double>(g_frames) / total_s : 0.0;
+    const double cpu_ms =
+        g_frames > 0 ? g_cpu_ms_total / static_cast<double>(g_frames) : 0.0;
+    const double present_ms =
+        g_frames > 0 ? g_present_ms_total / static_cast<double>(g_frames) : 0.0;
     std::printf(
-        "SPIKE-FAIL visual hosting did not present frames "
-        "(navigation=%d frames=%llu)\n",
-        g_navigation_done ? 1 : 0,
-        static_cast<unsigned long long>(g_frames));
+        "SPIKE-RESULT navigation=%d rect_known=%d frames=%llu fps=%.2f "
+        "cpu_ms_per_frame=%.3f present_ms_per_frame=%.3f vsync=Present(1,0)\n",
+        g_navigation_done ? 1 : 0, g_rect_known ? 1 : 0,
+        static_cast<unsigned long long>(g_frames), fps, cpu_ms, present_ms);
+    if (!g_navigation_done || g_frames == 0) {
+      std::printf(
+          "SPIKE-FAIL visual hosting did not present frames "
+          "(navigation=%d frames=%llu)\n",
+          g_navigation_done ? 1 : 0,
+          static_cast<unsigned long long>(g_frames));
+      return 1;
+    }
+    return 0;
+  } catch (...) {
+    // bugprone-exception-escape: the spike must report a number or fail
+    // loudly, never terminate on an escaping exception (std::wstring and
+    // ComPtr both allocate).
+    std::printf("SPIKE-FAIL exception escaped main\n");
     return 1;
   }
-  return 0;
 }
