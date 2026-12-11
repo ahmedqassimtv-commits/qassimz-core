@@ -38,6 +38,7 @@
 //     missing · 4 browser-process failure). No raw exit-code literal
 //     appears in this file.
 #include "detail/log_best_effort.hpp"
+#include "detail/state_directory.hpp"
 #include "detail/utf8.hpp"
 #include "detail/webview2_include.hpp"
 #include "teardown_watchdog.hpp"
@@ -217,11 +218,16 @@ void write_teardown_failure_record(const std::filesystem::path* record_path,
   }
   try {
     const std::filesystem::path& path = *record_path;
-    // The directory is created by the save that may never have finished (a
-    // watchdog that fires at save_state fires before the walk that creates
-    // it), so the record cannot assume it exists.
-    std::error_code directory_error;
-    std::filesystem::create_directories(path.parent_path(), directory_error);
+    // REG-198: this does not create the directory: one made here, on the
+    // termination path, would not be secured. host::create() provisions it
+    // at start; if it is missing the record is simply not written. Write only
+    // into a parent that is a real directory with no junction or symlink on
+    // the way to it, the same boundary the save applies. The check is
+    // non-recursive and touches no host member and no logger.
+    if (detail::classify_state_directory(path.parent_path()).status !=
+        detail::state_directory_status::present) {
+      return;
+    }
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) {
       return;
@@ -885,6 +891,10 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // opens centered at the default size — the failure must not fail
   // startup (and an explicit webview.user_data_folder override must
   // not newly fail either).
+  // Explicit (embedder-supplied) or derived by the host below: the REG-198
+  // existing-directory check applies to the derived path only.
+  const bool state_file_explicit =
+      instance->options_.window.state_file.has_value();
   if (!instance->options_.window.state_file.has_value()) {
     wil::unique_cotaskmem_string local_app_data;
     const HRESULT folder_hr = SHGetKnownFolderPath(
@@ -912,11 +922,81 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
                {{"error", buffer}});
     }
   }
-  // REG-197: freeze the watchdog's record path from the finished options. It
-  // is the only place it is built and nothing below changes
-  // options_.window.state_file, so the cached path cannot disagree with the
-  // configuration it describes. A host that fails create() before this line
-  // has a null path: its watchdog still terminates, it just writes no record.
+  // REG-198: provision the window-state directory here, at start, so neither
+  // the teardown save nor the teardown record has to. The directory is made
+  // and secured under a temporary sibling name and renamed into place
+  // (provision_state_directory), so the final path never holds a directory
+  // that is not secured: a failure at any step leaves nothing there, and the
+  // next run sees a missing directory and tries again instead of trusting a
+  // leftover. Only what this call made is removed, with a non-recursive
+  // remove. A directory that already exists, however it got there, is never
+  // passed to secure_data_directory (which walks everything under it). A
+  // junction or symlink on the path is rejected, as secure_data_directory
+  // rejected it before.
+  // Not fail-closed, unlike the WebView2 folder: the state is window geometry.
+  // On failure startup continues with window-state persistence OFF for this
+  // run: state_file is cleared before window::create reads it and before any
+  // save or teardown-record path is derived, and nothing later re-derives it,
+  // so there is no fallback path to a default. The two cached paths built right after this block (REG-197) are made from the options as they stand after the reset, so persistence off means both are null. The cost: no teardown record is
+  // written for the run, and a record left by an earlier run is not consumed
+  // (take_teardown_failure_record needs the path) until a run that has one.
+  if (instance->options_.window.state_file.has_value() &&
+      !instance->options_.window.state_file->parent_path().empty()) {
+    const std::filesystem::path state_dir =
+        instance->options_.window.state_file->parent_path();
+    const detail::provision_result provisioned =
+        detail::provision_state_directory(
+            state_dir,
+            [](const std::filesystem::path& directory) {
+              return qcore::security::secure_data_directory(directory);
+            },
+            detail::provisioning_token());
+    if (provisioned.outcome != detail::provision_outcome::already_present &&
+        provisioned.outcome !=
+            detail::provision_outcome::created_and_secured) {
+      log_host(qcore::logging::level::warning,
+               "failed to provision the window-state directory; window "
+               "state will not be saved",
+               {{"path", detail::path_to_utf8(state_dir)
+                             .value_or("<unrepresentable path>")},
+                {"outcome", detail::provision_outcome_name(
+                                provisioned.outcome)},
+                {"code", std::to_string(provisioned.code)},
+                {"temporary_left",
+                 provisioned.temporary_left ? "true" : "false"}});
+      instance->options_.window.state_file.reset();
+    } else if (provisioned.outcome ==
+                   detail::provision_outcome::already_present &&
+               detail::should_check_state_directory(state_file_explicit)) {
+      // An existing DERIVED directory is accepted as it is, never modified;
+      // nothing repairs it now, so it must be verifiably private or the run
+      // goes without window-state persistence. Read-only, start-up only,
+      // before either path cache is built. An explicit embedder path is not
+      // checked: its permissions are the embedder's policy.
+      const detail::directory_policy_verdict verdict =
+          detail::check_existing_state_directory(state_dir);
+      if (!detail::persistence_allowed(state_file_explicit, verdict)) {
+        log_host(qcore::logging::level::warning,
+                 "the existing window-state directory is not verifiably "
+                 "private; window geometry and the teardown record are "
+                 "disabled for this run until its permissions can be "
+                 "verified. The host does not change the directory",
+                 {{"path", detail::path_to_utf8(state_dir)
+                               .value_or("<unrepresentable path>")},
+                  {"verdict",
+                   detail::directory_policy_verdict_name(verdict)}});
+        instance->options_.window.state_file.reset();
+      }
+    }
+  }
+  // REG-197: freeze the watchdog's record path and the state-save path from
+  // the finished options. This line is AFTER the REG-198 provisioning above,
+  // which may reset window.state_file, so neither cached path can describe a
+  // state file that was cleared; it is the only place they are built and
+  // nothing below changes options_.window.state_file, so they cannot disagree
+  // with the configuration they describe. A host that fails create() before
+  // this line has both null: its watchdog still terminates, it just writes no
+  // record and saves nothing.
   instance->teardown_record_path_ =
       make_teardown_record_path(instance->options_);
   instance->window_state_path_ = make_window_state_path(instance->options_);
@@ -2152,8 +2232,17 @@ qcore::result<void> host::perform_shutdown() {
     }
     const char* reason = "unknown";
     switch (outcome.outcome) {
-      case state_write_outcome::directory_unavailable:
-        reason = "directory_unavailable";
+      case state_write_outcome::directory_missing:
+        reason = "directory_missing";
+        break;
+      case state_write_outcome::directory_not_a_directory:
+        reason = "directory_not_a_directory";
+        break;
+      case state_write_outcome::directory_reparse_point:
+        reason = "directory_reparse_point";
+        break;
+      case state_write_outcome::directory_query_failed:
+        reason = "directory_query_failed";
         break;
       case state_write_outcome::temp_open_failed:
         reason = "temp_open_failed";
