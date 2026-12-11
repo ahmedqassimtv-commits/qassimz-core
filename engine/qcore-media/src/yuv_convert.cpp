@@ -113,7 +113,7 @@ struct validated_pair {
 [[nodiscard]] result<validated_pair> validate_conversion_io(
     const conversion_io& io, bool expect_src_rgba) {
   if (io.src == nullptr || io.dst == nullptr) {
-    return result<validated_pair>::err(media_error(
+    return result<validated_pair>::err(detail::media_error(
         errors::kInvalidArgument, "conversion source or destination is null"));
   }
   const frame_desc& src = *io.src;
@@ -121,23 +121,23 @@ struct validated_pair {
 
   if (expect_src_rgba) {
     if (src.format != pixel_format::rgba8) {
-      return result<validated_pair>::err(media_error(
+      return result<validated_pair>::err(detail::media_error(
           errors::kUnsupportedPixelFormat,
           "RGBA-to-YUV source format must be rgba8"));
     }
     if (!is_yuv_format(dst.format)) {
-      return result<validated_pair>::err(media_error(
+      return result<validated_pair>::err(detail::media_error(
           errors::kUnsupportedPixelFormat,
           "RGBA-to-YUV destination format must be i420, nv12, or uyvy"));
     }
   } else {
     if (!is_yuv_format(src.format)) {
-      return result<validated_pair>::err(media_error(
+      return result<validated_pair>::err(detail::media_error(
           errors::kUnsupportedPixelFormat,
           "YUV-to-RGBA source format must be i420, nv12, or uyvy"));
     }
     if (dst.format != pixel_format::rgba8) {
-      return result<validated_pair>::err(media_error(
+      return result<validated_pair>::err(detail::media_error(
           errors::kUnsupportedPixelFormat,
           "YUV-to-RGBA destination format must be rgba8"));
     }
@@ -150,7 +150,7 @@ struct validated_pair {
       .stride = src.stride,
   });
   if (!src_layout_res.has_value()) {
-    return result<validated_pair>::err(std::move(src_layout_res).take_error());
+    return result<validated_pair>::err(src_layout_res.error());
   }
   auto dst_layout_res = compute_frame_layout(frame_shape_spec{
       .format = dst.format,
@@ -159,11 +159,11 @@ struct validated_pair {
       .stride = dst.stride,
   });
   if (!dst_layout_res.has_value()) {
-    return result<validated_pair>::err(std::move(dst_layout_res).take_error());
+    return result<validated_pair>::err(dst_layout_res.error());
   }
 
   if (src.width != dst.width || src.height != dst.height) {
-    return result<validated_pair>::err(media_error(
+    return result<validated_pair>::err(detail::media_error(
         errors::kDimensionMismatch,
         "source (" + std::to_string(src.width) + "x" +
             std::to_string(src.height) + ") and destination (" +
@@ -171,23 +171,23 @@ struct validated_pair {
             ") dimensions do not match"));
   }
   if (src.data == nullptr || dst.data == nullptr) {
-    return result<validated_pair>::err(media_error(
+    return result<validated_pair>::err(detail::media_error(
         errors::kInvalidArgument, "frame data pointer is null"));
   }
   const frame_layout src_layout = src_layout_res.value();
   const frame_layout dst_layout = dst_layout_res.value();
   if (src.data_bytes < src_layout.total_bytes) {
-    return result<validated_pair>::err(media_error(
+    return result<validated_pair>::err(detail::media_error(
         errors::kBufferTooSmall, "source buffer smaller than required bytes"));
   }
   if (dst.data_bytes < dst_layout.total_bytes) {
-    return result<validated_pair>::err(media_error(
+    return result<validated_pair>::err(detail::media_error(
         errors::kBufferTooSmall,
         "destination buffer smaller than required bytes"));
   }
   if (buffers_overlap(src, src_layout.total_bytes, dst,
                       dst_layout.total_bytes)) {
-    return result<validated_pair>::err(media_error(
+    return result<validated_pair>::err(detail::media_error(
         errors::kInvalidArgument,
         "source and destination buffers must not overlap"));
   }
@@ -217,7 +217,7 @@ void store_rgba8_pixel(std::uint8_t* row, std::uint32_t x,
 result<void> convert_rgba8_to_yuv_bt709_limited(const conversion_io& io) {
   auto valid = validate_conversion_io(io, true);
   if (!valid.has_value()) {
-    return result<void>::err(std::move(valid).take_error());
+    return result<void>::err(valid.error());
   }
   const frame_desc& src = *io.src;
   const frame_desc& dst = *io.dst;
@@ -303,7 +303,7 @@ result<void> convert_rgba8_to_yuv_bt709_limited(const conversion_io& io) {
 result<void> convert_yuv_bt709_limited_to_rgba8(const conversion_io& io) {
   auto valid = validate_conversion_io(io, false);
   if (!valid.has_value()) {
-    return result<void>::err(std::move(valid).take_error());
+    return result<void>::err(valid.error());
   }
   const frame_desc& src = *io.src;
   const frame_desc& dst = *io.dst;
