@@ -29,8 +29,10 @@
 #include <chrono>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "qcore/host/host.hpp"
+#include "qcore/logging.hpp"
 #include "qcore/host/security.hpp"
 #include "qcore/host/storage_runtime.hpp"
 #include "qcore/host/webview.hpp"
@@ -317,6 +319,169 @@ TEST(HostLifecycleWin32, DestroyDuringStartupOnOwningThread) {
     runner.detach();
   }
   ASSERT_TRUE(failure.empty()) << failure;
+}
+
+// REG-204: the step records of the post-loop tail and of the destructor body,
+// asserted rather than argued from the source. Every record the host writes
+// goes through qcore::logging::logger::instance(), which keeps its recent
+// records in a ring buffer, and recent_breadcrumbs() is the only capture path
+// the logger exposes (there is no sink-registration API). This is the same
+// path test_host_activation.cpp already reads records through.
+//
+// The assertion is the exact interleaved sequence: each of the four post-loop
+// steps and each of the three destructor steps reports "teardown step started"
+// and then "teardown step completed", in that order. A step that never returns
+// logs only its start, so the completed half also proves none of them was
+// killed. Order is the whole point: the records have to show the tail running
+// before the destructor body, and the destructor body running webview close
+// before the window release.
+TEST(HostLifecycleWin32, TeardownStepRecordsNameEveryCoveredStep) {
+  struct state {
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<bool> create_failed{false};
+    std::atomic<bool> finished{false};
+    std::atomic<int> exit_code{-1};
+  };
+  auto state_ptr = std::make_shared<state>();
+  std::thread runner([state_ptr] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHost";
+    // Own profile, like the lifecycle tests above: this test must not contend
+    // for a WebView2 user-data folder another cycle is still winding down.
+    options.webview.user_data_folder =
+        std::filesystem::temp_directory_path() /
+        "qassimz-testhost-teardown-records";
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      state_ptr->create_failed.store(true, std::memory_order_release);
+      state_ptr->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto host_instance = std::move(created).take_value();
+    state_ptr->published.store(host_instance.get(),
+                               std::memory_order_release);
+    state_ptr->exit_code.store(host_instance->run(),
+                               std::memory_order_release);
+    // The destructor steps run here, on the thread that owned the message
+    // loop, which is the order apps/qassimz-host/src/main.cpp uses.
+    host_instance.reset();
+    state_ptr->finished.store(true, std::memory_order_release);
+  });
+
+  // No ASSERT before the thread is joined or detached (same rule as the tests
+  // above): record the first failure, always join-or-detach, then assert.
+  std::string failure;
+  const auto publish_deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  while (state_ptr->published.load(std::memory_order_acquire) == nullptr &&
+         !state_ptr->create_failed.load(std::memory_order_acquire) &&
+         std::chrono::steady_clock::now() < publish_deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  qcore::host::host* const host_instance =
+      state_ptr->published.load(std::memory_order_acquire);
+  if (state_ptr->create_failed.load(std::memory_order_acquire)) {
+    failure = "host::create failed on the runner thread";
+  } else if (host_instance == nullptr) {
+    failure = "host was not published within 20s";
+  } else if (!host_instance->request_shutdown().has_value()) {
+    // Requested as soon as the host is published, while it is still in
+    // `created`: create() has already recorded the UI thread as the owner, so
+    // the request marshals instead of running inline here, and run()'s
+    // loop-entry latch turns it into the startup-abort path, which is the path
+    // where the webview was never closed. That is the case REG-203 exists for.
+    failure = "request_shutdown failed";
+  } else {
+    const auto exit_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (state_ptr->exit_code.load(std::memory_order_acquire) == -1 &&
+           std::chrono::steady_clock::now() < exit_deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    if (state_ptr->exit_code.load(std::memory_order_acquire) == -1) {
+      failure = "run() did not return within 30s of request_shutdown";
+    } else {
+      const auto destroy_deadline =
+          std::chrono::steady_clock::now() + std::chrono::seconds(15);
+      while (!state_ptr->finished.load(std::memory_order_acquire) &&
+             std::chrono::steady_clock::now() < destroy_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      if (!state_ptr->finished.load(std::memory_order_acquire)) {
+        failure = "the destructor did not finish within 15s of run() returning";
+      }
+    }
+  }
+  if (state_ptr->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    runner.detach();
+  }
+  ASSERT_TRUE(failure.empty()) << failure;
+  ASSERT_NE(state_ptr->exit_code.load(std::memory_order_acquire), -1)
+      << "run() never returned";
+
+  std::vector<std::string> observed;
+  std::vector<std::string> observed_steps;
+  for (const auto& record :
+       qcore::logging::logger::instance().recent_breadcrumbs(256)) {
+    if (record.message != "teardown step started" &&
+        record.message != "teardown step completed") {
+      continue;
+    }
+    std::string step;
+    for (const auto& field : record.fields) {
+      if (field.key == "step") {
+        step = field.value;
+      }
+    }
+    observed.push_back(record.message + " " + step);
+    observed_steps.push_back(step);
+  }
+  const std::vector<std::string> expected = {
+      "teardown step started worker_stop_after_loop",
+      "teardown step completed worker_stop_after_loop",
+      "teardown step started webview_reset_after_loop",
+      "teardown step completed webview_reset_after_loop",
+      "teardown step started storage_shutdown_after_loop",
+      "teardown step completed storage_shutdown_after_loop",
+      "teardown step started com_uninitialize_after_loop",
+      "teardown step completed com_uninitialize_after_loop",
+      "teardown step started worker_stop_destructor",
+      "teardown step completed worker_stop_destructor",
+      "teardown step started webview_close_destructor",
+      "teardown step completed webview_close_destructor",
+      "teardown step started window_release_destructor",
+      "teardown step completed window_release_destructor",
+  };
+  // Exactly fourteen, not at least fourteen. The ordered shutdown path writes
+  // its own teardown step records (save_state, kill_timer, worker_stop,
+  // webview_close, window_reset), so a larger count means this run went
+  // through perform_shutdown() instead of the startup-abort path, and the test
+  // would otherwise pass while proving nothing about the path it claims.
+  ASSERT_EQ(observed.size(), expected.size())
+      << "expected exactly the fourteen records of the post-loop tail and the "
+         "destructor body; a larger count means the ordered shutdown path ran "
+         "too, and this test is supposed to reach the tail through the "
+         "startup-abort path";
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    SCOPED_TRACE(i);
+    EXPECT_EQ(observed[i], expected[i]);
+  }
+  // The same check from the other direction, so a failure says which ordered
+  // step appeared rather than only that the count moved. Whole step names are
+  // compared, never prefixes: webview_close_destructor contains
+  // "webview_close", so a substring search here would fail on a record this
+  // test expects.
+  for (const std::string ordered_step :
+       {"save_state", "webview_close", "window_reset"}) {
+    for (const auto& step : observed_steps) {
+      EXPECT_NE(step, ordered_step)
+          << "the ordered shutdown path ran in this test; it must reach the "
+             "tail through the startup-abort path, where the webview was never "
+             "closed";
+    }
+  }
 }
 #endif
 

@@ -96,6 +96,19 @@ constexpr std::chrono::milliseconds kConnectSlice{250};
 constexpr std::chrono::milliseconds kPumpSlice{50};
 constexpr std::chrono::milliseconds kShutdownGrace{2000};
 constexpr std::chrono::milliseconds kTerminateGrace{2000};
+// REG-203: the bounded join in stop() (worker_supervisor::kStopDeadline) must
+// not fall below the pump thread's own worst-case exit plus the slack the join
+// itself needs, or stop() would report a timeout on a shutdown that was still
+// making legitimate progress. Equality is the intended outcome: 6 s is exactly
+// 2 s of grace plus 2 s of terminate plus 2 s of slack. An edit that shortens
+// the deadline below that sum fails here, at compile time, in every Windows
+// build rather than as a field timeout. This file is inside the Windows-only
+// qcore-host module, so the check does not run on Linux.
+constexpr std::chrono::milliseconds kStopSlack{2000};
+static_assert(worker_supervisor::kStopDeadline >=
+                  kShutdownGrace + kTerminateGrace + kStopSlack,
+              "kStopDeadline must not fall below the worker's grace + "
+              "terminate exit time plus the documented slack");
 
 qcore::error ipc_error(int code, const std::string& message) {
   return qcore::make_error(code, message, "qcore.ipc");
