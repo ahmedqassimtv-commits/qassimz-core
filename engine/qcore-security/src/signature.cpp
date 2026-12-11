@@ -431,5 +431,12 @@ qcore::result<void> verify_revocation_payload(
   return detail::verify_revocation_with_key(request, kRevocationPinnedPublicKey,
                                             guard);
 }
+namespace detail {
+
+key_lists production_key_lists() noexcept {
+  return key_lists{kProductionPinnedPublicKeys, kRevokedPublicKeys};
+}
+
+}  // namespace detail
 
 }  // namespace qcore::security
