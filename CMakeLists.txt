@@ -142,6 +142,8 @@ if(WIN32)
   # Codec layer (Windows only for now): FFmpeg from vcpkg at the pinned
   # baseline, GPL feature per the owner's 2026-12-11 decision. Decoding runs
   # in the worker process, so the module sits beside the host that spawns it.
+  # Reversible: when the codec has to go portable, drop the platform filter on
+  # the ffmpeg dependency in vcpkg.json and move this line out of if(WIN32).
   add_subdirectory(engine/qcore-codec)
   add_subdirectory(apps/qassimz-host)
   # Phase 4 Step 2 demo worker (Windows only: Named Pipes transport).

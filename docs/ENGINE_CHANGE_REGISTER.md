@@ -1972,7 +1972,7 @@
 ### REG-217 · codec: FFmpeg as a pinned dependency, and the module that links it
 
 - **Date**: 2026-12-11.
-- **PR/commit**: PR (`feat/ffmpeg-dependency`), rebased onto `main` at `5c1a94c`.
+- **PR/commit**: PR (`feat/ffmpeg-dependency`), rebased onto `main` at `5070a78`.
 - **What changed**:
   - `vcpkg.json`: `ffmpeg` added for Windows with the `gpl` feature on top of the port's default feature set (avcodec, avdevice, avfilter, avformat, swresample, swscale), pinned by an override to `9.1` and by the existing `builtin-baseline`; the port builds from source through vcpkg, so there is no manual download step.
   - `engine/qcore-codec/` (new): `include/qcore/codec/ffmpeg.hpp` (the linked build: version, libavcodec major, licence, GPL flag), `src/ffmpeg.cpp`, `tests/test_ffmpeg.cpp`, and a CMake target that links `${FFMPEG_LIBRARIES}` PRIVATE so no libav type reaches a public header.
