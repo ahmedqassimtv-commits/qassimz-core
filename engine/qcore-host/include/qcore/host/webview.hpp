@@ -8,6 +8,9 @@
 // `int /*kind*/`; the typed enum is the Step 2 decision).
 #pragma once
 
+#include <array>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
