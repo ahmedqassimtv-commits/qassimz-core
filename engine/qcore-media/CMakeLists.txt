@@ -7,6 +7,7 @@
 add_library(qcore-media STATIC
   src/time.cpp
   src/frame.cpp
+  src/yuv_convert.cpp
 )
 
 target_include_directories(qcore-media PUBLIC
@@ -25,6 +26,7 @@ if(QASSIMZ_BUILD_TESTS)
   add_executable(qcore-media-tests
     tests/test_media_time.cpp
     tests/test_media_frame.cpp
+    tests/test_media_yuv.cpp
   )
   target_link_libraries(qcore-media-tests PRIVATE
     qcore-media
