@@ -238,6 +238,40 @@ def compare_against_base(
     return failures
 
 
+def _is_shallow_repository() -> bool:
+    proc = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"],
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode == 0 and proc.stdout.strip() == "true"
+
+
+def _why_it_failed(
+    args: list[str], proc: "subprocess.CompletedProcess[str]"
+) -> str:
+    """Explain a git failure instead of reporting empty stderr.
+
+    A shallow clone cannot answer a merge base, because there is no
+    ancestry to walk, and git says so only by exiting 1 with nothing on
+    stderr - which reads as an unexplained gate failure. Two unrelated
+    roots fail the same way. Both are named here.
+    """
+    command = " ".join(args)
+    detail = proc.stderr.strip()
+    if _is_shallow_repository():
+        return (
+            f"cannot compute a merge base in a shallow clone: {command} "
+            f"failed (exit {proc.returncode}): {detail or 'no stderr'}"
+        )
+    if not detail and "merge-base" in args:
+        return (
+            f"no common ancestor between {args[2]} and {args[3]}: "
+            f"{command} failed (exit {proc.returncode}) with no stderr"
+        )
+    return f"{command} failed (exit {proc.returncode}): {detail}"
+
+
 def _git_merge_base(base_ref: str, head_ref: str) -> tuple[str, str, int]:
     """Return (base_sha, merge_base_sha, commits_behind).
 
@@ -247,10 +281,7 @@ def _git_merge_base(base_ref: str, head_ref: str) -> tuple[str, str, int]:
     def _run(args: list[str]) -> str:
         proc = subprocess.run(args, capture_output=True, text=True)
         if proc.returncode != 0:
-            raise RuntimeError(
-                f"{' '.join(args)} failed (exit {proc.returncode}): "
-                f"{proc.stderr.strip()}"
-            )
+            raise RuntimeError(_why_it_failed(args, proc))
         return proc.stdout.strip()
 
     base_sha = _run(["git", "rev-parse", f"{base_ref}^{{commit}}"])

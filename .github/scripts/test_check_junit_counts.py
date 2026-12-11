@@ -212,7 +212,55 @@ class CompareAgainstBaseTest(unittest.TestCase):
             failures = check_junit_counts.check_against_base(
                 base_sha, child_sha, HEAD_SAME
             )
-        self.assertEqual(failures, [])
+            self.assertEqual(failures, [])
+            # Prove the comparisons ran rather than being skipped on the
+            # way to that clean result: the same two refs with one count
+            # lowered must fail as a base-count naming that report.
+            lowered = dict(HEAD_SAME)
+            report = "junit-linux-gcc-debug.xml"
+            lowered[report] = HEAD_SAME[report] - 1
+            failures = check_junit_counts.check_against_base(
+                base_sha, child_sha, lowered
+            )
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0][0], "base-count")
+        self.assertEqual(failures[0][1], report)
+
+    def test_unrelated_history_says_why_it_could_not_compute(self) -> None:
+        # Two roots with no common ancestor: git merge-base exits 1 and
+        # prints nothing, which surfaced in CI as an unexplained gate
+        # failure. The gate must name the reason.
+        import subprocess as _sp
+
+        repo, _base, _child, _sibling = self._make_repo()
+        identity = [
+            "-c", "user.name=gate test",
+            "-c", "user.email=gate-test@example.invalid",
+        ]
+        _sp.run(
+            ["git", "-C", str(repo), *identity, "checkout", "-q", "--orphan", "other"],
+            capture_output=True, text=True, check=True,
+        )
+        (repo / "other.txt").write_text("other", encoding="utf-8")
+        _sp.run(
+            ["git", "-C", str(repo), *identity, "add", "-A"],
+            capture_output=True, text=True, check=True,
+        )
+        _sp.run(
+            ["git", "-C", str(repo), *identity, "commit", "-qm", "other root"],
+            capture_output=True, text=True, check=True,
+        )
+        other_root = _sp.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        with self._in_repo(repo):
+            failures = check_junit_counts.check_against_base(
+                other_root, _child, HEAD_SAME
+            )
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0][0], "base-diff")
+        self.assertIn("no common ancestor", failures[0][3])
 
 
 if __name__ == "__main__":
