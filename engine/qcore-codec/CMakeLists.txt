@@ -17,8 +17,16 @@ add_library(qcore-codec STATIC
 target_include_directories(qcore-codec PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
-  ${FFMPEG_INCLUDE_DIRS}
 )
+
+# FFmpeg's own headers do not compile clean at /W4: libavutil/common.h warns
+# C4244 on a narrowing return in its bit-packing helpers, and the project builds
+# with /WX, so the module failed to compile on every Windows leg (run
+# 48868176189). They are not ours to fix and not ours to silence globally, so
+# they go in as SYSTEM headers: MSVC receives them as /external:I and reports
+# their warnings at /external:W0 instead of failing the build. PUBLIC, because
+# the test target includes libav* through this module.
+target_include_directories(qcore-codec SYSTEM PUBLIC ${FFMPEG_INCLUDE_DIRS})
 
 qassimz_configure_target(qcore-codec)
 
