@@ -99,13 +99,16 @@ add_subdirectory(engine/qcore-diagnostics)
 add_subdirectory(engine/qcore-ipc)
 add_subdirectory(engine/qcore-livelink)
 add_subdirectory(engine/qcore-json)
+add_subdirectory(engine/qcore-metadata)
 add_subdirectory(engine/qcore-app)
 add_subdirectory(engine/qcore-storage)
 add_subdirectory(engine/qcore-fonts)
 # ORDER 55 Part 2 + ORDER 56: the image pipeline module. Portable, so it builds
 # on every platform; its Win32 backends arrive in later PRs.
 add_subdirectory(engine/qcore-image)
+add_subdirectory(engine/qcore-vector)
 add_subdirectory(engine/qcore-color)
+add_subdirectory(engine/qcore-render)
 # ORDER 65 item 1: the time base (ticks, rational rates, timecode, frame
 # descriptor). L3, portable. qcore-interchange re-exports the tick constant
 # from here, so this directory is added before it.
