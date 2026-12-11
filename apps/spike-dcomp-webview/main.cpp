@@ -25,8 +25,10 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 
 using Microsoft::WRL::Callback;
@@ -408,11 +410,24 @@ struct Spike {
         frames > 0 ? cpu_ms_total / static_cast<double>(frames) : 0.0;
     const double present_ms =
         frames > 0 ? present_ms_total / static_cast<double>(frames) : 0.0;
-    std::printf(
-        "SPIKE-RESULT navigation=%d rect_known=%d frames=%llu fps=%.2f "
-        "cpu_ms_per_frame=%.3f present_ms_per_frame=%.3f vsync=Present(1,0)\n",
-        navigation_done ? 1 : 0, rect_known ? 1 : 0,
-        static_cast<unsigned long long>(frames), fps, cpu_ms, present_ms);
+    char line[256];
+    std::snprintf(line, sizeof(line),
+                  "SPIKE-RESULT navigation=%d rect_known=%d frames=%llu "
+                  "fps=%.2f cpu_ms_per_frame=%.3f "
+                  "present_ms_per_frame=%.3f vsync=Present(1,0)",
+                  navigation_done ? 1 : 0, rect_known ? 1 : 0,
+                  static_cast<unsigned long long>(frames), fps, cpu_ms,
+                  present_ms);
+    std::printf("%s\n", line);
+    // ctest --output-on-failure hides a passing test's stdout; the CI job
+    // summary is where the measurement surfaces.
+    if (const char* summary = std::getenv("GITHUB_STEP_SUMMARY");
+        summary != nullptr) {
+      if (std::FILE* out = std::fopen(summary, "a"); out != nullptr) {
+        std::fprintf(out, "%s\n", line);
+        std::fclose(out);
+      }
+    }
     if (!navigation_done || frames == 0) {
       std::printf(
           "SPIKE-FAIL visual hosting did not present frames "
@@ -447,39 +462,35 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 int main() {
-  // bugprone-exception-escape: report a failure rather than terminate, since a
-  // spike that dies silently answers nothing.
   try {
-    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (FAILED(com)) {
-      std::printf("SPIKE-FAIL CoInitializeEx hr=0x%08lx\n",
-                  static_cast<unsigned long>(com));
-      return 1;
-    }
-    Spike spike;
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = wnd_proc;
-    wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"SpikeDCompWebView";
-    RegisterClassW(&wc);
-    spike.window = CreateWindowExW(
-        0, wc.lpszClassName, L"D3D in WebView2 spike", WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT, kWindowWidth, kWindowHeight, nullptr,
-        nullptr, wc.hInstance, nullptr);
-    if (spike.window == nullptr) {
-      std::printf("SPIKE-FAIL CreateWindow\n");
-      return 1;
-    }
-    g_spike = &spike;
-    ShowWindow(spike.window, SW_SHOW);
-    const int exit_code = spike.run();
-    // Clear the file-scope pointer before `spike` leaves scope, so the window
-    // procedure can never reach a dead object (clang-analyzer
-    // stack-address-escape).
-    g_spike = nullptr;
-    return exit_code;
+    return run_spike();
   } catch (...) {
-    std::printf("SPIKE-FAIL exception escaped main\n");
+    std::printf("SPIKE-FAIL exception escaped the spike\n");
     return 1;
   }
+}
+
+int run_spike() {
+  if (!check(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED),
+             "CoInitializeEx")) {
+    return 1;
+  }
+  auto spike_owner = std::make_unique<Spike>();
+  Spike& spike = *spike_owner;
+  WNDCLASSW wc{};
+  wc.lpfnWndProc = wnd_proc;
+  wc.hInstance = GetModuleHandleW(nullptr);
+  wc.lpszClassName = L"SpikeDCompWebView";
+  RegisterClassW(&wc);
+  spike.window = CreateWindowExW(
+      0, wc.lpszClassName, L"D3D in WebView2 spike", WS_OVERLAPPEDWINDOW,
+      CW_USEDEFAULT, CW_USEDEFAULT, kWindowWidth, kWindowHeight, nullptr,
+      nullptr, wc.hInstance, nullptr);
+  if (spike.window == nullptr) {
+    std::printf("SPIKE-FAIL CreateWindow\n");
+    return 1;
+  }
+  g_spike = &spike;
+  ShowWindow(spike.window, SW_SHOW);
+  return spike.run();
 }
