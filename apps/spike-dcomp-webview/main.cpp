@@ -103,30 +103,40 @@ struct Spike {
                              static_cast<UINT>(levels.size()),
                              D3D11_SDK_VERSION, &device, nullptr, &context);
     }
-    if (!check(hr, "D3D11CreateDevice")) return false;
+    if (!check(hr, "D3D11CreateDevice")) {
+      return false;
+    }
 
     ComPtr<IDXGIDevice> dxgi_device;
-    if (!check(device.As(&dxgi_device), "IDXGIDevice")) return false;
+    if (!check(device.As(&dxgi_device), "IDXGIDevice")) {
+      return false;
+    }
     if (!check(DCompositionCreateDevice(dxgi_device.Get(),
                                         IID_PPV_ARGS(&dcomp)),
-               "DCompositionCreateDevice"))
+               "DCompositionCreateDevice")) {
       return false;
+    }
     if (!check(dcomp->CreateTargetForHwnd(window, TRUE, &target),
-               "CreateTargetForHwnd"))
+               "CreateTargetForHwnd")) {
       return false;
-    if (!check(dcomp->CreateVisual(&root_visual), "CreateVisual root"))
+    }
+    if (!check(dcomp->CreateVisual(&root_visual), "CreateVisual root")) {
       return false;
-    if (!check(dcomp->CreateVisual(&web_visual), "CreateVisual web"))
+    }
+    if (!check(dcomp->CreateVisual(&web_visual), "CreateVisual web")) {
       return false;
-    if (!check(dcomp->CreateVisual(&d3d_visual), "CreateVisual d3d"))
+    }
+    if (!check(dcomp->CreateVisual(&d3d_visual), "CreateVisual d3d")) {
       return false;
+    }
     root_visual->AddVisual(web_visual.Get(), FALSE, nullptr);
     root_visual->AddVisual(d3d_visual.Get(), TRUE, web_visual.Get());
     target->SetRoot(root_visual.Get());
 
     ComPtr<IDXGIFactory2> factory;
-    if (!check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "DXGIFactory"))
+    if (!check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "DXGIFactory")) {
       return false;
+    }
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width = static_cast<UINT>(video_rect.right - video_rect.left);
     desc.Height = static_cast<UINT>(video_rect.bottom - video_rect.top);
@@ -138,19 +148,23 @@ struct Spike {
     desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
     if (!check(factory->CreateSwapChainForComposition(device.Get(), &desc,
                                                       nullptr, &swapchain),
-               "CreateSwapChainForComposition"))
+               "CreateSwapChainForComposition")) {
       return false;
-    if (!check(d3d_visual->SetContent(swapchain.Get()), "SetContent"))
+    }
+    if (!check(d3d_visual->SetContent(swapchain.Get()), "SetContent")) {
       return false;
+    }
     d3d_visual->SetOffsetX(static_cast<float>(video_rect.left));
     d3d_visual->SetOffsetY(static_cast<float>(video_rect.top));
 
     ComPtr<ID3D11Texture2D> back;
-    if (!check(swapchain->GetBuffer(0, IID_PPV_ARGS(&back)), "GetBuffer"))
+    if (!check(swapchain->GetBuffer(0, IID_PPV_ARGS(&back)), "GetBuffer")) {
       return false;
+    }
     if (!check(device->CreateRenderTargetView(back.Get(), nullptr, &rtv),
-               "CreateRenderTargetView"))
+               "CreateRenderTargetView")) {
       return false;
+    }
     return create_shaders();
   }
 
@@ -168,13 +182,15 @@ struct Spike {
     if (!check(D3DCompile(vs_src, std::string(vs_src).size(), nullptr,
                           nullptr, nullptr, "main", "vs_4_0", 0, 0, &vs_blob,
                           &err),
-               "D3DCompile vs"))
+               "D3DCompile vs")) {
       return false;
+    }
     if (!check(D3DCompile(ps_src, std::string(ps_src).size(), nullptr,
                           nullptr, nullptr, "main", "ps_4_0", 0, 0, &ps_blob,
                           &err),
-               "D3DCompile ps"))
+               "D3DCompile ps")) {
       return false;
+    }
     device->CreateVertexShader(vs_blob->GetBufferPointer(),
                                vs_blob->GetBufferSize(), nullptr, &vs);
     device->CreatePixelShader(ps_blob->GetBufferPointer(),
@@ -188,8 +204,9 @@ struct Spike {
                    elements.data(), static_cast<UINT>(elements.size()),
                    vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(),
                    &layout),
-               "CreateInputLayout"))
+               "CreateInputLayout")) {
       return false;
+    }
     dcomp->Commit();
     return true;
   }
@@ -252,7 +269,9 @@ struct Spike {
   }
 
   void query_rect() {
-    if (!webview) return;
+    if (!webview) {
+      return;
+    }
     webview->ExecuteScript(
         L"(()=>{const r=document.getElementById('stage')"
         L".getBoundingClientRect();return [r.left,r.top,r.width,r.height]"
@@ -264,7 +283,7 @@ struct Spike {
                 int t = 0;
                 int w = 0;
                 int h = 0;
-                if (std::swscanf_s(result, L"\"%d,%d,%d,%d\"", &l, &t, &w,
+                if (swscanf_s(result, L"\"%d,%d,%d,%d\"", &l, &t, &w,
                                    &h) == 4) {
                   video_rect = {l, t, l + w, t + h};
                   rect_known = true;
@@ -280,16 +299,20 @@ struct Spike {
 
   HRESULT on_controller_created(HRESULT hr,
                                 ICoreWebView2Controller* created) {
-    if (!check(hr, "CreateCoreWebView2Controller")) return S_OK;
+    if (!check(hr, "CreateCoreWebView2Controller")) {
+      return S_OK;
+    }
     controller = created;
     ComPtr<ICoreWebView2CompositionController> comp;
     if (!check(created->QueryInterface(IID_PPV_ARGS(&comp)),
-               "QueryInterface CompositionController"))
+               "QueryInterface CompositionController")) {
       return S_OK;
+    }
     composition_controller = comp;
     if (!check(comp->put_RootVisualTarget(web_visual.Get()),
-               "put_RootVisualTarget"))
+               "put_RootVisualTarget")) {
       return S_OK;
+    }
     RECT bounds{0, 0, kWindowWidth, kWindowHeight};
     controller->put_Bounds(bounds);
     controller->get_CoreWebView2(&webview);
@@ -312,10 +335,13 @@ struct Spike {
   }
 
   HRESULT on_environment_created(HRESULT hr, ICoreWebView2Environment* env) {
-    if (!check(hr, "CreateCoreWebView2Environment")) return S_OK;
-    ComPtr<ICoreWebView2Environment3> env3;
-    if (!check(env->QueryInterface(IID_PPV_ARGS(&env3)), "Environment3"))
+    if (!check(hr, "CreateCoreWebView2Environment")) {
       return S_OK;
+    }
+    ComPtr<ICoreWebView2Environment3> env3;
+    if (!check(env->QueryInterface(IID_PPV_ARGS(&env3)), "Environment3")) {
+      return S_OK;
+    }
     return env3->CreateCoreWebView2CompositionController(
         window,
         Callback<
@@ -333,7 +359,9 @@ struct Spike {
 
   int run() {
     QueryPerformanceFrequency(&qpc_freq);
-    if (!create_d3d()) return 1;
+    if (!create_d3d()) {
+      return 1;
+    }
     HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
         nullptr, nullptr, nullptr,
         Callback<
@@ -342,7 +370,9 @@ struct Spike {
               return on_environment_created(e, env);
             })
             .Get());
-    if (!check(hr, "CreateCoreWebView2EnvironmentWithOptions")) return 1;
+    if (!check(hr, "CreateCoreWebView2EnvironmentWithOptions")) {
+      return 1;
+    }
 
     LARGE_INTEGER run_start{};
     QueryPerformanceCounter(&run_start);
@@ -360,7 +390,9 @@ struct Spike {
       if (navigation_done) {
         render_frame(elapsed_s);
       }
-      if (elapsed_s >= kRunSeconds) break;
+      if (elapsed_s >= kRunSeconds) {
+        break;
+      }
       if (!navigation_done) Sleep(5);
     }
     return report(run_start);
@@ -372,9 +404,10 @@ struct Spike {
     const double total_s = qpc_ms(run_start, run_end) / 1000.0;
     const double fps =
         frames > 0 ? static_cast<double>(frames) / total_s : 0.0;
-    const double cpu_ms = frames > 0 ? cpu_ms_total / frames : 0.0;
+    const double cpu_ms =
+        frames > 0 ? cpu_ms_total / static_cast<double>(frames) : 0.0;
     const double present_ms =
-        frames > 0 ? present_ms_total / frames : 0.0;
+        frames > 0 ? present_ms_total / static_cast<double>(frames) : 0.0;
     std::printf(
         "SPIKE-RESULT navigation=%d rect_known=%d frames=%llu fps=%.2f "
         "cpu_ms_per_frame=%.3f present_ms_per_frame=%.3f vsync=Present(1,0)\n",
@@ -392,9 +425,12 @@ struct Spike {
   }
 };
 
+// One spike instance per process; a plain pointer avoids the
+// LONG_PTR <-> Spike* round trip performance-no-int-to-ptr rejects.
+Spike* g_spike = nullptr;
+
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-  auto* spike = reinterpret_cast<Spike*>(
-      GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  Spike* spike = g_spike;
   if (msg == WM_SIZE && spike != nullptr && spike->controller) {
     RECT bounds{0, 0, LOWORD(lp), HIWORD(lp)};
     spike->controller->put_Bounds(bounds);
@@ -426,8 +462,7 @@ int main() {
     std::printf("SPIKE-FAIL CreateWindow\n");
     return 1;
   }
-  SetWindowLongPtrW(spike.window, GWLP_USERDATA,
-                    reinterpret_cast<LONG_PTR>(&spike));
+  g_spike = &spike;
   ShowWindow(spike.window, SW_SHOW);
   return spike.run();
 }
