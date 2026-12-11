@@ -1,0 +1,391 @@
+# build-skia — Phase 1.5: build Skia from source at the pinned commit, twice,
+# and publish both artifacts as release assets.
+#
+# Skia is not a vcpkg port on purpose (stack notes 1.1): the port trails
+# upstream, builds with settings nobody here chose, and can change without us
+# asking. This workflow is the only place Skia is compiled, and its output is
+# consumed by cmake/SkiaImported.cmake as an IMPORTED target.
+#
+# What it publishes, from one commit and one GN argument set:
+#   skia-win-x64-release.zip   is_debug=false, /MD,  _ITERATOR_DEBUG_LEVEL=0
+#   skia-win-x64-debug.zip     is_debug=true,  /MDd, _ITERATOR_DEBUG_LEVEL=2
+# attached to the release skia-pin-<first 12 of the commit>.
+#
+# The GN arguments are not in this file: they are checked in as
+# .github/skia/args-release.gn and .github/skia/args-debug.gn so a change to
+# them is a one-line diff in a review, and .github/scripts/check_skia_pin.py
+# checks both files against the mandated set.
+#
+# The pin appears twice on purpose - here as SKIA_COMMIT and in
+# cmake/SkiaImported.cmake as QASSIMZ_SKIA_COMMIT - and check_skia_pin.py fails
+# when the two disagree.
+#
+# Why the cache matters: one configuration is 25-40 minutes of compilation. A
+# repeat run with an unchanged pin and unchanged arguments must be minutes, so
+# Skia's externals and its ninja output directory are both cached, keyed on the
+# commit, the configuration and the arguments.
+name: build-skia
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-skia.yml'
+      - '.github/skia/args-release.gn'
+      - '.github/skia/args-debug.gn'
+      - 'cmake/SkiaImported.cmake'
+
+# A newer push supersedes the in-flight run, as ci.yml does.
+concurrency:
+  group: build-skia-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The pin. Must equal QASSIMZ_SKIA_COMMIT in cmake/SkiaImported.cmake.
+  SKIA_COMMIT: 04af0e74aac997044a07efeb7be7da65a815a23b
+  VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}/cmake/vcpkg-triplets
+  VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite"
+
+jobs:
+  prepare-release:
+    name: prepare release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Resolve the release tag
+        id: tag
+        run: echo "tag=skia-pin-${SKIA_COMMIT:0:12}" >> "$GITHUB_OUTPUT"
+      - name: Create the release when it does not exist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="${{ steps.tag.outputs.tag }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "release $tag already exists; assets will be replaced"
+          else
+            gh release create "$tag" \
+              --title "Skia ${SKIA_COMMIT:0:12}" \
+              --notes "Pinned Skia artifacts for qassimz-core (commit ${SKIA_COMMIT}). Built by build-skia.yml; consumed by cmake/SkiaImported.cmake. Do not edit by hand."
+          fi
+
+  skia-artifact:
+    name: build skia-win-x64-${{ matrix.config }}
+    needs: prepare-release
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - config: release
+            out_dir: Release
+            args_file: .github/skia/args-release.gn
+          - config: debug
+            out_dir: Debug
+            args_file: .github/skia/args-debug.gn
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Set up MSVC environment
+        uses: ./.github/actions/setup-msvc
+
+      # --- vcpkg: the six system libraries Skia is configured to use ----------
+      # Classic mode, not manifest mode: the artifact needs freetype, harfbuzz,
+      # icu, libpng, zlib and expat from the same pinned baseline, and nothing
+      # else in vcpkg.json (WebView2, FFmpeg, OCIO, gtest) has any business in a
+      # Skia build.
+      - name: Restore vcpkg executable
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        shell: pwsh
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Install the system libraries Skia links against
+        shell: pwsh
+        run: |
+          & third_party/vcpkg/vcpkg.exe install freetype harfbuzz icu libpng zlib expat `
+            --triplet x64-windows --clean-after-build
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed with exit code $LASTEXITCODE" }
+
+      # --- Skia at the pin ----------------------------------------------------
+      - name: Check out Skia at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: google/skia
+          ref: ${{ env.SKIA_COMMIT }}
+          path: .skia
+          fetch-depth: 1
+      - name: Restore Skia third-party sources
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .skia/third_party/externals
+          key: skia-externals-${{ runner.os }}-${{ env.SKIA_COMMIT }}
+      - name: Restore the Skia build directory
+        # Keyed on the commit, the configuration and the argument files: a bump
+        # to any of them is a new key, which is the intended cache miss.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .skia/out/${{ matrix.out_dir }}
+          key: skia-build-${{ runner.os }}-${{ env.SKIA_COMMIT }}-${{ matrix.config }}-${{ hashFiles('.github/skia/args-release.gn', '.github/skia/args-debug.gn', '.github/workflows/build-skia.yml') }}
+      - name: Fetch gn and ninja
+        shell: bash
+        working-directory: .skia
+        run: |
+          # Skia's own pinned tool binaries rather than whatever the image ships.
+          python bin/fetch-gn
+          python bin/fetch-ninja
+          # GITHUB_PATH lines are read by the Windows runner verbatim, so they
+          # have to be Windows paths, not the shell's POSIX ones.
+          echo "$(cygpath -m "$PWD")/bin" >> "$GITHUB_PATH"
+          echo "$(cygpath -m "$PWD")/third_party/ninja" >> "$GITHUB_PATH"
+          ./bin/gn.exe --version
+          ./third_party/ninja/ninja.exe --version
+      - name: Sync Skia's third-party dependencies
+        shell: bash
+        working-directory: .skia
+        run: python tools/git-sync-deps
+
+      # --- Configure ----------------------------------------------------------
+      # The checked-in arguments come first; the two extra_cflags/extra_ldflags
+      # lines are machine-specific plumbing (where vcpkg put the headers and the
+      # import libraries on this runner), not part of the pinned decision set.
+      - name: Write args.gn
+        shell: bash
+        env:
+          ARGS_FILE: ${{ matrix.args_file }}
+          OUT_DIR: ${{ matrix.out_dir }}
+        run: |
+          # cygpath -m gives a Windows path with forward slashes: MSVC accepts it
+          # and it needs no escaping inside a GN string literal.
+          installed="$(cygpath -m "$PWD")/third_party/vcpkg/installed/x64-windows"
+          mkdir -p ".skia/out/${OUT_DIR}"
+          {
+            cat "${ARGS_FILE}"
+            echo ""
+            echo "# --- vcpkg include and library plumbing for this runner ---"
+            echo "extra_cflags = [ \"/I${installed}/include\", \"/I${installed}/include/harfbuzz\", \"/I${installed}/include/freetype2\" ]"
+            echo "extra_cflags_c = [ \"/I${installed}/include\", \"/I${installed}/include/harfbuzz\", \"/I${installed}/include/freetype2\" ]"
+            echo "extra_cflags_cc = [ \"/I${installed}/include\", \"/I${installed}/include/harfbuzz\", \"/I${installed}/include/freetype2\" ]"
+            echo "extra_ldflags = [ \"/LIBPATH:${installed}/lib\" ]"
+          } > ".skia/out/${OUT_DIR}/args.gn"
+          cat ".skia/out/${OUT_DIR}/args.gn"
+      - name: gn gen
+        shell: bash
+        working-directory: .skia
+        run: |
+          gn gen "out/${{ matrix.out_dir }}"
+          # Print the resolved value of every argument this build depends on: the
+          # run log carries the proof, not the checked-in file.
+          gn args "out/${{ matrix.out_dir }}" --list | grep -A1 -E \
+            '^(is_debug|is_official_build|skia_enable_ganesh|skia_enable_skparagraph|skia_use_icu|skia_use_harfbuzz|skia_use_freetype|skia_use_system_icu|skia_use_system_harfbuzz|skia_use_system_freetype2|skia_use_system_libpng|skia_use_system_zlib|skia_use_system_expat|skia_use_dawn|skia_use_direct3d|skia_use_vulkan|skia_use_gl)$' \
+            || { echo "gn args listing did not carry the expected arguments"; exit 1; }
+      - name: ninja skia
+        shell: bash
+        working-directory: .skia
+        run: ninja -C "out/${{ matrix.out_dir }}" skia
+
+      # --- Stage --------------------------------------------------------------
+      - name: Stage the artifact and its provenance manifest
+        shell: bash
+        env:
+          OUT_DIR: ${{ matrix.out_dir }}
+          CONFIG: ${{ matrix.config }}
+        run: |
+          stage="dist/skia-win-x64-${CONFIG}"
+          rm -rf "$stage"
+          mkdir -p "$stage/lib" "$stage/include" "$stage/gen"
+          cp ".skia/out/${OUT_DIR}/skia.lib" "$stage/lib/skia.lib"
+          cp -R .skia/include/. "$stage/include/"
+          if [ -d ".skia/out/${OUT_DIR}/gen" ]; then
+            cp -R ".skia/out/${OUT_DIR}/gen/." "$stage/gen/"
+          fi
+          python - "$stage" "$OUT_DIR" "$CONFIG" <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import sys
+
+          stage, out_dir, config = sys.argv[1], sys.argv[2], sys.argv[3]
+          lib = pathlib.Path(stage) / "lib" / "skia.lib"
+          args_path = pathlib.Path(".skia") / "out" / out_dir / "args.gn"
+          args = {}
+          for line in args_path.read_text(encoding="utf-8").splitlines():
+              line = line.split("#", 1)[0].strip()
+              if "=" in line:
+                  key, value = line.split("=", 1)
+                  args[key.strip()] = value.strip()
+          manifest = {
+              "commit": os.environ["SKIA_COMMIT"],
+              "artifact": f"skia-win-x64-{config}",
+              "configuration": config,
+              "is_debug": args.get("is_debug"),
+              "is_official_build": args.get("is_official_build"),
+              "gn_args": args_path.read_text(encoding="utf-8"),
+              "skia_lib_sha256": hashlib.sha256(lib.read_bytes()).hexdigest(),
+              "skia_lib_bytes": lib.stat().st_size,
+              "built_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "runner": os.environ.get("RUNNER_IMAGE", "windows-2025"),
+              "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+          }
+          (pathlib.Path(stage) / "skia-artifact.json").write_text(
+              json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps({k: manifest[k] for k in ("commit", "artifact", "is_debug", "is_official_build", "skia_lib_bytes")}))
+          PY
+      - name: Zip the artifact
+        shell: bash
+        env:
+          CONFIG: ${{ matrix.config }}
+        run: |
+          python - "dist/skia-win-x64-${CONFIG}" "dist/skia-win-x64-${CONFIG}.zip" <<'PY'
+          import pathlib
+          import sys
+          import zipfile
+
+          src, dest = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+          with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as archive:
+              for path in sorted(src.rglob("*")):
+                  if path.is_file():
+                      archive.write(path, path.relative_to(src))
+          print(f"{dest}: {dest.stat().st_size} bytes")
+          PY
+      - name: Publish the artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+          CONFIG: ${{ matrix.config }}
+        run: |
+          gh release upload "$TAG" "dist/skia-win-x64-${CONFIG}.zip" --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name'
+
+  link-smoke:
+    # The gate the stack notes ask for (2.4): one translation unit per
+    # configuration, built against the artifacts this run just published. A
+    # wrong _ITERATOR_DEBUG_LEVEL or a CRT mismatch fails here, in CI, not on a
+    # developer's machine.
+    name: link smoke (${{ matrix.config }})
+    needs: [prepare-release, skia-artifact]
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # RelWithDebInfo is first because it is the daily default.
+          - config: RelWithDebInfo
+            artifact: skia-win-x64-release
+            asan: "OFF"
+          - config: Debug
+            artifact: skia-win-x64-debug
+            asan: "OFF"
+          - config: Release
+            artifact: skia-win-x64-release
+            asan: "OFF"
+          - config: RelWithDebInfo-asan
+            build_type: RelWithDebInfo
+            artifact: skia-win-x64-release
+            asan: "ON"
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Set up MSVC environment
+        uses: ./.github/actions/setup-msvc
+      - name: Restore vcpkg executable
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        shell: pwsh
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Install the system libraries the artifact needs
+        shell: pwsh
+        run: |
+          & third_party/vcpkg/vcpkg.exe install freetype harfbuzz icu libpng zlib expat `
+            --triplet x64-windows --clean-after-build
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed with exit code $LASTEXITCODE" }
+      - name: Download the published artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+          ARTIFACT: ${{ matrix.artifact }}
+        run: |
+          mkdir -p dist third_party/skia-artifacts
+          gh release download "$TAG" -p "${ARTIFACT}.zip" -D dist
+          python - "dist/${ARTIFACT}.zip" "third_party/skia-artifacts/${ARTIFACT}" <<'PY'
+          import pathlib
+          import sys
+          import zipfile
+
+          archive, dest = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+          dest.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile(archive) as zf:
+              zf.extractall(dest)
+          print(f"extracted {archive} -> {dest}")
+          PY
+      - name: Configure the link smoke
+        shell: bash
+        env:
+          BUILD_TYPE: ${{ matrix.build_type || matrix.config }}
+          ASAN: ${{ matrix.asan }}
+        run: |
+          root="$(cygpath -m "$PWD")"
+          cmake -S tests/skia -B "out/smoke/${{ matrix.config }}" -G Ninja \
+            -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
+            -DQASSIMZ_ENABLE_ASAN="${ASAN}" \
+            -DCMAKE_TOOLCHAIN_FILE="${root}/third_party/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+            -DQASSIMZ_SKIA_ARTIFACT_DIR="${root}/third_party/skia-artifacts"
+      - name: Build the link smoke
+        shell: bash
+        run: cmake --build "out/smoke/${{ matrix.config }}"
+      - name: Run the link smoke
+        shell: bash
+        run: |
+          exe=$(find "out/smoke/${{ matrix.config }}" -name 'skia-link-smoke.exe' -print -quit)
+          if [ -z "$exe" ]; then
+            echo "skia-link-smoke.exe was not produced"
+            exit 1
+          fi
+          "$exe"
