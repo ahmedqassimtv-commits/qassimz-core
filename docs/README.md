@@ -34,6 +34,14 @@ state.
 | [`PHASE_06_HOST_INTEGRATION.md`](PHASE_06_HOST_INTEGRATION.md) | Wiring storage, worker supervision and worker verification into the host. |
 | [`V0_2_1.md`](V0_2_1.md) | The `v0.2.1` hardening scope and what closed it. |
 
+## Decisions (ADRs)
+
+Architecture decision records live in [`adr/`](adr/). A record's status line says whether the decision is taken; a proposed record is a question for the owner, not a commitment.
+
+| Document | Status | Covers |
+|---|---|---|
+| [`adr/ADR-001-codec-boundary.md`](adr/ADR-001-codec-boundary.md) | Proposed, owner decision pending | FFmpeg (LGPL, dynamically linked) behind `qcore-codec`; blocks ORDER 65 Stage G. |
+
 ## Audits and open items
 
 | Document | Covers |
