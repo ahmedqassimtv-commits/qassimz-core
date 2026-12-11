@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <thread>
 
@@ -23,7 +24,7 @@
 
 namespace qcore::host::test {
 
-enum class startup_outcome { running, failed, timed_out };
+enum class startup_outcome : std::uint8_t { running, failed, timed_out };
 
 constexpr int kStartupOutcomeCeilingSeconds = 180;
 
