@@ -478,6 +478,35 @@ class com_init_guard {
   bool initialized_ = false;
 };
 
+// REG-203: one place for the teardown step idiom, so the ordered path, the
+// post-loop tail and the destructor produce identical records: report the step
+// to the watchdog, log its start, run it, and log its completion with the
+// elapsed time. REG-197 added the two log lines so that a step the watchdog
+// kills is not a censored observation; that is the only way the watchdog
+// deadline can ever be sized from evidence instead of from a guess. The log
+// calls are best-effort here because a logging failure must not abort a
+// teardown step, and in the destructor it must not escape.
+template <typename Fn>
+void run_teardown_step(detail::teardown_watchdog& watchdog, const char* step,
+                       Fn&& fn) {
+  watchdog.set_step(step);
+  const auto started = std::chrono::steady_clock::now();
+  detail::log_best_effort_noexcept([step] {
+    log_host(qcore::logging::level::info, "teardown step started",
+             {{"step", std::string(step)}});
+  });
+  fn();
+  const auto elapsed_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - started)
+          .count();
+  detail::log_best_effort_noexcept([step, elapsed_ms] {
+    log_host(qcore::logging::level::info, "teardown step completed",
+             {{"step", std::string(step)},
+              {"elapsed_ms", std::to_string(elapsed_ms)}});
+  });
+}
+
 }  // namespace
 
 // A host must NOT be moved after create(): its bridge/window/webview
@@ -507,33 +536,41 @@ host::~host() {
   // webview against the live window, then reset the window. The
   // implicit member destruction that follows then has no UI
   // object left to call back into this host.
-  if (worker_ != nullptr) {
-    // A destructor must not let an exception escape: stop() and
-    // the log call build allocating values, so contain both. The
-    // ordered shutdown path already stopped the worker and
-    // reported any failure; this is the defensive last resort,
-    // logged best-effort (the worker is still bounded by its job
-    // object's kill-on-close when this process exits).
-    // D-10: the stop runs under the teardown watchdog like every
-    // other teardown step, so a hang here cannot freeze the
-    // process without a deadline.
-    auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
-    const std::shared_ptr<const std::filesystem::path> teardown_record_path =
-        teardown_record_path_;
-    detail::teardown_watchdog watchdog(
-        options_.teardown_watchdog_deadline,
-        [clean_shutdown_done, teardown_record_path](const char* step) noexcept {
-          terminate_after_teardown_failure(
-              clean_shutdown_done, teardown_record_path,
-              teardown_report{
-                  .step = step,
-                  .message =
-                      "teardown watchdog fired in host destructor; "
-                      "terminating the process",
-                  .context = "in destructor"});
-        });
-    static_cast<void>(watchdog.start());
-    watchdog.set_step("worker-stop-destructor");
+  // REG-203: one watchdog covers the whole body below, not only the worker
+  // stop. The webview close and the window release run on this thread and can
+  // block inside COM; before this they were the last teardown work with no
+  // deadline at all, which is the "process that never exits" case the watchdog
+  // exists to prevent. The action is the ordered path's action: record first,
+  // bounded diagnostics, clean-finish re-check, TerminateProcess.
+  auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
+  const std::shared_ptr<const std::filesystem::path> teardown_record_path =
+      teardown_record_path_;
+  detail::teardown_watchdog watchdog(
+      options_.teardown_watchdog_deadline,
+      [clean_shutdown_done, teardown_record_path](const char* step) noexcept {
+        terminate_after_teardown_failure(
+            clean_shutdown_done, teardown_record_path,
+            teardown_report{
+                .step = step,
+                .message =
+                    "teardown watchdog fired in host destructor; "
+                    "terminating the process",
+                .context = "in destructor"});
+      });
+  static_cast<void>(watchdog.start());
+  const auto destructor_step = [&watchdog](const char* step, auto&& fn) {
+    run_teardown_step(watchdog, step, fn);
+  };
+
+  // A destructor must not let an exception escape: stop() and the log call
+  // build allocating values, so contain both. The ordered shutdown path
+  // already stopped the worker and reported any failure; this is the
+  // defensive last resort, logged best-effort (the worker is still bounded by
+  // its job object's kill-on-close when this process exits).
+  destructor_step("worker_stop_destructor", [this] {
+    if (worker_ == nullptr) {
+      return;
+    }
     try {
       const qcore::result<void> stopped = worker_->stop();
       if (!stopped.has_value()) {
@@ -549,17 +586,18 @@ host::~host() {
                  "worker stop in host destructor threw");
       });
     }
-    clean_shutdown_done->store(true, std::memory_order_release);
-    watchdog.finish();
-  }
-  // The webview owns asynchronous WebView2 startup. Close it
-  // explicitly while the window is still alive, so the
-  // controller is shut down against a live HWND and the
-  // adapter's own teardown runs in a defined place instead
-  // of inside implicit member destruction. close() is
-  // idempotent (closed_); the ordered shutdown path already
-  // ran it, this covers a host destroyed without run().
-  if (webview_ != nullptr) {
+  });
+
+  // The webview owns asynchronous WebView2 startup. Close it explicitly while
+  // the window is still alive, so the controller is shut down against a live
+  // HWND and the adapter's own teardown runs in a defined place instead of
+  // inside implicit member destruction. close() is idempotent (closed_); the
+  // ordered shutdown path already ran it, this covers a host destroyed without
+  // run().
+  destructor_step("webview_close_destructor", [this] {
+    if (webview_ == nullptr) {
+      return;
+    }
     try {
       (void)webview_->close();
     } catch (...) {
@@ -569,16 +607,22 @@ host::~host() {
       });
     }
     webview_.reset();
-  }
-  try {
-    release_window();
-  } catch (...) {
-    detail::log_best_effort_noexcept([] {
-      log_host(qcore::logging::level::warning,
-               "window release in host destructor threw");
-    });
-    window_.reset();
-  }
+  });
+
+  destructor_step("window_release_destructor", [this] {
+    try {
+      release_window();
+    } catch (...) {
+      detail::log_best_effort_noexcept([] {
+        log_host(qcore::logging::level::warning,
+                 "window release in host destructor threw");
+      });
+      window_.reset();
+    }
+  });
+
+  clean_shutdown_done->store(true, std::memory_order_release);
+  watchdog.finish();
 #ifdef QASSIMZ_TESTING
   try {
     const std::lock_guard<std::mutex> lock(host_test_state_mutex());
@@ -1861,49 +1905,66 @@ int host::run() {
   // already stopped the worker in its worker_stop teardown step;
   // the startup-abort paths (shutdown during startup, startup
   // failure) reach here with the worker possibly still running,
-  // so stop it now — idempotent, bounded, before the webview and
-  // storage teardown below. D-10: covered by the teardown
-  // watchdog like the ordered path's steps.
-  if (worker_ != nullptr) {
-    auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
-    const std::shared_ptr<const std::filesystem::path> teardown_record_path =
-        teardown_record_path_;
-    detail::teardown_watchdog watchdog(
-        options_.teardown_watchdog_deadline,
-        [clean_shutdown_done, teardown_record_path](const char* step) noexcept {
-          terminate_after_teardown_failure(
-              clean_shutdown_done, teardown_record_path,
-              teardown_report{
-                  .step = step,
-                  .message =
-                      "teardown watchdog fired after the message loop; "
-                      "terminating the process",
-                  .context = "after loop"});
-        });
-    static_cast<void>(watchdog.start());
-    watchdog.set_step("worker-stop-after-loop");
+  // so stop it now, idempotent, bounded, before the webview and
+  // storage teardown below.
+  //
+  // REG-203: one watchdog covers this whole tail, not just the worker stop.
+  // On the startup-abort path the webview was never closed, so the reset
+  // below is the first Close of a live controller and nothing watched it; a
+  // hang there is the "process that never exits" case the watchdog exists to
+  // prevent, sitting outside it. The action is the ordered path's action,
+  // unchanged. The logger flush at the end stays outside: the logger bounds
+  // it at 5 s itself.
+  auto clean_shutdown_done = std::make_shared<std::atomic<bool>>(false);
+  const std::shared_ptr<const std::filesystem::path> teardown_record_path =
+      teardown_record_path_;
+  detail::teardown_watchdog watchdog(
+      options_.teardown_watchdog_deadline,
+      [clean_shutdown_done, teardown_record_path](const char* step) noexcept {
+        terminate_after_teardown_failure(
+            clean_shutdown_done, teardown_record_path,
+            teardown_report{
+                .step = step,
+                .message =
+                    "teardown watchdog fired after the message loop; "
+                    "terminating the process",
+                .context = "after loop"});
+      });
+  if (!watchdog.start() && watchdog.arm_failed()) {
+    log_host(qcore::logging::level::warning,
+             "teardown watchdog could not start (thread creation failed); "
+             "the post-loop teardown continues unbounded");
+  }
+  const auto post_loop_step = [&watchdog](const char* step, auto&& fn) {
+    run_teardown_step(watchdog, step, fn);
+  };
+
+  post_loop_step("worker_stop_after_loop", [this] {
+    if (worker_ == nullptr) {
+      return;
+    }
     const qcore::result<void> worker_stopped = worker_->stop();
     if (!worker_stopped.has_value()) {
       log_host(qcore::logging::level::warning,
                "worker stop after message loop failed",
                {{"error", worker_stopped.error().message}});
     }
-    clean_shutdown_done->store(true, std::memory_order_release);
-    watchdog.finish();
-  }
+  });
 
   // HOST-08: destroy the webview (COM objects) BEFORE releasing
   // COM — CoUninitialize with live WebView2 COM pointers still
   // held by webview_ would tear COM down under them.
-  webview_.reset();
+  post_loop_step("webview_reset_after_loop", [this] { webview_.reset(); });
 
   // Storage clean-shutdown record (Phase 06 Step 1): after the
   // webview is gone (HOST-08 order preserved), before COM release.
   // A failure is logged and recorded in the runtime state; it never
   // blocks or changes the exit — the next start will honestly see
-  // clean_shutdown=0. The watchdog teardown path reaches this same
-  // post-loop cleanup; its steps are untouched.
-  if (storage_ != nullptr) {
+  // clean_shutdown=0.
+  post_loop_step("storage_shutdown_after_loop", [this] {
+    if (storage_ == nullptr) {
+      return;
+    }
     const qcore::result<void> recorded = storage_->shutdown();
     if (!recorded.has_value()) {
       log_host(qcore::logging::level::warning,
@@ -1911,14 +1972,19 @@ int host::run() {
                {{"error", recorded.error().message},
                 {"code", std::to_string(recorded.error().code)}});
     }
-  }
+  });
 
   // COM release: exactly once, only if create() initialized it. run()
   // owns this — the destructor deliberately does not CoUninitialize.
-  if (com_initialized_) {
-    CoUninitialize();
-    com_initialized_ = false;
-  }
+  post_loop_step("com_uninitialize_after_loop", [this] {
+    if (com_initialized_) {
+      CoUninitialize();
+      com_initialized_ = false;
+    }
+  });
+
+  clean_shutdown_done->store(true, std::memory_order_release);
+  watchdog.finish();
   // Flush the logger; log but ignore the result — a flush timeout must
   // not change the process exit code.
   const qcore::result<void> flushed =
@@ -2141,24 +2207,14 @@ qcore::result<void> host::perform_shutdown() {
              "teardown watchdog could not start (thread creation "
              "failed); teardown continues unbounded");
   }
+  // REG-197 shape, one definition for every site (REG-203): the start is
+  // logged as its own record, so a step the watchdog kills is not a censored
+  // observation. The completion line is only written when the step returns;
+  // without the start line, a stuck step left the log with the watchdog's
+  // fatal line and nothing to measure it against, which is why 15 s was never
+  // sized from evidence.
   const auto teardown_step = [&watchdog](const char* step, auto&& fn) {
-    watchdog.set_step(step);
-    const auto started = std::chrono::steady_clock::now();
-    // REG-197: the start is logged as its own record, so a step the watchdog
-    // kills is no longer a censored observation. The completion line below is
-    // only written when the step returns; without this one, a stuck step left
-    // the log with the watchdog's fatal line and nothing to measure it
-    // against, which is why 15 s was never sized from evidence.
-    log_host(qcore::logging::level::info, "teardown step started",
-             {{"step", std::string(step)}});
-    fn();
-    const auto elapsed_ms =
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - started)
-            .count();
-    log_host(qcore::logging::level::info, "teardown step completed",
-             {{"step", std::string(step)},
-              {"elapsed_ms", std::to_string(elapsed_ms)}});
+    run_teardown_step(watchdog, step, fn);
   };
 
   // Step 4: save the window state FIRST, while the HWND is still valid

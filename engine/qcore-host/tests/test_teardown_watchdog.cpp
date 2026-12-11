@@ -1,7 +1,9 @@
 // Tests for detail::teardown_watchdog (Issue #28): the watchdog fires
 // with the current step name when a teardown step blocks past the
 // deadline, and cancels without effect (promptly, no action) when the
-// teardown finishes normally. Portable: runs on Linux and Windows.
+// teardown finishes normally. The code under test is portable, but this
+// file runs on Windows only: it is compiled into qcore-host-tests, which
+// the root CMakeLists.txt adds only under if(WIN32).
 #include "gtest/gtest.h"
 
 #include <atomic>
@@ -37,6 +39,35 @@ TEST(TeardownWatchdog, FiresWithCurrentStepWhenStepBlocks) {
   EXPECT_EQ(fired_step, "webview_close");
   EXPECT_TRUE(watchdog.fired());
   watchdog.finish();  // joins the already-fired thread cleanly
+}
+
+TEST(TeardownWatchdog, MultiStepTailNamesTheStepThatBlocks) {
+  // REG-203 shape: ONE watchdog armed for a whole tail of named steps (the
+  // ordered path's steps, the post-loop tail, the destructor body) instead of
+  // one watchdog per step. Steps that finish must not be reported; the step
+  // that blocks is the one named in the failure report, which is what makes
+  // the record say where the teardown died.
+  std::atomic<bool> fired{false};
+  std::string fired_step;
+  teardown_watchdog watchdog(100ms, [&](const char* step) {
+    fired_step = step;
+    fired.store(true, std::memory_order_release);
+  });
+  ASSERT_TRUE(watchdog.start());
+  watchdog.set_step("save_state");
+  watchdog.set_step("worker_stop");
+  watchdog.set_step("webview_close");
+  // The blocked step: nothing after this reports progress, so the watchdog
+  // must name it.
+  watchdog.set_step("storage_shutdown_after_loop");
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  while (!fired.load(std::memory_order_acquire) &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(5ms);
+  }
+  EXPECT_TRUE(fired.load(std::memory_order_acquire));
+  EXPECT_EQ(fired_step, "storage_shutdown_after_loop");
+  watchdog.finish();
 }
 
 TEST(TeardownWatchdog, CancelsWithoutEffectWhenTeardownFinishes) {
