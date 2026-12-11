@@ -1229,11 +1229,6 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
       KillTimer(static_cast<HWND>(self->window_->native_handle()),
                 kStartupDeadlineTimerId);
       if (self->webview_ != nullptr) {
-        // Capture before failing: the failure path tears the adapter
-        // down, and this snapshot is what names the stalled hop
-        // afterwards (startup_progress_for_test).
-        self->last_startup_progress_ =
-            self->webview_->startup_progress_snapshot();
         self->webview_->fail_startup_deadline();
       }
       return;
@@ -1420,6 +1415,10 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // created->starting->running instead; run() tolerates an
   // already-running lifecycle.
   adapter_options.on_ready = [self] {
+    if (self->webview_ != nullptr) {
+      self->settled_startup_progress_ =
+          self->webview_->startup_progress_snapshot();
+    }
     if (self->window_ != nullptr) {
       KillTimer(static_cast<HWND>(self->window_->native_handle()),
                 kStartupDeadlineTimerId);
@@ -1498,6 +1497,10 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // quit alone ends the loop. A second failure while already failed /
   // shutting_down / stopped is ignored: quit was already posted.
   adapter_options.on_startup_failed = [self](const qcore::error& error) {
+    if (self->webview_ != nullptr) {
+      self->settled_startup_progress_ =
+          self->webview_->startup_progress_snapshot();
+    }
     if (self->window_ != nullptr) {
       KillTimer(static_cast<HWND>(self->window_->native_handle()),
                 kStartupDeadlineTimerId);
@@ -1879,9 +1882,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
 
 startup_progress host::startup_progress_for_test() const {
   if (webview_ == nullptr) {
-    // Teardown already reset the adapter; report what the deadline
-    // captured so a post-run assertion can still name the hop.
-    return last_startup_progress_;
+    return settled_startup_progress_;
   }
   return webview_->startup_progress_snapshot();
 }

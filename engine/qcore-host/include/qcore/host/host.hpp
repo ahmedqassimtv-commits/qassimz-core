@@ -521,10 +521,11 @@ class host {
   // the UI thread without waiting for the 5 s WM_TIMER interval.
   void poll_worker_status_for_test();
   // ORDER D: where the WebView2 startup chain has got to, for tests
-  // that wait on running and must report the last hop on expiry. Live
-  // from the adapter while it exists; after teardown it reports the
-  // snapshot captured when the deadline fired.
+  // that wait on running and must report the last hop on expiry.
   startup_progress startup_progress_for_test() const;
+  // ORDER D: the snapshot captured when startup settled, kept so the
+  // progress survives the webview reset teardown performs.
+  startup_progress settled_startup_progress_;
   // Test seam: runs `action` on the UI thread (posted), so a
   // test can touch UI-thread-only state without racing the loop.
   void run_on_ui_for_test(std::function<void()> action);
@@ -573,11 +574,6 @@ class host {
   std::unique_ptr<worker_supervisor> worker_;
   std::unique_ptr<window> window_;
   std::unique_ptr<webview> webview_;
-  // ORDER D: the startup progress captured when the deadline fires. The
-  // adapter owns the live counters and is reset during teardown, so the
-  // snapshot is kept here: the failure message names the hop while the
-  // adapter is alive, and this keeps the same answer readable after it.
-  startup_progress last_startup_progress_;
   // Snapshot of the window's HWND (as void*, like window::native_handle)
   // for cross-thread request_shutdown() marshaling. Guarded by
   // window_handle_mutex_: set in create(), cleared alongside window_
