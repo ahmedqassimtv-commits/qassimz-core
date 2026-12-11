@@ -24,6 +24,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-audio` | `qcore/audio/` `buffer.hpp`, `channel_layout.hpp`, `errors.hpp`, `meter.hpp`, `mixer.hpp`, `sample.hpp` | `qcore::audio` |
 | `qcore-video` | `qcore/video/` `backend.hpp`, `driver.hpp`, `errors.hpp`, `frame.hpp`, `frame_cache.hpp`, `pool.hpp`, `request.hpp`, `scheduler.hpp` | `qcore::video` |
 | `qcore-text` | `qcore/text/` `errors.hpp`, `glyph.hpp`, `line.hpp`, `shaped_run.hpp`, `style.hpp` | `qcore::text` |
+| `qcore-gpu` | `qcore/gpu/` `gpu_device.hpp` | `qcore::gpu` |
 | `qcore-project` | `qcore/project/` `class_id.hpp`, `errors.hpp`, `keyframe.hpp`, `object.hpp`, `property.hpp` | `qcore::project` |
 | `qcore-color` | `qcore/color/` `colour_space.hpp`, `encode.hpp`, `errors.hpp`, `evaluator.hpp`, `preset.hpp` | `qcore::color` |
 | `qcore-interchange` | `qcore/interchange/` `errors.hpp`, `formats.hpp`, `model.hpp`, `xml_dom.hpp` | `qcore::interchange` |
@@ -39,6 +40,7 @@ Dependency direction, read from the `#include` lines (`A` <- `B` means B include
 - `qcore-base` <- `qcore-audio`
 - `qcore-base`/`qcore-media` <- `qcore-video`
 - `qcore-base`/`qcore-image` <- `qcore-text`
+- `qcore-base` <- `qcore-gpu`
 - `qcore-base` <- `qcore-image`; `qcore-base`/`qcore-image`/`qcore-json` <- `qcore-color`
 - `qcore-base`/`qcore-json`/`qcore-media` <- `qcore-interchange`
 - `qcore-base`/`qcore-color`/`qcore-image`/`qcore-logging`/`qcore-media`/`qcore-security` <- `qcore-plugin`
@@ -98,6 +100,7 @@ Codes are plain ints. Match on `category` and `code` together. The blocks in the
 | 12001-12099 | audio (12001-12012 assigned) | `qcore/audio/errors.hpp` (`qcore::audio::errors`) | `qcore.audio` |
 | 14001-14099 | video (14001-14018 assigned) | `qcore/video/errors.hpp` (`qcore::video::errors`) | `qcore.video` |
 | 13001-13099 | text (13001-13008 assigned) | `qcore/text/errors.hpp` (`qcore::text::errors`) | `qcore.text` |
+| 15001-15099 | gpu (15001-15005 assigned) | `qcore/gpu/gpu_device.hpp` (`qcore::gpu::errors`) | `qcore.gpu` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
@@ -486,3 +489,9 @@ Headers under `engine/qcore-text/include/qcore/text/`:
 - `line.hpp`: `line` (a vector of `shaped_run` plus ascent, descent and leading in 26.6 fixed point), `width_26_6(line)`, `height_26_6(line)`, and `make_line(runs, ascent, descent, leading)`. `make_line` refuses a negative metric with the common `kInvalidArgument` and a height past the int32 range with `kTextMetricOverflow`, computed wide rather than wrapped. Breaking text into lines is a later stage (greedy breaking for v1, owner decision D4); Stage A carries the type a breaker will produce.
 
 Stage A deliberately opens no font, links no shaping engine and produces no glyph. FreeType (FTL) and HarfBuzz (MIT) are approved as statically linked dependencies for Stage B (owner decisions D1-D6, answered "as written"); there is no ICU, bidi is implemented in-house from the Unicode algorithm in a later stage, and the Unicode version is recorded with its SHA-256 when Stage D starts.
+
+## `qcore-gpu` (the portable GPU device contract: surfaces and a byte budget — Stage A, REG-202)
+
+Headers under `engine/qcore-gpu/include/qcore/gpu/`:
+
+- `gpu_device.hpp`: error codes 15001-15005 (`kGpuInvalidDescriptor`, `kGpuBudgetExceeded`, `kGpuResourceNotFound`, `kGpuSizeMismatch`, `kGpuUnsupportedBackend`) in block 15001-15099; `backend_kind` (`cpu_fallback`, `d3d11`, `d3d12`) and `texture_format` (`r8_unorm`, `rgba8_unorm`, `bgra8_unorm`, `rgba16_float`, `rgba32_float`), both `uint8_t`; `texture_desc` (width, height, format) judged against `kMaxSurfaceDimension` 16384 and the 256 MiB per-surface cap `kMaxSingleSurfaceBytes`; `compute_surface_bytes(desc)` computes wide with overflow checks before the cap check, so an oversized descriptor is refused by name rather than wrapped; `budget_snapshot` (max, allocated, active surfaces); and `cpu_gpu_device`, the Stage A reference backend: surface creation is refused when it would pass the budget, a refusal leaves the budget unchanged, and destroying a surface returns its bytes exactly once. Stage A binds no platform backend: D3D11/D3D12 plug in behind this contract in Stage B, and the CPU reference is what CI exercises on both platforms.

@@ -117,6 +117,7 @@
 | REG-199 | 2026-12-11 | PR (`feat/qcore-app`) | app | qcore-app Stage A: suite app registry, manifest validator for config/apps.manifest.json, isolated per-app path resolution, 8 portable unit tests + Windows PDB check; counts 1119/1565/1563 to 1127/1574/1572 (adds 8 portable tests and the Windows-only PDB entry) |
 | REG-200 | 2026-12-10 | PR (`fix/test-cleanup-helper`, on top of REG-198) | tests | The cleanup path of the test fixtures lives in one place: `qcore::testing::remove_tree` is a `noexcept` function that returns whether the removal completed, `qcore::testing::scoped_temp_tree` holds a path and removes it on scope exit, and nine guards in five modules call the helper instead of each keeping its own `try`/`catch`, with one include path added inside `qassimz_configure_test_target`; no test added or removed, counts unchanged |
 | REG-201 | 2026-12-11 | PR (`fix/cleanup-helper-coverage`, on top of REG-200) | tests | Direct coverage for the shared cleanup helper: five tests that call `qcore::testing::remove_tree` and assert its return value, three portable (a path that never existed, a tree that is removed, the reporting guard staying silent on success) and two Windows-only (a file held without `FILE_SHARE_DELETE` makes the parent fail, and the guard prints its line on that failure); Windows totals move by five, Linux by three |
+| REG-202 | 2026-12-11 | PR (`feat/qcore-gpu`) | gpu | qcore-gpu Stage A: portable GPU device, texture/surface descriptors, 256 MiB per-surface cap, budgeted CPU reference backend (errors 15001-15099), 8 portable unit tests + Windows PDB check |
 
 ---
 
@@ -1695,3 +1696,15 @@
   - **What the test does not cover, stated plainly.** The nine guards REG-200 converted are file-local classes in five test files, so a test cannot instantiate them. What is covered is the helper itself and the reporting idiom those three guards share, through a copy of that idiom in the test file. If a guard is later changed to print something else, this test will not notice.
   - **Why the false-return tests are Windows-only.** A removal has to be made to fail on demand. The lock does that on Windows. On POSIX the only lever is permissions, and a CI container that runs as root ignores them, so a portable false-return test would pass or fail depending on the runner rather than on the code. The alternative, mocking `std::filesystem`, would test the mock.
   - **No skip.** The two Windows tests are inside `#ifdef _WIN32` rather than skipped at runtime, so the Linux binaries never see them and the CI skip gate stays satisfied.
+### REG-202 · qcore-gpu Stage A: the portable GPU device contract and its budgeted CPU reference backend
+
+- **Date**: 2026-12-11.
+- **PR/commit**: branch `feat/qcore-gpu`, rebased onto `main` at `076ab896`.
+- **What changed**:
+  - `engine/qcore-gpu/` (new module): `include/qcore/gpu/gpu_device.hpp` (backend kinds, texture/surface descriptors, the 256 MiB per-surface cap `kMaxSingleSurfaceBytes`, the 16384 dimension cap, error block 15001-15099 with 15001-15005 assigned); `src/gpu_device.cpp` (the budgeted CPU reference backend: surface lifecycle against a byte budget, refusals leave the budget unchanged); 8 portable test cases in one suite (`GpuDevice`).
+  - `CMakeLists.txt`: one `add_subdirectory(engine/qcore-gpu)`.
+  - `.github/scripts/expected_counts.json`: Linux 1130 to 1138, the four MSVC reports 1579 to 1588, MSVC ASan 1577 to 1586, and one new portable suite (`GpuDevice`), 151 to 152. The Windows reports take 9 rather than 8 because the module adds its own test binary and its own PDB CTest entry, `qcore-gpu-tests-pdb-file-exists`.
+- **Why**: Stage A fixes the device contract and the budget rules a real backend will be held to, with a CPU reference implementation that makes the contract testable before any platform backend exists. No D3D11/D3D12 code lands in this stage.
+- **Files**: `engine/qcore-gpu/CMakeLists.txt`, `engine/qcore-gpu/include/qcore/gpu/gpu_device.hpp`, `engine/qcore-gpu/src/gpu_device.cpp`, `engine/qcore-gpu/tests/test_gpu_device.cpp`, `CMakeLists.txt`, `.github/scripts/expected_counts.json`, `docs/ENGINE_CHANGE_REGISTER.md`.
+- **Constants**: new error block 15001-15099 (15001-15005 assigned); `kMaxSurfaceDimension` 16384; `kMaxSingleSurfaceBytes` 256 MiB. Counts move by the 8 cases plus the Windows PDB entry: 1130 to 1138, 1579 to 1588, 1577 to 1586.
+- **Verification**: the Windows gates (`/W4 /WX`, `/analyze`, clang-tidy 22.1.8) and the junit counts are CI evidence read from the PR run's own logs on the rebased head; the PR is left open at green CI rather than merged on a local claim.
