@@ -144,9 +144,13 @@
 | REG-212 | 2026-12-11 | PR #176 (`feat/host-startup-deadline`) | host | ORDER D: host startup deadline with named-hop failure in `engine/qcore-host` — timestamped hop lines across the WebView2 chain, a 20 s deadline routed through `on_startup_failed` to `kExitStartupFailure`, one Win32 stall test, diagnostic host-test waits; counts Windows +1, Linux unchanged. Register id asked for, not invented. |
 | REG-213 | 2026-12-11 | PR #178 (`fix/deadline-bound`) | host | ORDER D follow-up: the stall test asserts the 2 s deadline within one Windows timer tick, after `actual: 1999 vs 2000` failed main's push run 48792996045; counts unchanged. |
 | REG-214 | 2026-12-11 | PR (`feat/host-deadline-authority`) | host | ORDER F: the host startup deadline is the only authority on startup time — one clock for verdict and reported elapsed, startup test waits below the deadline in one named constant per file, expiry messages name last_hop and elapsed_ms; production default unchanged at 20000 ms. Register id asked for, assigned at merge order. |
+<<<<<<< HEAD
 | REG-215 | 2026-12-11 | PR (`spike/dcomp-webview`) | spike | SPIKE: Direct3D frame inside the WebView2 window via visual hosting (CompositionController + DirectComposition tree + swapchain-for-composition); separate spike target measuring fps, vsync and CPU per frame; no host behaviour change. Register id asked for. |
 | REG-216 | 2026-12-11 | PR (`fix/startup-wait-bounds`) | host | ORDER F correction: waits that expect `running` outlast the 20 s host deadline (25 s) so a stall reports the deadline's verdict, publication waits stay at 15 s; counts unchanged. |
 
+=======
+| REG-215 | 2026-12-11 | PR (`feat/timeline-evaluation`) | interchange | pure deterministic `evaluate_timeline()` in `engine/qcore-interchange` (O(T+C) time, O(A) space, single vector allocation, half-open boundaries, skips zero/negative-length clips, stable overlapping track order); added optional `track::id` (`std::string`, default empty) at end of `struct track` without changing tick representation or serialization; model carries no clip speed/retime field so none was invented; 12 portable unit/boundary/property tests in `InterchangeEvaluator`; counts 1172/1630/1628 to 1184/1642/1640. |
+>>>>>>> fbd9783 (docs(register): log REG-215 for timeline evaluation)
 ---
 
 ## 2. القيود
