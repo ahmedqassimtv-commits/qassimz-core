@@ -523,6 +523,9 @@ class host {
   // ORDER D: where the WebView2 startup chain has got to, for tests
   // that wait on running and must report the last hop on expiry.
   startup_progress startup_progress_for_test() const;
+  // ORDER F: the startup failure message the host recorded, so a test can
+  // assert the hop-naming line instead of trusting that it reached a log.
+  std::string startup_failure_message_for_test() const;
   // Test seam: runs `action` on the UI thread (posted), so a
   // test can touch UI-thread-only state without racing the loop.
   void run_on_ui_for_test(std::function<void()> action);
@@ -579,6 +582,9 @@ class host {
   // builds, because host::create captures it on the production path too
   // and class host keeps one layout in test and production builds (A-01).
   startup_progress settled_startup_progress_;
+  // ORDER F: the startup failure message, kept for the same reason: the
+  // adapter that produced it is reset during teardown.
+  std::string startup_failure_message_;
   // Snapshot of the window's HWND (as void*, like window::native_handle)
   // for cross-thread request_shutdown() marshaling. Guarded by
   // window_handle_mutex_: set in create(), cleared alongside window_
