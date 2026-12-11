@@ -48,7 +48,10 @@ target_compile_definitions(qcore-base PRIVATE
 if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
 
-  add_executable(qcore-base-tests tests/test_qcore_base.cpp)
+  add_executable(qcore-base-tests
+    tests/test_qcore_base.cpp
+    tests/test_scoped_temp_tree.cpp
+  )
   target_link_libraries(qcore-base-tests PRIVATE
     qcore-base
     GTest::gtest
