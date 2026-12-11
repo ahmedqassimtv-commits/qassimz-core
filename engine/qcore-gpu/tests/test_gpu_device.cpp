@@ -47,7 +47,7 @@ TEST(GpuDevice, RejectsSingleSurfaceAbove256MiBCap) {
 }
 
 TEST(GpuDevice, CreatesUploadsAndReadsBackSurface) {
-  qcore::gpu::cpu_gpu_device device(1024U * 1024U);
+  qcore::gpu::cpu_gpu_device device(std::size_t{1024} * std::size_t{1024});
   EXPECT_EQ(device.kind(), qcore::gpu::backend_kind::cpu_fallback);
 
   auto id_res =
