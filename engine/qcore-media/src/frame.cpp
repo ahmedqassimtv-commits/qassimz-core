@@ -40,7 +40,7 @@ bool checked_add_size(size_pair pair, std::size_t& out) noexcept {
 result<void> validate_packed_rgba(const frame_desc& frame) {
   if (frame.width == 0U || frame.height == 0U) {
     return result<void>::err(
-        media_error(errors::kInvalidArgument,
+        detail::media_error(errors::kInvalidArgument,
                     "frame dimensions must be non-zero"));
   }
   const std::uint32_t pixel_bytes = bytes_per_pixel(frame.format);
@@ -48,29 +48,29 @@ result<void> validate_packed_rgba(const frame_desc& frame) {
       static_cast<std::size_t>(frame.width) *
       static_cast<std::size_t>(pixel_bytes);
   if (static_cast<std::size_t>(frame.stride) < min_row_bytes) {
-    return result<void>::err(media_error(
+    return result<void>::err(detail::media_error(
         errors::kInvalidArgument,
         "stride " + std::to_string(frame.stride) +
             " is smaller than width times pixel size (" +
             std::to_string(min_row_bytes) + ")"));
   }
   if ((frame.stride % pixel_bytes) != 0U) {
-    return result<void>::err(media_error(
+    return result<void>::err(detail::media_error(
         errors::kInvalidArgument,
         "stride " + std::to_string(frame.stride) +
             " is not a whole number of pixels"));
   }
   if (frame.data == nullptr) {
     return result<void>::err(
-        media_error(errors::kInvalidArgument, "frame data pointer is null"));
+        detail::media_error(errors::kInvalidArgument, "frame data pointer is null"));
   }
   std::size_t required_bytes = 0;
   if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(frame.stride), .rhs = static_cast<std::size_t>(frame.height)}, required_bytes)) {
     return result<void>::err(
-        media_error(errors::kInvalidArgument, "frame byte size overflows"));
+        detail::media_error(errors::kInvalidArgument, "frame byte size overflows"));
   }
   if (frame.data_bytes < required_bytes) {
-    return result<void>::err(media_error(
+    return result<void>::err(detail::media_error(
         errors::kInvalidArgument,
         "data_bytes " + std::to_string(frame.data_bytes) +
             " is smaller than required " + std::to_string(required_bytes)));
@@ -82,13 +82,13 @@ result<void> validate_packed_rgba(const frame_desc& frame) {
 
 result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
   if (!is_known_format(spec.format)) {
-    return result<frame_layout>::err(media_error(
+    return result<frame_layout>::err(detail::media_error(
         errors::kUnsupportedPixelFormat,
         "unknown pixel format " +
             std::to_string(static_cast<unsigned int>(spec.format))));
   }
   if (spec.width == 0U || spec.height == 0U) {
-    return result<frame_layout>::err(media_error(
+    return result<frame_layout>::err(detail::media_error(
         errors::kInvalidDimensions, "frame dimensions must be non-zero"));
   }
 
@@ -104,24 +104,24 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
     std::size_t min_row = 0;
     if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(spec.width), .rhs = static_cast<std::size_t>(bpp)}, min_row) ||
         min_row > std::numeric_limits<std::uint32_t>::max()) {
-      return result<frame_layout>::err(media_error(
+      return result<frame_layout>::err(detail::media_error(
           errors::kInvalidDimensions, "packed RGBA row size overflows"));
     }
     if (static_cast<std::size_t>(spec.stride) < min_row) {
-      return result<frame_layout>::err(media_error(
+      return result<frame_layout>::err(detail::media_error(
           errors::kStrideTooSmall,
           "stride " + std::to_string(spec.stride) +
               " is smaller than minimum row bytes " + std::to_string(min_row)));
     }
     if ((spec.stride % bpp) != 0U) {
-      return result<frame_layout>::err(media_error(
+      return result<frame_layout>::err(detail::media_error(
           errors::kStrideMisaligned,
           "stride " + std::to_string(spec.stride) +
               " is not aligned to " + std::to_string(bpp) + " bytes"));
     }
     std::size_t plane_bytes = 0;
     if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(spec.stride), .rhs = static_cast<std::size_t>(spec.height)}, plane_bytes)) {
-      return result<frame_layout>::err(media_error(
+      return result<frame_layout>::err(detail::media_error(
           errors::kBufferTooSmall, "frame byte size overflows size_t"));
     }
     layout.planes[0] = plane_layout{
@@ -139,18 +139,18 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
 
   if (spec.format == pixel_format::uyvy) {
     if ((spec.width % 2U) != 0U) {
-      return result<frame_layout>::err(media_error(
+      return result<frame_layout>::err(detail::media_error(
           errors::kOddDimensionsNotAllowed,
           "UYVY requires an even width, got " + std::to_string(spec.width)));
     }
     std::size_t min_row = 0;
     if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(spec.width), .rhs = std::size_t{2}}, min_row) ||
         min_row > std::numeric_limits<std::uint32_t>::max()) {
-      return result<frame_layout>::err(media_error(
+      return result<frame_layout>::err(detail::media_error(
           errors::kInvalidDimensions, "UYVY row size overflows"));
     }
     if (static_cast<std::size_t>(spec.stride) < min_row) {
-      return result<frame_layout>::err(media_error(
+      return result<frame_layout>::err(detail::media_error(
           errors::kStrideTooSmall,
           "UYVY stride " + std::to_string(spec.stride) +
               " is smaller than minimum row bytes " + std::to_string(min_row)));
@@ -158,14 +158,14 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
     // Each UYVY macropixel is 4 bytes (U0 Y0 V0 Y1).
     constexpr std::uint32_t kUyvyAlignment = 4U;
     if ((spec.stride % kUyvyAlignment) != 0U) {
-      return result<frame_layout>::err(media_error(
+      return result<frame_layout>::err(detail::media_error(
           errors::kStrideMisaligned,
           "UYVY stride " + std::to_string(spec.stride) +
               " must be a multiple of 4 bytes"));
     }
     std::size_t plane_bytes = 0;
     if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(spec.stride), .rhs = static_cast<std::size_t>(spec.height)}, plane_bytes)) {
-      return result<frame_layout>::err(media_error(
+      return result<frame_layout>::err(detail::media_error(
           errors::kBufferTooSmall, "UYVY frame byte size overflows size_t"));
     }
     layout.planes[0] = plane_layout{
@@ -183,20 +183,20 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
 
   // 4:2:0 formats (I420 and NV12) require both even width and even height.
   if ((spec.width % 2U) != 0U || (spec.height % 2U) != 0U) {
-    return result<frame_layout>::err(media_error(
+    return result<frame_layout>::err(detail::media_error(
         errors::kOddDimensionsNotAllowed,
         "4:2:0 YUV requires even width and height, got " +
             std::to_string(spec.width) + "x" + std::to_string(spec.height)));
   }
   if (spec.stride < spec.width) {
-    return result<frame_layout>::err(media_error(
+    return result<frame_layout>::err(detail::media_error(
         errors::kStrideTooSmall,
         "luma stride " + std::to_string(spec.stride) +
             " is smaller than width " + std::to_string(spec.width)));
   }
   constexpr std::uint32_t kYuv420StrideAlignment = 2U;
   if ((spec.stride % kYuv420StrideAlignment) != 0U) {
-    return result<frame_layout>::err(media_error(
+    return result<frame_layout>::err(detail::media_error(
         errors::kStrideMisaligned,
         "4:2:0 luma stride " + std::to_string(spec.stride) +
             " must be a multiple of 2 bytes"));
@@ -204,7 +204,7 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
 
   std::size_t y_bytes = 0;
   if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(spec.stride), .rhs = static_cast<std::size_t>(spec.height)}, y_bytes)) {
-    return result<frame_layout>::err(media_error(
+    return result<frame_layout>::err(detail::media_error(
         errors::kBufferTooSmall, "luma plane byte size overflows size_t"));
   }
   const std::uint32_t chroma_height = spec.height / 2U;
@@ -224,7 +224,7 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
     std::size_t total_bytes = 0;
     if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(spec.stride), .rhs = static_cast<std::size_t>(chroma_height)}, uv_bytes) ||
         !checked_add_size(size_pair{.lhs = y_bytes, .rhs = uv_bytes}, total_bytes)) {
-      return result<frame_layout>::err(media_error(
+      return result<frame_layout>::err(detail::media_error(
           errors::kBufferTooSmall, "NV12 frame byte size overflows size_t"));
     }
     layout.planes[1] = plane_layout{
@@ -249,7 +249,7 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
   if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(chroma_stride), .rhs = static_cast<std::size_t>(chroma_height)}, chroma_plane_bytes) ||
       !checked_add_size(size_pair{.lhs = y_bytes, .rhs = chroma_plane_bytes}, y_plus_u) ||
       !checked_add_size(size_pair{.lhs = y_plus_u, .rhs = chroma_plane_bytes}, total_bytes)) {
-    return result<frame_layout>::err(media_error(
+    return result<frame_layout>::err(detail::media_error(
         errors::kBufferTooSmall, "I420 frame byte size overflows size_t"));
   }
   layout.planes[1] = plane_layout{
@@ -277,14 +277,14 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
 result<std::size_t> frame_size_bytes(const frame_shape_spec& spec) {
   auto layout = compute_frame_layout(spec);
   if (!layout.has_value()) {
-    return result<std::size_t>::err(std::move(layout).take_error());
+    return result<std::size_t>::err(layout.error());
   }
   return result<std::size_t>::ok(layout.value().total_bytes);
 }
 
 result<void> validate(const frame_desc& frame) {
   if (!is_known_format(frame.format)) {
-    return result<void>::err(media_error(
+    return result<void>::err(detail::media_error(
         errors::kUnsupported,
         "unknown pixel format " +
             std::to_string(static_cast<unsigned int>(frame.format))));
@@ -301,14 +301,14 @@ result<void> validate(const frame_desc& frame) {
       .stride = frame.stride,
   });
   if (!layout.has_value()) {
-    return result<void>::err(std::move(layout).take_error());
+    return result<void>::err(layout.error());
   }
   if (frame.data == nullptr) {
     return result<void>::err(
-        media_error(errors::kInvalidArgument, "frame data pointer is null"));
+        detail::media_error(errors::kInvalidArgument, "frame data pointer is null"));
   }
   if (frame.data_bytes < layout.value().total_bytes) {
-    return result<void>::err(media_error(
+    return result<void>::err(detail::media_error(
         errors::kBufferTooSmall,
         "data_bytes " + std::to_string(frame.data_bytes) +
             " is smaller than required " +
