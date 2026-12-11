@@ -21,7 +21,6 @@ using qcore::host::process_failure_kind;
 using qcore::host::recovery;
 using qcore::host::recovery_action;
 using qcore::host::security_policy;
-using qcore::host::startup_progress;
 using qcore::host::webview;
 using qcore::host::webview_bounds;
 
@@ -30,8 +29,8 @@ using qcore::host::webview_bounds;
 // tests can invoke them as the real adapter would.
 class fake_webview : public webview {
  public:
-  startup_progress startup_progress_snapshot() const override {
-    return startup_progress{};
+  qcore::host::startup_progress startup_progress_snapshot() const override {
+    return qcore::host::startup_progress{};
   }
   void fail_startup_deadline() override {}
 
