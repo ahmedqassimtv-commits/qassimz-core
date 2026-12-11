@@ -57,6 +57,8 @@ flowchart TB
     Img & Txt & Med & Ext --> Sec & Diag & Base
 ```
 
+> The band-to-layer mapping in this diagram is a summary. `docs/QCORE_LAYERS.md` is authoritative for layer assignment.
+
 ### Execution Flow (End-to-End)
 1. **Launch & Isolation:** Each standalone app boots with its own App ID, manifest (`config/apps.manifest.json`), isolated settings/data paths, and hardened Win32 + WebView2 host (`https://app.qassimz.local`, strict 64 KiB JSON bridge).
 2. **Untrusted I/O in Worker:** Opening or decoding any external file (PSD, TIFF, PDF, media containers) is dispatched over `qcore-ipc` (Named Pipe with PID/SID validation and constant-time 32-byte session token) to `qassimz-ipc-worker` running inside a 1-process Job Object.
@@ -96,7 +98,8 @@ Internal platform binaries (not user-facing products): `apps/qassimz-host`, `app
 | **Band 01** | `qcore-logging`, `qcore-json`, `qcore-diagnostics` | Structured logging, strict JSON parsing, crash & health diagnostics |
 | **Band 02** | `qcore-security`, `qcore-storage` | Ed25519 verification (`libsodium`), DPAPI, rollback guard, `WinVerifyTrust`, SQLite WAL, atomic storage, SHA-256 cache |
 | **Band 03** | `qcore-ipc` | Hardened Named Pipe IPC, framing, PID/SID checks, session token auth |
-| **Band 04** | `qcore-image`, `qcore-color`, `qcore-doc`, `qcore-text`, `qcore-fonts`, `qcore-media`, `qcore-audio`, `qcore-video`, `qcore-project`, `qcore-interchange`, `qcore-app` | 10 format readers (PNG, JPEG, PSD/PSB, TIFF, OpenRaster, Paint.NET, Krita, XCF, SVG, PDF), 7 pixel formats, ICC v2/v4, Undo/Redo command stack, media/timeline/project contracts, suite app registry (`qcore-app`: manifest validation, per-app paths) |
+| **Band 04** | `qcore-image`, `qcore-color`, `qcore-doc`, `qcore-text`, `qcore-fonts`, `qcore-media`, `qcore-audio`, `qcore-video`, `qcore-project`, `qcore-interchange` | 10 format readers (PNG, JPEG, PSD/PSB, TIFF, OpenRaster, Paint.NET, Krita, XCF, SVG, PDF), 7 pixel formats, ICC v2/v4, Undo/Redo command stack, media/timeline/project contracts |
+| **Unassigned** | `qcore-app` | Suite app registry (manifest validation, per-app paths). Its layer is **unassigned pending the owner decision** — see `docs/QCORE_LAYERS.md` §6; this table does not decide it. |
 | **Band 05** | `qcore-host`, `qcore-plugin` | Win32/WebView2 host shell runtime, sandboxed plugin host & contracts |
 | **Band 06** | `apps/*` | `fontdraft`, `qassimz-host`, `qassimz-ipc-worker`, `qassimz-smoke`, `webview-smoke` |
 
