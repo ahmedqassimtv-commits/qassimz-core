@@ -144,6 +144,7 @@
 | REG-212 | 2026-12-11 | PR #176 (`feat/host-startup-deadline`) | host | ORDER D: host startup deadline with named-hop failure in `engine/qcore-host` — timestamped hop lines across the WebView2 chain, a 20 s deadline routed through `on_startup_failed` to `kExitStartupFailure`, one Win32 stall test, diagnostic host-test waits; counts Windows +1, Linux unchanged. Register id asked for, not invented. |
 | REG-213 | 2026-12-11 | PR #178 (`fix/deadline-bound`) | host | ORDER D follow-up: the stall test asserts the 2 s deadline within one Windows timer tick, after `actual: 1999 vs 2000` failed main's push run 48792996045; counts unchanged. |
 | REG-214 | 2026-12-11 | PR (`feat/host-deadline-authority`) | host | ORDER F: the host startup deadline is the only authority on startup time — one clock for verdict and reported elapsed, startup test waits below the deadline in one named constant per file, expiry messages name last_hop and elapsed_ms; production default unchanged at 20000 ms. Register id asked for, assigned at merge order. |
+| REG-215 | 2026-12-11 | PR (`spike/dcomp-webview`) | spike | SPIKE: Direct3D frame inside the WebView2 window via visual hosting (CompositionController + DirectComposition tree + swapchain-for-composition); separate spike target measuring fps, vsync and CPU per frame; no host behaviour change. Register id asked for. |
 
 ---
 
@@ -1940,4 +1941,19 @@
 - **Constants**: production default unchanged, `host_options::startup_deadline = 20000` ms (mirrored in `webview_options`); test constant `kStartupWaitSeconds = 15` per file; `kHostReadyBudget` 45000 to 15000 ms. No new production constant.
 - **Verification**: every Windows leg green on the PR head. The forced-stall test asserts the hop-naming line it produces - the message contains `startup deadline exceeded`, `last hop: environment requested` and an elapsed, and the reported elapsed is at least the 2000 ms deadline it enforced - so a run carries that evidence instead of a claim. A grep over the three host test files shows no startup wait at or above the deadline: every wait covering create, startup or the ready state uses `kStartupWaitSeconds = 15`, the one elapsed lower bound is a tolerance (`1985` against 2000), and the 30 s waits that remain cover shutdown or teardown and say so in their message. The 20 s waits that remain in `test_host_identity.cpp` cover storage-probe degradation, not startup.
 - **Revert**: revert the PR's commit range on `main`; test bounds and the reported-elapsed clamp revert together.
+### REG-215 · spike: a Direct3D frame inside the WebView2 window (visual hosting)
+
+- **Date**: 2026-12-11.
+- **PR/commit**: PR (`spike/dcomp-webview`), rebased onto `main` at `d547901b`.
+- **What changed**:
+  - `apps/spike-dcomp-webview/` (new): a standalone spike executable. A minimal Win32 window hosts WebView2 in visual-hosting mode (`ICoreWebView2CompositionController`, root visual target in a DirectComposition tree) — no child HWND over the page.
+  - The page is a plain HTML document (NavigateToString) with a CSS-positioned placeholder rectangle; the spike queries its bounds with ExecuteScript and places the D3D visual exactly there.
+  - A D3D11 swapchain created for composition (`CreateSwapChainForComposition`, flip-sequential, 2 buffers) renders a spinning gradient quad as its own visual above the web visual, presenting with `Present(1, 0)` (vsync-locked).
+  - The spike runs ~4 s and prints `SPIKE-RESULT` with navigation state, frames presented, measured fps, CPU ms per frame and present ms per frame; it exits non-zero if navigation or presentation never happened. Registered as a Windows CTest test.
+  - Root `CMakeLists.txt`: one `add_subdirectory` line beside the other apps.
+- **Why**: whether a D3D frame can live inside the WebView2 window without tearing is the riskiest unknown in the FilmCraft plan and decides the workspace architecture. This spike proves or refutes the mechanism at the smallest size, with measurements rather than expectations.
+- **Files**: `apps/spike-dcomp-webview/CMakeLists.txt`, `apps/spike-dcomp-webview/main.cpp`, `CMakeLists.txt`, `docs/ENGINE_CHANGE_REGISTER.md`.
+- **Constants**: window 960x640; placeholder rect 640x360 at (160,140) by CSS; run length 4 s; swapchain 2 buffers, B8G8R8A8, flip-sequential; present sync interval 1.
+- **Verification**: the Windows legs build the target and run it as a CTest test; the printed SPIKE-RESULT line is the measurement (fps, CPU/frame, present/frame). Fallback if visual hosting cannot be made to work: a child HWND swapchain over the page (the classic airspace model), which tears against web content scrolling and cannot composite under page elements — that outcome would change the FilmCraft workspace plan and is reported plainly if it happens. Register id asked for.
+- **Revert**: revert the PR's commit range on `main`; the spike target is self-contained.
 
