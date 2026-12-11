@@ -34,12 +34,10 @@ struct rgb_color {
   std::uint8_t b = 0;
 };
 
-void fill_rgba8_block(const frame_desc& frame, std::uint32_t x0,
-                      std::uint32_t y0, std::uint32_t bw, std::uint32_t bh,
-                      rgb_color color) {
-  for (std::uint32_t y = y0; y < y0 + bh; ++y) {
+struct block_rect { std::uint32_t x0 = 0; std::uint32_t y0 = 0; std::uint32_t bw = 0; std::uint32_t bh = 0; }; void fill_rgba8_block(const frame_desc& frame, block_rect rect, rgb_color color) {
+  for (std::uint32_t y = rect.y0; y < rect.y0 + rect.bh; ++y) {
     std::uint8_t* row = frame.data + (static_cast<std::size_t>(y) * frame.stride);
-    for (std::uint32_t x = x0; x < x0 + bw; ++x) {
+    for (std::uint32_t x = rect.x0; x < rect.x0 + rect.bw; ++x) {
       const std::size_t off = static_cast<std::size_t>(x) * std::size_t{4};
       row[off] = color.r;
       row[off + 1] = color.g;
@@ -49,9 +47,7 @@ void fill_rgba8_block(const frame_desc& frame, std::uint32_t x0,
   }
 }
 
-int abs_diff_u8(std::uint8_t a, std::uint8_t b) noexcept {
-  return std::abs(static_cast<int>(a) - static_cast<int>(b));
-}
+struct u8_pair { std::uint8_t actual = 0; std::uint8_t expected = 0; }; int abs_diff_u8(u8_pair p) noexcept { return std::abs(static_cast<int>(p.actual) - static_cast<int>(p.expected)); }
 
 TEST(MediaYuv, PlaneNamesAndCountsMatchAllFormats) {
   EXPECT_EQ(plane_count(pixel_format::rgba8), 1U);
@@ -193,7 +189,7 @@ TEST(MediaYuv, Bt709LimitedRangeReferenceColorsBlackWhiteAndPrimaries) {
                        .data_bytes = i420_buf.size()};
 
   // Black (0, 0, 0) -> Y = 16, U = 128, V = 128.
-  fill_rgba8_block(rgba, 0, 0, 2, 2, rgb_color{.r = 0, .g = 0, .b = 0});
+  fill_rgba8_block(rgba, block_rect{.x0 = 0, .y0 = 0, .bw = 2, .bh = 2}, rgb_color{.r = 0, .g = 0, .b = 0});
   ASSERT_TRUE(
       convert_rgba8_to_yuv_bt709_limited(conversion_io{.src = &rgba, .dst = &yuv})
           .has_value());
@@ -202,7 +198,7 @@ TEST(MediaYuv, Bt709LimitedRangeReferenceColorsBlackWhiteAndPrimaries) {
   EXPECT_EQ(i420_buf[5], 128U);
 
   // White (255, 255, 255) -> Y = 235, U = 128, V = 128.
-  fill_rgba8_block(rgba, 0, 0, 2, 2, rgb_color{.r = 255, .g = 255, .b = 255});
+  fill_rgba8_block(rgba, block_rect{.x0 = 0, .y0 = 0, .bw = 2, .bh = 2}, rgb_color{.r = 255, .g = 255, .b = 255});
   ASSERT_TRUE(
       convert_rgba8_to_yuv_bt709_limited(conversion_io{.src = &rgba, .dst = &yuv})
           .has_value());
@@ -211,13 +207,13 @@ TEST(MediaYuv, Bt709LimitedRangeReferenceColorsBlackWhiteAndPrimaries) {
   EXPECT_EQ(i420_buf[5], 128U);
 
   // BT.709-6 pure red (255, 0, 0): Y ~= 63, U ~= 102, V ~= 240.
-  fill_rgba8_block(rgba, 0, 0, 2, 2, rgb_color{.r = 255, .g = 0, .b = 0});
+  fill_rgba8_block(rgba, block_rect{.x0 = 0, .y0 = 0, .bw = 2, .bh = 2}, rgb_color{.r = 255, .g = 0, .b = 0});
   ASSERT_TRUE(
       convert_rgba8_to_yuv_bt709_limited(conversion_io{.src = &rgba, .dst = &yuv})
           .has_value());
-  EXPECT_LE(abs_diff_u8(i420_buf[0], 63U), 1);
-  EXPECT_LE(abs_diff_u8(i420_buf[4], 102U), 1);
-  EXPECT_LE(abs_diff_u8(i420_buf[5], 240U), 1);
+  EXPECT_LE(abs_diff_u8(u8_pair{.actual = i420_buf[0], .expected = 63U}), 1);
+  EXPECT_LE(abs_diff_u8(u8_pair{.actual = i420_buf[4], .expected = 102U}), 1);
+  EXPECT_LE(abs_diff_u8(u8_pair{.actual = i420_buf[5], .expected = 240U}), 1);
 }
 
 TEST(MediaYuv, RoundTripRgbaToI420ToRgbaWithinChannelTolerance) {
@@ -238,18 +234,18 @@ TEST(MediaYuv, RoundTripRgbaToI420ToRgbaWithinChannelTolerance) {
                        .format = pixel_format::rgba8,
                        .data = dst_buf.data(), .data_bytes = dst_buf.size()};
 
-  fill_rgba8_block(src, 0, 0, 2, 2, rgb_color{.r = 20, .g = 40, .b = 60});
-  fill_rgba8_block(src, 2, 0, 2, 2, rgb_color{.r = 220, .g = 30, .b = 50});
-  fill_rgba8_block(src, 0, 2, 2, 2, rgb_color{.r = 40, .g = 210, .b = 80});
-  fill_rgba8_block(src, 2, 2, 2, 2, rgb_color{.r = 180, .g = 190, .b = 200});
+  fill_rgba8_block(src, block_rect{.x0 = 0, .y0 = 0, .bw = 2, .bh = 2}, rgb_color{.r = 20, .g = 40, .b = 60});
+  fill_rgba8_block(src, block_rect{.x0 = 2, .y0 = 0, .bw = 2, .bh = 2}, rgb_color{.r = 220, .g = 30, .b = 50});
+  fill_rgba8_block(src, block_rect{.x0 = 0, .y0 = 2, .bw = 2, .bh = 2}, rgb_color{.r = 40, .g = 210, .b = 80});
+  fill_rgba8_block(src, block_rect{.x0 = 2, .y0 = 2, .bw = 2, .bh = 2}, rgb_color{.r = 180, .g = 190, .b = 200});
 
   ASSERT_TRUE(convert_rgba8_to_yuv_bt709_limited(conversion_io{.src = &src, .dst = &yuv}).has_value());
   ASSERT_TRUE(convert_yuv_bt709_limited_to_rgba8(conversion_io{.src = &yuv, .dst = &dst}).has_value());
 
   for (std::size_t i = 0; i < 64U; i += 4U) {
-    EXPECT_LE(abs_diff_u8(src_buf[i], dst_buf[i]), kMaxChannelDelta);
-    EXPECT_LE(abs_diff_u8(src_buf[i + 1], dst_buf[i + 1]), kMaxChannelDelta);
-    EXPECT_LE(abs_diff_u8(src_buf[i + 2], dst_buf[i + 2]), kMaxChannelDelta);
+    EXPECT_LE(abs_diff_u8(u8_pair{.actual = src_buf[i], .expected = dst_buf[i]}), kMaxChannelDelta);
+    EXPECT_LE(abs_diff_u8(u8_pair{.actual = src_buf[i + 1], .expected = dst_buf[i + 1]}), kMaxChannelDelta);
+    EXPECT_LE(abs_diff_u8(u8_pair{.actual = src_buf[i + 2], .expected = dst_buf[i + 2]}), kMaxChannelDelta);
     EXPECT_EQ(dst_buf[i + 3], 255U);
   }
 }
@@ -270,18 +266,18 @@ TEST(MediaYuv, RoundTripRgbaToNv12ToRgbaWithinChannelTolerance) {
                        .format = pixel_format::rgba8,
                        .data = dst_buf.data(), .data_bytes = dst_buf.size()};
 
-  fill_rgba8_block(src, 0, 0, 2, 2, rgb_color{.r = 0, .g = 0, .b = 0});
-  fill_rgba8_block(src, 2, 0, 2, 2, rgb_color{.r = 255, .g = 255, .b = 255});
-  fill_rgba8_block(src, 0, 2, 2, 2, rgb_color{.r = 10, .g = 120, .b = 240});
-  fill_rgba8_block(src, 2, 2, 2, 2, rgb_color{.r = 235, .g = 180, .b = 30});
+  fill_rgba8_block(src, block_rect{.x0 = 0, .y0 = 0, .bw = 2, .bh = 2}, rgb_color{.r = 0, .g = 0, .b = 0});
+  fill_rgba8_block(src, block_rect{.x0 = 2, .y0 = 0, .bw = 2, .bh = 2}, rgb_color{.r = 255, .g = 255, .b = 255});
+  fill_rgba8_block(src, block_rect{.x0 = 0, .y0 = 2, .bw = 2, .bh = 2}, rgb_color{.r = 10, .g = 120, .b = 240});
+  fill_rgba8_block(src, block_rect{.x0 = 2, .y0 = 2, .bw = 2, .bh = 2}, rgb_color{.r = 235, .g = 180, .b = 30});
 
   ASSERT_TRUE(convert_rgba8_to_yuv_bt709_limited(conversion_io{.src = &src, .dst = &yuv}).has_value());
   ASSERT_TRUE(convert_yuv_bt709_limited_to_rgba8(conversion_io{.src = &yuv, .dst = &dst}).has_value());
 
   for (std::size_t i = 0; i < 64U; i += 4U) {
-    EXPECT_LE(abs_diff_u8(src_buf[i], dst_buf[i]), kMaxChannelDelta);
-    EXPECT_LE(abs_diff_u8(src_buf[i + 1], dst_buf[i + 1]), kMaxChannelDelta);
-    EXPECT_LE(abs_diff_u8(src_buf[i + 2], dst_buf[i + 2]), kMaxChannelDelta);
+    EXPECT_LE(abs_diff_u8(u8_pair{.actual = src_buf[i], .expected = dst_buf[i]}), kMaxChannelDelta);
+    EXPECT_LE(abs_diff_u8(u8_pair{.actual = src_buf[i + 1], .expected = dst_buf[i + 1]}), kMaxChannelDelta);
+    EXPECT_LE(abs_diff_u8(u8_pair{.actual = src_buf[i + 2], .expected = dst_buf[i + 2]}), kMaxChannelDelta);
     EXPECT_EQ(dst_buf[i + 3], 255U);
   }
 }
@@ -303,19 +299,19 @@ TEST(MediaYuv, RoundTripRgbaToUyvyToRgbaWithinChannelTolerance) {
                        .format = pixel_format::rgba8,
                        .data = dst_buf.data(), .data_bytes = dst_buf.size()};
 
-  fill_rgba8_block(src, 0, 0, 2, 1, rgb_color{.r = 12, .g = 200, .b = 150});
-  fill_rgba8_block(src, 2, 0, 2, 1, rgb_color{.r = 240, .g = 60, .b = 90});
-  fill_rgba8_block(src, 0, 1, 4, 1, rgb_color{.r = 128, .g = 128, .b = 128});
-  fill_rgba8_block(src, 0, 2, 2, 1, rgb_color{.r = 25, .g = 35, .b = 225});
-  fill_rgba8_block(src, 2, 2, 2, 1, rgb_color{.r = 210, .g = 220, .b = 40});
+  fill_rgba8_block(src, block_rect{.x0 = 0, .y0 = 0, .bw = 2, .bh = 1}, rgb_color{.r = 12, .g = 200, .b = 150});
+  fill_rgba8_block(src, block_rect{.x0 = 2, .y0 = 0, .bw = 2, .bh = 1}, rgb_color{.r = 240, .g = 60, .b = 90});
+  fill_rgba8_block(src, block_rect{.x0 = 0, .y0 = 1, .bw = 4, .bh = 1}, rgb_color{.r = 128, .g = 128, .b = 128});
+  fill_rgba8_block(src, block_rect{.x0 = 0, .y0 = 2, .bw = 2, .bh = 1}, rgb_color{.r = 25, .g = 35, .b = 225});
+  fill_rgba8_block(src, block_rect{.x0 = 2, .y0 = 2, .bw = 2, .bh = 1}, rgb_color{.r = 210, .g = 220, .b = 40});
 
   ASSERT_TRUE(convert_rgba8_to_yuv_bt709_limited(conversion_io{.src = &src, .dst = &yuv}).has_value());
   ASSERT_TRUE(convert_yuv_bt709_limited_to_rgba8(conversion_io{.src = &yuv, .dst = &dst}).has_value());
 
   for (std::size_t i = 0; i < 48U; i += 4U) {
-    EXPECT_LE(abs_diff_u8(src_buf[i], dst_buf[i]), kMaxChannelDelta);
-    EXPECT_LE(abs_diff_u8(src_buf[i + 1], dst_buf[i + 1]), kMaxChannelDelta);
-    EXPECT_LE(abs_diff_u8(src_buf[i + 2], dst_buf[i + 2]), kMaxChannelDelta);
+    EXPECT_LE(abs_diff_u8(u8_pair{.actual = src_buf[i], .expected = dst_buf[i]}), kMaxChannelDelta);
+    EXPECT_LE(abs_diff_u8(u8_pair{.actual = src_buf[i + 1], .expected = dst_buf[i + 1]}), kMaxChannelDelta);
+    EXPECT_LE(abs_diff_u8(u8_pair{.actual = src_buf[i + 2], .expected = dst_buf[i + 2]}), kMaxChannelDelta);
     EXPECT_EQ(dst_buf[i + 3], 255U);
   }
 }
