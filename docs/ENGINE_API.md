@@ -1,6 +1,6 @@
 # QCore engine API
 
-What an app developer needs from the twenty-four engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
+What an app developer needs from the twenty-five engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
 
 Windows is the shipping platform. Pure-logic parts (result, config, json, bridge protocol, IPC channel/router/framing, storage) also build and test on Linux. Win32-only classes are marked.
 
@@ -24,6 +24,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-audio` | `qcore/audio/` `buffer.hpp`, `channel_layout.hpp`, `errors.hpp`, `meter.hpp`, `mixer.hpp`, `sample.hpp` | `qcore::audio` |
 | `qcore-video` | `qcore/video/` `backend.hpp`, `driver.hpp`, `errors.hpp`, `frame.hpp`, `frame_cache.hpp`, `pool.hpp`, `request.hpp`, `scheduler.hpp` | `qcore::video` |
 | `qcore-text` | `qcore/text/` `errors.hpp`, `glyph.hpp`, `line.hpp`, `shaped_run.hpp`, `style.hpp` | `qcore::text` |
+| `qcore-gpu` | `qcore/gpu/` `gpu_device.hpp` | `qcore::gpu` |
 | `qcore-project` | `qcore/project/` `class_id.hpp`, `errors.hpp`, `keyframe.hpp`, `object.hpp`, `property.hpp` | `qcore::project` |
 | `qcore-color` | `qcore/color/` `colour_space.hpp`, `encode.hpp`, `errors.hpp`, `evaluator.hpp`, `preset.hpp` | `qcore::color` |
 | `qcore-interchange` | `qcore/interchange/` `errors.hpp`, `formats.hpp`, `model.hpp`, `xml_dom.hpp` | `qcore::interchange` |
@@ -45,6 +46,7 @@ Dependency direction, read from the `#include` lines (`A` <- `B` means B include
 - `qcore-base`/`qcore-media` <- `qcore-video`
 - `qcore-base`/`qcore-json` <- `qcore-app`
 - `qcore-base` <- `qcore-render`
+- `qcore-base` <- `qcore-gpu`
 - `qcore-base`/`qcore-json` <- `qcore-metadata`
 - `qcore-base` <- `qcore-vector`
 - `qcore-base` <- `qcore-livelink`
@@ -108,6 +110,7 @@ Codes are plain ints. Match on `category` and `code` together. The blocks in the
 | 12001-12099 | audio (12001-12012 assigned) | `qcore/audio/errors.hpp` (`qcore::audio::errors`) | `qcore.audio` |
 | 14001-14099 | video (14001-14018 assigned) | `qcore/video/errors.hpp` (`qcore::video::errors`) | `qcore.video` |
 | 13001-13099 | text (13001-13008 assigned) | `qcore/text/errors.hpp` (`qcore::text::errors`) | `qcore.text` |
+| 15001-15099 | gpu (15001-15005 assigned) | `qcore/gpu/gpu_device.hpp` (`qcore::gpu::errors`) | `qcore.gpu` |
 
 IPC (1001-1018): `kIpcBadMagic`, `kIpcUnsupportedVersion`, `kIpcFrameTooLarge`, `kIpcBadEnvelope`, `kIpcHandshakeRequired`, `kIpcUnknownType`, `kIpcBadPayload`, `kIpcHandlerFailed`, `kIpcUnauthorized`, `kIpcTimeout`, `kIpcNotConnected`, `kIpcInvalidToken`, `kIpcPeerMismatch`, `kIpcReconnectExhausted`, `kIpcCancelled`, `kIpcTooManyPending`, `kIpcOutboundFull`, `kIpcTransportError`.
 
@@ -551,3 +554,16 @@ Header `engine/qcore-livelink/include/qcore/livelink/livelink_session.hpp`, name
 - `kMaxFrameDimension` = 16384 and `kMaxHandoffBytes` bound a frame handoff descriptor; `link_kind`, `link_endpoint`, `frame_handoff_desc`, `link_snapshot`, `livelink_session`: the session registry with a monotonic revision guard — a revision that goes backwards is refused (19005), and a self-link is refused (19002).
 
 Stage A is the registry and the handoff descriptors; no shared-memory transport is bound yet.
+
+---
+
+## `qcore-gpu` (the portable device contract: surfaces and a byte budget — Stage A, REG-202)
+
+Header `engine/qcore-gpu/include/qcore/gpu/gpu_device.hpp`, namespace `qcore::gpu`. It may include `qcore-base` headers only.
+
+- Error block `15001`-`15099`, codes `15001`-`15005` (`kGpuInvalidDescriptor`, `kGpuBudgetExceeded`, `kGpuResourceNotFound`, `kGpuSizeMismatch`, `kGpuUnsupportedBackend`).
+- `backend_kind` names the backend (`cpu_fallback`, `d3d11`, `d3d12`); only `cpu_fallback` is implemented in Stage A.
+- `texture_format`, `texture_desc`, `bytes_per_pixel` and `compute_surface_bytes` size a surface and refuse one above `kMaxSingleSurfaceBytes` (256 MiB) or above `kMaxSurfaceDimension` (16384).
+- `cpu_gpu_device` creates, uploads to, reads back and destroys surfaces under a byte budget, and `budget()` reports the cap, the bytes in use and the live surface count.
+
+Stage A binds no graphics API: there is no D3D11 or D3D12 code behind this contract yet.
