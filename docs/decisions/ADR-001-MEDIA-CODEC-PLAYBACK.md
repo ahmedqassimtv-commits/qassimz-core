@@ -90,11 +90,11 @@ No milestone is complete based on a successful compile alone.
 - A test project must survive application restart with exact timeline positions and media references.
 - Export is a separate gate and must validate the produced media with an independent probe/decode pass.
 
-## 6. Why this is the selected route
+## 6. Why this is the proposed route
 
 Adobe documents Mercury Playback Engine as a GPU-assisted system in which CPU and GPU share work, with GPU acceleration for selected effects, image processing, colour conversion and scaling; it also documents hardware decoding for selected H.264/HEVC profiles and hardware/driver combinations. That supports a hybrid CPU/GPU architecture with explicit hardware-decode capability detection and software fallback—not a GPU-only design.
 
-FFmpeg is selected as the first broad media foundation because it provides separate libraries for codec decode, container/stream I/O, filtering, device access, resampling and scaling, and has a documented LGPL build path. It is not represented as Adobe's internal codec stack or as proof of identical format coverage or performance.
+FFmpeg is the proposed first broad media foundation because it provides separate libraries for codec decode, container/stream I/O, filtering, device access, resampling and scaling, and has a documented LGPL build path. It is not represented as Adobe's internal codec stack or as proof of identical format coverage or performance.
 
 ## 7. Non-goals and clean-room boundary
 
