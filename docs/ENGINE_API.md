@@ -18,6 +18,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-storage` | `qcore/storage/` `atomic_file.hpp`, `cache.hpp`, `database.hpp`, `errors.hpp`, `instance_lock.hpp`, `recovery_journal.hpp`, `rollback_store.hpp`, `settings_store.hpp` | `qcore::storage` |
 | `qcore-ipc` | `qcore/ipc/` `auth.hpp`, `channel.hpp`, `framing.hpp`, `process.hpp`, `protocol.hpp`, `router.hpp`, `transport.hpp` | `qcore::ipc` |
 | `qcore-host` | `qcore/host/` `activation.hpp`, `bridge.hpp`, `diagnostics.hpp`, `host.hpp`, `lifecycle.hpp`, `recovery.hpp`, `security.hpp`, `storage_runtime.hpp`, `webview.hpp`, `window.hpp`, `worker_supervisor.hpp` | `qcore::host` |
+| `qcore-codec` | `qcore/codec/` `ffmpeg.hpp` | `qcore::codec` |
 | `qcore-image` | `qcore/image/` `colour.hpp`, `decode.hpp`, `document.hpp`, `errors.hpp`, `format_errors.hpp`, `identify.hpp`, `jpeg.hpp`, `kra_xcf.hpp`, `ora_pdn.hpp`, `pdf.hpp`, `pixel.hpp`, `png.hpp`, `psd.hpp`, `svg.hpp`, `tiff.hpp` | `qcore::image` |
 | `qcore-doc` | `qcore/doc/` `command.hpp`, `commands.hpp`, `document.hpp`, `errors.hpp`, `stack.hpp` | `qcore::doc` |
 | `qcore-media` | `qcore/media/` `errors.hpp`, `frame.hpp`, `time.hpp` | `qcore::media` |

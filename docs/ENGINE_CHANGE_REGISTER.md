@@ -148,6 +148,7 @@
 | REG-216 | 2026-12-11 | PR (`fix/startup-wait-bounds`) | host | ORDER F correction: waits that expect `running` outlast the 20 s host deadline (25 s) so a stall reports the deadline's verdict, publication waits stay at 15 s; counts unchanged. |
 
 | REG-217 | 2026-12-11 | PR (`feat/timeline-evaluation`) | interchange | pure deterministic `evaluate_timeline()` in `engine/qcore-interchange` (O(T+C) time, O(A) space, single vector allocation, half-open boundaries, skips zero/negative-length clips, stable overlapping track order); added optional `track::id` (`std::string`, default empty) at end of `struct track` without changing tick representation or serialization; model carries no clip speed/retime field so none was invented; 12 portable unit/boundary/property tests in `InterchangeEvaluator`; counts 1172/1631/1629 to 1184/1643/1641. |
+| REG-218 | 2026-12-11 | PR (`feat/ffmpeg-dependency`) | codec | ORDER: FFmpeg as a pinned vcpkg dependency with the GPL feature the owner chose, and `qcore-codec`, the Windows codec module that links it; no manual download step. Counts: Windows +3, Linux unchanged. |
 ---
 
 ## 2. القيود
@@ -1980,3 +1981,20 @@
 - **Constants**: integer ticks; half-open intervals (`start <= t < end`, and the source window when `out_ticks > 0`); empty result for `t < 0`, `t >= duration_ticks` with a positive duration, a negative duration, or an invalid tick rate; at most one allocation per call, none when no clip is active.
 - **Verification**: 12 new portable tests, so the count gates must read linux 1184 (was 1172), windows analyze/debug/release/release-cxx23 1643 (was 1631) and asan 1641 (was 1629), with `InterchangeEvaluator` added to the portable suites. Every Windows leg green on the PR head.
 - **Revert**: revert the merge commit; the evaluator is additive and no caller depends on it yet.
+
+### REG-218 · codec: FFmpeg as a pinned dependency, and the module that links it
+
+- **Date**: 2026-12-11.
+- **PR/commit**: PR (`feat/ffmpeg-dependency`), rebased onto `main` at `dd6bc4d`.
+- **What changed**:
+  - `vcpkg.json`: `ffmpeg` added for Windows with the `gpl` feature on top of the port's default feature set (avcodec, avdevice, avfilter, avformat, swresample, swscale), pinned by the existing `builtin-baseline` (`ba33ef1a`), whose `ports/ffmpeg` is 9.1; the port builds from source through vcpkg, so there is no manual download step.
+  - `engine/qcore-codec/` (new): `include/qcore/codec/ffmpeg.hpp` (the linked build: version, libavcodec major, licence, GPL flag), `src/ffmpeg.cpp`, `tests/test_ffmpeg.cpp`, and a CMake target that links `${FFMPEG_LIBRARIES}` PRIVATE so no libav type reaches a public header.
+  - Root `CMakeLists.txt`: the module is added under `if(WIN32)`, beside `qcore-host`, because the worker that will host decoding is Windows-only and the dependency is declared for Windows.
+  - `docs/ENGINE_API.md`: the library row. `README.md`: 25 static libraries becomes 26.
+  - `docs/adr/ADR-001-codec-boundary.md` is Accepted (owner decision 2026-12-11: full FFmpeg with GPL components, pinned through the dependency manager) and `docs/LICENCE-NOTES.md` gains §4, what the GPL obliges if binaries are ever distributed for money.
+  - `.github/scripts/expected_counts.json`: Windows reports 1646 (analyze, debug, release, release-cxx23), asan 1644; Linux unchanged at 1184.
+- **Why**: item 1 of the codec plan - a real, pinned, reproducible dependency before any decode code exists, so item 2 (MP4 + H.264 + AAC decode in the worker process) builds on a fixed foundation instead of a vendored copy. The GPL feature is the owner's decision of 2026-12-11: the product is not distributed for sale, so GPL components are acceptable, and the test asserts the GPL build is the one that linked rather than assuming it.
+- **Files**: `vcpkg.json`, `CMakeLists.txt`, `engine/qcore-codec/CMakeLists.txt`, `engine/qcore-codec/include/qcore/codec/ffmpeg.hpp`, `engine/qcore-codec/src/ffmpeg.cpp`, `engine/qcore-codec/tests/test_ffmpeg.cpp`, `docs/ENGINE_API.md`, `README.md`, `.github/scripts/expected_counts.json`, this register.
+- **Constants**: FFmpeg `9.1` as the baseline `ba33ef1a` defines it; features `gpl` plus the port defaults; no other knobs, no local build flags. Deliberately no `overrides` entry: an override makes vcpkg resolve the version through the git versions database, and the CI checks the vcpkg submodule out shallow, so `git read-tree` fails with "failed to unpack tree object" (run 48863803607). The baseline pins the same version without that resolution.
+- **Verification**: two gtest cases on the Windows legs assert `av_version_info()` is non-empty, `LIBAVCODEC_VERSION_MAJOR > 0`, and that `avutil_license()` names the GPL - the licence decision is checked, not assumed. The MSVC PDB test is registered with the module. Count gates must read 1646/1646/1646/1646 Windows and 1644 asan with Linux at 1184.
+- **Revert**: revert the merge commit; `vcpkg.json` drops the dependency and the module directory goes with it, leaving counts back at 1643/1641/1184.
