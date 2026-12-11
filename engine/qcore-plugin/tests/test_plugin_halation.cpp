@@ -8,6 +8,8 @@
 // must be red-orange and scale with strength, and a frame with nothing above
 // the threshold, a transparent highlight or a zero strength must come back
 // byte for byte, so a plugin that does nothing cannot pass.
+#include "scoped_temp_tree.hpp"
+
 #include "qcore/plugin/registry.hpp"
 
 #include <chrono>
@@ -89,17 +91,8 @@ class temp_directory {
     fs::remove_all(path_, ignored);
     fs::create_directories(path_);
   }
-  ~temp_directory() {
-    std::error_code ignored;
-    try {
-      fs::remove_all(path_, ignored);
-    } catch (...) {
-      // Destructors must not throw. The error_code overload reports failures
-      // through ignored; this guard exists because MSVC does not mark that
-      // overload noexcept, so bugprone-exception-escape cannot see that it
-      // cannot throw.
-      ignored.clear();
-    }
+  ~temp_directory() noexcept {
+    static_cast<void>(qcore::testing::remove_tree(path_));
   }
   temp_directory(const temp_directory&) = delete;
   temp_directory& operator=(const temp_directory&) = delete;

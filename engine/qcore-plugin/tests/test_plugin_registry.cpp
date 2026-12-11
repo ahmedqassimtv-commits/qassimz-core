@@ -1,5 +1,7 @@
 // ORDER 65 item 5 / Stage F: the registry — built-ins first, one id space, a
 // deterministic scan order, and a refused file that does not hide the good ones.
+#include "scoped_temp_tree.hpp"
+
 #include "qcore/plugin/registry.hpp"
 
 #include <algorithm>
@@ -28,17 +30,8 @@ class temp_directory {
     fs::remove_all(path_, ignored);
     fs::create_directories(path_);
   }
-  ~temp_directory() {
-    std::error_code ignored;
-    try {
-      fs::remove_all(path_, ignored);
-    } catch (...) {
-      // Destructors must not throw. The error_code overload reports failures
-      // through ignored; this guard exists because MSVC does not mark that
-      // overload noexcept, so bugprone-exception-escape cannot see that it
-      // cannot throw.
-      ignored.clear();
-    }
+  ~temp_directory() noexcept {
+    static_cast<void>(qcore::testing::remove_tree(path_));
   }
   temp_directory(const temp_directory&) = delete;
   temp_directory& operator=(const temp_directory&) = delete;
