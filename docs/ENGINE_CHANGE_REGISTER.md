@@ -16,6 +16,7 @@
 4. **"غير متحقق" تعني:** لم أقرأها من الشجرة أو من سجل الريبو، أو أن الشجرة تخالفها. تُذكر صراحة ولا تُقدَّم كحقيقة.
 5. **الدمج في هذا الريبو rebase-merge في معظم الـ PRs**، فـ `merge_commit_sha` عند GitHub هو آخر كوميت في الفرع لا كوميت دمج حقيقي. لذلك "كوميت الدمج" في هذا السجل يعني الكوميت الذي عليه الـ PR على `main`، وهو ما يظهر في `git log --first-parent`.
 6. **التراجع:** لأن التاريخ خطي بعد الـ rebase، التراجع عن PR كامل يتم بـ `git revert` على مدى كوميتاته، لا على كوميت واحد. كل قيد يذكر المدى.
+7. **الفجوة بين REG-055 وREG-150 مقصودة:** نطاقا الترقيم المتوازيان في بروتوكول التشغيل المتزامن (ORDER 54: ‏REG-054..149، وORDER 55: ‏REG-150..299) تركا الأرقام بينهما محجوزة لا مفقودة؛ أول قيد بعد الفجوة هو REG-150.
 
 ---
 
@@ -94,6 +95,7 @@
 | REG-163 | 2026-12-09 | PR #111 (merged, `7d9af34`; landed with the item 3 branch) | ORDER 65 | `qcore-project`: the typed property model, `property_id` / `property_value` / `property_def` / `property_set`, `keyframe_track`, `class_id`, and `object_table` with a numeric and a GUID index and a named `kDanglingReference` |
 | REG-164 | 2026-12-09 | PR #111 (merged, `7d9af34`) | ORDER 65 | `qcore-doc` commands over that model: `set_property`, `add_keyframe`, `remove_keyframe`, `move_clip`, merge tokens, and the non-const `object_table::at` |
 | REG-165 | 2026-12-09 | PR #111 (merged, `7d9af34`) | CI / tidy | two documented `bugprone-exception-escape` suppressions on item 2's constructors with the suppression baseline 11 to 13, and the Windows count manifest corrected to 1245 / 1243 |
+| REG-166 | 2026-12-09 | PR #116 (`order65-plugin`) | plugin | `qcore-plugin`: the C ABI plugin module (ORDER 65 item 5) |
 | REG-167 | 2026-12-09 | PR (`fix/image-audit-stage1`) | `fix/image-audit-stage1` | Image audit findings 2 and 3: one strict `detail/parse_number.hpp` on `std::from_chars` (no throw, no locale) replaces the twenty `std::stoul`/`std::stoi`/`std::stod` sites in `kra_xcf`, `ora_pdn`, `pdf`, `psd`, `tiff` and `svg`, so a malformed attribute is `kBadFormat` instead of an exception or a silent zero; the SVG renderer clamps in `double` before every `double`-to-integer cast; three portable negative tests, one of them under a comma-decimal locale; the `docs/ENGINE_API.md` image paragraph now lists 4012-4020 |
 | REG-168 | 2026-12-09 | PR (`fix/image-audit-stage2`) | `fix/image-audit-stage2` | Decode follow-ups: a truncated SVG (no closing `</svg>`, or ending inside a tag) is refused instead of rasterized into a small image; `check_container_complete` in `decode.cpp` classifies a KRA/ORA ZIP without an end-of-central-directory record and a PDF without a `%%EOF` marker as `kImageTruncatedFile` (4013) before the codec runs, so those three corpus cases stop reporting 4020; the VP8 IDCT second pass computes its `kSin`/`kCos` products in `int64_t`, where they used to overflow a 32-bit `int` |
 | REG-169 | 2026-12-09 | PR #114 (`order66-aex-adapter`) | `order66-aex-adapter` | The After Effects adapter inside `engine/qcore-plugin`: `src/aex/` reads a real `.aex` module's PE export table, resource directory, `RT_VERSION` resource and localization table and returns a `module_description`, with 23 portable tests and a fixture target CI never configures. Codes 10015-10021 inside the existing plugin block. Records that none of the three supplied modules carries a PiPL and none exports `EffectMain` |
@@ -105,6 +107,18 @@
 | REG-175 | 2026-12-09 | PR (`feat/plugin-halation`) | Plugin / effects | The first real effect on the public plugin ABI: Halation, ported from the generated effect library as its own plugin target (`samples/halation`), built only against `qcore/plugin/api.h`, with eleven tests through the real scan and render path. Two library defects fixed at the cause: glow added in encoded space, and a transparent bright pixel emitting a halo |
 | REG-176 | 2026-12-09 | PR (`fix/webp-dequant-int16-wrap`) | Image / WebP | The VP8 dequantised-coefficient store is an explicit, documented 16-bit wrap that matches libwebp 1.6.0 (`vp8_dec.c` lines 476 and 506) instead of a silent cast, with no behaviour change; a forged 16x16 stream whose Y2 products leave int16 (471000 and -930160) is added with its generator, and a test requires our decode to equal libwebp's hash |
 | REG-177 | 2026-12-09 | PR (`fix/logging-flush-dropped-summary`) | logging | `flush()` now writes the coalesced dropped-record summary before the write stops counting in `pending_writes_` and before the drain is signalled, so a caller that flushes and reads the file, or crashes right after a flush, cannot miss it; one portable test forces the overflow through the existing `QASSIMZ_TESTING` writer pause and reads the file straight after `flush()` with the logger still alive |
+| REG-178 | 2026-12-09 | PR (`stage-b-qcore-fonts`) | fonts | `qcore-fonts`: the index parser, the paging cursor, `file_source` and the store |
+| REG-179 | 2026-12-09 | PR (`feat/fontdraft-app`) | fontdraft | `apps/fontdraft`: the font library bridge payloads |
+| REG-180 | 2026-12-09 | PR (`feat/fontdraft-app`) | fontdraft | `apps/fontdraft` and `packages/qassimz-font-panel`: the app shell and the panel |
+| REG-181 | 2026-12-09 | PR (`stage-c-fontdraft-activation`) | host/fontdraft | `qcore-host` asset hosts and `apps/fontdraft`: serving the real faces |
+| REG-182 | 2026-12-09 | PR (`fontdraft-library-url`) | fontdraft | `apps/fontdraft`: one library base URL, pointing at the live interim host |
+| REG-183 | 2026-12-09 | PR (`fontdraft-runtime-dialog`) | fontdraft | `apps/fontdraft`: a visible failure when the WebView2 Runtime is missing, and a log file for startup |
+| REG-184 | 2026-12-09 | PR (`fontdraft-artifact-imports`) | CI | CI: the FontDraft artifact is staged from the exe's import table |
+| REG-185 | 2026-12-09 | PR (`fontdraft-blank-window`) | fontdraft | The failed-load path is loud: a fallback page, the facts on it, and a guard |
+| REG-186 | 2026-12-09 | PR (`fontdraft-ui-staging`) | fontdraft | The panel is staged into the app's data folder, and a failed load names the reason in a dialog |
+| REG-187 | 2026-12-09 | PR (`webview-smoke-ci`) | CI/host | A real WebView2 in CI: hidden window, mapped folder, real navigation |
+| REG-188 | 2026-12-09 | PR (`fontdraft-ui-staging`) | fontdraft | The first navigation names `index.html`: a mapped folder root is a directory |
+| REG-189 | 2026-12-09 | PR (`fontdraft-ui-staging`) | fontdraft | A loaded page shares the bridge: replies matched by id, and the smoke entry deregistered |
 | REG-190 | 2026-12-10 | PR (`feat/qcore-audio`) | audio | The audio engine's first stage as its own L3 module: error block 12001-12099, f32/s16 sample formats on the 32768 conversion pair, four channel layouts with fixed channel orders, buffer and block descriptors with a validating shape check, the f32 mix bus that sums N inputs with gain and refuses rather than clamps, and the peak/RMS meter; 50 portable tests plus the module's Windows-only PDB CTest entry; counts 971/1380/1378 to 1021/1431/1429 |
 | REG-191 | 2026-12-10 | PR (#143, `fix/save-state-bounded-window-probe`) | host | `window::save_state()` no longer asks the window for its frame from another thread. The window thread records the placement and rect itself on `WM_MOVE`, `WM_SIZE`, `WM_SHOWWINDOW` and `WM_WINDOWPOSCHANGED`, and once right after creation, into a small struct guarded by a mutex; `save_state()` reads that copy. Nothing on the save path sends the owning thread a message, so teardown cannot block on a window that is not pumping, which on main at `1a11104` held teardown in step `save_state` until the 15 s watchdog terminated the process. A save with no recorded frame yet is skipped before any file work. Counts unchanged |
 | REG-192 | 2026-12-10 | PR (`feat/qcore-video`) | video | The video engine's first stage as its own L3 module: error block 14001-14099, the owning frame over `qcore-media`'s frame descriptor with a 256 MiB cap, the frame request/response pair whose timestamp the module computes rather than trusts, a bounded frame cache with a six-rule eviction order, and the decode scheduler skeleton that hands requests out in frame order and frames back in presentation order; 49 portable tests plus the module's Windows-only PDB CTest entry; counts 1021/1431/1429 to 1070/1481/1479 |
@@ -871,6 +885,25 @@
 - **Files**: `engine/qcore-json/include/qcore/json/json.hpp`, `engine/qcore-json/src/json.cpp`, `engine/qcore-json/tests/test_json.cpp`, `docs/ENGINE_API.md`, `docs/ENGINE_CHANGE_REGISTER.md`.
 - **Constants**: `kMaxJsonDepth = 32` (`engine/qcore-json/include/qcore/json/json.hpp`); default `parse_options::allow_arrays = false`.
 - **Verification**: three new portable tests in `test_json.cpp` (`Json.ParsesArraysWhenEnabled`, `Json.NestedArraysAndObjectsRoundTrip`, `Json.RejectsMalformedAndDeepArrays`), with the existing `Json.RejectsArrays` still asserting the loud `bad_json:` refusal; all four run in `linux-gcc-debug`, `linux-gcc-asan` and the four Windows presets.
+
+
+### REG-160 · image: the canonical decode layer and the from-scratch WebP decoder (ORDER 55 PR2)
+
+- **Date**: 2026-12-08.
+- **PR/commit**: PR (`feat/image-decode`), merged into `main` 2026-12-08 (see the index row).
+- **What changed**:
+  - `engine/qcore-image/include/qcore/image/decode.hpp` and `src/decode.cpp`: the canonical decode layer — `decode()`, `decode_bytes()`, `decode_options`, `decoded_image`, `source_format` — one entry that sniffs the container, applies the limits, and returns canonical rgba16 pixels.
+  - The from-scratch WebP decoder: VP8 lossy with the full loop filter, VP8L lossless, ALPH, and the RIFF container, written in-tree with no libwebp (owner decision D-2 stands).
+  - `engine/qcore-image/include/qcore/image/errors.hpp`: error codes 4012-4020 for the decode layer's refusals.
+  - `engine/qcore-image/src/limits.hpp`: the five decode limits every decoder path shares, with the overflow-checked decoded-size gate.
+  - `format_id::webp = 19` in `engine/qcore-image/include/qcore/image/document.hpp`.
+  - Corpus and reference-hash tests for every format the layer opens.
+- **Why**: every consumer was decoding through format-specific paths with format-specific limits. One canonical layer makes the limits, the error vocabulary, and the pixel contract single-sourced, and the WebP decoder had to exist in-tree because the owner rejected libwebp.
+- **Files**: `engine/qcore-image/include/qcore/image/decode.hpp`, `engine/qcore-image/src/decode.cpp`, `engine/qcore-image/src/limits.hpp`, `engine/qcore-image/include/qcore/image/errors.hpp`, `engine/qcore-image/include/qcore/image/document.hpp`, and the WebP decoder sources and corpus tests under `engine/qcore-image/`.
+- **Constants** (read from the tree, `engine/qcore-image/src/limits.hpp`): `kImageMaxDimension = 300000`; `kImageMaxDecodedBytes = 268435456` (256 MiB); `kImageMaxFramesRead = 1`; `kImageDecodeTimeBudgetMs = 2000`; `kImageMaxFileBytes = kImageMaxDecodedBytes * 4` (1 GiB); `format_id::webp = 19`; decode error codes 4012-4020.
+- **Verification**: corpus and reference-hash tests per format on the PR's CI run; the tunables table in this register cites this entry as the source for the six constants above, which is why the block exists.
+- **Revert**: revert the PR's commit range on `main`; the decode layer's consumers revert with it.
+
 
 ### REG-161 · ORDER 64 verification tests and the document statements they contradicted
 
@@ -1650,6 +1683,22 @@
   - **Cost.** Common case: the directory exists and nothing is walked. When it is created the walk is over an empty directory. There is no second walk of the WebView2 profile, and nothing walks at shutdown: the save and the record each do one O(depth) classification.
   - **Test coverage, stated specifically.** Covered by tests that need no window, listed under Verification. Not covered: that `create()` calls the provisioning step with the right path and clears `state_file` on failure, that the shutdown path logs the new outcomes, and that `write_teardown_failure_record` leaves a missing or reparse-point parent alone. Those are Win32-only code with no headless seam and are verified by reading only. `directory_query_failed` is covered at the per-component mapping with a synthetic error, not through a real failing query. The junction tests assert their fixture and fail if it cannot be made.
   - The walk had a second effect worth recording: because it opened every object in the profile on every save, a single locked or unreadable file anywhere in the profile made the save fail, and the save cost grew with the profile even when nothing needed correcting. After this change a save touches one file.
+
+
+### REG-199 · app: qcore-app Stage A — suite app registry and per-app path isolation
+
+- **Date**: 2026-12-11.
+- **PR/commit**: PR #157 (`feat/qcore-app`), merged into `main` at `07b3bf1`.
+- **What changed**:
+  - `engine/qcore-app/include/qcore/app/app_registry.hpp` and `src/app_registry.cpp`: the suite app registry — the manifest validator for `config/apps.manifest.json` and isolated per-app path resolution, so each app resolves its own data/settings directories from one validated manifest.
+  - `engine/qcore-app/tests/test_app_registry.cpp`: 8 portable unit tests plus the Windows PDB check.
+  - Counts moved 1119/1565/1563 to 1127/1574/1572 (8 portable tests and the Windows-only PDB entry).
+- **Why**: the suite model gives every app its own executable, App ID, and isolated directories; until this module the manifest had no validator and per-app paths had no single resolver, so each app would have grown its own.
+- **Files**: `engine/qcore-app/include/qcore/app/app_registry.hpp`, `engine/qcore-app/src/app_registry.cpp`, `engine/qcore-app/tests/test_app_registry.cpp`, `engine/qcore-app/CMakeLists.txt`.
+- **Constants**: none of its own in Stage A; the module validates the manifest's declared values rather than defining new limits (read from the tree: `app_registry.hpp` declares no `constexpr` limits).
+- **Verification**: the 8 portable tests and the Windows PDB check on PR #157's CI run; counts as recorded in the index row.
+- **Revert**: revert the PR's commit range on `main` (`07b3bf1` merge); no on-disk format changes to undo.
+
 
 ### REG-200 · tests: the cleanup catch lives in one place
 
