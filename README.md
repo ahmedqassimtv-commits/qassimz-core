@@ -33,7 +33,7 @@ flowchart TB
         Txt["Text & Fonts:<br/>qcore-text · qcore-fonts"]
         Med["Media & Projects:<br/>qcore-media · qcore-audio · qcore-video · qcore-project · qcore-interchange"]
         Ext["Extensibility:<br/>qcore-plugin (UXP-class Commands/Panels + Native SDK)"]
-        Plan["Planned Domain Engines:<br/>qcore-render · qcore-gpu · qcore-codec · qcore-vector · qcore-pdf · qcore-layout · qcore-raw · qcore-assets · qcore-animation"]
+        Plan["Planned Domain Engines:<br/>qcore-gpu · qcore-codec · qcore-pdf · qcore-layout · qcore-raw · qcore-assets · qcore-animation"]
     end
 
     subgraph L1["Layer 1: Core Platform & Security (engine/qcore-* — Band 00–03)"]
@@ -90,7 +90,7 @@ Internal platform binaries (not user-facing products): `apps/qassimz-host`, `app
 
 ---
 
-## Engine Module Map (`engine/` — 20 Static Libraries)
+## Engine Module Map (`engine/` — 24 Static Libraries)
 
 | Band | Modules | Role |
 |---|---|---|
@@ -98,7 +98,7 @@ Internal platform binaries (not user-facing products): `apps/qassimz-host`, `app
 | **Band 01** | `qcore-logging`, `qcore-json`, `qcore-diagnostics` | Structured logging, strict JSON parsing, crash & health diagnostics |
 | **Band 02** | `qcore-security`, `qcore-storage` | Ed25519 verification (`libsodium`), DPAPI, rollback guard, `WinVerifyTrust`, SQLite WAL, atomic storage, SHA-256 cache |
 | **Band 03** | `qcore-ipc` | Hardened Named Pipe IPC, framing, PID/SID checks, session token auth |
-| **Band 04** | `qcore-image`, `qcore-color`, `qcore-doc`, `qcore-text`, `qcore-fonts`, `qcore-media`, `qcore-audio`, `qcore-video`, `qcore-project`, `qcore-interchange` | 10 format readers (PNG, JPEG, PSD/PSB, TIFF, OpenRaster, Paint.NET, Krita, XCF, SVG, PDF), 7 pixel formats, ICC v2/v4, Undo/Redo command stack, media/timeline/project contracts |
+| **Band 04** | `qcore-image`, `qcore-color`, `qcore-doc`, `qcore-text`, `qcore-fonts`, `qcore-media`, `qcore-audio`, `qcore-video`, `qcore-project`, `qcore-interchange`, `qcore-render`, `qcore-metadata`, `qcore-vector`, `qcore-livelink` | 10 format readers (PNG, JPEG, PSD/PSB, TIFF, OpenRaster, Paint.NET, Krita, XCF, SVG, PDF), 7 pixel formats, ICC v2/v4, Undo/Redo command stack, media/timeline/project contracts |
 | **Unassigned** | `qcore-app` | Suite app registry (manifest validation, per-app paths). Its layer is **unassigned pending the owner decision** — see `docs/QCORE_LAYERS.md` §6; this table does not decide it. |
 | **Band 05** | `qcore-host`, `qcore-plugin` | Win32/WebView2 host shell runtime, sandboxed plugin host & contracts |
 | **Band 06** | `apps/*` | `fontdraft`, `qassimz-host`, `qassimz-ipc-worker`, `qassimz-smoke`, `webview-smoke` |
@@ -125,7 +125,7 @@ Additional repository directories: `packages/qassimz_qdt` (Python QDT container 
 ## What Exists Today vs. Active Engineering Gaps
 
 - **Implemented & Tested:** Hardened Win32/WebView2 host, isolated IPC worker, durable SQLite/atomic storage, security primitives, 10 image/document readers, ICC v2/v4 color parsing (CPU float32), `qcore-doc` Undo/Redo, `fontdraft` foundation, and 18-check cross-platform CI.
-- **Not Yet Implemented (Next Milestones):** Real media codec decoders (the recommended pick is a dynamically linked LGPL FFmpeg behind `qcore-codec`, ORDER 65 §5.5; the owner decision is still pending, see [`docs/adr/ADR-001-codec-boundary.md`](docs/adr/ADR-001-codec-boundary.md); nothing is linked yet), playback clock/loop, WASAPI audio output, executable timeline & GPU render graph (`qcore-render`, `qcore-gpu`), video muxing/export, native document save, updater service, and CMake `install()`/`export()` packaging.
+- **Not Yet Implemented (Next Milestones):** Real media codec decoders (the recommended pick is a dynamically linked LGPL FFmpeg behind `qcore-codec`, ORDER 65 §5.5; the owner decision is still pending, see [`docs/adr/ADR-001-codec-boundary.md`](docs/adr/ADR-001-codec-boundary.md); nothing is linked yet), playback clock/loop, WASAPI audio output, executable timeline & GPU execution (`qcore-gpu`), video muxing/export, native document save, updater service, and CMake `install()`/`export()` packaging.
 
 ---
 

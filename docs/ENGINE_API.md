@@ -1,6 +1,6 @@
 # QCore engine API
 
-What an app developer needs from the nineteen engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
+What an app developer needs from the twenty-four engine libraries. Written from the headers under `engine/<lib>/include` at version 0.3.0. When this page and a header disagree, the header wins; fix this page.
 
 Windows is the shipping platform. Pure-logic parts (result, config, json, bridge protocol, IPC channel/router/framing, storage) also build and test on Linux. Win32-only classes are marked.
 
@@ -29,6 +29,11 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-interchange` | `qcore/interchange/` `errors.hpp`, `formats.hpp`, `model.hpp`, `xml_dom.hpp` | `qcore::interchange` |
 | `qcore-fonts` | `qcore/fonts/` `errors.hpp`, `index.hpp`, `source.hpp`, `store.hpp` | `qcore::fonts` |
 | `qcore-plugin` | `qcore/plugin/` `api.h`, `builtins.hpp`, `errors.hpp`, `loader.hpp`, `registry.hpp`; `qcore/plugin/aex/` `errors.hpp`, `module.hpp` | `qcore::plugin` (C++ surface), C ABI in `api.h`, `qcore::plugin::aex` |
+| `qcore-app` | `qcore/app/app_registry.hpp` | `qcore::app` |
+| `qcore-render` | `qcore/render/render_graph.hpp` | `qcore::render` |
+| `qcore-metadata` | `qcore/metadata/xmp_store.hpp` | `qcore::metadata` |
+| `qcore-vector` | `qcore/vector/vector_path.hpp` | `qcore::vector` |
+| `qcore-livelink` | `qcore/livelink/livelink_session.hpp` | `qcore::livelink` |
 
 Dependency direction, read from the `#include` lines (`A` <- `B` means B includes A):
 
@@ -38,6 +43,11 @@ Dependency direction, read from the `#include` lines (`A` <- `B` means B include
 - `qcore-base` <- `qcore-media` <- `qcore-project` <- `qcore-doc`
 - `qcore-base` <- `qcore-audio`
 - `qcore-base`/`qcore-media` <- `qcore-video`
+- `qcore-base`/`qcore-json` <- `qcore-app`
+- `qcore-base` <- `qcore-render`
+- `qcore-base`/`qcore-json` <- `qcore-metadata`
+- `qcore-base` <- `qcore-vector`
+- `qcore-base` <- `qcore-livelink`
 - `qcore-base`/`qcore-image` <- `qcore-text`
 - `qcore-base` <- `qcore-image`; `qcore-base`/`qcore-image`/`qcore-json` <- `qcore-color`
 - `qcore-base`/`qcore-json`/`qcore-media` <- `qcore-interchange`
@@ -486,3 +496,58 @@ Headers under `engine/qcore-text/include/qcore/text/`:
 - `line.hpp`: `line` (a vector of `shaped_run` plus ascent, descent and leading in 26.6 fixed point), `width_26_6(line)`, `height_26_6(line)`, and `make_line(runs, ascent, descent, leading)`. `make_line` refuses a negative metric with the common `kInvalidArgument` and a height past the int32 range with `kTextMetricOverflow`, computed wide rather than wrapped. Breaking text into lines is a later stage (greedy breaking for v1, owner decision D4); Stage A carries the type a breaker will produce.
 
 Stage A deliberately opens no font, links no shaping engine and produces no glyph. FreeType (FTL) and HarfBuzz (MIT) are approved as statically linked dependencies for Stage B (owner decisions D1-D6, answered "as written"); there is no ICU, bidi is implemented in-house from the Unicode algorithm in a later stage, and the Unicode version is recorded with its SHA-256 when Stage D starts.
+
+---
+
+## `qcore-app` (the suite app registry: manifests, per-app paths)
+
+Header `engine/qcore-app/include/qcore/app/app_registry.hpp`, namespace `qcore::app`. It may include `qcore-base` and `qcore-json` headers. Its layer is unassigned pending the owner decision (`docs/QCORE_LAYERS.md` §6); this page does not decide it.
+
+- `app_category`, `maturity_level`, `app_status`: the classification enums an app descriptor carries.
+- `app_descriptor`, `app_paths`: the manifest record and the per-app path set resolved from it.
+- `app_registry`: the registry that validates descriptors and resolves per-app paths.
+
+---
+
+## `qcore-render` (the render graph compiler and tile cache — Stage A, REG-205)
+
+Header `engine/qcore-render/include/qcore/render/render_graph.hpp`, namespace `qcore::render`. It may include `qcore-base` headers only.
+
+- Error block `16001`-`16099`, codes `16001`-`16005` (`kRenderInvalidNode`, `kRenderCycleDetected`, `kRenderUnknownNode`, `kRenderTileBudgetExceeded`, `kRenderTileNotFound`).
+- `node_kind`, `render_node`, `render_graph`: the acyclic render graph and its compiler; a cycle is refused (16002), never scheduled.
+- `tile_key`, `tile_key_hash`, `tile_cache`: the bounded LRU tile cache; a tile past the budget is refused (16004), a missing tile is 16005.
+
+Stage A compiles the graph and caches tiles on the CPU contract only; no GPU backend is bound yet.
+
+---
+
+## `qcore-metadata` (the XMP-class metadata packet — Stage A, REG-208)
+
+Header `engine/qcore-metadata/include/qcore/metadata/xmp_store.hpp`, namespace `qcore::metadata`. It may include `qcore-base` and `qcore-json` headers.
+
+- Error block `17001`-`17099`, codes `17001`-`17004` (`kMetadataInvalidKey`, `kMetadataInvalidRating`, `kMetadataInvalidLabel`, `kMetadataInvalidJson`), shaped by refusal kind; the rest of the block is free.
+- `kMaxRating` = 5, `color_label`, `xmp_packet`: the shared packet — rating at most 5, a color label, deduplicated keywords, namespaced `prefix:name` properties, and a JSON round-trip.
+
+Stage A deliberately carries no XMP/XML serialisation, no file embedding and no per-app schema.
+
+---
+
+## `qcore-vector` (the 2D Bezier path model — Stage A, REG-209)
+
+Header `engine/qcore-vector/include/qcore/vector/vector_path.hpp`, namespace `qcore::vector`. It may include `qcore-base` headers only.
+
+- Error block `18001`-`18099`, codes `18001`-`18003` (`kVectorInvalidCoordinate`, `kVectorEmptyPath`, `kVectorInvalidDimension`).
+- `point2d`, `rect2d`, `segment_kind`, `path_segment`, `vector_path`: the path model with finite-coordinate validation, bounds calculation, a rect primitive, and deterministic SVG path serialisation.
+
+Stage A is the model and its serialisation only; no rasteriser is bound yet.
+
+---
+
+## `qcore-livelink` (the Live Link session registry — Stage A, REG-210)
+
+Header `engine/qcore-livelink/include/qcore/livelink/livelink_session.hpp`, namespace `qcore::livelink`. It may include `qcore-base` headers only.
+
+- Error block `19001`-`19099`, codes `19001`-`19005` (`kLiveLinkInvalidEndpoint`, `kLiveLinkSelfLinkRejected`, `kLiveLinkNotFound`, `kLiveLinkInvalidHandoff`, `kLiveLinkRevisionRegression`).
+- `kMaxFrameDimension` = 16384 and `kMaxHandoffBytes` bound a frame handoff descriptor; `link_kind`, `link_endpoint`, `frame_handoff_desc`, `link_snapshot`, `livelink_session`: the session registry with a monotonic revision guard — a revision that goes backwards is refused (19005), and a self-link is refused (19002).
+
+Stage A is the registry and the handoff descriptors; no shared-memory transport is bound yet.
