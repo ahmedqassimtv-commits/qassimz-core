@@ -114,6 +114,7 @@ struct track {
   std::string name;
   std::vector<clip_item> clips;
   std::vector<transition_ref> transitions;
+  std::string id;
 
   bool operator==(const track& other) const = default;
 };

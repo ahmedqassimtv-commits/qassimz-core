@@ -146,8 +146,9 @@
 | REG-214 | 2026-12-11 | PR (`feat/host-deadline-authority`) | host | ORDER F: the host startup deadline is the only authority on startup time — one clock for verdict and reported elapsed, startup test waits below the deadline in one named constant per file, expiry messages name last_hop and elapsed_ms; production default unchanged at 20000 ms. Register id asked for, assigned at merge order. |
 | REG-215 | 2026-12-11 | PR (`spike/dcomp-webview`) | spike | SPIKE: Direct3D frame inside the WebView2 window via visual hosting (CompositionController + DirectComposition tree + swapchain-for-composition); separate spike target measuring fps, vsync and CPU per frame; no host behaviour change. Register id asked for. |
 | REG-216 | 2026-12-11 | PR (`fix/startup-wait-bounds`) | host | ORDER F correction: waits that expect `running` outlast the 20 s host deadline (25 s) so a stall reports the deadline's verdict, publication waits stay at 15 s; counts unchanged. |
-| REG-217 | 2026-12-11 | PR (`feat/ffmpeg-dependency`) | codec | ORDER: FFmpeg as a pinned vcpkg dependency with the GPL feature the owner chose, and `qcore-codec`, the Windows codec module that links it; no manual download step. Counts: Windows +3, Linux unchanged. |
 
+| REG-217 | 2026-12-11 | PR (`feat/timeline-evaluation`) | interchange | pure deterministic `evaluate_timeline()` in `engine/qcore-interchange` (O(T+C) time, O(A) space, single vector allocation, half-open boundaries, skips zero/negative-length clips, stable overlapping track order); added optional `track::id` (`std::string`, default empty) at end of `struct track` without changing tick representation or serialization; model carries no clip speed/retime field so none was invented; 12 portable unit/boundary/property tests in `InterchangeEvaluator`; counts 1172/1631/1629 to 1184/1643/1641. |
+| REG-xxx | 2026-12-11 | PR (`feat/ffmpeg-dependency`) | codec | ORDER: FFmpeg as a pinned vcpkg dependency with the GPL feature the owner chose, and `qcore-codec`, the Windows codec module that links it; no manual download step. Counts: Windows +3, Linux unchanged. |
 ---
 
 ## 2. القيود
@@ -1969,7 +1970,19 @@
 - **Constants**: `kStartupPublishSeconds = 15`, `kStartupRunningSeconds = 25` (host deadline 20000 ms plus 5 s of room to report), `kHostReadyBudget = 25000` ms.
 - **Verification**: test counts unchanged (no test added): linux 1172, windows 1633 with the codec module if it has merged, otherwise 1630, asan 1628. Every Windows leg green; a forced stall still prints the hop-naming line.
 - **Revert**: restore the single 15 s constant; nothing else depends on the split.
-### REG-217 · codec: FFmpeg as a pinned dependency, and the module that links it
+
+### REG-217 · interchange: pure deterministic timeline evaluation
+
+- **Date**: 2026-12-11.
+- **PR/commit**: PR #182 (`feat/timeline-evaluation`), rebased onto `main` at `5070a78`.
+- **What changed**: `engine/qcore-interchange/include/qcore/interchange/evaluator.hpp` (new) defines `active_clip` and `evaluate_timeline(sequence, t_ticks)`; `model.hpp` gains an optional `track::id`; `src/evaluator.cpp` (new) implements it; `tests/test_interchange_evaluator.cpp` (new) covers unit, boundary and property cases; `engine/qcore-interchange/CMakeLists.txt` wires the source and the tests; `docs/FEATURES.md` records the capability.
+- **Why**: playback and the workspace need to answer "which clips are active at tick t, and at what source time" without touching decode, GPU, threads or global state, so the answer is deterministic and cheap to test. O(T + C) per query keeps scrubbing affordable, and the pure function is the piece every later playback path can share.
+- **Files**: `engine/qcore-interchange/include/qcore/interchange/evaluator.hpp`, `engine/qcore-interchange/include/qcore/interchange/model.hpp`, `engine/qcore-interchange/src/evaluator.cpp`, `engine/qcore-interchange/tests/test_interchange_evaluator.cpp`, `engine/qcore-interchange/CMakeLists.txt`, `docs/FEATURES.md`, `.github/scripts/expected_counts.json`, this register.
+- **Constants**: integer ticks; half-open intervals (`start <= t < end`, and the source window when `out_ticks > 0`); empty result for `t < 0`, `t >= duration_ticks` with a positive duration, a negative duration, or an invalid tick rate; at most one allocation per call, none when no clip is active.
+- **Verification**: 12 new portable tests, so the count gates must read linux 1184 (was 1172), windows analyze/debug/release/release-cxx23 1643 (was 1631) and asan 1641 (was 1629), with `InterchangeEvaluator` added to the portable suites. Every Windows leg green on the PR head.
+- **Revert**: revert the merge commit; the evaluator is additive and no caller depends on it yet.
+
+### REG-xxx · codec: FFmpeg as a pinned dependency, and the module that links it
 
 - **Date**: 2026-12-11.
 - **PR/commit**: PR (`feat/ffmpeg-dependency`), rebased onto `main` at `5070a78`.

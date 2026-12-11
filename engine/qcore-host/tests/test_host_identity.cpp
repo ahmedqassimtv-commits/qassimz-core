@@ -18,6 +18,7 @@
 // test_host_webview_fake.cpp: the fake round-trips the exact event
 // string); the full host-level path needs a real window/webview, so it
 // is Windows-only (CI + the user's PC).
+#include "host_test_wait.hpp"
 #include "gtest/gtest.h"
 
 #include <cstdint>
@@ -41,6 +42,11 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
+
+// The helpers live in qcore::host::test, and the argument's namespace
+// (qcore::host) does not bring them into an unqualified call. Name them once
+// here so the call sites below read as the outcome they wait for.
+using qcore::host::test::wait_for_startup_outcome;
 
 namespace {
 
@@ -547,18 +553,18 @@ TEST(HostLifecycleWin32, BridgeShutdownDeliversReply) {
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
-  } else if (!wait_until(
-                 [&] {
-                   return host_instance->current_state() ==
-                          qcore::host::lifecycle_state::running;
-                 },
-                 kStartupRunningSeconds)) {
-    const auto progress = host_instance->startup_progress_for_test();
-    failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
-    failure += qcore::host::startup_hop_name(progress.last_hop);
-    failure += " after ";
-    failure += std::to_string(progress.elapsed_ms);
-    failure += "ms";
+  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
+             qcore::host::test::startup_outcome::running) {
+    // The host failed startup on its own. That is a legitimate outcome on a
+    // machine this slow, so the test does not pass on it - but the failure it
+    // reports must name the stall, not the test's own timeout.
+    const std::string recorded =
+        qcore::host::test::startup_failure_report(host_instance);
+    EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
+        << recorded;
+    EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
+    failure = "startup did not reach running: " + recorded + "; " +
+              qcore::host::test::startup_progress_report(host_instance);
   } else {
     // The seam message must be a valid bridge envelope: step 4
     // checks "v" first, and a message without it is rejected as
@@ -700,18 +706,18 @@ TEST(HostLifecycleWin32, DegradationBoxIsSingleAndShutdownClean) {
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
-  } else if (!wait_until(
-                 [&] {
-                   return host_instance->current_state() ==
-                          qcore::host::lifecycle_state::running;
-                 },
-                 kStartupRunningSeconds)) {
-    const auto progress = host_instance->startup_progress_for_test();
-    failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
-    failure += qcore::host::startup_hop_name(progress.last_hop);
-    failure += " after ";
-    failure += std::to_string(progress.elapsed_ms);
-    failure += "ms";
+  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
+             qcore::host::test::startup_outcome::running) {
+    // The host failed startup on its own. That is a legitimate outcome on a
+    // machine this slow, so the test does not pass on it - but the failure it
+    // reports must name the stall, not the test's own timeout.
+    const std::string recorded =
+        qcore::host::test::startup_failure_report(host_instance);
+    EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
+        << recorded;
+    EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
+    failure = "startup did not reach running: " + recorded + "; " +
+              qcore::host::test::startup_progress_report(host_instance);
   } else {
     host_instance->note_degradation_for_test("first degradation");
     if (!wait_until(
@@ -842,18 +848,18 @@ TEST(HostLifecycleWin32, DegradationDeliveryDefersShutdownUntilCallbackReturns) 
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
-  } else if (!wait_until(
-                 [&] {
-                   return host_instance->current_state() ==
-                          qcore::host::lifecycle_state::running;
-                 },
-                 kStartupRunningSeconds)) {
-    const auto progress = host_instance->startup_progress_for_test();
-    failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
-    failure += qcore::host::startup_hop_name(progress.last_hop);
-    failure += " after ";
-    failure += std::to_string(progress.elapsed_ms);
-    failure += "ms";
+  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
+             qcore::host::test::startup_outcome::running) {
+    // The host failed startup on its own. That is a legitimate outcome on a
+    // machine this slow, so the test does not pass on it - but the failure it
+    // reports must name the stall, not the test's own timeout.
+    const std::string recorded =
+        qcore::host::test::startup_failure_report(host_instance);
+    EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
+        << recorded;
+    EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
+    failure = "startup did not reach running: " + recorded + "; " +
+              qcore::host::test::startup_progress_report(host_instance);
   } else {
     host_instance->note_degradation_for_test("first degradation");
     if (!wait_until(
@@ -940,18 +946,18 @@ TEST(HostLifecycleWin32, StorageProbeFailureQueuesOneDegradation) {
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
-  } else if (!wait_until(
-                 [&] {
-                   return host_instance->current_state() ==
-                          qcore::host::lifecycle_state::running;
-                 },
-                 kStartupRunningSeconds)) {
-    const auto progress = host_instance->startup_progress_for_test();
-    failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
-    failure += qcore::host::startup_hop_name(progress.last_hop);
-    failure += " after ";
-    failure += std::to_string(progress.elapsed_ms);
-    failure += "ms";
+  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
+             qcore::host::test::startup_outcome::running) {
+    // The host failed startup on its own. That is a legitimate outcome on a
+    // machine this slow, so the test does not pass on it - but the failure it
+    // reports must name the stall, not the test's own timeout.
+    const std::string recorded =
+        qcore::host::test::startup_failure_report(host_instance);
+    EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
+        << recorded;
+    EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
+    failure = "startup did not reach running: " + recorded + "; " +
+              qcore::host::test::startup_progress_report(host_instance);
   } else {
     // Break storage under the running host, on the UI thread
     // (the database is single-threaded; the poll timer runs
@@ -1090,18 +1096,18 @@ TEST(HostLifecycleWin32,
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
-  } else if (!wait_until(
-                 [&] {
-                   return host_instance->current_state() ==
-                          qcore::host::lifecycle_state::running;
-                 },
-                 kStartupRunningSeconds)) {
-    const auto progress = host_instance->startup_progress_for_test();
-    failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
-    failure += qcore::host::startup_hop_name(progress.last_hop);
-    failure += " after ";
-    failure += std::to_string(progress.elapsed_ms);
-    failure += "ms";
+  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
+             qcore::host::test::startup_outcome::running) {
+    // The host failed startup on its own. That is a legitimate outcome on a
+    // machine this slow, so the test does not pass on it - but the failure it
+    // reports must name the stall, not the test's own timeout.
+    const std::string recorded =
+        qcore::host::test::startup_failure_report(host_instance);
+    EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
+        << recorded;
+    EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
+    failure = "startup did not reach running: " + recorded + "; " +
+              qcore::host::test::startup_progress_report(host_instance);
   } else {
     live_handle = host_instance->cached_window_handle_for_test();
     if (live_handle == nullptr) {
