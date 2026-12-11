@@ -29,6 +29,11 @@ using qcore::host::webview_bounds;
 // tests can invoke them as the real adapter would.
 class fake_webview : public webview {
  public:
+  startup_progress startup_progress_snapshot() const override {
+    return startup_progress{};
+  }
+  void fail_startup_deadline() override {}
+
   qcore::result<void> create(void* /*parent_window*/) override {
     create_called_ = true;
     return qcore::result<void>::ok();
