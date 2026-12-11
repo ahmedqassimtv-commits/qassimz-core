@@ -45,11 +45,12 @@ namespace {
 // running", which names nothing. This budget is large enough to observe the
 // real outcome and still fails by name rather than hanging (the ctest timeout
 // is 180 s).
-// ORDER F: the ready wait sits clearly below the host's 20 s startup
-// deadline; on expiry the test reports the last startup hop instead
-// of racing the deadline's verdict.
-constexpr std::chrono::milliseconds kHostReadyBudget{15000};
-constexpr int kStartupWaitSeconds = 15;
+// ORDER F, corrected: the ready wait outlasts the host's 20 s startup deadline,
+// so a stalled start reports the deadline's own verdict (with the hop) rather than
+// this wait expiring first. Publication is separate and short.
+constexpr std::chrono::milliseconds kHostReadyBudget{25000};
+constexpr int kStartupPublishSeconds = 15;
+constexpr int kStartupRunningSeconds = 25;
 
 using namespace std::chrono_literals;
 namespace detail = qcore::host::detail;
@@ -2100,7 +2101,7 @@ TEST(WorkerSupervisor, D28_DegradationCarriesQueueTimeSnapshotAcrossRecovery) {
             return app_host != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          kStartupWaitSeconds) ||
+          kStartupPublishSeconds) ||
       app_host == nullptr) {
     failure = "host::create did not succeed";
   } else if (!wait_until(
@@ -2108,7 +2109,7 @@ TEST(WorkerSupervisor, D28_DegradationCarriesQueueTimeSnapshotAcrossRecovery) {
                    return app_host->current_state() ==
                           qcore::host::lifecycle_state::running;
                  },
-                 kStartupWaitSeconds)) {
+                 kStartupRunningSeconds)) {
     const auto progress = app_host->startup_progress_for_test();
     failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
@@ -2127,7 +2128,7 @@ TEST(WorkerSupervisor, D28_DegradationCarriesQueueTimeSnapshotAcrossRecovery) {
               std::lock_guard<std::mutex> lock(shared->mutex);
               return !shared->hold_failure.empty();
             },
-            kStartupWaitSeconds)) {
+            kStartupPublishSeconds)) {
       failure = "worker-failure degradation was never delivered";
     }
     static_cast<void>(app_host->request_shutdown());

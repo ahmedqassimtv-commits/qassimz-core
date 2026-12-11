@@ -1080,10 +1080,14 @@ TEST(ActivationWin32, TwoProcessHandoff) {
 
 namespace {
 
-// ORDER F: every wait covering startup sits clearly below the host's
-// 20 s startup deadline, so an expiry reports where startup got to
-// instead of racing the deadline's own verdict.
-constexpr int kStartupWaitSeconds = 15;
+// ORDER F, corrected: a wait that expects the host to reach `running` has to
+// outlast the host's 20 s startup deadline, because when startup really stalls
+// the deadline is the event that explains it - a shorter wait reports the test's
+// own timeout instead, which is what the first version of this did and what made
+// a slow runner look like a bare 15 s failure. Publication happens before the
+// deadline can matter, so that wait stays short.
+constexpr int kStartupPublishSeconds = 15;
+constexpr int kStartupRunningSeconds = 25;
 
 template <typename Predicate>
 bool wait_for_state(const Predicate& predicate, int seconds) {
@@ -1138,7 +1142,7 @@ TEST(ActivationHostWin32, TimerCreatedAndKilledWithNoTickAfterTeardown) {
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          kStartupWaitSeconds) ||
+          kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host::create did not publish within the startup wait (phase: create)";
   } else if (!wait_for_state(
@@ -1147,7 +1151,7 @@ TEST(ActivationHostWin32, TimerCreatedAndKilledWithNoTickAfterTeardown) {
                               qcore::host::lifecycle_state::running &&
                           host_instance->activation_timer_ticks_for_test() > 0;
                  },
-                 kStartupWaitSeconds)) {
+                 kStartupRunningSeconds)) {
     const auto progress = host_instance->startup_progress_for_test();
     failure = "activation timer never ticked while running (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
@@ -1228,7 +1232,7 @@ TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          kStartupWaitSeconds) ||
+          kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host::create did not publish within the startup wait (phase: create)";
   } else if (!wait_for_state(
@@ -1236,7 +1240,7 @@ TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
                    return host_instance->current_state() ==
                           qcore::host::lifecycle_state::running;
                  },
-                 kStartupWaitSeconds)) {
+                 kStartupRunningSeconds)) {
     const auto progress = host_instance->startup_progress_for_test();
     failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
@@ -1350,7 +1354,7 @@ TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          kStartupWaitSeconds) ||
+          kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host::create did not publish within the startup wait (phase: create)";
   } else if (!wait_for_state(
@@ -1358,7 +1362,7 @@ TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
                    return host_instance->current_state() ==
                           qcore::host::lifecycle_state::running;
                  },
-                 kStartupWaitSeconds)) {
+                 kStartupRunningSeconds)) {
     const auto progress = host_instance->startup_progress_for_test();
     failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
@@ -1494,7 +1498,7 @@ TEST(ActivationHostWin32, PendingDocumentSurvivesReloadUntilAck) {
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          kStartupWaitSeconds) ||
+          kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host::create did not publish within the startup wait (phase: create)";
   } else if (!wait_for_state(
@@ -1502,7 +1506,7 @@ TEST(ActivationHostWin32, PendingDocumentSurvivesReloadUntilAck) {
                    return host_instance->current_state() ==
                           qcore::host::lifecycle_state::running;
                  },
-                 kStartupWaitSeconds)) {
+                 kStartupRunningSeconds)) {
     const auto progress = host_instance->startup_progress_for_test();
     failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
