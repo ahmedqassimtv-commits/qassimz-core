@@ -8,10 +8,13 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 
 #include "qcore/result.hpp"
 #include "qcore/security/crypto.hpp"
+#include "qcore/security/dpapi.hpp"
+#include "qcore/security/revocation_state.hpp"
 #include "qcore/security/process_hardening.hpp"
 
 namespace qcore::security {
@@ -21,6 +24,11 @@ namespace qcore::security {
 // fail closed with kSecurityRevocationStale.
 inline constexpr std::int64_t kDefaultRevocationOfflineMaxAgeSeconds =
     30LL * 24LL * 3600LL;
+
+// The state header restates the same 30-day cap; keep them one number.
+static_assert(kRevocationOfflineMaxAgeSeconds ==
+                  kDefaultRevocationOfflineMaxAgeSeconds,
+              "the revocation offline cap must be one value");
 
 // Stores the UTC Unix timestamp of the last successful online/cached
 // revocation check (in-memory in PR 2; DPAPI-protected persistent store in
@@ -57,6 +65,47 @@ class in_memory_revocation_store final : public revocation_timestamp_store {
   std::optional<std::int64_t> last_success_utc_;
 };
 
+// The revoked-key set as data needs a store family of its own, but only one
+// store *interface* per module: this one sits beside the timestamp store and
+// is the only way a revocation_state is persisted.
+class revocation_state_store {
+public:
+    revocation_state_store() = default;
+    revocation_state_store(const revocation_state_store&) = delete;
+    revocation_state_store& operator=(const revocation_state_store&) = delete;
+    revocation_state_store(revocation_state_store&&) = delete;
+    revocation_state_store& operator=(revocation_state_store&&) = delete;
+    virtual ~revocation_state_store() = default;
+
+    virtual qcore::result<revocation_state> load() const = 0;
+    virtual qcore::result<void> save(const revocation_state& state) = 0;
+};
+
+class in_memory_revocation_state_store final : public revocation_state_store {
+public:
+    qcore::result<revocation_state> load() const override;
+    qcore::result<void> save(const revocation_state& state) override;
+
+private:
+    mutable std::mutex mutex_;
+    revocation_state state_;
+};
+
+class dpapi_file_revocation_state_store final : public revocation_state_store {
+public:
+    explicit dpapi_file_revocation_state_store(
+        std::filesystem::path file_path,
+        std::uint8_t entropy_id = kDpapiDefaultEntropyId);
+
+    qcore::result<revocation_state> load() const override;
+    qcore::result<void> save(const revocation_state& state) override;
+
+private:
+    mutable std::mutex mutex_;
+    std::filesystem::path file_path_;
+    std::uint8_t entropy_id_;
+};
+
 enum class revocation_check_outcome : std::uint8_t {
   verified_not_revoked = 0,
   revoked = 1,
@@ -87,7 +136,7 @@ struct authenticode_verify_options {
   sha256_digest pinned_sha256_thumbprint{};
   // Optional store for tracking the last verified revocation timestamp. If null
   // and revocation is offline, evaluate_revocation_policy fails closed.
-  revocation_timestamp_store* revocation_store = nullptr;
+  revocation_timestamp_store* revocation_state_store = nullptr;
   // Override for current UTC Unix time in seconds; 0 uses system_clock::now().
   std::int64_t now_utc_seconds = 0;
   std::int64_t max_offline_age_seconds = kDefaultRevocationOfflineMaxAgeSeconds;

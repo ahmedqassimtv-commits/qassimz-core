@@ -11,19 +11,21 @@
 
 #include "qcore/error.hpp"
 #include "qcore/security/errors.hpp"
-#include "qcore/security/revocation.hpp"
+#include "qcore/security/authenticode.hpp"
+#include "qcore/security/revocation_state.hpp"
 #include "qcore/security/signature.hpp"
 #include "signature_internal.hpp"
 #include "signature_test_seam.hpp"
 
 namespace {
 
-using qcore::security::check_revocation_freshness;
 using qcore::security::ed25519_public_key;
 using qcore::security::ed25519_signature;
 using qcore::security::encode_revocation_record;
 using qcore::security::encode_revocation_state;
-using qcore::security::in_memory_revocation_store;
+using qcore::security::evaluate_revocation_policy;
+using qcore::security::in_memory_revocation_state_store;
+using qcore::security::revocation_check_outcome;
 using qcore::security::in_memory_rollback_guard;
 using qcore::security::kRevocationMaxClockSkewSeconds;
 using qcore::security::kRevocationOfflineMaxAgeSeconds;
@@ -106,45 +108,44 @@ TEST(SecurityRevocationTest, StateEncodeParseRoundTripAndRejectsCorrupt) {
             qcore::security::errors::kSecurityEnvelopeInvalid);
 }
 
-TEST(SecurityRevocationTest, FreshnessFailsClosedWhenUncheckedOrStale) {
-  const revocation_state empty_state{};
-  const auto unchecked = check_revocation_freshness(empty_state, kBaseUtc);
+TEST(SecurityRevocationTest, PolicyFailsClosedWhenUncheckedOrStale) {
+  // No prior successful check at all: offline with nothing recorded.
+  const auto unchecked = evaluate_revocation_policy(
+      {revocation_check_outcome::offline_unavailable, kBaseUtc, std::nullopt,
+       kRevocationOfflineMaxAgeSeconds});
   ASSERT_FALSE(unchecked.has_value());
   EXPECT_EQ(unchecked.error().code,
             qcore::security::errors::kSecurityRevocationStale);
 
-  revocation_state st;
-  st.has_check = true;
-  st.last_check_utc = kBaseUtc;
-  const auto stale = check_revocation_freshness(
-      st, kBaseUtc + kRevocationOfflineMaxAgeSeconds + 1LL);
+  // A check older than the cap.
+  const auto stale = evaluate_revocation_policy(
+      {revocation_check_outcome::offline_unavailable,
+       kBaseUtc + kRevocationOfflineMaxAgeSeconds + 1LL, kBaseUtc,
+       kRevocationOfflineMaxAgeSeconds});
   ASSERT_FALSE(stale.has_value());
   EXPECT_EQ(stale.error().code,
             qcore::security::errors::kSecurityRevocationStale);
 }
 
-TEST(SecurityRevocationTest, FreshnessRejectsBackwardClockSkewBeyondTolerance) {
-  revocation_state st;
-  st.has_check = true;
-  st.last_check_utc = kBaseUtc;
-  const auto skewed = check_revocation_freshness(
-      st, kBaseUtc - kRevocationMaxClockSkewSeconds - 1LL);
+TEST(SecurityRevocationTest, PolicyRejectsAnyBackwardClock) {
+  // The surviving rule fails closed on any clock that precedes the recorded
+  // check. The branch this test came from allowed 300 s of skew; that
+  // tolerance is gone with check_revocation_freshness, and this case now
+  // asserts the stricter behaviour rather than the tolerance.
+  const auto skewed = evaluate_revocation_policy(
+      {revocation_check_outcome::offline_unavailable, kBaseUtc - 1LL, kBaseUtc,
+       kRevocationOfflineMaxAgeSeconds});
   ASSERT_FALSE(skewed.has_value());
   EXPECT_EQ(skewed.error().code,
             qcore::security::errors::kSecurityRevocationStale);
 }
 
-TEST(SecurityRevocationTest, FreshnessAcceptsWithinThirtyDayCapAndMinorSkew) {
-  revocation_state st;
-  st.has_check = true;
-  st.last_check_utc = kBaseUtc;
-
-  EXPECT_TRUE(
-      check_revocation_freshness(st, kBaseUtc + kRevocationOfflineMaxAgeSeconds)
-          .has_value());
-  EXPECT_TRUE(
-      check_revocation_freshness(st, kBaseUtc - kRevocationMaxClockSkewSeconds)
-          .has_value());
+TEST(SecurityRevocationTest, PolicyAcceptsAtTheThirtyDayCap) {
+  EXPECT_TRUE(evaluate_revocation_policy(
+                  {revocation_check_outcome::offline_unavailable,
+                   kBaseUtc + kRevocationOfflineMaxAgeSeconds, kBaseUtc,
+                   kRevocationOfflineMaxAgeSeconds})
+                  .has_value());
 }
 
 TEST(SecurityRevocationTest,
@@ -159,7 +160,7 @@ TEST(SecurityRevocationTest,
   const key_lists keys{accepted, compile_revoked};
 
   in_memory_rollback_guard guard;
-  in_memory_revocation_store store;
+  in_memory_revocation_state_store store;
 
   // Initial empty revocation check refreshes timestamp with no revoked keys.
   revocation_record initial_rec;
@@ -225,7 +226,7 @@ TEST(SecurityRevocationTest, SigningKeyCannotAuthorizeRevocationPayload) {
   ASSERT_TRUE(forged_sig.has_value());
 
   in_memory_rollback_guard guard;
-  in_memory_revocation_store store;
+  in_memory_revocation_state_store store;
   const auto res = ingest_revocation_with_key(
       signed_payload_request{"revocation", bytes.value(), forged_sig.value(),
                              1ULL},
@@ -242,7 +243,7 @@ TEST(SecurityRevocationTest, RevocationIngestEnforcesRollbackAndMonotonicity) {
   ASSERT_TRUE(generate_test_keypair(revocation_key));
 
   in_memory_rollback_guard guard;
-  in_memory_revocation_store store;
+  in_memory_revocation_state_store store;
 
   revocation_record rec1;
   rec1.issued_at_utc = kBaseUtc;
@@ -295,7 +296,7 @@ TEST(SecurityRevocationTest, SignedPayloadFailsClosedWhenRevocationCheckIsStale)
   const key_lists keys{accepted, compile_revoked};
 
   in_memory_rollback_guard guard;
-  in_memory_revocation_store store;
+  in_memory_revocation_state_store store;
   revocation_state st;
   st.has_check = true;
   st.last_check_utc = kBaseUtc;
@@ -322,7 +323,7 @@ TEST(SecurityRevocationTest, VerifyAndCommitEnforcesRevocationAndFreshness) {
   const key_lists keys{accepted, compile_revoked};
 
   in_memory_rollback_guard guard;
-  in_memory_revocation_store store;
+  in_memory_revocation_state_store store;
   revocation_state st;
   st.has_check = true;
   st.last_check_utc = kBaseUtc;
@@ -351,7 +352,7 @@ TEST(SecurityRevocationWin32Test,
   std::error_code ec;
   std::filesystem::remove(path, ec);
 
-  qcore::security::dpapi_file_revocation_store writer(path);
+  qcore::security::dpapi_file_revocation_state_store writer(path);
   auto initial = writer.load();
   ASSERT_TRUE(initial.has_value());
   EXPECT_FALSE(initial.value().has_check);
@@ -374,7 +375,7 @@ TEST(SecurityRevocationWin32Test,
   EXPECT_EQ(magic[3], 'C');
   ifs.close();
 
-  qcore::security::dpapi_file_revocation_store reader(path);
+  qcore::security::dpapi_file_revocation_state_store reader(path);
   auto reloaded = reader.load();
   ASSERT_TRUE(reloaded.has_value());
   EXPECT_TRUE(reloaded.value().has_check);

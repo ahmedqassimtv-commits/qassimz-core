@@ -1,4 +1,5 @@
-#include "qcore/security/revocation.hpp"
+#include "qcore/security/authenticode.hpp"
+#include "qcore/security/revocation_state.hpp"
 
 #include <algorithm>
 #include <array>
@@ -316,43 +317,13 @@ qcore::result<revocation_state> parse_revocation_state(
   return qcore::result<revocation_state>::ok(std::move(state));
 }
 
-qcore::result<void> check_revocation_freshness(
-    const revocation_state& state, std::int64_t now_utc,
-    std::int64_t max_age_seconds, std::int64_t max_clock_skew_seconds) {
-  if (max_age_seconds <= 0 || max_clock_skew_seconds < 0) {
-    return qcore::result<void>::err(make_error(
-        qcore::errors::kInvalidArgument,
-        "invalid revocation freshness policy thresholds"));
-  }
-  if (!state.has_check || state.last_check_utc <= 0 || now_utc <= 0) {
-    return qcore::result<void>::err(make_error(
-        errors::kSecurityRevocationStale,
-        "no successful revocation check recorded"));
-  }
-  if (now_utc < state.last_check_utc) {
-    const std::int64_t skew = state.last_check_utc - now_utc;
-    if (skew > max_clock_skew_seconds) {
-      return qcore::result<void>::err(make_error(
-          errors::kSecurityRevocationStale,
-          "system clock moved backward beyond revocation skew tolerance"));
-    }
-    return qcore::result<void>::ok();
-  }
-  const std::int64_t age = now_utc - state.last_check_utc;
-  if (age > max_age_seconds) {
-    return qcore::result<void>::err(make_error(
-        errors::kSecurityRevocationStale,
-        "offline revocation check exceeded 30-day cap"));
-  }
-  return qcore::result<void>::ok();
-}
 
-qcore::result<revocation_state> in_memory_revocation_store::load() const {
+qcore::result<revocation_state> in_memory_revocation_state_store::load() const {
   std::scoped_lock lock(mutex_);
   return qcore::result<revocation_state>::ok(state_);
 }
 
-qcore::result<void> in_memory_revocation_store::save(
+qcore::result<void> in_memory_revocation_state_store::save(
     const revocation_state& state) {
   auto encoded = encode_revocation_state(state);
   if (!encoded.has_value()) {
@@ -363,11 +334,11 @@ qcore::result<void> in_memory_revocation_store::save(
   return qcore::result<void>::ok();
 }
 
-dpapi_file_revocation_store::dpapi_file_revocation_store(
+dpapi_file_revocation_state_store::dpapi_file_revocation_state_store(
     std::filesystem::path file_path, std::uint8_t entropy_id)
     : file_path_(std::move(file_path)), entropy_id_(entropy_id) {}
 
-qcore::result<revocation_state> dpapi_file_revocation_store::load() const {
+qcore::result<revocation_state> dpapi_file_revocation_state_store::load() const {
   std::scoped_lock lock(mutex_);
   std::error_code ec;
   if (!std::filesystem::exists(file_path_, ec)) {
@@ -408,7 +379,7 @@ qcore::result<revocation_state> dpapi_file_revocation_store::load() const {
   return parse_revocation_state(plaintext.value().bytes());
 }
 
-qcore::result<void> dpapi_file_revocation_store::save(
+qcore::result<void> dpapi_file_revocation_state_store::save(
     const revocation_state& state) {
   auto encoded = encode_revocation_state(state);
   if (!encoded.has_value()) {
@@ -466,7 +437,7 @@ namespace detail {
 qcore::result<void> ingest_revocation_with_key(
     const signed_payload_request& request,
     const ed25519_public_key& revocation_key, rollback_guard& guard,
-    revocation_store& store, std::int64_t now_utc) {
+    revocation_state_store& store, std::int64_t now_utc) {
   if (now_utc <= 0) {
     return qcore::result<void>::err(make_error(
         qcore::errors::kInvalidArgument,
@@ -515,9 +486,27 @@ qcore::result<void> ingest_revocation_with_key(
   return store.save(next_state);
 }
 
+namespace {
+
+// The one freshness rule: the Authenticode policy evaluator, fed with the
+// state's recorded check. The state store does not get a second rule.
+qcore::result<void> check_state_freshness(const revocation_state& state,
+                                          std::int64_t now_utc) {
+  revocation_policy_input policy;
+  policy.outcome = revocation_check_outcome::offline_unavailable;
+  policy.now_utc_seconds = now_utc;
+  policy.max_offline_age_seconds = kRevocationOfflineMaxAgeSeconds;
+  if (state.has_check && state.last_check_utc > 0) {
+    policy.last_success_utc_seconds = state.last_check_utc;
+  }
+  return evaluate_revocation_policy(policy);
+}
+
+}  // namespace
+
 qcore::result<void> verify_payload_with_keys_and_revocation(
     const signed_payload_request& request, const key_lists& keys,
-    const rollback_guard& guard, const revocation_store& store,
+    const rollback_guard& guard, const revocation_state_store& store,
     std::int64_t now_utc) {
   if (request.payload_type == "revocation") {
     return qcore::result<void>::err(make_error(
@@ -529,7 +518,7 @@ qcore::result<void> verify_payload_with_keys_and_revocation(
     return qcore::result<void>::err(std::move(loaded).error());
   }
   const revocation_state state = std::move(loaded).take_value();
-  auto freshness = check_revocation_freshness(state, now_utc);
+  auto freshness = check_state_freshness(state, now_utc);
   if (!freshness.has_value()) {
     return freshness;
   }
@@ -545,7 +534,7 @@ qcore::result<void> verify_payload_with_keys_and_revocation(
 
 qcore::result<void> verify_and_commit_with_keys_and_revocation(
     const signed_payload_request& request, const key_lists& keys,
-    rollback_guard& guard, const revocation_store& store,
+    rollback_guard& guard, const revocation_state_store& store,
     std::int64_t now_utc,
     const std::function<qcore::result<void>()>& apply_fn) {
   if (request.payload_type == "revocation") {
@@ -558,7 +547,7 @@ qcore::result<void> verify_and_commit_with_keys_and_revocation(
     return qcore::result<void>::err(std::move(loaded).error());
   }
   const revocation_state state = std::move(loaded).take_value();
-  auto freshness = check_revocation_freshness(state, now_utc);
+  auto freshness = check_state_freshness(state, now_utc);
   if (!freshness.has_value()) {
     return freshness;
   }
@@ -576,7 +565,7 @@ qcore::result<void> verify_and_commit_with_keys_and_revocation(
 
 qcore::result<void> ingest_revocation_payload(
     const signed_payload_request& request, rollback_guard& guard,
-    revocation_store& store, std::int64_t now_utc) {
+    revocation_state_store& store, std::int64_t now_utc) {
   if (now_utc <= 0) {
     return qcore::result<void>::err(make_error(
         qcore::errors::kInvalidArgument,
@@ -627,14 +616,14 @@ qcore::result<void> ingest_revocation_payload(
 
 qcore::result<void> verify_pinned_payload_with_revocation(
     const signed_payload_request& request, const rollback_guard& guard,
-    const revocation_store& store, std::int64_t now_utc) {
+    const revocation_state_store& store, std::int64_t now_utc) {
   return detail::verify_payload_with_keys_and_revocation(
       request, detail::production_key_lists(), guard, store, now_utc);
 }
 
 qcore::result<void> verify_and_commit_pinned_payload_with_revocation(
     const signed_payload_request& request, rollback_guard& guard,
-    const revocation_store& store, std::int64_t now_utc,
+    const revocation_state_store& store, std::int64_t now_utc,
     const std::function<qcore::result<void>()>& apply_fn) {
   return detail::verify_and_commit_with_keys_and_revocation(
       request, detail::production_key_lists(), guard, store, now_utc, apply_fn);
