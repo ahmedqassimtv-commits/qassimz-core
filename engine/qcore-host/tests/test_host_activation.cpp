@@ -1080,6 +1080,11 @@ TEST(ActivationWin32, TwoProcessHandoff) {
 
 namespace {
 
+// ORDER F: every wait covering startup sits clearly below the host's
+// 20 s startup deadline, so an expiry reports where startup got to
+// instead of racing the deadline's own verdict.
+constexpr int kStartupWaitSeconds = 15;
+
 template <typename Predicate>
 bool wait_for_state(const Predicate& predicate, int seconds) {
   const auto deadline =
@@ -1133,17 +1138,22 @@ TEST(ActivationHostWin32, TimerCreatedAndKilledWithNoTickAfterTeardown) {
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          20) ||
+          kStartupWaitSeconds) ||
       host_instance == nullptr) {
-    failure = "host::create failed or timed out";
+    failure = "host::create did not publish within the startup wait (phase: create)";
   } else if (!wait_for_state(
                  [&] {
                    return host_instance->current_state() ==
                               qcore::host::lifecycle_state::running &&
                           host_instance->activation_timer_ticks_for_test() > 0;
                  },
-                 30)) {
-    failure = "activation timer never ticked while running";
+                 kStartupWaitSeconds)) {
+    const auto progress = host_instance->startup_progress_for_test();
+    failure = "activation timer never ticked while running (phase: startup); last startup hop: ";
+    failure += qcore::host::startup_hop_name(progress.last_hop);
+    failure += " after ";
+    failure += std::to_string(progress.elapsed_ms);
+    failure += "ms";
   } else {
     ticks_before_shutdown = host_instance->activation_timer_ticks_for_test();
     static_cast<void>(host_instance->request_shutdown());
@@ -1152,7 +1162,7 @@ TEST(ActivationHostWin32, TimerCreatedAndKilledWithNoTickAfterTeardown) {
               return shared->exit_code.load(std::memory_order_acquire) != -1;
             },
             30)) {
-      failure = "host did not shut down within 30s";
+      failure = "host did not shut down within 30s (phase: shutdown)";
     }
   }
 
@@ -1218,17 +1228,17 @@ TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          20) ||
+          kStartupWaitSeconds) ||
       host_instance == nullptr) {
-    failure = "host::create failed or timed out";
+    failure = "host::create did not publish within the startup wait (phase: create)";
   } else if (!wait_for_state(
                  [&] {
                    return host_instance->current_state() ==
                           qcore::host::lifecycle_state::running;
                  },
-                 30)) {
+                 kStartupWaitSeconds)) {
     const auto progress = host_instance->startup_progress_for_test();
-    failure = "host never reached running within 30s; last startup hop: ";
+    failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
     failure += " after ";
     failure += std::to_string(progress.elapsed_ms);
@@ -1253,7 +1263,7 @@ TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
               return shared->exit_code.load(std::memory_order_acquire) != -1;
             },
             30)) {
-      failure = "host did not shut down within 30s";
+      failure = "host did not shut down within 30s (phase: shutdown)";
     }
   }
 
@@ -1340,17 +1350,17 @@ TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          20) ||
+          kStartupWaitSeconds) ||
       host_instance == nullptr) {
-    failure = "host::create failed or timed out";
+    failure = "host::create did not publish within the startup wait (phase: create)";
   } else if (!wait_for_state(
                  [&] {
                    return host_instance->current_state() ==
                           qcore::host::lifecycle_state::running;
                  },
-                 30)) {
+                 kStartupWaitSeconds)) {
     const auto progress = host_instance->startup_progress_for_test();
-    failure = "host never reached running within 30s; last startup hop: ";
+    failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
     failure += " after ";
     failure += std::to_string(progress.elapsed_ms);
@@ -1404,7 +1414,7 @@ TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
               return shared->exit_code.load(std::memory_order_acquire) != -1;
             },
             30)) {
-      failure = "host did not shut down within 30s";
+      failure = "host did not shut down within 30s (phase: shutdown)";
     }
   }
 
@@ -1484,17 +1494,17 @@ TEST(ActivationHostWin32, PendingDocumentSurvivesReloadUntilAck) {
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          20) ||
+          kStartupWaitSeconds) ||
       host_instance == nullptr) {
-    failure = "host::create failed or timed out";
+    failure = "host::create did not publish within the startup wait (phase: create)";
   } else if (!wait_for_state(
                  [&] {
                    return host_instance->current_state() ==
                           qcore::host::lifecycle_state::running;
                  },
-                 30)) {
+                 kStartupWaitSeconds)) {
     const auto progress = host_instance->startup_progress_for_test();
-    failure = "host never reached running within 30s; last startup hop: ";
+    failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
     failure += " after ";
     failure += std::to_string(progress.elapsed_ms);
@@ -1546,7 +1556,7 @@ TEST(ActivationHostWin32, PendingDocumentSurvivesReloadUntilAck) {
               return shared->exit_code.load(std::memory_order_acquire) != -1;
             },
             30)) {
-      failure = "host did not shut down within 30s";
+      failure = "host did not shut down within 30s (phase: shutdown)";
     }
   }
 

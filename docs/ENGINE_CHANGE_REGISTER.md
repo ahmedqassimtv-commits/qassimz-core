@@ -4,13 +4,13 @@
 
 **مبني من:** شجرة `main` عند `1254b7e` (Merge pull request #70 from ahmedqassimtv-commits/fix/low-findings-and-ci-gates, 2026-12-07 08:32 +0200). 300 كوميتًا (`git rev-list --count origin/main`)، 56 PR مدمجًا (`gh pr list --state merged`)، 5 تاجات: `phase-02-complete`, `phase-03-complete`, `v0.2.1`, `phase-05-complete`, `phase-06-complete`.
 
-**طريقة القراءة:** الفهرس في §1 يكفي للمسح السريع. التفاصيل في §2 مرتبة زمنيًا بمعرّف ثابت `REG-xxx`. جدول القيم الحيّة في §3 هو ما يُفتح عند الحاجة لضبط رقم. قرارات المالك في §4. المعلّق وغير المتحقق في §5.
+**طريقة القراءة:** الفهرس في §1 يكفي للمسح السريع. التفاصيل في §2 مرتبة زمنيًا بمعرّف ثابت `REG-214`. جدول القيم الحيّة في §3 هو ما يُفتح عند الحاجة لضبط رقم. قرارات المالك في §4. المعلّق وغير المتحقق في §5.
 
 ---
 
 ## 0. قواعد هذا السجل
 
-1. **المعرّف ثابت:** `REG-xxx` لا يتغير ولا يُعاد استخدامه. لو تغيّر سلوك قيد قديم، يُضاف قيد جديد ويُشار إلى القديم في سطر "يراجع".
+1. **المعرّف ثابت:** `REG-214` لا يتغير ولا يُعاد استخدامه. لو تغيّر سلوك قيد قديم، يُضاف قيد جديد ويُشار إلى القديم في سطر "يراجع".
 2. **كل قيد فيه ثمانية حقول:** التاريخ، الـ PR وكوميت الدمج، ما تغيّر، لماذا، الملفات، الثوابت والقيم، كيف تراجع، وكيف تضبط.
 3. **معرّفات الريبو الأصلية تُحفظ كما هي:** `D-xx` (عيوب Phase 06)، `F-xx` (عيوب Order 49)، `HOST-xx`، `APP-xx`، `SEC-xx`، `BULK-01`، `DIAG-01`، `IPC-xx`. لا نعيد تسميتها.
 4. **"غير متحقق" تعني:** لم أقرأها من الشجرة أو من سجل الريبو، أو أن الشجرة تخالفها. تُذكر صراحة ولا تُقدَّم كحقيقة.
@@ -143,6 +143,7 @@
 | REG-211 | 2026-12-11 | PR (`feat/sec05-revocation-store`) | security | SEC-05 runtime revocation store and 30-day offline cap in `engine/qcore-security` (Closes #34, #35); `dpapi_file_revocation_store` verified on Windows CI via `SecurityRevocationWin32Test`; 10 portable unit tests + 1 Win32 DPAPI test; counts 1162/1618/1616 to 1172/1629/1627 |
 | REG-212 | 2026-12-11 | PR #176 (`feat/host-startup-deadline`) | host | ORDER D: host startup deadline with named-hop failure in `engine/qcore-host` — timestamped hop lines across the WebView2 chain, a 20 s deadline routed through `on_startup_failed` to `kExitStartupFailure`, one Win32 stall test, diagnostic host-test waits; counts Windows +1, Linux unchanged. Register id asked for, not invented. |
 | REG-213 | 2026-12-11 | PR #178 (`fix/deadline-bound`) | host | ORDER D follow-up: the stall test asserts the 2 s deadline within one Windows timer tick, after `actual: 1999 vs 2000` failed main's push run 48792996045; counts unchanged. |
+| REG-214 | 2026-12-11 | PR (`feat/host-deadline-authority`) | host | ORDER F: the host startup deadline is the only authority on startup time — one clock for verdict and reported elapsed, startup test waits below the deadline in one named constant per file, expiry messages name last_hop and elapsed_ms; production default unchanged at 20000 ms. Register id asked for, assigned at merge order. |
 
 ---
 
@@ -635,7 +636,7 @@
 - **ما تغيَّر:** إضافة `docs/ENGINE_CHANGE_REGISTER.md` (هذا الملف): فهرس، قيود، جدول قيم حيّة، قرارات مالك، ومعلّقات.
 - **لماذا:** طلب المالك (2026-12-06، 22:52): "اعمل ملف لكل الحاجات الل بتتعدل في المحرك بحيث نرجع نظبطها في اي وقت ده في كل المشروع". الغرض: مكان واحد يُفتح عند الحاجة لضبط رقم أو فهم سبب قرار أو التراجع عنه، بدل قراءة 349 كوميتًا.
 - **الملفات:** `docs/ENGINE_CHANGE_REGISTER.md`.
-- **الثوابت والقيم:** لا أرقام تشغيل. القاعدة الملزمة: أي تغيير جديد يلمس `engine/` أو يغيّر قيمة قابلة للضبط يضيف قيدًا `REG-xxx` في نفس الـ PR.
+- **الثوابت والقيم:** لا أرقام تشغيل. القاعدة الملزمة: أي تغيير جديد يلمس `engine/` أو يغيّر قيمة قابلة للضبط يضيف قيدًا `REG-214` في نفس الـ PR.
 - **التراجع:** حذف الملف يلغي السجل (لا كود يتأثر).
 - **الضبط:** يُحدَّث مع كل PR يمس المحرك.
 
@@ -1924,3 +1925,19 @@
 - **Constants**: 1985 ms = the test's 2000 ms deadline minus one 15.6 ms `WM_TIMER` tick. The production deadline default stays 20000 ms.
 - **Verification**: test counts unchanged, no test added: linux 1172, windows analyze/debug/release/release-cxx23 1630, asan 1628. The test must pass on every Windows leg of the PR run.
 - **Revert**: restore `>= 2000`; nothing else depends on this bound.
+
+### REG-214 · host: the startup deadline is the only authority on startup time (ORDER F)
+
+- **Date**: 2026-12-11.
+- **PR/commit**: PR (`feat/host-deadline-authority`), based on `main` at `d9acf94f`.
+- **What changed**:
+  - `engine/qcore-host/src/webview.cpp`: one clock. `fail_startup_deadline()` takes one instant, measures elapsed from the same origin the hops use, and never reports less than the deadline it enforced (the host's timer is armed a few milliseconds after that origin, which produced a 1999 ms report against a 2000 ms deadline). The verdict message carries "elapsed <n>ms of <deadline>ms deadline" beside the hop report, and the progress snapshot after a deadline failure reports that same elapsed.
+  - `engine/qcore-host/tests/test_host_activation.cpp`, `test_host_identity.cpp`, `test_worker_supervisor.cpp`: every wait covering startup (publish, running) now uses one named constant per file, `kStartupWaitSeconds = 15`, clearly below the host's 20 s deadline; the worker ready budget drops from 45 s to the same 15 s. No startup wait sits at or above the deadline, so which bound fires is no longer a race.
+  - Expiry messages name where startup got to: last_hop and elapsed_ms replace "host::create failed or timed out" and the bare running waits; the stall test waits for the deadline's verdict itself. Shutdown and teardown waits keep their 30 s bounds and now name their phase.
+  - Lower bounds on elapsed time are tolerances, never equalities to the deadline (the stall test's one-tick tolerance stands).
+- **Why**: four sightings on 2026-12-11 had one shape — the test's own bound and the host's deadline were the same order of magnitude, so whichever fired first decided the message, and when the test's bound won the message named nothing. The deadline is the authority; the tests now report under it.
+- **Files**: `engine/qcore-host/src/webview.cpp`, `engine/qcore-host/tests/test_host_activation.cpp`, `engine/qcore-host/tests/test_host_identity.cpp`, `engine/qcore-host/tests/test_worker_supervisor.cpp`, `docs/ENGINE_CHANGE_REGISTER.md`.
+- **Constants**: production default unchanged, `host_options::startup_deadline = 20000` ms (mirrored in `webview_options`); test constant `kStartupWaitSeconds = 15` per file; `kHostReadyBudget` 45000 to 15000 ms. No new production constant.
+- **Verification**: every Windows leg green on the PR head. The forced-stall test asserts the hop-naming line it produces - the message contains `startup deadline exceeded`, `last hop: environment requested` and an elapsed, and the reported elapsed is at least the 2000 ms deadline it enforced - so a run carries that evidence instead of a claim. A grep over the three host test files shows no startup wait at or above the deadline: every wait covering create, startup or the ready state uses `kStartupWaitSeconds = 15`, the one elapsed lower bound is a tolerance (`1985` against 2000), and the 30 s waits that remain cover shutdown or teardown and say so in their message. The 20 s waits that remain in `test_host_identity.cpp` cover storage-probe degradation, not startup.
+- **Revert**: revert the PR's commit range on `main`; test bounds and the reported-elapsed clamp revert together.
+

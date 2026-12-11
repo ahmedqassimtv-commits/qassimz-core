@@ -1505,6 +1505,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
       KillTimer(static_cast<HWND>(self->window_->native_handle()),
                 kStartupDeadlineTimerId);
     }
+    self->startup_failure_message_ = error.message;
     self->exit_code_ = exit_code_for_startup_error(error);
     log_host(qcore::logging::level::fatal, "WebView2 startup failed",
              {{"error", error.message},
@@ -1878,6 +1879,10 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   instance->com_initialized_ = true;
   log_host(qcore::logging::level::info, "host created");
   return qcore::result<std::unique_ptr<host>>::ok(std::move(instance));
+}
+
+std::string host::startup_failure_message_for_test() const {
+  return startup_failure_message_;
 }
 
 startup_progress host::startup_progress_for_test() const {
