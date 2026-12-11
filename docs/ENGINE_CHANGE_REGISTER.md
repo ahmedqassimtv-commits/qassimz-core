@@ -1777,7 +1777,8 @@
 - **Why**: the engine needs a render-graph contract before any GPU backend exists; Stage A fixes the graph and tile-cache semantics on a CPU contract so a backend binds to a settled surface.
 - **Files**: `engine/qcore-render/CMakeLists.txt`, `engine/qcore-render/include/qcore/render/render_graph.hpp`, `engine/qcore-render/src/render_graph.cpp`, `engine/qcore-render/tests/test_render_graph.cpp`, plus the manifest, register and ENGINE_API rows.
 - **Constants**: error block 16001-16099, codes 16001-16005 (`kRenderInvalidNode`, `kRenderCycleDetected`, `kRenderUnknownNode`, `kRenderTileBudgetExceeded`, `kRenderTileNotFound`). Namespace `qcore::render`; includes `qcore-base` only. Six tests + PDB entry.
-- **Verification**: merged on a green run of its head; counts are read from that run, not restated here. No GPU backend is bound in Stage A.
+- **Verification**: run 48715738804 on the merged head, 17/17 green, every gate leg matching (counts 1136/1588/1586).
+- **Revert**: this change landed as a squash, so revert the range, not a single sha: `git revert 47ad55e..abb6525`.
 
 ### REG-208 · metadata: qcore-metadata Stage A — XMP-class unified metadata packet
 
@@ -1787,7 +1788,8 @@
 - **Why**: one shared metadata packet across the suite, shaped so later stages can add XMP/XML serialisation and file embedding without changing the packet.
 - **Files**: `engine/qcore-metadata/CMakeLists.txt`, `engine/qcore-metadata/include/qcore/metadata/xmp_store.hpp`, `engine/qcore-metadata/src/xmp_store.cpp`, `engine/qcore-metadata/tests/test_xmp_store.cpp`, plus the manifest, register and ENGINE_API rows.
 - **Constants**: error block 17001-17099, codes 17001-17004 shaped by refusal kind (`kMetadataInvalidKey`, `kMetadataInvalidRating`, `kMetadataInvalidLabel`, `kMetadataInvalidJson`); the rest of the block is free. `kMaxRating` = 5. Namespace `qcore::metadata`; includes `qcore-base` and `qcore-json`. Six tests + PDB entry.
-- **Verification**: merged on a green run of its head; counts are read from that run. Stage A deliberately carries no XMP/XML serialisation, no file embedding and no per-app schema.
+- **Verification**: run 48722968050 on the merged head, 17/17 green, every gate leg matching (counts 1142/1595/1593).
+- **Revert**: this change landed as a squash, so revert the range, not a single sha: `git revert abb6525..b4c30be`.
 
 ### REG-209 · vector: qcore-vector Stage A — 2D Bezier path model and SVG serialisation
 
@@ -1797,7 +1799,8 @@
 - **Why**: the Illustrator-class path model has to exist as values before any rasteriser or editor surface binds to it; deterministic serialisation makes the model testable byte for byte.
 - **Files**: `engine/qcore-vector/CMakeLists.txt`, `engine/qcore-vector/include/qcore/vector/vector_path.hpp`, `engine/qcore-vector/src/vector_path.cpp`, `engine/qcore-vector/tests/test_vector_path.cpp`, plus the manifest, register and ENGINE_API rows.
 - **Constants**: error block 18001-18099, codes 18001-18003 (`kVectorInvalidCoordinate`, `kVectorEmptyPath`, `kVectorInvalidDimension`). Namespace `qcore::vector`; includes `qcore-base` only. Six tests + PDB entry.
-- **Verification**: merged on a green run of its head; counts are read from that run. No rasteriser is bound in Stage A.
+- **Verification**: run 48727941277 on the merged head, 17/17 green, every gate leg matching (counts 1148/1602/1600).
+- **Revert**: this change landed as a squash, so revert the range, not a single sha: `git revert b4c30be..0615a7f`.
 
 ### REG-210 · livelink: qcore-livelink Stage A — Live Link session registry and frame handoff descriptors
 
@@ -1807,4 +1810,5 @@
 - **Why**: cross-app live sessions need a registry and a handoff contract before any transport exists; the revision guard makes stale frames refusable by construction.
 - **Files**: `engine/qcore-livelink/CMakeLists.txt`, `engine/qcore-livelink/include/qcore/livelink/livelink_session.hpp`, `engine/qcore-livelink/src/livelink_session.cpp`, `engine/qcore-livelink/tests/test_livelink_session.cpp`, plus the manifest, register and ENGINE_API rows.
 - **Constants**: error block 19001-19099, codes 19001-19005 (`kLiveLinkInvalidEndpoint`, `kLiveLinkSelfLinkRejected`, `kLiveLinkNotFound`, `kLiveLinkInvalidHandoff`, `kLiveLinkRevisionRegression`). `kMaxFrameDimension` = 16384; handoffs bounded at 256 MiB. Namespace `qcore::livelink`; includes `qcore-base` only. Six tests + PDB entry.
-- **Verification**: merged on a green run of its head; counts are read from that run. No shared-memory transport is bound in Stage A.
+- **Verification**: run 48731601886 on the merged head, 17/17 green, every gate leg matching (counts 1154/1609/1607).
+- **Revert**: this change landed as a squash, so revert the range, not a single sha: `git revert 0615a7f..142670b`.

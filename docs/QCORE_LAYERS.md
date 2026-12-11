@@ -64,7 +64,7 @@ Every module under `engine/` at the inventory point appears exactly once in this
 
 ## 4. Modules that were new in this map
 
-These modules are named as new in the section 2.1 table. Seven of the eleven now exist on `main`; the rest are still planned (qcore-codec waits on the FFmpeg licence decision; qcore-gpu and qcore-ml are deferred). The status column is a fact about `engine/` on the date below, not a promise, so check `engine/` for the current list.
+These modules are named as new in the section 2.1 table. Eleven of the fourteen now exist on `main`; the rest are still planned (qcore-codec waits on the FFmpeg licence decision; qcore-gpu and qcore-ml are deferred). The status column is a fact about `engine/` on the date below, not a promise, so check `engine/` for the current list.
 
 | Module | Planned layer | Status |
 |---|---|---|
@@ -78,6 +78,10 @@ These modules are named as new in the section 2.1 table. Seven of the eleven now
 | `qcore-codec` | L5 backends | planned; ORDER 65 Stage G waits on the FFmpeg licence decision (pick 5.5) |
 | `qcore-gpu` | L5 backends | planned (deferred) |
 | `qcore-ml` | L5 backends | planned (deferred) |
+| `qcore-render` | L3 media and document core | exists on `main` (Stage A, REG-205, merged in PR #160); render graph DAG compiler and bounded LRU tile cache, error block 16001-16099. It links `qcore-base` only, and binds no GPU backend yet |
+| `qcore-metadata` | L3 media and document core | exists on `main` (Stage A, REG-208, merged in PR #165); XMP-class packet with rating, color label, deduplicated keywords and JSON round-trip, error block 17001-17099. It links `qcore-base` and `qcore-json`, and carries no XMP/XML serialisation or file embedding yet |
+| `qcore-vector` | L3 media and document core | exists on `main` (Stage A, REG-209, merged in PR #170); 2D Bezier path model with bounds and deterministic SVG serialisation, error block 18001-18099. It links `qcore-base` only, and binds no rasteriser yet |
+| `qcore-livelink` | L4 hosts | exists on `main` (Stage A, REG-210, merged in PR #173); Live Link session registry with monotonic revision guard and bounded frame handoff descriptors, error block 19001-19099. It links `qcore-base` only, and binds no shared-memory transport yet |
 
 ## 5. Notes from section 2
 
