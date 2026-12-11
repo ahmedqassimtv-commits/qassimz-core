@@ -9,10 +9,14 @@ namespace qcore::interchange {
 
 namespace {
 
+struct clip_eval_result {
+  std::int64_t local_ticks = 0;
+  std::int64_t source_ticks = 0;
+};
+
 [[nodiscard]] bool evaluate_clip_at(const clip_item& clip,
                                     std::int64_t t_ticks,
-                                    std::int64_t& out_local_ticks,
-                                    std::int64_t& out_source_ticks) noexcept {
+                                    clip_eval_result& out) noexcept {
   // Skip zero-length or negative-length timeline clips.
   if (clip.end_ticks <= clip.start_ticks) {
     return false;
@@ -35,8 +39,8 @@ namespace {
   if (clip.out_ticks > 0 && source_ticks >= clip.out_ticks) {
     return false;
   }
-  out_local_ticks = local_ticks;
-  out_source_ticks = source_ticks;
+  out.local_ticks = local_ticks;
+  out.source_ticks = source_ticks;
   return true;
 }
 
@@ -60,9 +64,8 @@ std::vector<active_clip> evaluate_timeline(const sequence& seq,
   std::size_t active_count = 0;
   for (const auto& trk : seq.tracks) {
     for (const auto& clip : trk.clips) {
-      std::int64_t local_ticks = 0;
-      std::int64_t source_ticks = 0;
-      if (evaluate_clip_at(clip, t_ticks, local_ticks, source_ticks)) {
+      clip_eval_result eval{};
+      if (evaluate_clip_at(clip, t_ticks, eval)) {
         ++active_count;
       }
     }
@@ -75,16 +78,15 @@ std::vector<active_clip> evaluate_timeline(const sequence& seq,
   active.reserve(active_count);
   for (const auto& trk : seq.tracks) {
     for (const auto& clip : trk.clips) {
-      std::int64_t local_ticks = 0;
-      std::int64_t source_ticks = 0;
-      if (evaluate_clip_at(clip, t_ticks, local_ticks, source_ticks)) {
+      clip_eval_result eval{};
+      if (evaluate_clip_at(clip, t_ticks, eval)) {
         active.push_back(active_clip{
             .clip_id = clip.id,
             .track_id = trk.id,
             .kind = trk.kind,
             .track_index = trk.index,
-            .source_ticks = source_ticks,
-            .local_ticks = local_ticks,
+            .source_ticks = eval.source_ticks,
+            .local_ticks = eval.local_ticks,
             .effects = std::span<const effect_ref>{clip.effects},
         });
       }
