@@ -363,6 +363,14 @@ class webview_adapter : public webview {
     }
 
     started_ = true;
+    startup_started_at_ = std::chrono::steady_clock::now();
+    last_hop_at_ = startup_started_at_;
+    record_hop(startup_hop::environment_requested);
+    if (options_.stall_environment_for_test) {
+      // Test seam: the chain stops here; the host's startup deadline
+      // is what ends this start.
+      return qcore::result<void>::ok();
+    }
 
     const std::wstring user_data_folder =
         options_.user_data_folder.wstring();
@@ -560,6 +568,73 @@ class webview_adapter : public webview {
     return detail::hresult_to_error(hr, context);
   }
 
+  // ORDER D: record a startup hop with its timing and log it, so the
+  // log carries a timestamped line at every hop instead of silence
+  // between "host created" and "navigation completed".
+  void record_hop(startup_hop hop) {
+    const auto now = std::chrono::steady_clock::now();
+    const std::int64_t reached = std::chrono::duration_cast<std::chrono::milliseconds>(
+        now - startup_started_at_).count();
+    const std::int64_t step = std::chrono::duration_cast<std::chrono::milliseconds>(
+        now - last_hop_at_).count();
+    last_hop_at_ = now;
+    const std::size_t index = static_cast<std::size_t>(hop) - 1;
+    if (index < hops_.size()) {
+      hops_[index] = startup_hop_timing{hop, reached, step};
+    }
+    last_hop_ = hop;
+    log_msg(qcore::logging::level::info,
+            std::string("startup hop: ") + startup_hop_name(hop),
+            {{"elapsed_ms", std::to_string(reached)},
+             {"step_ms", std::to_string(step)}});
+  }
+
+  std::string hop_report() const {
+    std::string report = "last hop: ";
+    report += startup_hop_name(last_hop_);
+    for (const startup_hop_timing& timing : hops_) {
+      if (timing.reached_after_ms < 0) {
+        continue;
+      }
+      report += "; ";
+      report += startup_hop_name(timing.hop);
+      report += " at ";
+      report += std::to_string(timing.reached_after_ms);
+      report += "ms (step ";
+      report += std::to_string(timing.step_ms);
+      report += "ms)";
+    }
+    return report;
+  }
+
+ public:
+  startup_progress startup_progress_snapshot() const override {
+    startup_progress progress;
+    progress.hops = hops_;
+    progress.last_hop = last_hop_;
+    progress.elapsed_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - startup_started_at_)
+            .count();
+    return progress;
+  }
+
+  void fail_startup_deadline() override {
+    if (ready_signalled_ || startup_failed_signalled_) {
+      return;
+    }
+    const std::string stalled = last_hop_ == startup_hop::none
+        ? "environment requested"
+        : startup_hop_name(static_cast<startup_hop>(
+              static_cast<std::uint8_t>(last_hop_) + 1));
+    fail_startup(qcore::make_error(
+        qcore::errors::kInternal,
+        "WebView2 startup deadline exceeded: stalled before " + stalled +
+            " (" + hop_report() + ")",
+        std::string(detail::kWebViewCategory)));
+  }
+
+ private:
   // Logs the failure and invokes on_startup_failed at most once. Never
   // fires after on_ready (startup failure precedes readiness by
   // construction, but the guard makes the ordering explicit).
@@ -618,6 +693,7 @@ class webview_adapter : public webview {
         return S_OK;
       }
       environment_ = environment;
+      record_hop(startup_hop::environment_created);
       // One-shot completion handler; `this` capture bounded as documented
       // in the file header.
       const auto alive = alive_;
@@ -672,6 +748,7 @@ class webview_adapter : public webview {
         return S_OK;
       }
       controller_ = controller;
+      record_hop(startup_hop::controller_created);
       // Controller2 carries DefaultBackgroundColor (Zero White Flash).
       auto controller2 =
           detail::query_interface<ICoreWebView2Controller2>(
@@ -1524,6 +1601,9 @@ class webview_adapter : public webview {
                {"url", last_navigation_url_},
                {"phase", ready_signalled_ ? "after_startup" : "first"}});
       if (success == TRUE) {
+        if (!ready_signalled_) {
+          record_hop(startup_hop::navigation_completed);
+        }
         signal_ready();
         return S_OK;
       }
@@ -1732,6 +1812,10 @@ class webview_adapter : public webview {
   // the host thread, so a plain bool is sufficient.
   std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
   bool ready_signalled_ = false;
+  std::chrono::steady_clock::time_point startup_started_at_{};
+  std::chrono::steady_clock::time_point last_hop_at_{};
+  std::array<startup_hop_timing, 4> hops_{};
+  startup_hop last_hop_ = startup_hop::none;
   bool startup_failed_signalled_ = false;
   bool fallback_attempted_ = false;
   // The URL the last Navigate call asked for, so every navigation result is

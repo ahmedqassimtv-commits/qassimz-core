@@ -8,6 +8,9 @@
 // `int /*kind*/`; the typed enum is the Step 2 decision).
 #pragma once
 
+#include <array>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -118,6 +121,46 @@ struct ui_load_failure {
   std::string log_file;      // the app's log file, UTF-8 (empty when none)
 };
 
+// ORDER D: the startup hops, in order. A stalled start names the last
+// hop it reached, so a timeout reports a cause instead of a bare expiry.
+enum class startup_hop : std::uint8_t {
+  none = 0,
+  environment_requested,
+  environment_created,
+  controller_created,
+  navigation_completed,
+};
+
+inline const char* startup_hop_name(startup_hop hop) noexcept {
+  switch (hop) {
+    case startup_hop::environment_requested:
+      return "environment requested";
+    case startup_hop::environment_created:
+      return "environment created";
+    case startup_hop::controller_created:
+      return "controller created";
+    case startup_hop::navigation_completed:
+      return "navigation completed";
+    case startup_hop::none:
+      return "none";
+  }
+  return "none";
+}
+
+// One hop's timing: when it was reached, and how long the step that
+// produced it took. Milliseconds from create() entering the chain.
+struct startup_hop_timing {
+  startup_hop hop = startup_hop::none;
+  std::int64_t reached_after_ms = -1;
+  std::int64_t step_ms = -1;
+};
+
+struct startup_progress {
+  std::array<startup_hop_timing, 4> hops{};
+  startup_hop last_hop = startup_hop::none;
+  std::int64_t elapsed_ms = 0;
+};
+
 struct webview_options {
   security_policy security;
   std::filesystem::path ui_folder;         // local UI assets (verified at startup)
@@ -163,6 +206,16 @@ struct webview_options {
   // creation). The error carries the HRESULT context; a missing Runtime
   // arrives here as kErrorWebView2RuntimeMissing.
   std::function<void(qcore::error)> on_startup_failed;
+  // ORDER D: bound on the whole startup chain (environment -> controller
+  // -> first navigation). The host arms a timer for this long; on expiry
+  // the adapter fails startup naming the stalled hop, routed through
+  // on_startup_failed like every other startup failure. Zero disables
+  // the deadline (startup then waits unbounded, as before).
+  std::chrono::milliseconds startup_deadline{20000};
+  // Test seam: record the environment-requested hop and then never ask
+  // WebView2 for the environment, so a test can drive a stalled start
+  // into the deadline deterministically.
+  bool stall_environment_for_test = false;
 };
 
 // Resolves the ui/ folder from the executable path (GetModuleFileNameW),
@@ -192,6 +245,12 @@ class webview {
 
   virtual ~webview() = default;
   virtual qcore::result<void> create(void* parent_window) = 0;
+  // ORDER D: where startup has got to, and the deadline's verdict. The
+  // host arms the timer; on expiry it calls fail_startup_deadline(),
+  // which fails startup naming the stalled hop (a no-op once ready or
+  // already failed).
+  virtual startup_progress startup_progress_snapshot() const = 0;
+  virtual void fail_startup_deadline() = 0;
   virtual qcore::result<void> navigate_home() = 0;  // the mapped UI only
   virtual qcore::result<void> reload() = 0;         // recovery path
   virtual qcore::result<void> post_message(const std::string& json) = 0;
