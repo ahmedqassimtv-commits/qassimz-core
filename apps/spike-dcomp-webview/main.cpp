@@ -421,12 +421,16 @@ struct Spike {
     std::printf("%s\n", line);
     // ctest --output-on-failure hides a passing test's stdout; the CI job
     // summary is where the measurement surfaces.
-    if (const char* summary = std::getenv("GITHUB_STEP_SUMMARY");
+    char* summary = nullptr;
+    std::size_t summary_len = 0;
+    if (_dupenv_s(&summary, &summary_len, "GITHUB_STEP_SUMMARY") == 0 &&
         summary != nullptr) {
-      if (std::FILE* out = std::fopen(summary, "a"); out != nullptr) {
+      std::FILE* out = nullptr;
+      if (fopen_s(&out, summary, "a") == 0 && out != nullptr) {
         std::fprintf(out, "%s\n", line);
         std::fclose(out);
       }
+      std::free(summary);
     }
     if (!navigation_done || frames == 0) {
       std::printf(
@@ -460,6 +464,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 }  // namespace
+
+int run_spike();
 
 int main() {
   try {
