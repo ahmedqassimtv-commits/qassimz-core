@@ -148,7 +148,7 @@
 | REG-216 | 2026-12-11 | PR (`fix/startup-wait-bounds`) | host | ORDER F correction: waits that expect `running` outlast the 20 s host deadline (25 s) so a stall reports the deadline's verdict, publication waits stay at 15 s; counts unchanged. |
 
 | REG-217 | 2026-12-11 | PR (`feat/timeline-evaluation`) | interchange | pure deterministic `evaluate_timeline()` in `engine/qcore-interchange` (O(T+C) time, O(A) space, single vector allocation, half-open boundaries, skips zero/negative-length clips, stable overlapping track order); added optional `track::id` (`std::string`, default empty) at end of `struct track` without changing tick representation or serialization; model carries no clip speed/retime field so none was invented; 12 portable unit/boundary/property tests in `InterchangeEvaluator`; counts 1172/1631/1629 to 1184/1643/1641. |
-| REG-218 | 2026-12-11 | PR (`feat/media-yuv-formats`) | media | YUV pixel formats (I420, NV12, UYVY) with plane names, layout/size calculation, named validation errors (14001-14007), and zero-allocation ITU-R BT.709-6 limited-range YUV <-> RGBA8 conversion in `qcore-media`; 10 portable tests in `MediaYuv`; counts 1184/1643/1641 to 1194/1653/1651. |
+| REG-220 | 2026-12-11 | PR (`feat/media-yuv-formats`) | media | YUV pixel formats (I420, NV12, UYVY) with plane names, layout/size calculation, named validation errors (14001-14007), and zero-allocation ITU-R BT.709-6 limited-range YUV <-> RGBA8 conversion in `qcore-media`; 10 portable tests in `MediaYuv`; counts 1184/1643/1641 to 1194/1653/1651. |
 ---
 
 ## 2. القيود
@@ -1981,7 +1981,7 @@
 - **Constants**: integer ticks; half-open intervals (`start <= t < end`, and the source window when `out_ticks > 0`); empty result for `t < 0`, `t >= duration_ticks` with a positive duration, a negative duration, or an invalid tick rate; at most one allocation per call, none when no clip is active.
 - **Verification**: 12 new portable tests, so the count gates must read linux 1184 (was 1172), windows analyze/debug/release/release-cxx23 1643 (was 1631) and asan 1641 (was 1629), with `InterchangeEvaluator` added to the portable suites. Every Windows leg green on the PR head.
 - **Revert**: revert the merge commit; the evaluator is additive and no caller depends on it yet.
-### REG-218 · media: YUV pixel formats (I420, NV12, UYVY) and BT.709 limited-range conversion
+### REG-220 · media: YUV pixel formats (I420, NV12, UYVY) and BT.709 limited-range conversion
 
 - **Date**: 2026-12-11.
 - **PR/commit**: PR (`feat/media-yuv-formats`) off `main`.
