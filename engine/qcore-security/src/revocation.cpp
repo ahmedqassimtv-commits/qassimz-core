@@ -29,7 +29,7 @@ inline constexpr std::size_t kMaxPersistedStoreBytes =
     std::size_t{64} * std::size_t{1024};
 
 qcore::error make_error(int code, std::string message) {
-  return qcore::error{code, std::move(message)};
+  return qcore::error{code, std::move(message), "qcore.security"};
 }
 
 bool is_all_zero_key(const ed25519_public_key& key) noexcept {
@@ -356,7 +356,7 @@ qcore::result<void> in_memory_revocation_store::save(
     const revocation_state& state) {
   auto encoded = encode_revocation_state(state);
   if (!encoded.has_value()) {
-    return qcore::result<void>::err(std::move(encoded).take_error());
+    return qcore::result<void>::err(std::move(encoded).error());
   }
   std::scoped_lock lock(mutex_);
   state_ = state;
@@ -403,7 +403,7 @@ qcore::result<revocation_state> dpapi_file_revocation_store::load() const {
 
   auto plaintext = dpapi_unprotect(envelope);
   if (!plaintext.has_value()) {
-    return qcore::result<revocation_state>::err(std::move(plaintext).take_error());
+    return qcore::result<revocation_state>::err(std::move(plaintext).error());
   }
   return parse_revocation_state(plaintext.value().bytes());
 }
@@ -412,11 +412,11 @@ qcore::result<void> dpapi_file_revocation_store::save(
     const revocation_state& state) {
   auto encoded = encode_revocation_state(state);
   if (!encoded.has_value()) {
-    return qcore::result<void>::err(std::move(encoded).take_error());
+    return qcore::result<void>::err(std::move(encoded).error());
   }
   auto envelope = dpapi_protect(encoded.value(), entropy_id_);
   if (!envelope.has_value()) {
-    return qcore::result<void>::err(std::move(envelope).take_error());
+    return qcore::result<void>::err(std::move(envelope).error());
   }
 
   std::scoped_lock lock(mutex_);
@@ -478,7 +478,7 @@ qcore::result<void> ingest_revocation_with_key(
   }
   auto parsed = parse_revocation_record(request.payload);
   if (!parsed.has_value()) {
-    return qcore::result<void>::err(std::move(parsed).take_error());
+    return qcore::result<void>::err(std::move(parsed).error());
   }
   const revocation_record record = std::move(parsed).take_value();
   if (record.issued_at_utc > now_utc &&
@@ -490,7 +490,7 @@ qcore::result<void> ingest_revocation_with_key(
 
   auto loaded = store.load();
   if (!loaded.has_value()) {
-    return qcore::result<void>::err(std::move(loaded).take_error());
+    return qcore::result<void>::err(std::move(loaded).error());
   }
   revocation_state next_state = std::move(loaded).take_value();
   for (const auto& key : record.revoked_keys) {
@@ -526,7 +526,7 @@ qcore::result<void> verify_payload_with_keys_and_revocation(
   }
   auto loaded = store.load();
   if (!loaded.has_value()) {
-    return qcore::result<void>::err(std::move(loaded).take_error());
+    return qcore::result<void>::err(std::move(loaded).error());
   }
   const revocation_state state = std::move(loaded).take_value();
   auto freshness = check_revocation_freshness(state, now_utc);
@@ -536,7 +536,7 @@ qcore::result<void> verify_payload_with_keys_and_revocation(
   auto merged_revoked =
       build_merged_revoked_list(keys.revoked, state.revoked_keys);
   if (!merged_revoked.has_value()) {
-    return qcore::result<void>::err(std::move(merged_revoked).take_error());
+    return qcore::result<void>::err(std::move(merged_revoked).error());
   }
   const auto revoked_vec = std::move(merged_revoked).take_value();
   return verify_payload_with_keys(
@@ -555,7 +555,7 @@ qcore::result<void> verify_and_commit_with_keys_and_revocation(
   }
   auto loaded = store.load();
   if (!loaded.has_value()) {
-    return qcore::result<void>::err(std::move(loaded).take_error());
+    return qcore::result<void>::err(std::move(loaded).error());
   }
   const revocation_state state = std::move(loaded).take_value();
   auto freshness = check_revocation_freshness(state, now_utc);
@@ -565,7 +565,7 @@ qcore::result<void> verify_and_commit_with_keys_and_revocation(
   auto merged_revoked =
       build_merged_revoked_list(keys.revoked, state.revoked_keys);
   if (!merged_revoked.has_value()) {
-    return qcore::result<void>::err(std::move(merged_revoked).take_error());
+    return qcore::result<void>::err(std::move(merged_revoked).error());
   }
   const auto revoked_vec = std::move(merged_revoked).take_value();
   return verify_and_commit_with_keys(
@@ -588,7 +588,7 @@ qcore::result<void> ingest_revocation_payload(
   }
   auto parsed = parse_revocation_record(request.payload);
   if (!parsed.has_value()) {
-    return qcore::result<void>::err(std::move(parsed).take_error());
+    return qcore::result<void>::err(std::move(parsed).error());
   }
   const revocation_record record = std::move(parsed).take_value();
   if (record.issued_at_utc > now_utc &&
@@ -600,7 +600,7 @@ qcore::result<void> ingest_revocation_payload(
 
   auto loaded = store.load();
   if (!loaded.has_value()) {
-    return qcore::result<void>::err(std::move(loaded).take_error());
+    return qcore::result<void>::err(std::move(loaded).error());
   }
   revocation_state next_state = std::move(loaded).take_value();
   for (const auto& key : record.revoked_keys) {
