@@ -129,6 +129,131 @@ def collect_executed_test_names(path: Path) -> set[str]:
     return names
 
 
+def _git_show(ref: str, path: str) -> str | None:
+    proc = subprocess.run(
+        ["git", "show", f"{ref}:{path}"], capture_output=True, text=True
+    )
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def _git_deleted_paths(base_ref: str, head_ref: str) -> list[str]:
+    # Tree-to-tree (two-dot), not merge-base: a branch cut before a test
+    # file landed on the base does not "delete" it in a three-dot diff,
+    # yet its tree lacks the file and a squash/rebase merge would drop
+    # it. The gate cares about the head tree versus the base tree.
+    proc = subprocess.run(
+        ["git", "diff", "--name-only", "--diff-filter=D", "--no-renames",
+         base_ref, head_ref],
+        capture_output=True, text=True,
+    )
+    if proc.returncode != 0:
+        return []
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
+def _added_register_text(base_ref: str, head_ref: str) -> str:
+    """Register lines this PR adds (present at head, absent at base)."""
+    head_text = _git_show(head_ref, "docs/ENGINE_CHANGE_REGISTER.md") or ""
+    base_text = _git_show(base_ref, "docs/ENGINE_CHANGE_REGISTER.md") or ""
+    base_lines = set(base_text.splitlines())
+    return "\n".join(
+        line for line in head_text.splitlines() if line not in base_lines
+    )
+
+
+def _explained(name: str, added_register_text: str) -> bool:
+    """A removal is explained when the PR's added register text names it
+    (report basename, suite name, or file path/basename) and states a
+    removal (the word 'remov' in the same added text)."""
+    if not added_register_text:
+        return False
+    lowered = added_register_text.lower()
+    named = name.lower() in lowered or Path(name).name.lower() in lowered
+    return named and "remov" in lowered
+
+
+def _is_test_source(path: str) -> bool:
+    parts = Path(path).parts
+    name = Path(path).name
+    if Path(path).suffix not in {".cpp", ".cc", ".cxx", ".hpp", ".h"}:
+        return False
+    return (
+        "tests" in parts
+        or name.startswith("test_")
+        or name.endswith(("_test.cpp", "_test.cc", "_test.cxx"))
+    )
+
+
+def compare_against_base(
+    base_manifest: dict,
+    head_manifest: dict,
+    deleted_paths: list[str],
+    added_register_text: str,
+) -> list[tuple[str, str, str, str]]:
+    """Fail when the branch lowers a count or deletes a test source that
+    the base has, unless the PR's register row names the removal.
+
+    Each failure is (gate, target, base_state, branch_state) and the
+    caller prints all four, so the message names the file or suite and
+    both sides' numbers.
+    """
+    failures: list[tuple[str, str, str, str]] = []
+
+    for report, base_total in sorted(base_manifest.items()):
+        if not isinstance(base_total, int):
+            continue
+        head_total = head_manifest.get(report)
+        if not isinstance(head_total, int):
+            failures.append((
+                "base-count", report, f"base {base_total}", "branch entry missing",
+            ))
+        elif head_total < base_total and not _explained(report, added_register_text):
+            failures.append((
+                "base-count", report,
+                f"base {base_total}", f"branch {head_total}",
+            ))
+
+    base_suites = set(base_manifest.get("_portable_suites", []))
+    for suites in base_manifest.get("_suites", {}).values():
+        base_suites |= set(suites)
+    head_suites = set(head_manifest.get("_portable_suites", []))
+    for suites in head_manifest.get("_suites", {}).values():
+        head_suites |= set(suites)
+    for suite in sorted(base_suites - head_suites):
+        if not _explained(suite, added_register_text):
+            failures.append((
+                "base-suite", suite, "present in base", "absent in branch",
+            ))
+
+    for path in sorted(deleted_paths):
+        if _is_test_source(path) and not _explained(path, added_register_text):
+            failures.append((
+                "base-test-file", path, "present in base", "deleted in branch",
+            ))
+    return failures
+
+
+def check_against_base(
+    base_ref: str, head_ref: str, head_manifest: dict
+) -> list[tuple[str, str, str, str]]:
+    base_text = _git_show(base_ref, ".github/scripts/expected_counts.json")
+    if base_text is None:
+        return [(
+            "base-manifest", base_ref,
+            "base expected_counts.json readable", "git show failed",
+        )]
+    try:
+        base_manifest = json.loads(base_text)
+    except json.JSONDecodeError as exc:
+        return [("base-manifest", base_ref, "valid JSON", str(exc))]
+    return compare_against_base(
+        base_manifest,
+        head_manifest,
+        _git_deleted_paths(base_ref, head_ref),
+        _added_register_text(base_ref, head_ref),
+    )
+
+
 def write_step_summary(
     report_lines: list[str], failures: list[tuple[str, str, str, str]]
 ) -> None:
@@ -162,6 +287,19 @@ def main(argv: list[str]) -> int:
         default=None,
         help="Optional CMake build directory to verify every CTest binary ran >= 1 test.",
     )
+    parser.add_argument(
+        "--base-ref",
+        default=os.environ.get("COUNT_GATE_BASE_REF", ""),
+        help="Git ref of the base branch. When set, the branch's manifest "
+        "and test sources are compared against the base: a lowered count, "
+        "a removed suite, or a deleted test source fails unless the PR's "
+        "register row names the removal.",
+    )
+    parser.add_argument(
+        "--head-ref",
+        default="HEAD",
+        help="Git ref of the branch head (default HEAD).",
+    )
     parser.add_argument("reports", nargs="+", type=Path, help="JUnit XML report path(s).")
     args = parser.parse_args(argv[1:])
 
@@ -192,6 +330,21 @@ def main(argv: list[str]) -> int:
 
     portable_suites: list[str] = list(manifest.get("_portable_suites", []))
     per_report_suites: dict[str, list[str]] = dict(manifest.get("_suites", {}))
+
+    if args.base_ref:
+        for gate, target, base_state, branch_state in check_against_base(
+            args.base_ref, args.head_ref, manifest
+        ):
+            print(
+                f"::error::check_junit_counts: {gate} failed for {target} "
+                f"(base: {base_state}; branch: {branch_state})",
+                file=sys.stderr,
+            )
+            failures.append((gate, target, base_state, branch_state))
+        report_lines.append(
+            f"base comparison against `{args.base_ref}`: "
+            f"{'failed' if failures else 'OK'}"
+        )
 
     for report in args.reports:
         name = report.name
