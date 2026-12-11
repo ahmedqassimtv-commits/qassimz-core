@@ -12,23 +12,28 @@ namespace qcore::media {
 
 namespace {
 
-bool checked_mul_size(std::size_t a, std::size_t b, std::size_t& out) noexcept {
-  if (a == 0 || b == 0) {
+struct size_pair {
+  std::size_t lhs;
+  std::size_t rhs;
+};
+
+bool checked_mul_size(size_pair pair, std::size_t& out) noexcept {
+  if (pair.lhs == 0 || pair.rhs == 0) {
     out = 0;
     return true;
   }
-  if (a > std::numeric_limits<std::size_t>::max() / b) {
+  if (pair.lhs > std::numeric_limits<std::size_t>::max() / pair.rhs) {
     return false;
   }
-  out = a * b;
+  out = pair.lhs * pair.rhs;
   return true;
 }
 
-bool checked_add_size(std::size_t a, std::size_t b, std::size_t& out) noexcept {
-  if (a > std::numeric_limits<std::size_t>::max() - b) {
+bool checked_add_size(size_pair pair, std::size_t& out) noexcept {
+  if (pair.lhs > std::numeric_limits<std::size_t>::max() - pair.rhs) {
     return false;
   }
-  out = a + b;
+  out = pair.lhs + pair.rhs;
   return true;
 }
 
@@ -60,9 +65,7 @@ result<void> validate_packed_rgba(const frame_desc& frame) {
         media_error(errors::kInvalidArgument, "frame data pointer is null"));
   }
   std::size_t required_bytes = 0;
-  if (!checked_mul_size(static_cast<std::size_t>(frame.stride),
-                        static_cast<std::size_t>(frame.height),
-                        required_bytes)) {
+  if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(frame.stride), .rhs = static_cast<std::size_t>(frame.height)}, required_bytes)) {
     return result<void>::err(
         media_error(errors::kInvalidArgument, "frame byte size overflows"));
   }
@@ -99,8 +102,7 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
       spec.format == pixel_format::rgba16) {
     const std::uint32_t bpp = bytes_per_pixel(spec.format);
     std::size_t min_row = 0;
-    if (!checked_mul_size(static_cast<std::size_t>(spec.width),
-                          static_cast<std::size_t>(bpp), min_row) ||
+    if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(spec.width), .rhs = static_cast<std::size_t>(bpp)}, min_row) ||
         min_row > std::numeric_limits<std::uint32_t>::max()) {
       return result<frame_layout>::err(media_error(
           errors::kInvalidDimensions, "packed RGBA row size overflows"));
@@ -118,8 +120,7 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
               " is not aligned to " + std::to_string(bpp) + " bytes"));
     }
     std::size_t plane_bytes = 0;
-    if (!checked_mul_size(static_cast<std::size_t>(spec.stride),
-                          static_cast<std::size_t>(spec.height), plane_bytes)) {
+    if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(spec.stride), .rhs = static_cast<std::size_t>(spec.height)}, plane_bytes)) {
       return result<frame_layout>::err(media_error(
           errors::kBufferTooSmall, "frame byte size overflows size_t"));
     }
@@ -143,8 +144,7 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
           "UYVY requires an even width, got " + std::to_string(spec.width)));
     }
     std::size_t min_row = 0;
-    if (!checked_mul_size(static_cast<std::size_t>(spec.width), std::size_t{2},
-                          min_row) ||
+    if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(spec.width), .rhs = std::size_t{2}}, min_row) ||
         min_row > std::numeric_limits<std::uint32_t>::max()) {
       return result<frame_layout>::err(media_error(
           errors::kInvalidDimensions, "UYVY row size overflows"));
@@ -164,8 +164,7 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
               " must be a multiple of 4 bytes"));
     }
     std::size_t plane_bytes = 0;
-    if (!checked_mul_size(static_cast<std::size_t>(spec.stride),
-                          static_cast<std::size_t>(spec.height), plane_bytes)) {
+    if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(spec.stride), .rhs = static_cast<std::size_t>(spec.height)}, plane_bytes)) {
       return result<frame_layout>::err(media_error(
           errors::kBufferTooSmall, "UYVY frame byte size overflows size_t"));
     }
@@ -204,8 +203,7 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
   }
 
   std::size_t y_bytes = 0;
-  if (!checked_mul_size(static_cast<std::size_t>(spec.stride),
-                        static_cast<std::size_t>(spec.height), y_bytes)) {
+  if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(spec.stride), .rhs = static_cast<std::size_t>(spec.height)}, y_bytes)) {
     return result<frame_layout>::err(media_error(
         errors::kBufferTooSmall, "luma plane byte size overflows size_t"));
   }
@@ -224,9 +222,8 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
   if (spec.format == pixel_format::nv12) {
     std::size_t uv_bytes = 0;
     std::size_t total_bytes = 0;
-    if (!checked_mul_size(static_cast<std::size_t>(spec.stride),
-                          static_cast<std::size_t>(chroma_height), uv_bytes) ||
-        !checked_add_size(y_bytes, uv_bytes, total_bytes)) {
+    if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(spec.stride), .rhs = static_cast<std::size_t>(chroma_height)}, uv_bytes) ||
+        !checked_add_size(size_pair{.lhs = y_bytes, .rhs = uv_bytes}, total_bytes)) {
       return result<frame_layout>::err(media_error(
           errors::kBufferTooSmall, "NV12 frame byte size overflows size_t"));
     }
@@ -249,11 +246,9 @@ result<frame_layout> compute_frame_layout(const frame_shape_spec& spec) {
   std::size_t chroma_plane_bytes = 0;
   std::size_t y_plus_u = 0;
   std::size_t total_bytes = 0;
-  if (!checked_mul_size(static_cast<std::size_t>(chroma_stride),
-                        static_cast<std::size_t>(chroma_height),
-                        chroma_plane_bytes) ||
-      !checked_add_size(y_bytes, chroma_plane_bytes, y_plus_u) ||
-      !checked_add_size(y_plus_u, chroma_plane_bytes, total_bytes)) {
+  if (!checked_mul_size(size_pair{.lhs = static_cast<std::size_t>(chroma_stride), .rhs = static_cast<std::size_t>(chroma_height)}, chroma_plane_bytes) ||
+      !checked_add_size(size_pair{.lhs = y_bytes, .rhs = chroma_plane_bytes}, y_plus_u) ||
+      !checked_add_size(size_pair{.lhs = y_plus_u, .rhs = chroma_plane_bytes}, total_bytes)) {
     return result<frame_layout>::err(media_error(
         errors::kBufferTooSmall, "I420 frame byte size overflows size_t"));
   }
