@@ -32,6 +32,11 @@
 #include "qcore/security/process_hardening.hpp"
 #endif
 
+// The helpers live in qcore::host::test, and the argument's namespace
+// (qcore::host) does not bring them into an unqualified call. Name them once
+// here so the call sites below read as the outcome they wait for.
+using qcore::host::test::wait_for_startup_outcome;
+
 namespace {
 
 using namespace std::chrono_literals;
