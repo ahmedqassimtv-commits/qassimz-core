@@ -1179,7 +1179,14 @@ TEST(HostLifecycleWin32, StalledStartupFailsAtDeadlineNamingTheHop) {
   const auto progress = host_instance->startup_progress_for_test();
   EXPECT_EQ(progress.last_hop, qcore::host::startup_hop::environment_requested)
       << "the stall is before the environment request completes";
-  EXPECT_GE(progress.elapsed_ms, 2000);
+  // The deadline timer is armed a fraction of a millisecond before the
+  // adapter starts its own clock, and WM_TIMER granularity is 15.6 ms, so a
+  // 2000 ms timer can land one millisecond under 2000 on the clock the
+  // snapshot reports (main push run 48792996045 read 1999). One timer tick
+  // of slack keeps the assertion meaningful: a start that failed early
+  // reports single-digit milliseconds, not 1985.
+  EXPECT_GE(progress.elapsed_ms, 1985)
+      << "the stall must run the 2 s deadline, not fail early";
 
   if (state->finished.load(std::memory_order_acquire)) {
     runner.join();
