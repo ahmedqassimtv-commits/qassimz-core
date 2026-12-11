@@ -144,6 +144,8 @@ jobs:
       - name: Test (${{ matrix.preset }})
         if: matrix.run-tests
         run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
+      - name: Count-gate unit tests (GATE-5)
+        run: python .github/scripts/test_check_junit_counts.py -v
       - name: Fetch PR base for count-gate base comparison
         if: github.event_name == 'pull_request'
         run: git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
@@ -326,6 +328,8 @@ jobs:
         run: python3 .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
         run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
+      - name: Count-gate unit tests (GATE-5)
+        run: python3 .github/scripts/test_check_junit_counts.py -v
       - name: Fetch PR base for count-gate base comparison
         if: github.event_name == 'pull_request'
         run: git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
@@ -572,6 +576,8 @@ jobs:
         # against the /analyze-built binaries, and it runs exactly
         # once (Order 39 item 2).
         run: ctest --preset windows-msvc-analyze --output-on-failure --output-junit junit-windows-msvc-analyze.xml
+      - name: Count-gate unit tests (GATE-5)
+        run: python .github/scripts/test_check_junit_counts.py -v
       - name: Fetch PR base for count-gate base comparison
         if: github.event_name == 'pull_request'
         run: git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
