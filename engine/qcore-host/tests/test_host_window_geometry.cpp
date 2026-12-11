@@ -21,6 +21,7 @@
 #include "detail/window_state.hpp"
 #include "qcore/host/window.hpp"
 #include "qcore/security/process_hardening.hpp"
+#include "scoped_temp_tree.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -399,8 +400,9 @@ TEST(WindowStateParse, RejectsEmptyAndGarbage) {
 
 namespace fs = std::filesystem;
 
-// A directory under the system temp path, removed on scope exit. The
-// destructor catches everything and returns, as a cleanup path must.
+// A directory under the system temp path, removed on scope exit. The removal
+// goes through qcore::testing::remove_tree, which catches everything, as a
+// cleanup path must.
 class state_dir_sandbox {
  public:
   state_dir_sandbox() {
@@ -418,12 +420,7 @@ class state_dir_sandbox {
   state_dir_sandbox(state_dir_sandbox&&) = delete;
   state_dir_sandbox& operator=(state_dir_sandbox&&) = delete;
   ~state_dir_sandbox() noexcept {
-    try {
-      std::error_code ec;
-      fs::remove_all(root_, ec);
-    } catch (...) {
-      return;
-    }
+    static_cast<void>(qcore::testing::remove_tree(root_));
   }
   const fs::path& root() const { return root_; }
 

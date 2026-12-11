@@ -117,6 +117,12 @@ function(qassimz_configure_test_target target)
   target_compile_definitions(${target} PRIVATE QASSIMZ_TESTING)
   # GoogleTest's C6326 false positive under /analyze: defined once, in the helper.
   qassimz_suppress_gtest_c6326(${target})
+  # REG-200: shared test-support headers (tests/support/). One include path for every
+  # test target, so a helper shared by several modules lives in one file
+  # instead of being copied into each module's tests directory.
+  target_include_directories(${target} PRIVATE
+    ${CMAKE_SOURCE_DIR}/tests/support
+  )
 endfunction()
 
 # Hardens OS import-table DLL search order on Windows executables (Phase 05
