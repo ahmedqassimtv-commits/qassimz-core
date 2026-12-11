@@ -145,8 +145,8 @@ jobs:
         if: matrix.run-tests
         run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
       - name: Fetch PR base for count-gate base comparison
-      if: github.event_name == 'pull_request'
-      run: git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
+        if: github.event_name == 'pull_request'
+        run: git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         if: matrix.run-tests
         env:
@@ -327,8 +327,8 @@ jobs:
       - name: Test (${{ matrix.preset }})
         run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
       - name: Fetch PR base for count-gate base comparison
-      if: github.event_name == 'pull_request'
-      run: git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
+        if: github.event_name == 'pull_request'
+        run: git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
@@ -573,8 +573,8 @@ jobs:
         # once (Order 39 item 2).
         run: ctest --preset windows-msvc-analyze --output-on-failure --output-junit junit-windows-msvc-analyze.xml
       - name: Fetch PR base for count-gate base comparison
-      if: github.event_name == 'pull_request'
-      run: git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
+        if: github.event_name == 'pull_request'
+        run: git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
       - name: GTEST_SKIP gate (analyzed build)
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
