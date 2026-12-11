@@ -144,10 +144,14 @@ jobs:
       - name: Test (${{ matrix.preset }})
         if: matrix.run-tests
         run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
+      - name: Fetch PR base for count-gate base comparison
+      if: github.event_name == 'pull_request'
+      run: git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         if: matrix.run-tests
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
+          COUNT_GATE_BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: |
           python .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
           python .github/scripts/check_junit_counts.py --build-dir out/build/${{ matrix.preset }} out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
@@ -322,9 +326,13 @@ jobs:
         run: python3 .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
       - name: Test (${{ matrix.preset }})
         run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
+      - name: Fetch PR base for count-gate base comparison
+      if: github.event_name == 'pull_request'
+      run: git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
+          COUNT_GATE_BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: |
           python3 .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
           python3 .github/scripts/check_junit_counts.py --build-dir out/build/${{ matrix.preset }} out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
@@ -564,9 +572,13 @@ jobs:
         # against the /analyze-built binaries, and it runs exactly
         # once (Order 39 item 2).
         run: ctest --preset windows-msvc-analyze --output-on-failure --output-junit junit-windows-msvc-analyze.xml
+      - name: Fetch PR base for count-gate base comparison
+      if: github.event_name == 'pull_request'
+      run: git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
       - name: GTEST_SKIP gate (analyzed build)
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
+          COUNT_GATE_BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: |
           python .github/scripts/check_gtest_skips.py out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
           python .github/scripts/check_junit_counts.py --build-dir out/build/windows-msvc-analyze out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
