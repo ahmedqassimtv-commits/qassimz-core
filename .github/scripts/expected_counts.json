@@ -120,6 +120,7 @@
     "ProtocolOptions",
     "ProtocolUrl",
     "ReentrancyGuard",
+    "RenderGraph",
     "Result",
     "ResultVariantTest",
     "ResultVoid",
