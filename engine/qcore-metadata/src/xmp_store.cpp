@@ -131,26 +131,36 @@ qcore::result<void> xmp_packet::set_property(std::string key,
         errors::kMetadataInvalidKey,
         "XMP property key must be prefix:name: " + key));
   }
-  properties_[std::move(key)] = std::move(value);
+  for (auto& [k, v] : properties_) {
+    if (k == key) {
+      v = std::move(value);
+      return qcore::result<void>::ok();
+    }
+  }
+  properties_.emplace_back(std::move(key), std::move(value));
   return qcore::result<void>::ok();
 }
 
 std::optional<std::string> xmp_packet::get_property(
     std::string_view key) const {
-  const auto it = properties_.find(key);
-  if (it == properties_.end()) {
-    return std::nullopt;
-  }
-  return it->second;
+ for (const auto& [k, v] : properties_) {
+   if (k == key) {
+     return v;
+     
+   }
+ }
+  return std::nullopt;
 }
 
 bool xmp_packet::remove_property(std::string_view key) {
-  const auto it = properties_.find(key);
-  if (it == properties_.end()) {
-    return false;
-  }
-  properties_.erase(it);
-  return true;
+ for (auto it = properties_.begin(); it != properties_.end(); ++it) {
+   if (it->first == key) {
+     properties_.erase(it);
+     return true;
+     
+   }
+ }
+  return false;
 }
 
 std::string xmp_packet::to_json() const {
