@@ -147,7 +147,12 @@ def _git_deleted_paths(base_ref: str, head_ref: str) -> list[str]:
         capture_output=True, text=True,
     )
     if proc.returncode != 0:
-        return []
+        # A diff that cannot run proves nothing about deletions; passing
+        # here would be the exact failure this gate exists to prevent.
+        raise RuntimeError(
+            f"git diff {base_ref} {head_ref} failed "
+            f"(exit {proc.returncode}): {proc.stderr.strip()}"
+        )
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
@@ -233,9 +238,80 @@ def compare_against_base(
     return failures
 
 
+def _is_shallow_repository() -> bool:
+    proc = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"],
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode == 0 and proc.stdout.strip() == "true"
+
+
+def _why_it_failed(
+    args: list[str], proc: "subprocess.CompletedProcess[str]"
+) -> str:
+    """Explain a git failure instead of reporting empty stderr.
+
+    A shallow clone cannot answer a merge base, because there is no
+    ancestry to walk, and git says so only by exiting 1 with nothing on
+    stderr - which reads as an unexplained gate failure. Two unrelated
+    roots fail the same way. Both are named here.
+    """
+    command = " ".join(args)
+    detail = proc.stderr.strip()
+    if _is_shallow_repository():
+        return (
+            f"cannot compute a merge base in a shallow clone: {command} "
+            f"failed (exit {proc.returncode}): {detail or 'no stderr'}"
+        )
+    if not detail and "merge-base" in args:
+        return (
+            f"no common ancestor between {args[2]} and {args[3]}: "
+            f"{command} failed (exit {proc.returncode}) with no stderr"
+        )
+    return f"{command} failed (exit {proc.returncode}): {detail}"
+
+
+def _git_merge_base(base_ref: str, head_ref: str) -> tuple[str, str, int]:
+    """Return (base_sha, merge_base_sha, commits_behind).
+
+    Raises RuntimeError with stderr when git cannot answer, so a broken
+    git invocation fails the gate instead of reading as "up to date".
+    """
+    def _run(args: list[str]) -> str:
+        proc = subprocess.run(args, capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise RuntimeError(_why_it_failed(args, proc))
+        return proc.stdout.strip()
+
+    base_sha = _run(["git", "rev-parse", f"{base_ref}^{{commit}}"])
+    merge_base = _run(["git", "merge-base", base_ref, head_ref])
+    behind = int(_run(["git", "rev-list", "--count", f"{merge_base}..{base_sha}"]))
+    return base_sha, merge_base, behind
+
+
 def check_against_base(
     base_ref: str, head_ref: str, head_manifest: dict
 ) -> list[tuple[str, str, str, str]]:
+    try:
+        base_sha, merge_base, behind = _git_merge_base(base_ref, head_ref)
+    except RuntimeError as exc:
+        return [("base-diff", f"{base_ref}..{head_ref}", "git succeeds", str(exc))]
+    if merge_base != base_sha:
+        # The branch is behind the base. Files the base gained after the
+        # branch point are absent from the head tree without having been
+        # deleted by anyone, and counts the base raised since then read
+        # as "lowered" against a manifest the author never touched.
+        # Report staleness alone; the count and deletion comparisons run
+        # only once the base is an ancestor, where they can be right.
+        return [(
+            "base-stale",
+            head_ref,
+            f"base {base_sha}",
+            f"{behind} commits behind base {base_sha}; rebase before "
+            "merging — files added on the base after the branch point "
+            "are not deletions",
+        )]
     base_text = _git_show(base_ref, ".github/scripts/expected_counts.json")
     if base_text is None:
         return [(
@@ -246,10 +322,14 @@ def check_against_base(
         base_manifest = json.loads(base_text)
     except json.JSONDecodeError as exc:
         return [("base-manifest", base_ref, "valid JSON", str(exc))]
+    try:
+        deleted_paths = _git_deleted_paths(base_ref, head_ref)
+    except RuntimeError as exc:
+        return [("base-diff", f"{base_ref}..{head_ref}", "git diff succeeds", str(exc))]
     return compare_against_base(
         base_manifest,
         head_manifest,
-        _git_deleted_paths(base_ref, head_ref),
+        deleted_paths,
         _added_register_text(base_ref, head_ref),
     )
 
