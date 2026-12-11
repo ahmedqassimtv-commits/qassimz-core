@@ -75,3 +75,7 @@ These modules are named as new in the section 2.1 table. Three of them now exist
 Why L3 is one layer (section 2.3): the media types, the project model, the colour pipeline and the still codecs are one layer because a frame and a sequence are read together by everything above them; splitting them would put the frame type in two places, and the dossier's frame type is the most-imported type in the product.
 
 What L0 must not do (section 2.4): L0 never owns a type, a register, a file format or a policy; if a second executable would need it, it belongs in L1 or above.
+
+## 6. Known gap in this map
+
+`engine/qcore-app` (the suite application registry, manifest validator and per-app path resolution) exists on `main` but has no row in section 3, although this map says every module under `engine/` appears exactly once. Its CMake links `qcore-base` and `qcore-json` only, so today it includes L1 headers only and fits any layer. Which layer it belongs in is an owner decision that this file does not make; once taken, add its row to section 3.

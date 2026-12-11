@@ -1,6 +1,6 @@
 # QASSIMZ Core & QASSIMZ Draft Suite
 
-**Version:** `0.3.0` (`main`) · **Language:** Native C++20 · **Platform:** Windows (Win32 + WebView2) & Linux (headless engine CI) · **Build:** CMake + Ninja + vcpkg · **CI:** 18 required checks (`1,119` Linux tests · `1,531` Windows tests)
+**Version:** `0.3.0` (`main`) · **Language:** Native C++20 · **Platform:** Windows (Win32 + WebView2) & Linux (headless engine CI) · **Build:** CMake + Ninja + vcpkg · **CI:** 18 required checks (test counts are pinned in `.github/scripts/expected_counts.json`)
 
 **QASSIMZ Core** is a hardened, native C++20 desktop platform and shared media engine powering **QASSIMZ Draft** — a modular suite of standalone creative applications modeled on the workflow architecture of Adobe Creative Cloud (independent specialized apps, shared runtime & IPC worker, Live Link, shared libraries, unified plugin model, and suite manager).
 
@@ -57,6 +57,8 @@ flowchart TB
     Img & Txt & Med & Ext --> Sec & Diag & Base
 ```
 
+> The band-to-layer mapping in this diagram is a summary. `docs/QCORE_LAYERS.md` is authoritative for layer assignment.
+
 ### Execution Flow (End-to-End)
 1. **Launch & Isolation:** Each standalone app boots with its own App ID, manifest (`config/apps.manifest.json`), isolated settings/data paths, and hardened Win32 + WebView2 host (`https://app.qassimz.local`, strict 64 KiB JSON bridge).
 2. **Untrusted I/O in Worker:** Opening or decoding any external file (PSD, TIFF, PDF, media containers) is dispatched over `qcore-ipc` (Named Pipe with PID/SID validation and constant-time 32-byte session token) to `qassimz-ipc-worker` running inside a 1-process Job Object.
@@ -88,7 +90,7 @@ Internal platform binaries (not user-facing products): `apps/qassimz-host`, `app
 
 ---
 
-## Engine Module Map (`engine/` — 19 Static Libraries)
+## Engine Module Map (`engine/` — 20 Static Libraries)
 
 | Band | Modules | Role |
 |---|---|---|
@@ -97,6 +99,7 @@ Internal platform binaries (not user-facing products): `apps/qassimz-host`, `app
 | **Band 02** | `qcore-security`, `qcore-storage` | Ed25519 verification (`libsodium`), DPAPI, rollback guard, `WinVerifyTrust`, SQLite WAL, atomic storage, SHA-256 cache |
 | **Band 03** | `qcore-ipc` | Hardened Named Pipe IPC, framing, PID/SID checks, session token auth |
 | **Band 04** | `qcore-image`, `qcore-color`, `qcore-doc`, `qcore-text`, `qcore-fonts`, `qcore-media`, `qcore-audio`, `qcore-video`, `qcore-project`, `qcore-interchange` | 10 format readers (PNG, JPEG, PSD/PSB, TIFF, OpenRaster, Paint.NET, Krita, XCF, SVG, PDF), 7 pixel formats, ICC v2/v4, Undo/Redo command stack, media/timeline/project contracts |
+| **Unassigned** | `qcore-app` | Suite app registry (manifest validation, per-app paths). Its layer is **unassigned pending the owner decision** — see `docs/QCORE_LAYERS.md` §6; this table does not decide it. |
 | **Band 05** | `qcore-host`, `qcore-plugin` | Win32/WebView2 host shell runtime, sandboxed plugin host & contracts |
 | **Band 06** | `apps/*` | `fontdraft`, `qassimz-host`, `qassimz-ipc-worker`, `qassimz-smoke`, `webview-smoke` |
 
@@ -122,17 +125,32 @@ Additional repository directories: `packages/qassimz_qdt` (Python QDT container 
 ## What Exists Today vs. Active Engineering Gaps
 
 - **Implemented & Tested:** Hardened Win32/WebView2 host, isolated IPC worker, durable SQLite/atomic storage, security primitives, 10 image/document readers, ICC v2/v4 color parsing (CPU float32), `qcore-doc` Undo/Redo, `fontdraft` foundation, and 18-check cross-platform CI.
-- **Not Yet Implemented (Next Milestones):** Real media codec decoders (FFmpeg 9.1 LGPL dynamic build approved conceptually in `ADR-001`, not yet linked), playback clock/loop, WASAPI audio output, executable timeline & GPU render graph (`qcore-render`, `qcore-gpu`), video muxing/export, native document save, updater service, and CMake `install()`/`export()` packaging.
+- **Not Yet Implemented (Next Milestones):** Real media codec decoders (the recommended pick is a dynamically linked LGPL FFmpeg behind `qcore-codec`, ORDER 65 §5.5; the owner decision is still pending, see [`docs/adr/ADR-001-codec-boundary.md`](docs/adr/ADR-001-codec-boundary.md); nothing is linked yet), playback clock/loop, WASAPI audio output, executable timeline & GPU render graph (`qcore-render`, `qcore-gpu`), video muxing/export, native document save, updater service, and CMake `install()`/`export()` packaging.
 
 ---
 
 ## Build, Tests & CI
 
+### Building from a fresh clone
+
+vcpkg is a Git submodule pinned to the `builtin-baseline` in `vcpkg.json`; a plain `git clone` leaves `third_party/vcpkg` empty and the configure step fails. The commands CI runs on Linux:
+
+```bash
+git clone --recurse-submodules https://github.com/ahmedqassimtv-commits/qassimz-core
+cd qassimz-core            # already cloned without submodules? run: git submodule update --init third_party/vcpkg
+./third_party/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+cmake --preset linux-gcc-debug
+cmake --build --preset linux-gcc-debug
+ctest --preset linux-gcc-debug --output-on-failure
+```
+
+On Windows use `third_party/vcpkg/bootstrap-vcpkg.bat` and one of the `windows-msvc-*` presets. The first configure downloads and builds every vcpkg dependency (gtest, libsodium, sqlite3, zlib 1.4, WebView2 on Windows), so it needs network access and takes a while.
+
 Configure and build using CMake presets (`CMakePresets.json`) with Ninja and vcpkg:
 - **Windows:** `windows-msvc-debug`, `windows-msvc-release`, `windows-msvc-asan`, `windows-msvc-release-cxx23`, `windows-msvc-analyze`, `windows-msvc-clang-tidy`, `windows-msvc-release-prod`
 - **Linux:** `linux-gcc-debug`, `linux-gcc-asan`
 
-Pinned test counts in `.github/scripts/expected_counts.json`: **1,119** tests on Linux, **1,531** on Windows (**1,529** under `windows-msvc-asan`), **149** portable suites, enforced across **17 CI jobs + `engine-register`**.
+Test counts are pinned in `.github/scripts/expected_counts.json` — that file, together with `docs/ENGINE_CHANGE_REGISTER.md`, is the authority for the current numbers (Linux and Windows totals, the `windows-msvc-asan` total, and the portable-suite list), enforced across **17 CI jobs + `engine-register`**. The numbers are not restated here: they move with almost every merge, and a second copy in prose is a copy that drifts.
 
 ---
 
