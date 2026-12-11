@@ -48,10 +48,11 @@ using qcore::host::host_options;
 using qcore::host::security_policy;
 using qcore::host::window_options;
 
-// ORDER F: startup waits sit clearly below the host's 20 s startup
-// deadline; the stall test waits for the deadline's verdict itself,
-// bounded by the same constant.
-constexpr int kStartupWaitSeconds = 15;
+// ORDER F, corrected: a wait that expects `running` outlasts the host's 20 s
+// startup deadline, because a real stall is explained by the deadline, not by the
+// test's own timeout. Publication happens before the deadline can matter.
+constexpr int kStartupPublishSeconds = 15;
+constexpr int kStartupRunningSeconds = 25;
 
 // ---------------------------------------------------------------------------
 // Window identity: neutral title default, unset icon default.
@@ -203,7 +204,7 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
     std::string failure;
     const auto publish_deadline =
         std::chrono::steady_clock::now() +
-        std::chrono::seconds(kStartupWaitSeconds);
+        std::chrono::seconds(kStartupPublishSeconds);
     while (state->published.load(std::memory_order_acquire) == nullptr &&
            !state->create_failed.load(std::memory_order_acquire) &&
            std::chrono::steady_clock::now() < publish_deadline) {
@@ -220,7 +221,7 @@ TEST(HostLifecycleWin32, ShutdownDuringStartupExitsCleanlyTwice) {
       // (starting or running): either path must end the loop.
       const auto startup_deadline =
           std::chrono::steady_clock::now() +
-        std::chrono::seconds(kStartupWaitSeconds);
+        std::chrono::seconds(kStartupRunningSeconds);
       while (host_instance->current_state() ==
                  qcore::host::lifecycle_state::created &&
              std::chrono::steady_clock::now() < startup_deadline) {
@@ -382,7 +383,7 @@ TEST(HostLifecycleWin32, TeardownStepRecordsNameEveryCoveredStep) {
   std::string failure;
   const auto publish_deadline =
       std::chrono::steady_clock::now() +
-      std::chrono::seconds(kStartupWaitSeconds);
+      std::chrono::seconds(kStartupPublishSeconds);
   while (state_ptr->published.load(std::memory_order_acquire) == nullptr &&
          !state_ptr->create_failed.load(std::memory_order_acquire) &&
          std::chrono::steady_clock::now() < publish_deadline) {
@@ -543,7 +544,7 @@ TEST(HostLifecycleWin32, BridgeShutdownDeliversReply) {
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          kStartupWaitSeconds) ||
+          kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
   } else if (!wait_until(
@@ -551,7 +552,7 @@ TEST(HostLifecycleWin32, BridgeShutdownDeliversReply) {
                    return host_instance->current_state() ==
                           qcore::host::lifecycle_state::running;
                  },
-                 kStartupWaitSeconds)) {
+                 kStartupRunningSeconds)) {
     const auto progress = host_instance->startup_progress_for_test();
     failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
@@ -696,7 +697,7 @@ TEST(HostLifecycleWin32, DegradationBoxIsSingleAndShutdownClean) {
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          kStartupWaitSeconds) ||
+          kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
   } else if (!wait_until(
@@ -704,7 +705,7 @@ TEST(HostLifecycleWin32, DegradationBoxIsSingleAndShutdownClean) {
                    return host_instance->current_state() ==
                           qcore::host::lifecycle_state::running;
                  },
-                 kStartupWaitSeconds)) {
+                 kStartupRunningSeconds)) {
     const auto progress = host_instance->startup_progress_for_test();
     failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
@@ -838,7 +839,7 @@ TEST(HostLifecycleWin32, DegradationDeliveryDefersShutdownUntilCallbackReturns) 
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          kStartupWaitSeconds) ||
+          kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
   } else if (!wait_until(
@@ -846,7 +847,7 @@ TEST(HostLifecycleWin32, DegradationDeliveryDefersShutdownUntilCallbackReturns) 
                    return host_instance->current_state() ==
                           qcore::host::lifecycle_state::running;
                  },
-                 kStartupWaitSeconds)) {
+                 kStartupRunningSeconds)) {
     const auto progress = host_instance->startup_progress_for_test();
     failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
@@ -936,7 +937,7 @@ TEST(HostLifecycleWin32, StorageProbeFailureQueuesOneDegradation) {
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          kStartupWaitSeconds) ||
+          kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
   } else if (!wait_until(
@@ -944,7 +945,7 @@ TEST(HostLifecycleWin32, StorageProbeFailureQueuesOneDegradation) {
                    return host_instance->current_state() ==
                           qcore::host::lifecycle_state::running;
                  },
-                 kStartupWaitSeconds)) {
+                 kStartupRunningSeconds)) {
     const auto progress = host_instance->startup_progress_for_test();
     failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
@@ -1086,7 +1087,7 @@ TEST(HostLifecycleWin32,
             return host_instance != nullptr ||
                    shared->create_failed.load(std::memory_order_acquire);
           },
-          kStartupWaitSeconds) ||
+          kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
   } else if (!wait_until(
@@ -1094,7 +1095,7 @@ TEST(HostLifecycleWin32,
                    return host_instance->current_state() ==
                           qcore::host::lifecycle_state::running;
                  },
-                 kStartupWaitSeconds)) {
+                 kStartupRunningSeconds)) {
     const auto progress = host_instance->startup_progress_for_test();
     failure = "host never reached running within the startup wait (phase: startup); last startup hop: ";
     failure += qcore::host::startup_hop_name(progress.last_hop);
@@ -1196,7 +1197,7 @@ TEST(HostLifecycleWin32, StalledStartupFailsAtDeadlineNamingTheHop) {
         return host_instance != nullptr ||
                state->create_failed.load(std::memory_order_acquire);
       },
-      kStartupWaitSeconds);
+      kStartupPublishSeconds);
   ASSERT_TRUE(published) << "host::create did not publish within the startup wait (phase: create)";
   ASSERT_NE(host_instance, nullptr) << "host::create failed";
 
@@ -1204,7 +1205,7 @@ TEST(HostLifecycleWin32, StalledStartupFailsAtDeadlineNamingTheHop) {
   // with the startup-failure exit code, not by the test giving up.
   const bool exited = wait_for_state_deadline(
       [&] { return state->exit_code.load(std::memory_order_acquire) != -1; },
-      kStartupWaitSeconds);
+      kStartupPublishSeconds);
   ASSERT_TRUE(exited)
       << "stalled startup did not end at its deadline within the startup wait (phase: startup); last hop: "
       << qcore::host::startup_hop_name(
