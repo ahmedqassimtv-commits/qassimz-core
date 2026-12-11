@@ -23,16 +23,23 @@ using qcore::interchange::track_kind;
 
 constexpr rational_rate kRate24{24, 1};
 
-clip_item make_clip(const char* id, std::int64_t start, std::int64_t end,
-                    std::int64_t in_ticks = 0, std::int64_t out_ticks = 0) {
+struct clip_spec {
+  const char* id = "";
+  std::int64_t start = 0;
+  std::int64_t end = 0;
+  std::int64_t in_ticks = 0;
+  std::int64_t out_ticks = 0;
+};
+
+clip_item make_clip(const clip_spec& spec) {
   clip_item clip;
-  clip.id = id;
-  clip.name = id;
+  clip.id = spec.id;
+  clip.name = spec.id;
   clip.media_id = "m1";
-  clip.start_ticks = start;
-  clip.end_ticks = end;
-  clip.in_ticks = in_ticks;
-  clip.out_ticks = out_ticks;
+  clip.start_ticks = spec.start;
+  clip.end_ticks = spec.end;
+  clip.in_ticks = spec.in_ticks;
+  clip.out_ticks = spec.out_ticks;
   return clip;
 }
 
@@ -44,8 +51,8 @@ TEST(InterchangeEvaluator, GapReturnsEmptyWithoutActiveClips) {
   v1.id = "trk-v1";
   v1.kind = track_kind::video;
   v1.index = 0;
-  v1.clips.push_back(make_clip("c1", 0, 100));
-  v1.clips.push_back(make_clip("c2", 200, 300));
+  v1.clips.push_back(make_clip({.id = "c1", .start = 0, .end = 100}));
+  v1.clips.push_back(make_clip({.id = "c2", .start = 200, .end = 300}));
   seq.tracks.push_back(v1);
 
   EXPECT_TRUE(evaluate_timeline(seq, kRate24, 100).empty());
@@ -59,7 +66,8 @@ TEST(InterchangeEvaluator, ClipSpanningTimeComputesLocalAndSourceTicks) {
   seq.duration_ticks = 1000;
   track v1;
   v1.id = "trk-v1";
-  v1.clips.push_back(make_clip("c1", 100, 400, 50, 500));
+  v1.clips.push_back(make_clip(
+      {.id = "c1", .start = 100, .end = 400, .in_ticks = 50, .out_ticks = 500}));
   seq.tracks.push_back(v1);
 
   const auto res = evaluate_timeline(seq, kRate24, 225);
@@ -77,9 +85,14 @@ TEST(InterchangeEvaluator, BoundaryTableAtClipStartEndInAndOut) {
   seq.duration_ticks = 500;
   track v1;
   v1.id = "trk-v1";
-  v1.clips.push_back(make_clip("c-trimmed", 100, 200, 50, 120));
+  v1.clips.push_back(make_clip({.id = "c-trimmed",
+                                .start = 100,
+                                .end = 200,
+                                .in_ticks = 50,
+                                .out_ticks = 120}));
   // Second clip abutting at [200, 300) with no explicit out_ticks (out=0).
-  v1.clips.push_back(make_clip("c-full", 200, 300, 10, 0));
+  v1.clips.push_back(
+      make_clip({.id = "c-full", .start = 200, .end = 300, .in_ticks = 10}));
   seq.tracks.push_back(v1);
 
   struct boundary_case {
@@ -121,12 +134,28 @@ TEST(InterchangeEvaluator, ZeroAndNegativeLengthClipsAreSkippedDeterministically
   seq.duration_ticks = 500;
   track v1;
   v1.id = "trk-v1";
-  v1.clips.push_back(make_clip("zero-len", 100, 100, 0, 0));
-  v1.clips.push_back(make_clip("neg-len", 200, 100, 0, 0));
-  v1.clips.push_back(make_clip("neg-in", 50, 250, -10, 100));
-  v1.clips.push_back(make_clip("zero-trim", 50, 250, 40, 40));
-  v1.clips.push_back(make_clip("neg-trim", 50, 250, 40, 20));
-  v1.clips.push_back(make_clip("valid", 50, 250, 10, 300));
+  v1.clips.push_back(make_clip({.id = "zero-len", .start = 100, .end = 100}));
+  v1.clips.push_back(make_clip({.id = "neg-len", .start = 200, .end = 100}));
+  v1.clips.push_back(make_clip({.id = "neg-in",
+                                .start = 50,
+                                .end = 250,
+                                .in_ticks = -10,
+                                .out_ticks = 100}));
+  v1.clips.push_back(make_clip({.id = "zero-trim",
+                                .start = 50,
+                                .end = 250,
+                                .in_ticks = 40,
+                                .out_ticks = 40}));
+  v1.clips.push_back(make_clip({.id = "neg-trim",
+                                .start = 50,
+                                .end = 250,
+                                .in_ticks = 40,
+                                .out_ticks = 20}));
+  v1.clips.push_back(make_clip({.id = "valid",
+                                .start = 50,
+                                .end = 250,
+                                .in_ticks = 10,
+                                .out_ticks = 300}));
   seq.tracks.push_back(v1);
 
   const auto res = evaluate_timeline(seq, kRate24, 100);
@@ -141,9 +170,11 @@ TEST(InterchangeEvaluator, OverlappingClipsOnSameTrackReturnInStableTrackOrder) 
   seq.duration_ticks = 500;
   track v1;
   v1.id = "trk-v1";
-  v1.clips.push_back(make_clip("first", 0, 300, 0, 0));
-  v1.clips.push_back(make_clip("second", 100, 400, 25, 0));
-  v1.clips.push_back(make_clip("third", 150, 250, 5, 0));
+  v1.clips.push_back(make_clip({.id = "first", .start = 0, .end = 300}));
+  v1.clips.push_back(
+      make_clip({.id = "second", .start = 100, .end = 400, .in_ticks = 25}));
+  v1.clips.push_back(
+      make_clip({.id = "third", .start = 150, .end = 250, .in_ticks = 5}));
   seq.tracks.push_back(v1);
 
   const auto res = evaluate_timeline(seq, kRate24, 175);
@@ -167,19 +198,19 @@ TEST(InterchangeEvaluator, MultiTrackEvaluationPreservesTrackAndClipOrder) {
   v1.id = "v1";
   v1.kind = track_kind::video;
   v1.index = 0;
-  v1.clips.push_back(make_clip("v1-c1", 0, 300));
+  v1.clips.push_back(make_clip({.id = "v1-c1", .start = 0, .end = 300}));
 
   track v2;
   v2.id = "v2";
   v2.kind = track_kind::video;
   v2.index = 1;
-  v2.clips.push_back(make_clip("v2-c1", 50, 250));
+  v2.clips.push_back(make_clip({.id = "v2-c1", .start = 50, .end = 250}));
 
   track a1;
   a1.id = "a1";
   a1.kind = track_kind::audio;
   a1.index = 0;
-  a1.clips.push_back(make_clip("a1-c1", 0, 400));
+  a1.clips.push_back(make_clip({.id = "a1-c1", .start = 0, .end = 400}));
 
   seq.tracks.push_back(v1);
   seq.tracks.push_back(v2);
@@ -201,7 +232,7 @@ TEST(InterchangeEvaluator, TimeBeforeTimelineStartAndAfterEndReturnsEmpty) {
   seq.duration_ticks = 200;
   track v1;
   v1.id = "trk-v1";
-  v1.clips.push_back(make_clip("c1", 0, 300));
+  v1.clips.push_back(make_clip({.id = "c1", .start = 0, .end = 300}));
   seq.tracks.push_back(v1);
 
   EXPECT_TRUE(evaluate_timeline(seq, kRate24, -1).empty());
@@ -216,7 +247,7 @@ TEST(InterchangeEvaluator, InvalidTickRateOrNegativeDurationReturnsEmpty) {
   seq.duration_ticks = 200;
   track v1;
   v1.id = "trk-v1";
-  v1.clips.push_back(make_clip("c1", 0, 200));
+  v1.clips.push_back(make_clip({.id = "c1", .start = 0, .end = 200}));
   seq.tracks.push_back(v1);
 
   EXPECT_TRUE(evaluate_timeline(seq, rational_rate{0, 1}, 50).empty());
@@ -232,7 +263,7 @@ TEST(InterchangeEvaluator, ActiveClipCarriesOrderedEffectsView) {
   seq.duration_ticks = 300;
   track v1;
   v1.id = "trk-v1";
-  clip_item clip = make_clip("c1", 0, 300);
+  clip_item clip = make_clip({.id = "c1", .start = 0, .end = 300});
   effect_ref fx1;
   fx1.id = "fx-blur";
   fx1.name = "Gaussian Blur";
@@ -265,7 +296,7 @@ TEST(InterchangeEvaluator, TrackIdAndKindAndIndexArePreserved) {
   a2.id = "audio-track-2";
   a2.kind = track_kind::audio;
   a2.index = 2;
-  a2.clips.push_back(make_clip("clip-a", 10, 90));
+  a2.clips.push_back(make_clip({.id = "clip-a", .start = 10, .end = 90}));
   seq.tracks.push_back(a2);
 
   const auto res = evaluate_timeline(seq, kRate24, 20);
@@ -280,12 +311,14 @@ TEST(InterchangeEvaluator, PropertyDeterministicAcrossRepeatedQueries) {
   seq.duration_ticks = 200;
   track v1;
   v1.id = "v1";
-  v1.clips.push_back(make_clip("c1", 0, 120, 10, 100));
-  v1.clips.push_back(make_clip("c2", 60, 180, 0, 0));
+  v1.clips.push_back(make_clip(
+      {.id = "c1", .start = 0, .end = 120, .in_ticks = 10, .out_ticks = 100}));
+  v1.clips.push_back(make_clip({.id = "c2", .start = 60, .end = 180}));
   track a1;
   a1.id = "a1";
   a1.kind = track_kind::audio;
-  a1.clips.push_back(make_clip("a1-c1", 20, 200, 5, 0));
+  a1.clips.push_back(
+      make_clip({.id = "a1-c1", .start = 20, .end = 200, .in_ticks = 5}));
   seq.tracks.push_back(v1);
   seq.tracks.push_back(a1);
 
@@ -304,7 +337,8 @@ TEST(InterchangeEvaluator, PropertySingleClipLocalTimeAdvancesMonotonically) {
   constexpr std::int64_t kStart = 50;
   constexpr std::int64_t kEnd = 250;
   constexpr std::int64_t kIn = 30;
-  v1.clips.push_back(make_clip("mono", kStart, kEnd, kIn, 0));
+  v1.clips.push_back(
+      make_clip({.id = "mono", .start = kStart, .end = kEnd, .in_ticks = kIn}));
   seq.tracks.push_back(v1);
 
   std::int64_t prev_local = -1;
