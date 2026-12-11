@@ -1227,7 +1227,12 @@ TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
                           qcore::host::lifecycle_state::running;
                  },
                  30)) {
-    failure = "host never reached running";
+    const auto progress = host_instance->startup_progress_for_test();
+    failure = "host never reached running within 30s; last startup hop: ";
+    failure += qcore::host::startup_hop_name(progress.last_hop);
+    failure += " after ";
+    failure += std::to_string(progress.elapsed_ms);
+    failure += "ms";
   } else {
     const auto delivered = deliver_activation(
         shared->activation_dir, deliverable_request(), 10000ms);
@@ -1344,7 +1349,12 @@ TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
                           qcore::host::lifecycle_state::running;
                  },
                  30)) {
-    failure = "host never reached running";
+    const auto progress = host_instance->startup_progress_for_test();
+    failure = "host never reached running within 30s; last startup hop: ";
+    failure += qcore::host::startup_hop_name(progress.last_hop);
+    failure += " after ";
+    failure += std::to_string(progress.elapsed_ms);
+    failure += "ms";
   } else {
     const std::string command_line =
         std::string{"\""} + QCORE_ACTIVATION_HOLDER_PATH + "\" --deliver \"" +
@@ -1483,7 +1493,12 @@ TEST(ActivationHostWin32, PendingDocumentSurvivesReloadUntilAck) {
                           qcore::host::lifecycle_state::running;
                  },
                  30)) {
-    failure = "host never reached running";
+    const auto progress = host_instance->startup_progress_for_test();
+    failure = "host never reached running within 30s; last startup hop: ";
+    failure += qcore::host::startup_hop_name(progress.last_hop);
+    failure += " after ";
+    failure += std::to_string(progress.elapsed_ms);
+    failure += "ms";
   } else {
     // Register handlers and stage the pending document on the UI thread after
     // the proof page's initial startup check so app.js cannot auto-ack before

@@ -159,6 +159,9 @@ inline constexpr std::uintptr_t kMemoryTimerId = 1;
 inline constexpr unsigned int kMemorySampleIntervalMs = 5000;
 // WM_TIMER id + interval for activation-record polling (ORDER 54 Stage 1 PR 3).
 inline constexpr std::uintptr_t kActivationTimerId = 2;
+// WM_TIMER id for the ORDER D startup deadline: armed at create(),
+// killed when startup settles (ready or failed).
+inline constexpr std::uintptr_t kStartupDeadlineTimerId = 3;
 inline constexpr unsigned int kActivationPollIntervalMs = 200;
 // App-message id (WM_APP + this) carrying degradation delivery
 // out of the timer path into the message loop (Phase 06).
@@ -1219,6 +1222,17 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
       self->poll_activation();
       return;
     }
+    if (timer_id == kStartupDeadlineTimerId) {
+      // ORDER D: the startup chain overran its deadline. The adapter
+      // names the stalled hop and fails through on_startup_failed,
+      // which routes to kExitStartupFailure like any startup failure.
+      KillTimer(static_cast<HWND>(self->window_->native_handle()),
+                kStartupDeadlineTimerId);
+      if (self->webview_ != nullptr) {
+        self->webview_->fail_startup_deadline();
+      }
+      return;
+    }
     if (timer_id != kMemoryTimerId) {
       return;
     }
@@ -1388,6 +1402,9 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   instance->options_.webview.user_data_folder = user_data_folder;
 
   webview_options adapter_options = instance->options_.webview;
+  adapter_options.startup_deadline = instance->options_.startup_deadline;
+  adapter_options.stall_environment_for_test =
+      instance->options_.stall_environment_for_test;
   // on_ready: first content ready (or the fallback path — the adapter
   // invokes this ONCE, even when the first navigation fails, so the
   // window is never left hidden). Shows the window (Zero White Flash)
@@ -1398,6 +1415,10 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // created->starting->running instead; run() tolerates an
   // already-running lifecycle.
   adapter_options.on_ready = [self] {
+    if (self->window_ != nullptr) {
+      KillTimer(static_cast<HWND>(self->window_->native_handle()),
+                kStartupDeadlineTimerId);
+    }
     if (self->lifecycle_.state() == lifecycle_state::created) {
       const qcore::result<void> to_starting =
           self->lifecycle_.transition(lifecycle_state::starting);
@@ -1472,6 +1493,10 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   // quit alone ends the loop. A second failure while already failed /
   // shutting_down / stopped is ignored: quit was already posted.
   adapter_options.on_startup_failed = [self](const qcore::error& error) {
+    if (self->window_ != nullptr) {
+      KillTimer(static_cast<HWND>(self->window_->native_handle()),
+                kStartupDeadlineTimerId);
+    }
     self->exit_code_ = exit_code_for_startup_error(error);
     log_host(qcore::logging::level::fatal, "WebView2 startup failed",
              {{"error", error.message},
@@ -1820,6 +1845,23 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
     }
   }
 
+  // ORDER D: arm the startup deadline. SetTimer failure is a startup
+  // failure for the same reason the memory timer's is: without it a
+  // stalled start hangs instead of reporting its cause.
+  if (instance->options_.startup_deadline.count() > 0) {
+    if (SetTimer(static_cast<HWND>(instance->window_->native_handle()),
+                 kStartupDeadlineTimerId,
+                 static_cast<unsigned int>(
+                     instance->options_.startup_deadline.count()),
+                 nullptr) == 0) {
+      log_host(qcore::logging::level::fatal,
+               "failed to start the startup deadline timer");
+      return qcore::result<std::unique_ptr<host>>::err(host_error(
+          qcore::errors::kInternal,
+          "SetTimer failed while arming the startup deadline"));
+    }
+  }
+
   // Success: COM ownership moves to the host (run() releases it), and
   // ownership of the host object moves to the caller in the result's
   // unique_ptr (moved out with take_value(), never released as a raw
@@ -1828,6 +1870,13 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   instance->com_initialized_ = true;
   log_host(qcore::logging::level::info, "host created");
   return qcore::result<std::unique_ptr<host>>::ok(std::move(instance));
+}
+
+startup_progress host::startup_progress_for_test() const {
+  if (webview_ == nullptr) {
+    return startup_progress{};
+  }
+  return webview_->startup_progress_snapshot();
 }
 
 int host::run() {

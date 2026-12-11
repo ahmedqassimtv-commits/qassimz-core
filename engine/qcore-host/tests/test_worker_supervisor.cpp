@@ -2105,7 +2105,12 @@ TEST(WorkerSupervisor, D28_DegradationCarriesQueueTimeSnapshotAcrossRecovery) {
                           qcore::host::lifecycle_state::running;
                  },
                  30)) {
-    failure = "host never reached running";
+    const auto progress = host_instance->startup_progress_for_test();
+    failure = "host never reached running within 30s; last startup hop: ";
+    failure += qcore::host::startup_hop_name(progress.last_hop);
+    failure += " after ";
+    failure += std::to_string(progress.elapsed_ms);
+    failure += "ms";
   } else {
     app_host->run_on_ui_for_test(
         [app_host] { app_host->note_degradation_for_test("d28-hold"); });
