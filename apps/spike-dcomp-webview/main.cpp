@@ -26,6 +26,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <cwchar>
 #include <string>
 
 using Microsoft::WRL::Callback;
