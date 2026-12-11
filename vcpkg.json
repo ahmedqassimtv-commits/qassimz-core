@@ -18,7 +18,11 @@
       "features": [
         "gpl"
       ]
-    }
+    },
+    "freetype",
+    "harfbuzz",
+    "icu",
+    "opencolorio"
   ],
   "overrides": [
     {

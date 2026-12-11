@@ -27,6 +27,11 @@ option(QASSIMZ_STANDARD_USER_TESTS
 option(QASSIMZ_ENABLE_MSVC_ANALYZE "Enable MSVC /analyze (Windows only)" OFF)
 option(QASSIMZ_ENABLE_CLANG_TIDY "Run clang-tidy during the build" OFF)
 option(QASSIMZ_ENABLE_ASAN "Build with AddressSanitizer" OFF)
+# Phase 1.5: import the pinned Skia artifacts and build the link smoke. OFF
+# until the first skia-win-x64-* artifacts are published by build-skia.yml;
+# flipping it on is the one line that moves Skia into every configuration of
+# the main matrix. See docs/build/configuration-matrix.md.
+option(QASSIMZ_WITH_SKIA "Import the pinned Skia artifacts and build the link smoke" OFF)
 option(QASSIMZ_ALLOW_UNSIGNED_WORKER
   "Development override: host starts the worker without trust checks (loud UNSIGNED warning). Never in a release build." OFF)
 # Order 52: the unsigned-worker override must be impossible in a
@@ -44,6 +49,12 @@ endif()
 
 # --- Shared compiler helpers (warnings, /analyze, ASan, clang-tidy) ---------
 include(cmake/QassimzCompiler.cmake)
+
+# --- Pinned MSVC STL pair, in one place, before any target exists -----------
+# Runtime library, _ITERATOR_DEBUG_LEVEL, _HAS_STD_BYTE and /Zc:__cplusplus per
+# configuration. It has to run before the first add_subdirectory: it applies
+# directory-scope flags, and a target created earlier would miss them.
+include(cmake/QassimzStlFlags.cmake)
 
 enable_testing()
 
@@ -169,4 +180,15 @@ elseif(QASSIMZ_BUILD_TESTS)
   # suite. The qcore-host library itself stays Windows-only above;
   # activation.cpp is portable, so its pure tests also run on Linux.
   add_subdirectory(engine/qcore-host/tests)
+endif()
+
+# --- Skia link smoke (Phase 1.5) --------------------------------------------
+# Imports the pinned artifacts (cmake/SkiaImported.cmake) and builds
+# tests/skia_link_smoke.cpp against them in every configuration this tree is
+# configured for. The module refuses a missing artifact with the fetch
+# instructions instead of skipping quietly, so turning this on is a commitment,
+# not a switch that silently does nothing.
+if(QASSIMZ_WITH_SKIA)
+  include(cmake/SkiaImported.cmake)
+  add_subdirectory(tests/skia)
 endif()

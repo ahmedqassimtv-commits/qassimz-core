@@ -16,6 +16,7 @@ and gets fixed, not worked around.
 | [`IPC_THREADING_CONTRACT.md`](IPC_THREADING_CONTRACT.md) | Which thread owns the IPC channel, router and transport, and when they may be constructed, called and destroyed. |
 | [`THREAT_MODEL.md`](THREAT_MODEL.md) | What the security layer defends against, and what it explicitly does not. |
 | [`QDT_V1_FORMAT.md`](QDT_V1_FORMAT.md) | The `.Qdt` v1 container format: structure, manifest, entry table, integrity, limits, error codes. The Python reference implementation in `packages/qassimz_qdt/` and the golden corpus under `packages/qassimz_qdt/tests/corpus/` are normative alongside it. |
+| [`build/configuration-matrix.md`](build/configuration-matrix.md) | The build configuration matrix: which runtime library and `_ITERATOR_DEBUG_LEVEL` each configuration pins, which Skia artifact each configuration consumes, how to fetch or build those artifacts, and the rule that the pinned Skia commit changes only through a deliberate bump that runs the full matrix. |
 
 ## Phase records
 
@@ -65,6 +66,7 @@ before work starts, and several explicitly reject the thing they studied.
 | [`QCORE_MEMORY_ARCHITECTURE.md`](QCORE_MEMORY_ARCHITECTURE.md) | Per-subsystem memory attribution first; an allocator only against a measured baseline. |
 | [`QCORE_SCHEDULING_AND_COST_MODEL.md`](QCORE_SCHEDULING_AND_COST_MODEL.md) | A placement rule for pump-thread versus worker work. |
 | [`QCORE_EXECUTION_GRAPH_PROPOSAL.md`](QCORE_EXECUTION_GRAPH_PROPOSAL.md) | Why an execution graph is deferred, and the trigger that would justify one. |
+| [`RHI_INTERFACE_PROPOSAL.md`](RHI_INTERFACE_PROPOSAL.md) | The proposed RHI surface (device, queue, texture, buffer, pipeline, command list, fence) and the four questions the owner has to answer before a header is written. Proposal only: not approved, nothing implemented. |
 | [`ORDER-65.md`](ORDER-65.md) | ORDER 65 spec (record, not a decision): target L0-L5 layering, plugin host and ABI, property and project model, staged build plan. |
 | [`QCORE_ANE_RESEARCH_ADAPTATION.md`](QCORE_ANE_RESEARCH_ADAPTATION.md) | Which performance-engineering ideas from Apple Neural Engine research transfer to a Windows engine. Ideas only; no code was reused. |
 

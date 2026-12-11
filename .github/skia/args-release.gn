@@ -1,0 +1,40 @@
+# GN arguments for skia-win-x64-release (is_debug=false, /MD,
+# _ITERATOR_DEBUG_LEVEL=0).
+#
+# Pinned. Every line here is a decision from the Phase 1.5 stack notes; changing
+# one is a deliberate bump that runs the full configuration matrix, and it lands
+# together with cmake/SkiaImported.cmake's QASSIMZ_SKIA_COMMIT.
+# See docs/build/configuration-matrix.md.
+#
+# The two skia_use_system_* families are the important ones. With them false,
+# Skia builds its own ICU, HarfBuzz, FreeType, libpng, zlib and expat, and the
+# process ends up holding two copies of the same library: an ODR violation, the
+# crashes that follow from it, and text shaped differently by qcore-text than by
+# the glyphs Skia draws. One copy of each, and it comes from vcpkg.
+#
+# skia_enable_ganesh is pinned true because the decision is Ganesh: Graphite is
+# not in this build, and skia_use_direct3d / skia_use_vulkan are both gated on
+# Ganesh being enabled.
+
+is_official_build = true
+is_debug = false
+
+skia_enable_ganesh = true
+
+skia_use_icu = true
+skia_use_harfbuzz = true
+skia_use_freetype = true
+
+skia_use_system_icu = true
+skia_use_system_harfbuzz = true
+skia_use_system_freetype2 = true
+skia_use_system_libpng = true
+skia_use_system_zlib = true
+skia_use_system_expat = true
+
+skia_use_dawn = false
+skia_enable_skparagraph = false
+
+skia_use_direct3d = true
+skia_use_vulkan = true
+skia_use_gl = false
