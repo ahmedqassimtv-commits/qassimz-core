@@ -52,23 +52,36 @@ Every module under `engine/` at the inventory point appears exactly once in this
 | `qcore-doc` | L3 media and document core | `qcore-doc` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
 | `qcore-interchange` | L3 media and document core | `qcore-interchange` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
 | `qcore-host` | L4 hosts | `qcore-host` is in L4 and may include L4, L3, L2 and L1 headers. |
+| `qcore-media` | L3 media and document core | `qcore-media` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-audio` | L3 media and document core | `qcore-audio` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-video` | L3 media and document core | `qcore-video` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-project` | L3 media and document core | `qcore-project` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-render` | L3 media and document core | `qcore-render` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-metadata` | L3 media and document core | `qcore-metadata` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-vector` | L3 media and document core | `qcore-vector` is in L3 and may include L3, L2 and L1 headers; it may not link an L5 library. |
+| `qcore-plugin` | L4 hosts | `qcore-plugin` is in L4 and may include L4, L3, L2 and L1 headers. |
+| `qcore-livelink` | L4 hosts | `qcore-livelink` is in L4 and may include L4, L3, L2 and L1 headers. |
 
 ## 4. Modules that were new in this map
 
-These modules are named as new in the section 2.1 table. Three of them now exist on `main`; three are still planned. The status column is a fact about `engine/` on the date below, not a promise, so check `engine/` for the current list.
+These modules are named as new in the section 2.1 table. Eleven of the fourteen now exist on `main`; the rest are still planned (qcore-codec waits on the FFmpeg licence decision; qcore-gpu and qcore-ml are deferred). The status column is a fact about `engine/` on the date below, not a promise, so check `engine/` for the current list.
 
 | Module | Planned layer | Status |
 |---|---|---|
 | `qcore-media` | L3 media and document core | exists on `main`, merged in PR #108 (`5581aac`, 2026-12-09) |
 | `qcore-project` | L3 media and document core | exists on `main`, landed in PR #111 (`7d9af34`, 2026-12-09) |
 | `qcore-plugin` | L4 hosts | exists on `main`, merged in PR #116 (`0ecf833`, 2026-12-09) |
-| `qcore-fonts` | L3 media and document core | new in ORDER 66 Stage B, on branch `stage-b-qcore-fonts`; not on `main` yet. Index, `file_source` and the store; it links `qcore-base`, `qcore-json`, `qcore-logging`, `qcore-storage` (the cache the store is built on) and `qcore-security` (SHA-256 for content verification, a direct include of a library `qcore-storage` already links PUBLIC) |
-| `qcore-audio` | L3 media and document core | exists on branch `feat/qcore-audio` (audio Stage A, REG-190); sample formats, channel layouts, buffer and block descriptors, the f32 mix bus and the metering path. It links `qcore-base` only, and carries no codec, no file I/O and no device yet |
-| `qcore-video` | L3 media and document core | on `main` (video Stage A REG-192, Stage B REG-193); the owning frame over `qcore-media`'s descriptor, the frame request/response pair, a bounded frame cache with one documented eviction rule, the decode scheduler skeleton, the decoder backend seam with its explicit running/ended/failed terminal state, one portable reference backend and the driver that joins them. It links `qcore-base` and `qcore-media`, and carries no container, no real decoder, no GPU surface and no audio sync yet |
+| `qcore-fonts` | L3 media and document core | exists on `main` (ORDER 66 Stage B, REG-188); index, `file_source` and the store. It links `qcore-base`, `qcore-json`, `qcore-logging`, `qcore-storage` and `qcore-security` |
+| `qcore-audio` | L3 media and document core | exists on `main` (audio Stage A, REG-190, merged); sample formats, channel layouts, buffer and block descriptors, the f32 mix bus and the metering path. It links `qcore-base` only, and carries no codec, no file I/O and no device yet |
+| `qcore-video` | L3 media and document core | on `main` (video Stage A REG-192, Stage B REG-193, Stage C REG-195); the owning frame over `qcore-media`'s descriptor, the frame request/response pair, a bounded frame cache with one documented eviction rule, the decode scheduler skeleton, the decoder backend seam with its explicit running/ended/failed terminal state, one portable reference backend and the driver that joins them. It links `qcore-base` and `qcore-media`, and carries no container, no real decoder, no GPU surface and no audio sync yet |
 | `qcore-text` | L3 media and document core | ORDER 68 Stage A (REG-194); styles, glyphs, shaped runs and lines as value types, with the empty-input shaping contract. It depends on `qcore-base` and `qcore-image` headers only, and carries no shaping engine, no opened font and no pixels yet; FreeType and HarfBuzz arrive statically linked in Stage B |
 | `qcore-codec` | L5 backends | planned; ORDER 65 Stage G waits on the FFmpeg licence decision (pick 5.5) |
 | `qcore-gpu` | L5 backends | planned (deferred) |
 | `qcore-ml` | L5 backends | planned (deferred) |
+| `qcore-render` | L3 media and document core | exists on `main` (Stage A, REG-205, merged in PR #160); render graph DAG compiler and bounded LRU tile cache, error block 16001-16099. It links `qcore-base` only, and binds no GPU backend yet |
+| `qcore-metadata` | L3 media and document core | exists on `main` (Stage A, REG-208, merged in PR #165); XMP-class packet with rating, color label, deduplicated keywords and JSON round-trip, error block 17001-17099. It links `qcore-base` and `qcore-json`, and carries no XMP/XML serialisation or file embedding yet |
+| `qcore-vector` | L3 media and document core | exists on `main` (Stage A, REG-209, merged in PR #170); 2D Bezier path model with bounds and deterministic SVG serialisation, error block 18001-18099. It links `qcore-base` only, and binds no rasteriser yet |
+| `qcore-livelink` | L4 hosts | exists on `main` (Stage A, REG-210, merged in PR #173); Live Link session registry with monotonic revision guard and bounded frame handoff descriptors, error block 19001-19099. It links `qcore-base` only, and binds no shared-memory transport yet |
 
 ## 5. Notes from section 2
 

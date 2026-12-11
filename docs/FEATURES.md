@@ -2,7 +2,7 @@
 
 Reference inventory, not a plan. The plan is ORDER 65. This file answers one question per row: does the dossier show the capability exists in Premiere, and does qcore have it today?
 
-Sources: the owner's static survey of Adobe Premiere Pro 2025 (25.1.0.73), nine documents plus a computed layer graph, delivered 2026-12-09. Citations are `[Dxx §n]` as in ORDER 65. qcore status is read from `main` at [`b8168db93f2ac2221558626d21cc51b76baa642a`](https://github.com/ahmedqassimtv-commits/qassimz-core/commit/b8168db93f2ac2221558626d21cc51b76baa642a). Evidence links pin code, tests and change-register records to that snapshot.
+Sources: the owner's static survey of Adobe Premiere Pro 2025 (25.1.0.73), nine documents plus a computed layer graph, delivered 2026-12-09. Citations are `[Dxx §n]` as in ORDER 65. qcore status is read from `main` at [`b8168db93f2ac2221558626d21cc51b76baa642a`](https://github.com/ahmedqassimtv-commits/qassimz-core/commit/b8168db93f2ac2221558626d21cc51b76baa642a). Evidence links pin code, tests and change-register records to that snapshot. Modules landed after that pin (qcore-audio, qcore-metadata, qcore-render, qcore-vector, qcore-livelink) are noted in the rows they change; the pin still governs every other row.
 
 **Status values.** `exists` means a shipped qcore module does it today and a test suite covers it. `partial` means something in the tree does part of it, named in the row. `missing` means nothing in the tree does it. `deferred` means ORDER 65 explicitly places it after v1, with the trigger. `n/a` means the dossier does not evidence the capability at all.
 
@@ -91,7 +91,7 @@ Adobe ships 23 exporters `[D03 §4]`.
 
 | Capability | Evidence | qcore status | Reason / note |
 | --- | --- | --- | --- |
-| Audio sample processing, mixing, metering | `[D06 §4]` (`dvaaudiotoolkit`, `audioprocessinglibrary`, `AudioRenderer`) | missing | No audio type anywhere in the engine |
+| Audio sample processing, mixing, metering | `[D06 §4]` (`dvaaudiotoolkit`, `audioprocessinglibrary`, `AudioRenderer`) | partial | Landed after the pin: `qcore-audio` Stage A (REG-190) carries sample formats, channel layouts, buffers, the f32 mix bus and metering. No codec, file I/O or device yet |
 | Essential Sound rules and classification | `[D06 §4]` (`essentialsound`, `essentialsound.ui`) | deferred | Needs the audio pipeline and `qcore-ml` |
 | Speech to text | `[D06 §3]` (`MCSpeechToText`, `dvacaptioning`); `[D06 §4]` | deferred | `qcore-ml` |
 | Audio effects (DVA set, VST3 host) | `[D01 §2]`; `[D03 §9]` | deferred | ORDER 65 §3.5 |
@@ -144,7 +144,7 @@ The dossier counts 57 models in 17 units `[D06 §3]`, all shipped as `.mlem` wit
 | Sequence presets (`.sqpreset`, 392 files, one `ClassID`, version 9) | `[D05 §3]` | missing | The generic property model has landed, but it does not parse `.sqpreset`. Evidence for the carrier only: [ProjectProperty](https://github.com/ahmedqassimtv-commits/qassimz-core/blob/b8168db93f2ac2221558626d21cc51b76baa642a/engine/qcore-project/tests/test_project_property.cpp); [REG-163](https://github.com/ahmedqassimtv-commits/qassimz-core/blob/b8168db93f2ac2221558626d21cc51b76baa642a/docs/ENGINE_CHANGE_REGISTER.md#L877). |
 | Motion Graphics templates (`.mogrt`: ZIP with `definition.json` + inner ZIP project) | `[D05 §4]` | missing | Not ordered |
 | Export/import settings (`.epr`) | `[D05 §2]` | missing | Not ordered |
-| XMP metadata schemas for projects and files | `[D05 §10]` | missing | Not ordered |
+| XMP metadata schemas for projects and files | `[D05 §10]` | partial | Landed after the pin: `qcore-metadata` Stage A (REG-208) carries the shared XMP-class packet (rating, color label, deduplicated keywords, namespaced properties, JSON round-trip). No XMP/XML serialisation or file embedding yet |
 | Content credentials (C2PA) | `[D02 §7]` | missing | Not ordered |
 | Team projects (local hub server) | `[D02 §7]` | missing | Out of scope for v1 |
 | Cloud review and asset panel (Frame.io) | `[D02 §7]` | missing | Out of scope for v1 |
