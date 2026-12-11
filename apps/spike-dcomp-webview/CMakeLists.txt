@@ -36,3 +36,4 @@ set_tests_properties(spike-dcomp-webview PROPERTIES
   TIMEOUT 120
   RUN_SERIAL TRUE
 )
+
