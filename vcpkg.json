@@ -24,10 +24,6 @@
     {
       "name": "zlib",
       "version": "1.4"
-    },
-    {
-      "name": "ffmpeg",
-      "version": "9.1"
     }
   ],
   "name": "qassimz-core",
