@@ -12,6 +12,7 @@
 
 #include "qcore/result.hpp"
 #include "qcore/security/signature.hpp"
+#include "qcore/security/authenticode.hpp"
 
 namespace qcore::security::detail {
 
@@ -57,5 +58,22 @@ qcore::result<void> verify_and_commit_with_keys(
 qcore::result<void> verify_revocation_with_key(
     const signed_payload_request& request,
     const ed25519_public_key& revocation_key, const rollback_guard& guard);
+key_lists production_key_lists() noexcept;
+
+qcore::result<void> ingest_revocation_with_key(
+    const signed_payload_request& request,
+    const ed25519_public_key& revocation_key, rollback_guard& guard,
+    revocation_state_store& store, std::int64_t now_utc);
+
+qcore::result<void> verify_payload_with_keys_and_revocation(
+    const signed_payload_request& request, const key_lists& keys,
+    const rollback_guard& guard, const revocation_state_store& store,
+    std::int64_t now_utc);
+
+qcore::result<void> verify_and_commit_with_keys_and_revocation(
+    const signed_payload_request& request, const key_lists& keys,
+    rollback_guard& guard, const revocation_state_store& store,
+    std::int64_t now_utc,
+    const std::function<qcore::result<void>()>& apply_fn);
 
 }  // namespace qcore::security::detail

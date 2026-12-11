@@ -9,6 +9,7 @@ add_library(qcore-security STATIC
   src/dpapi_envelope.cpp
   src/ipc_identity.cpp
   src/path_containment.cpp
+  src/revocation.cpp
   src/secret_buffer.cpp
   src/signature.cpp
   $<$<BOOL:${WIN32}>:src/authenticode_win32.cpp>
@@ -66,6 +67,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_security_dpapi_cred.cpp
     tests/test_security_hardening.cpp
     tests/test_security_ipc_identity.cpp
+    tests/test_security_revocation.cpp
     tests/test_security_secret_leak.cpp
     tests/test_security_signature.cpp
   )

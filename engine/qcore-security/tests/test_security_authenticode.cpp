@@ -45,7 +45,7 @@ using qcore::security::authenticode_verify_options;
 using qcore::security::evaluate_revocation_policy;
 using qcore::security::extract_signer_sha256_thumbprint;
 using qcore::security::in_memory_revocation_store;
-using qcore::security::kDefaultRevocationOfflineMaxAgeSeconds;
+using qcore::security::kRevocationOfflineMaxAgeSeconds;
 using qcore::security::revocation_check_outcome;
 using qcore::security::revocation_policy_input;
 using qcore::security::sha256_digest;
@@ -54,12 +54,12 @@ using qcore::security::verify_authenticode_file;
 TEST(SecurityAuthenticodePolicyTest, VerifiedAndRevokedOutcomes) {
   EXPECT_TRUE(evaluate_revocation_policy(revocation_policy_input{
                   revocation_check_outcome::verified_not_revoked, 1000000LL,
-                  std::nullopt, kDefaultRevocationOfflineMaxAgeSeconds})
+                  std::nullopt, kRevocationOfflineMaxAgeSeconds})
                   .has_value());
 
   const auto revoked = evaluate_revocation_policy(revocation_policy_input{
       revocation_check_outcome::revoked, 1000000LL, 999900LL,
-      kDefaultRevocationOfflineMaxAgeSeconds});
+      kRevocationOfflineMaxAgeSeconds});
   ASSERT_FALSE(revoked.has_value());
   EXPECT_EQ(revoked.error().code,
             qcore::security::errors::kSecurityAuthenticodeInvalid);
@@ -73,21 +73,21 @@ TEST(SecurityAuthenticodePolicyTest, OfflineGraceWindowEnforces30DayCap) {
   EXPECT_TRUE(evaluate_revocation_policy(revocation_policy_input{
                   revocation_check_outcome::offline_unavailable, kNow,
                   kNow - (10LL * kOneDay),
-                  kDefaultRevocationOfflineMaxAgeSeconds})
+                  kRevocationOfflineMaxAgeSeconds})
                   .has_value());
 
   // Offline at exact 30-day boundary -> accepted.
   EXPECT_TRUE(evaluate_revocation_policy(revocation_policy_input{
                   revocation_check_outcome::offline_unavailable, kNow,
-                  kNow - kDefaultRevocationOfflineMaxAgeSeconds,
-                  kDefaultRevocationOfflineMaxAgeSeconds})
+                  kNow - kRevocationOfflineMaxAgeSeconds,
+                  kRevocationOfflineMaxAgeSeconds})
                   .has_value());
 
   // Offline past 30 days (30 days + 1 second) -> fail closed.
   const auto stale = evaluate_revocation_policy(revocation_policy_input{
       revocation_check_outcome::offline_unavailable, kNow,
-      kNow - kDefaultRevocationOfflineMaxAgeSeconds - 1LL,
-      kDefaultRevocationOfflineMaxAgeSeconds});
+      kNow - kRevocationOfflineMaxAgeSeconds - 1LL,
+      kRevocationOfflineMaxAgeSeconds});
   ASSERT_FALSE(stale.has_value());
   EXPECT_EQ(stale.error().code,
             qcore::security::errors::kSecurityRevocationStale);
@@ -95,7 +95,7 @@ TEST(SecurityAuthenticodePolicyTest, OfflineGraceWindowEnforces30DayCap) {
   // Offline with no prior check recorded -> fail closed.
   const auto never_checked = evaluate_revocation_policy(revocation_policy_input{
       revocation_check_outcome::offline_unavailable, kNow, std::nullopt,
-      kDefaultRevocationOfflineMaxAgeSeconds});
+      kRevocationOfflineMaxAgeSeconds});
   ASSERT_FALSE(never_checked.has_value());
   EXPECT_EQ(never_checked.error().code,
             qcore::security::errors::kSecurityRevocationStale);
@@ -103,7 +103,7 @@ TEST(SecurityAuthenticodePolicyTest, OfflineGraceWindowEnforces30DayCap) {
   // Backwards clock (now < last_success) -> fail closed.
   const auto clock_skew = evaluate_revocation_policy(revocation_policy_input{
       revocation_check_outcome::offline_unavailable, kNow, kNow + 60LL,
-      kDefaultRevocationOfflineMaxAgeSeconds});
+      kRevocationOfflineMaxAgeSeconds});
   ASSERT_FALSE(clock_skew.has_value());
   EXPECT_EQ(clock_skew.error().code,
             qcore::security::errors::kSecurityRevocationStale);
@@ -117,7 +117,7 @@ TEST(SecurityAuthenticodePolicyTest, OfflineRejectsNonPositiveLastSuccess) {
   for (const std::int64_t bad_last : {0LL, -5LL, -1700000000LL}) {
     const auto res = evaluate_revocation_policy(revocation_policy_input{
         revocation_check_outcome::offline_unavailable, kNow, bad_last,
-        kDefaultRevocationOfflineMaxAgeSeconds});
+        kRevocationOfflineMaxAgeSeconds});
     ASSERT_FALSE(res.has_value()) << "last_success=" << bad_last;
     EXPECT_EQ(res.error().code,
               qcore::security::errors::kSecurityRevocationStale);
@@ -126,7 +126,7 @@ TEST(SecurityAuthenticodePolicyTest, OfflineRejectsNonPositiveLastSuccess) {
   // must also fail closed (age arithmetic never goes negative-accept).
   const auto res = evaluate_revocation_policy(revocation_policy_input{
       revocation_check_outcome::offline_unavailable, 100LL, -5LL,
-      kDefaultRevocationOfflineMaxAgeSeconds});
+      kRevocationOfflineMaxAgeSeconds});
   ASSERT_FALSE(res.has_value());
   EXPECT_EQ(res.error().code,
             qcore::security::errors::kSecurityRevocationStale);
@@ -139,13 +139,13 @@ TEST(SecurityAuthenticodePolicyTest, OfflineRejectsNonPositiveLastSuccess) {
 TEST(SecurityAuthenticodePolicyTest, D45_NegativeNowRejectedOnPortablePath) {
   const auto verified = evaluate_revocation_policy(revocation_policy_input{
       revocation_check_outcome::verified_not_revoked, -1LL, std::nullopt,
-      kDefaultRevocationOfflineMaxAgeSeconds});
+      kRevocationOfflineMaxAgeSeconds});
   ASSERT_FALSE(verified.has_value());
   EXPECT_EQ(verified.error().code, qcore::errors::kInvalidArgument);
 
   const auto offline = evaluate_revocation_policy(revocation_policy_input{
       revocation_check_outcome::offline_unavailable, -1700000000LL, 100LL,
-      kDefaultRevocationOfflineMaxAgeSeconds});
+      kRevocationOfflineMaxAgeSeconds});
   ASSERT_FALSE(offline.has_value());
   EXPECT_EQ(offline.error().code, qcore::errors::kInvalidArgument);
 }
@@ -193,7 +193,7 @@ TEST(SecurityAuthenticodePolicyTest, RevocationStoreFailureIsDecoupled) {
   // The policy then fails closed with ITS verdict, not the store's.
   const auto policy = evaluate_revocation_policy(revocation_policy_input{
       revocation_check_outcome::offline_unavailable, 1700000000LL, last,
-      kDefaultRevocationOfflineMaxAgeSeconds});
+      kRevocationOfflineMaxAgeSeconds});
   ASSERT_FALSE(policy.has_value());
   EXPECT_EQ(policy.error().code,
             qcore::security::errors::kSecurityRevocationStale);
