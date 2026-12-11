@@ -523,9 +523,6 @@ class host {
   // ORDER D: where the WebView2 startup chain has got to, for tests
   // that wait on running and must report the last hop on expiry.
   startup_progress startup_progress_for_test() const;
-  // ORDER D: the snapshot captured when startup settled, kept so the
-  // progress survives the webview reset teardown performs.
-  startup_progress settled_startup_progress_;
   // Test seam: runs `action` on the UI thread (posted), so a
   // test can touch UI-thread-only state without racing the loop.
   void run_on_ui_for_test(std::function<void()> action);
@@ -574,6 +571,14 @@ class host {
   std::unique_ptr<worker_supervisor> worker_;
   std::unique_ptr<window> window_;
   std::unique_ptr<webview> webview_;
+  // ORDER D: the startup progress captured when startup settled (ready or
+  // failed). The adapter that owns the live counters is reset during
+  // teardown, so the capture is kept here: the failure message names the
+  // hop while the adapter is alive, and this keeps the same answer
+  // readable after it. Declared outside QASSIMZ_TESTING and in both
+  // builds, because host::create captures it on the production path too
+  // and class host keeps one layout in test and production builds (A-01).
+  startup_progress settled_startup_progress_;
   // Snapshot of the window's HWND (as void*, like window::native_handle)
   // for cross-thread request_shutdown() marshaling. Guarded by
   // window_handle_mutex_: set in create(), cleared alongside window_
