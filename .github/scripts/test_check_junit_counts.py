@@ -129,7 +129,33 @@ class CompareAgainstBaseTest(unittest.TestCase):
         )
         self.assertEqual(len(failures), 1)
         self.assertEqual(failures[0][0], "base-diff")
-        self.assertIn("git diff", failures[0][3])
+        self.assertIn("failed", failures[0][3])
+
+    def test_stale_branch_fails_only_on_staleness(self) -> None:
+        # Head one commit behind base: the gate must report staleness
+        # alone, not lowered counts or deletions the author never made.
+        failures = check_junit_counts.check_against_base(
+            "HEAD", "HEAD~1", HEAD_SAME
+        )
+        self.assertEqual(len(failures), 1)
+        gate, _target, base_state, branch_state = failures[0]
+        self.assertEqual(gate, "base-stale")
+        self.assertIn("commits behind base", branch_state)
+        self.assertIn("rebase before merging", branch_state)
+        self.assertIn("not deletions", branch_state)
+
+    def test_rebased_branch_runs_comparisons_and_passes(self) -> None:
+        # Base is an ancestor of head (the post-rebase shape): the
+        # comparisons run, and an unchanged manifest passes them.
+        import json as _json
+
+        manifest = _json.loads(
+            (SCRIPT_DIR / "expected_counts.json").read_text(encoding="utf-8")
+        )
+        failures = check_junit_counts.check_against_base(
+            "HEAD~1", "HEAD", manifest
+        )
+        self.assertEqual(failures, [])
 
 
 if __name__ == "__main__":

@@ -238,9 +238,49 @@ def compare_against_base(
     return failures
 
 
+def _git_merge_base(base_ref: str, head_ref: str) -> tuple[str, str, int]:
+    """Return (base_sha, merge_base_sha, commits_behind).
+
+    Raises RuntimeError with stderr when git cannot answer, so a broken
+    git invocation fails the gate instead of reading as "up to date".
+    """
+    def _run(args: list[str]) -> str:
+        proc = subprocess.run(args, capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"{' '.join(args)} failed (exit {proc.returncode}): "
+                f"{proc.stderr.strip()}"
+            )
+        return proc.stdout.strip()
+
+    base_sha = _run(["git", "rev-parse", f"{base_ref}^{{commit}}"])
+    merge_base = _run(["git", "merge-base", base_ref, head_ref])
+    behind = int(_run(["git", "rev-list", "--count", f"{merge_base}..{base_sha}"]))
+    return base_sha, merge_base, behind
+
+
 def check_against_base(
     base_ref: str, head_ref: str, head_manifest: dict
 ) -> list[tuple[str, str, str, str]]:
+    try:
+        base_sha, merge_base, behind = _git_merge_base(base_ref, head_ref)
+    except RuntimeError as exc:
+        return [("base-diff", f"{base_ref}..{head_ref}", "git succeeds", str(exc))]
+    if merge_base != base_sha:
+        # The branch is behind the base. Files the base gained after the
+        # branch point are absent from the head tree without having been
+        # deleted by anyone, and counts the base raised since then read
+        # as "lowered" against a manifest the author never touched.
+        # Report staleness alone; the count and deletion comparisons run
+        # only once the base is an ancestor, where they can be right.
+        return [(
+            "base-stale",
+            head_ref,
+            f"base {base_sha}",
+            f"{behind} commits behind base {base_sha}; rebase before "
+            "merging — files added on the base after the branch point "
+            "are not deletions",
+        )]
     base_text = _git_show(base_ref, ".github/scripts/expected_counts.json")
     if base_text is None:
         return [(
