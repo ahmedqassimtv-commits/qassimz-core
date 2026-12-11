@@ -1105,3 +1105,93 @@ TEST(HostLifecycleWin32,
   EXPECT_TRUE(shared->retired->request_shutdown().has_value());
   EXPECT_EQ(shared->retired->cached_window_handle_for_test(), nullptr);
 }
+
+#if defined(_WIN32)
+// ORDER D (Windows-only): a stalled WebView2 start ends at the startup
+// deadline with a failure naming the stalled hop, instead of waiting
+// for the caller's budget to expire on a bare timeout. The stall seam
+// stops the chain before the environment request; the deadline (2 s,
+// far below every test budget) must end run() with kExitStartupFailure
+// and the progress snapshot must name environment_requested as the
+// last hop reached.
+bool wait_for_state_deadline(const std::function<bool()>& predicate,
+                             int seconds) {
+  const auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::seconds(seconds);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (predicate()) {
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+  }
+  return predicate();
+}
+
+TEST(HostLifecycleWin32, StalledStartupFailsAtDeadlineNamingTheHop) {
+  struct shared_state {
+    std::atomic<qcore::host::host*> published{nullptr};
+    std::atomic<bool> create_failed{false};
+    std::atomic<int> exit_code{-1};
+    std::atomic<bool> finished{false};
+    std::unique_ptr<qcore::host::host> retired;
+  };
+  auto state = std::make_shared<shared_state>();
+  std::thread runner([state] {
+    qcore::host::host_options options;
+    options.app_id = "QASSIMZ.TestHostDeadline";
+    options.startup_deadline = std::chrono::milliseconds{2000};
+    options.stall_environment_for_test = true;
+    auto created = qcore::host::host::create(options);
+    if (!created.has_value()) {
+      state->create_failed.store(true, std::memory_order_release);
+      state->finished.store(true, std::memory_order_release);
+      return;
+    }
+    auto host_instance = std::move(created).take_value();
+    state->published.store(host_instance.get(), std::memory_order_release);
+    state->exit_code.store(host_instance->run(), std::memory_order_release);
+    state->retired = std::move(host_instance);
+    state->finished.store(true, std::memory_order_release);
+  });
+
+  qcore::host::host* host_instance = nullptr;
+  const bool published = wait_for_state_deadline(
+      [&] {
+        host_instance = state->published.load(std::memory_order_acquire);
+        return host_instance != nullptr ||
+               state->create_failed.load(std::memory_order_acquire);
+      },
+      20);
+  ASSERT_TRUE(published) << "host::create did not publish within 20s";
+  ASSERT_NE(host_instance, nullptr) << "host::create failed";
+
+  // The deadline is 2 s; run() must end well inside the 30 s budget
+  // with the startup-failure exit code, not by the test giving up.
+  const bool exited = wait_for_state_deadline(
+      [&] { return state->exit_code.load(std::memory_order_acquire) != -1; },
+      15);
+  ASSERT_TRUE(exited)
+      << "stalled startup did not end at its deadline within 15s; last hop: "
+      << qcore::host::startup_hop_name(
+             host_instance->startup_progress_for_test().last_hop);
+  EXPECT_EQ(state->exit_code.load(std::memory_order_acquire),
+            qcore::host::kExitStartupFailure);
+  const auto progress = host_instance->startup_progress_for_test();
+  EXPECT_EQ(progress.last_hop, qcore::host::startup_hop::environment_requested)
+      << "the stall is before the environment request completes";
+  // The deadline timer is armed a fraction of a millisecond before the
+  // adapter starts its own clock, and WM_TIMER granularity is 15.6 ms, so a
+  // 2000 ms timer can land one millisecond under 2000 on the clock the
+  // snapshot reports (main push run 48792996045 read 1999). One timer tick
+  // of slack keeps the assertion meaningful: a start that failed early
+  // reports single-digit milliseconds, not 1985.
+  EXPECT_GE(progress.elapsed_ms, 1985)
+      << "the stall must run the 2 s deadline, not fail early";
+
+  if (state->finished.load(std::memory_order_acquire)) {
+    runner.join();
+  } else {
+    runner.detach();
+  }
+}
+#endif  // defined(_WIN32)
