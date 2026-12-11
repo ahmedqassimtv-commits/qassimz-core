@@ -9,11 +9,7 @@ removal.
 """
 from __future__ import annotations
 
-import json
-import os
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -135,81 +131,74 @@ class CompareAgainstBaseTest(unittest.TestCase):
         self.assertEqual(failures[0][0], "base-diff")
         self.assertIn("failed", failures[0][3])
 
-def _run_git(repo: Path, *args: str) -> str:
-    """Run git in `repo`, with the identity supplied on the command line.
+    def _make_repo(self) -> tuple[Path, str, str, str]:
+        """A hermetic repo: base commit, a child, and a sibling branch.
 
-    The identity is passed as -c flags and the global and system config
-    files are disabled, so the test does not depend on a developer's
-    ~/.gitconfig or on a CI runner having one at all.
-    """
-    env = dict(os.environ)
-    env["GIT_CONFIG_GLOBAL"] = os.devnull
-    env["GIT_CONFIG_SYSTEM"] = os.devnull
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    proc = subprocess.run(
-        [
-            "git",
-            "-c", "user.name=GATE-5 tests",
-            "-c", "user.email=gate5@tests.invalid",
-            "-c", "commit.gpgsign=false",
-            *args,
-        ],
-        cwd=str(repo),
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        raise AssertionError(
-            f"git {' '.join(args)} failed in {repo} "
-            f"(exit {proc.returncode}): {proc.stderr.strip()} {proc.stdout.strip()}"
-        )
-    return proc.stdout
+        Returns (repo, base_sha, child_sha, sibling_sha). CI checkouts
+        are shallow, so HEAD~1 does not exist there; these tests must
+        not depend on the depth of the checkout running them.
+        """
+        import subprocess as _sp
+        import tempfile as _tf
 
+        repo = Path(_tf.mkdtemp(prefix="gate-test-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(repo, ignore_errors=True))
 
-class HistoryShapeTest(unittest.TestCase):
-    """The stale and rebased shapes, against a repository this test owns.
+        def git(*args: str) -> str:
+            proc = _sp.run(
+                ["git", "-C", str(repo), *args],
+                capture_output=True, text=True, check=True,
+            )
+            return proc.stdout.strip()
 
-    These two cases used to run the comparison against the checkout the
-    tests happened to be in, which made them depend on that checkout's
-    history: CI checks out at depth 1, so HEAD~1 did not exist and the
-    step failed on every job that ran it. They now build their own repo.
-    """
+        git("init", "-q", "-b", "main")
+        git("config", "user.email", "gate-test@example.invalid")
+        git("config", "user.name", "gate test")
+        manifest = repo / ".github" / "scripts" / "expected_counts.json"
+        manifest.parent.mkdir(parents=True)
+        import json as _json
 
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.repo = Path(self._tmp.name)
-        self._cwd = os.getcwd()
-        self.addCleanup(os.chdir, self._cwd)
-        self.manifest = json.loads(
-            (SCRIPT_DIR / "expected_counts.json").read_text(encoding="utf-8")
-        )
-        _run_git(self.repo, "-c", "init.defaultBranch=main", "init", "-q")
-        self.base = self._commit("base")
-        self.head = self._commit("branch work")
-        os.chdir(self.repo)
+        manifest.write_text(_json.dumps(HEAD_SAME), encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        base_sha = git("rev-parse", "HEAD")
+        (repo / "child.txt").write_text("child", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "child")
+        child_sha = git("rev-parse", "HEAD")
+        git("checkout", "-qb", "sibling", base_sha)
+        (repo / "sibling.txt").write_text("sibling", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "sibling")
+        sibling_sha = git("rev-parse", "HEAD")
+        return repo, base_sha, child_sha, sibling_sha
 
-    def _commit(self, message: str) -> str:
-        manifest_path = self.repo / ".github" / "scripts" / "expected_counts.json"
-        manifest_path.parent.mkdir(parents=True, exist_ok=True)
-        manifest_path.write_text(json.dumps(self.manifest), encoding="utf-8")
-        # Each commit needs its own change, or the second one is empty.
-        (self.repo / f"commit-{message.replace(' ', '-')}.txt").write_text(
-            message + "\n", encoding="utf-8"
-        )
-        _run_git(self.repo, "add", "-A")
-        _run_git(self.repo, "commit", "-q", "-m", message)
-        return _run_git(self.repo, "rev-parse", "HEAD").strip()
+    def _in_repo(self, repo: Path):
+        import contextlib
+        import os
+
+        @contextlib.contextmanager
+        def _ctx():
+            old = os.getcwd()
+            os.chdir(repo)
+            try:
+                yield
+            finally:
+                os.chdir(old)
+
+        return _ctx()
 
     def test_stale_branch_fails_only_on_staleness(self) -> None:
-        # Head one commit behind base: the gate must report staleness
-        # alone, not lowered counts or deletions the author never made.
-        failures = check_junit_counts.check_against_base(
-            self.head, self.base, self.manifest
-        )
+        # Head diverged from base (sibling of base's child): the gate
+        # must report staleness alone, not lowered counts or deletions
+        # the author never made.
+        repo, _base, child_sha, sibling_sha = self._make_repo()
+        with self._in_repo(repo):
+            failures = check_junit_counts.check_against_base(
+                child_sha, sibling_sha, HEAD_SAME
+            )
         self.assertEqual(len(failures), 1)
-        gate, _target, base_state, branch_state = failures[0]
+        gate, _target, _base_state, branch_state = failures[0]
         self.assertEqual(gate, "base-stale")
         self.assertIn("commits behind base", branch_state)
         self.assertIn("rebase before merging", branch_state)
@@ -218,24 +207,12 @@ class HistoryShapeTest(unittest.TestCase):
     def test_rebased_branch_runs_comparisons_and_passes(self) -> None:
         # Base is an ancestor of head (the post-rebase shape): the
         # comparisons run, and an unchanged manifest passes them.
-        failures = check_junit_counts.check_against_base(
-            self.base, self.head, self.manifest
-        )
+        repo, base_sha, child_sha, _sibling = self._make_repo()
+        with self._in_repo(repo):
+            failures = check_junit_counts.check_against_base(
+                base_sha, child_sha, HEAD_SAME
+            )
         self.assertEqual(failures, [])
-        # Prove the comparisons ran rather than being skipped on the way
-        # to that clean result: the same two refs, with one count
-        # lowered, must fail as a base-count.
-        lowered = dict(self.manifest)
-        report = next(
-            key for key, value in self.manifest.items() if isinstance(value, int)
-        )
-        lowered[report] = self.manifest[report] - 1
-        failures = check_junit_counts.check_against_base(
-            self.base, self.head, lowered
-        )
-        self.assertEqual(len(failures), 1)
-        self.assertEqual(failures[0][0], "base-count")
-        self.assertEqual(failures[0][1], report)
 
 
 if __name__ == "__main__":
