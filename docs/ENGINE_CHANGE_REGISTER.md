@@ -128,6 +128,7 @@
 | REG-210 | 2026-12-11 | PR (`feat/qcore-livelink`) | livelink | qcore-livelink Stage A: QASSIMZ Live Link (Adobe Dynamic Link equivalent) session registry, monotonic revision guard, 256 MiB bounded shared-memory frame handoff descriptors (errors 19001-19099), 6 portable unit tests + Windows PDB check |
 | REG-211 | 2026-12-11 | PR (`feat/sec05-revocation-store`) | security | SEC-05 runtime revocation store and 30-day offline cap in `engine/qcore-security` (Closes #34, #35); `dpapi_file_revocation_store` verified on Windows CI via `SecurityRevocationWin32Test`; 10 portable unit tests + 1 Win32 DPAPI test; counts 1162/1618/1616 to 1172/1629/1627 |
 | REG-212 | 2026-12-11 | PR #176 (`feat/host-startup-deadline`) | host | ORDER D: host startup deadline with named-hop failure in `engine/qcore-host` — timestamped hop lines across the WebView2 chain, a 20 s deadline routed through `on_startup_failed` to `kExitStartupFailure`, one Win32 stall test, diagnostic host-test waits; counts Windows +1, Linux unchanged. Register id asked for, not invented. |
+| REG-213 | 2026-12-11 | PR #178 (`fix/deadline-bound`) | host | ORDER D follow-up: the stall test asserts the 2 s deadline within one Windows timer tick, after `actual: 1999 vs 2000` failed main's push run 48792996045; counts unchanged. |
 
 ---
 
@@ -1863,3 +1864,14 @@
 - **Constants**: startup deadline default 20000 ms (`host_options::startup_deadline`, mirrored in `webview_options`); test deadline 2000 ms; hop timestamps are `steady_clock` milliseconds from `create()` entering the chain; the 30 s test bound is unchanged.
 - **Verification**: the host module is added to the build only under `if(WIN32)`, so there is no Linux test target to run: what Linux proves is that the changed headers and the fake adapter compile, which they do (`test_host_webview_fake.cpp` compiles as a translation unit). The deadline itself is Windows-only and is proven by `HostLifecycleWin32.StalledStartupFailsAtDeadlineNamingTheHop` on the MSVC legs of this PR's run, together with the count gate on every leg (no run yet for this head at the time of writing). Register id asked for rather than invented; the merge owner assigns it.
 - **Revert**: revert the PR's merge commit range on `main` (the squash/merge of `feat/host-startup-deadline`); no data or on-disk format changes to undo.
+
+### REG-213 · host: the deadline test asserts the deadline it can observe
+
+- **Date**: 2026-12-11.
+- **PR/commit**: PR #178, branch `fix/deadline-bound`, based on `main` at `12a923c7`.
+- **What changed**: `engine/qcore-host/tests/test_host_identity.cpp`: `HostLifecycleWin32.StalledStartupFailsAtDeadlineNamingTheHop` asserted `progress.elapsed_ms >= 2000` against a 2 s deadline; it now asserts `>= 1985`, one Windows timer tick below the deadline, with the reason carried in the assertion message.
+- **Why**: main's push run 48792996045 on `12a923c7` failed all three Windows legs with `test_host_identity.cpp(1182): error: Expected: (progress.elapsed_ms) >= (2000), actual: 1999 vs 2000`. The deadline timer is armed a fraction of a millisecond before the adapter starts the clock the snapshot reports, so a 2000 ms `WM_TIMER` can land at 1999 ms on that clock, and `WM_TIMER` granularity is 15.6 ms. Asserting the exact interval is a boundary the scheduler flips. The test's purpose is that the stall ran the deadline instead of failing early, and an early failure reports single-digit milliseconds, so one tick of slack keeps the assertion meaningful.
+- **Files**: `engine/qcore-host/tests/test_host_identity.cpp`, this register.
+- **Constants**: 1985 ms = the test's 2000 ms deadline minus one 15.6 ms `WM_TIMER` tick. The production deadline default stays 20000 ms.
+- **Verification**: test counts unchanged, no test added: linux 1172, windows analyze/debug/release/release-cxx23 1630, asan 1628. The test must pass on every Windows leg of the PR run.
+- **Revert**: restore `>= 2000`; nothing else depends on this bound.
