@@ -23,7 +23,7 @@ inline constexpr int kGpuUnsupportedBackend = 15005;
 
 inline constexpr std::uint32_t kMaxSurfaceDimension = 16384;
 inline constexpr std::size_t kMaxSingleSurfaceBytes =
-    256U * 1024U * 1024U;  // 256 MiB cap per surface.
+    std::size_t{256} * std::size_t{1024} * std::size_t{1024};  // 256 MiB cap per surface.
 
 enum class backend_kind : std::uint8_t {
   cpu_fallback,
