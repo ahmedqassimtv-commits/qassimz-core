@@ -52,19 +52,4 @@ qcore::result<std::vector<std::uint8_t>> encode_revocation_state(
 qcore::result<revocation_state> parse_revocation_state(
     std::span<const std::uint8_t> bytes);
 
-class revocation_state_store;
-
-qcore::result<void> ingest_revocation_payload(
-    const signed_payload_request& request, rollback_guard& guard,
-    revocation_state_store& store, std::int64_t now_utc);
-
-qcore::result<void> verify_pinned_payload_with_revocation(
-    const signed_payload_request& request, const rollback_guard& guard,
-    const revocation_state_store& store, std::int64_t now_utc);
-
-qcore::result<void> verify_and_commit_pinned_payload_with_revocation(
-    const signed_payload_request& request, rollback_guard& guard,
-    const revocation_state_store& store, std::int64_t now_utc,
-    const std::function<qcore::result<void>()>& apply_fn);
-
 }  // namespace qcore::security

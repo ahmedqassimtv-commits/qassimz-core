@@ -21,14 +21,8 @@ namespace qcore::security {
 
 // Decision D2: pinned + cryptographically valid certificates are accepted
 // offline up to 30 days after the last successful revocation check, then
-// fail closed with kSecurityRevocationStale.
-inline constexpr std::int64_t kDefaultRevocationOfflineMaxAgeSeconds =
-    30LL * 24LL * 3600LL;
-
-// The state header restates the same 30-day cap; keep them one number.
-static_assert(kRevocationOfflineMaxAgeSeconds ==
-                  kDefaultRevocationOfflineMaxAgeSeconds,
-              "the revocation offline cap must be one value");
+// fail closed with kSecurityRevocationStale. The cap itself is defined once,
+// in revocation_state.hpp, as kRevocationOfflineMaxAgeSeconds.
 
 // Stores the UTC Unix timestamp of the last successful online/cached
 // revocation check (in-memory in PR 2; DPAPI-protected persistent store in
@@ -117,7 +111,7 @@ struct revocation_policy_input {
       revocation_check_outcome::offline_unavailable;
   std::int64_t now_utc_seconds = 0;
   std::optional<std::int64_t> last_success_utc_seconds;
-  std::int64_t max_offline_age_seconds = kDefaultRevocationOfflineMaxAgeSeconds;
+  std::int64_t max_offline_age_seconds = kRevocationOfflineMaxAgeSeconds;
 };
 
 // Pure portable D2 revocation policy evaluator (unit-tested on Linux & Windows).
@@ -136,11 +130,26 @@ struct authenticode_verify_options {
   sha256_digest pinned_sha256_thumbprint{};
   // Optional store for tracking the last verified revocation timestamp. If null
   // and revocation is offline, evaluate_revocation_policy fails closed.
-  revocation_timestamp_store* revocation_state_store = nullptr;
+  revocation_timestamp_store* revocation_store = nullptr;
   // Override for current UTC Unix time in seconds; 0 uses system_clock::now().
   std::int64_t now_utc_seconds = 0;
-  std::int64_t max_offline_age_seconds = kDefaultRevocationOfflineMaxAgeSeconds;
+  std::int64_t max_offline_age_seconds = kRevocationOfflineMaxAgeSeconds;
 };
+
+// Revocation payloads: verified against the revocation key alone, then
+// applied to a revocation_state_store.
+qcore::result<void> ingest_revocation_payload(
+    const signed_payload_request& request, rollback_guard& guard,
+    revocation_state_store& store, std::int64_t now_utc);
+
+qcore::result<void> verify_pinned_payload_with_revocation(
+    const signed_payload_request& request, const rollback_guard& guard,
+    const revocation_state_store& store, std::int64_t now_utc);
+
+qcore::result<void> verify_and_commit_pinned_payload_with_revocation(
+    const signed_payload_request& request, rollback_guard& guard,
+    const revocation_state_store& store, std::int64_t now_utc,
+    const std::function<qcore::result<void>()>& apply_fn);
 
 // Opens `path` via open_file_no_reparse() (rejecting symlinks/junctions) and
 // verifies the Authenticode signature + pinned signer leaf thumbprint directly
