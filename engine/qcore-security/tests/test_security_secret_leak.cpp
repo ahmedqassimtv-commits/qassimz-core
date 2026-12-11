@@ -22,6 +22,8 @@
 
 #include <gtest/gtest.h>
 
+#include "scoped_temp_tree.hpp"
+
 #include "qcore/diagnostics.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/security/authenticode.hpp"
@@ -82,11 +84,8 @@ struct leak_temp_file {
     std::filesystem::remove(path, ec);
   }
   ~leak_temp_file() noexcept {
-    try {
-      std::error_code ec;
-      std::filesystem::remove(path, ec);
-    } catch (...) {
-      std::fprintf(stderr, "leak_temp_file: cleanup threw an exception\n");
+    if (!qcore::testing::remove_tree(path)) {
+      std::fprintf(stderr, "leak_temp_file: cleanup did not complete\n");
     }
   }
   leak_temp_file(const leak_temp_file&) = delete;

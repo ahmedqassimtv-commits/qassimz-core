@@ -98,6 +98,7 @@ add_subdirectory(engine/qcore-security)
 add_subdirectory(engine/qcore-diagnostics)
 add_subdirectory(engine/qcore-ipc)
 add_subdirectory(engine/qcore-json)
+add_subdirectory(engine/qcore-app)
 add_subdirectory(engine/qcore-storage)
 add_subdirectory(engine/qcore-fonts)
 # ORDER 55 Part 2 + ORDER 56: the image pipeline module. Portable, so it builds
