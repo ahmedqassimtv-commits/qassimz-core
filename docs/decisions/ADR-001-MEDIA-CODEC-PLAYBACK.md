@@ -5,9 +5,9 @@
 **Applies to:** `qcore-codec`, `qcore-video`, `qcore-audio`, future `qcore-gpu`, host playback integration
 **Supersedes:** Nothing. An earlier version of this line claimed to supersede the unresolved owner-decision wording in ORDER 65 Stage G; no decision has been recorded, so that claim is withdrawn. The historical order stands unchanged and implementation is not complete.
 
-## 1. Decision
+## 1. Proposed direction
 
-Proceed with **FFmpeg 9.1, dynamically linked, built and distributed as an LGPL-only configuration**, behind QASSIMZ-owned codec interfaces. No owner decision has been recorded: the direction below is a proposal awaiting the owner's decision, not an authorization. See `docs/adr/ADR-001-codec-boundary.md` (added by PR #168) for the accurate status. FFmpeg 5.5 is not a valid release target and is not selected.
+If the owner approves, the direction is **FFmpeg 9.1, dynamically linked, built and distributed as an LGPL-only configuration**, behind QASSIMZ-owned codec interfaces. No owner decision has been recorded: this is a proposal awaiting the owner's decision, not an authorization. See `docs/adr/ADR-001-codec-boundary.md` (added by PR #168) for the accurate status. FFmpeg 5.5 is not a valid release target and is not selected.
 
 The official FFmpeg download page identifies 9.1 as the stable release dated 2026-11-20. FFmpeg's licence file states that the default codebase is LGPL v2.1-or-later, while optional GPL components are enabled explicitly and change the applicable licence. The actual configured build, enabled components, linked dependencies, and shipped binaries must still be audited before release.
 
