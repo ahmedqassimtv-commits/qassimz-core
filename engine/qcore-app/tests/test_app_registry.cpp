@@ -60,7 +60,7 @@ TEST(AppRegistry, ParsesValidSuiteManifest) {
   EXPECT_EQ(photo.id, "photodraft");
   EXPECT_EQ(photo.category, qcore::app::app_category::creative);
   ASSERT_TRUE(photo.native_extension.has_value());
-  EXPECT_EQ(photo.native_extension.value(), ".qpd");
+  EXPECT_EQ(photo.native_extension.value_or(""), ".qpd");
   EXPECT_EQ(photo.engine_dependencies.size(), 2U);
 }
 
