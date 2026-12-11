@@ -11,7 +11,6 @@
 //
 // This proves a mechanism; it builds no UI and changes no host behaviour.
 
-#define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 
@@ -20,6 +19,7 @@
 #include <dcomp.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
+#include <wrl/implements.h>
 
 #include <WebView2.h>
 
