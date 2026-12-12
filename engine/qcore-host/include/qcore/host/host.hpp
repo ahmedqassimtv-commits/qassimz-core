@@ -133,10 +133,12 @@ struct host_options {
   // creation waited until the caller's own budget expired and reported
   // a bare timeout. The host arms a timer for this long at create();
   // on expiry the adapter fails startup naming the stalled hop, routed
-  // through the same on_startup_failed surface (exit code
-  // kExitStartupFailure). The default sits below the 30 s test budgets
-  // so CI reports the cause. Zero disables the deadline.
-  std::chrono::milliseconds startup_deadline{20000};
+  // through the same on_startup_failed surface. A trip no longer ends the
+  // process: the host records the failure and stays alive in the `degraded`
+  // state, so a slow web layer cannot stop the editor from opening. The
+  // number lives in exactly one place, kDefaultStartupDeadline in webview.hpp
+  // (120 s, 4.5x the worst measured cold start). Zero disables the deadline.
+  std::chrono::milliseconds startup_deadline{kDefaultStartupDeadline};
   // Test seam forwarded to the adapter: stall before the environment
   // request so the deadline path can be driven deterministically.
   bool stall_environment_for_test = false;
@@ -327,6 +329,20 @@ class host {
   // fails loudly (kExitStartupFailure) on the wrong thread instead of
   // blocking forever.
   int run();
+
+  // What startup actually did, readable from any thread after create().
+  //
+  // `state` is the lifecycle state; `failure_message` is empty when the web
+  // layer came up and carries the hop-naming verdict when it did not
+  // (degraded). `progress` is the hop timing the adapter recorded. The app
+  // reads this to decide what to show; diagnostics_snapshot carries the same
+  // fact so a support bundle explains itself.
+  struct startup_status {
+    lifecycle_state state = lifecycle_state::created;
+    startup_progress progress{};
+    std::string failure_message;
+  };
+  [[nodiscard]] startup_status startup_status_snapshot() const;
   // Starts the safe-shutdown sequence (called by the bridge on
   // host.shutdown). Safe to call from any thread: off the UI thread the
   // request is marshaled to the window (WM_CLOSE), so the teardown and

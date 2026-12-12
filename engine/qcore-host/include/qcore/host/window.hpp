@@ -116,6 +116,13 @@ class window {
 
   void show();
   void hide();
+
+  // The native start screen. When the text is non-empty the window paints it
+  // itself (WM_PAINT) instead of leaving an empty client area behind a web
+  // surface that never arrived; the host sets it when it degrades. Setting an
+  // empty string returns the window to its ordinary blank client area.
+  void set_placeholder_text(std::wstring text);
+  [[nodiscard]] const std::wstring& placeholder_text() const noexcept;
   // REG-197: what to write, as plain integers — no Windows type and no
   // HWND leaves this header (isolation rule, plan §2.1).
   struct state_to_save {
@@ -242,6 +249,8 @@ class window {
 
   window_options options_;
   void* handle_ = nullptr;  // HWND (opaque here; real type in window.cpp)
+  // Non-empty only while the host is degraded; painted by WM_PAINT.
+  std::wstring placeholder_text_;
   bool fullscreen_ = false;
   // True when the restored state said maximized (Step 4): show() then
   // uses SW_SHOWMAXIMIZED instead of SW_SHOW. Set once in create()

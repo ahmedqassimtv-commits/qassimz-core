@@ -161,6 +161,20 @@ struct startup_progress {
   std::int64_t elapsed_ms = 0;
 };
 
+// The ONE startup deadline. Both the host options and the adapter options
+// default to it, so there is a single number to change and no pair to keep in
+// agreement.
+//
+// It exists to catch a hang, not to bound a cold start. Measured cold
+// controller creation on the CI runners spans roughly 4 s to 26.4 s
+// (run 48863195940: step_ms=25946, elapsed_ms=26448; run 48897236076:
+// step_ms=19588, elapsed_ms=22219), so a 20 s bound refused to start on a
+// machine that was merely slow. 120 s is 4.5x the worst measured start: a
+// machine twice as slow as our slowest runner still opens, and a genuine hang
+// (no hop progress at all) is still caught. A deadline trip no longer ends the
+// process either - the host degrades and stays usable.
+inline constexpr std::chrono::milliseconds kDefaultStartupDeadline{120000};
+
 struct webview_options {
   security_policy security;
   std::filesystem::path ui_folder;         // local UI assets (verified at startup)
@@ -211,7 +225,7 @@ struct webview_options {
   // the adapter fails startup naming the stalled hop, routed through
   // on_startup_failed like every other startup failure. Zero disables
   // the deadline (startup then waits unbounded, as before).
-  std::chrono::milliseconds startup_deadline{20000};
+  std::chrono::milliseconds startup_deadline{kDefaultStartupDeadline};
   // Test seam: record the environment-requested hop and then never ask
   // WebView2 for the environment, so a test can drive a stalled start
   // into the deadline deterministically.

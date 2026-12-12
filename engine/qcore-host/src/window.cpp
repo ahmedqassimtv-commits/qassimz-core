@@ -445,6 +445,26 @@ LRESULT CALLBACK window_wnd_proc(HWND hwnd, UINT message, WPARAM w_param,
   }
 
   switch (message) {
+    case WM_PAINT: {
+      // The native start screen. Empty text means the ordinary blank client
+      // area (the web surface owns it); non-empty means the host degraded and
+      // this window is the only thing the user has to look at.
+      PAINTSTRUCT paint{};
+      HDC dc = BeginPaint(hwnd, &paint);
+      if (dc != nullptr) {
+        const std::wstring& text = self->placeholder_text();
+        if (!text.empty()) {
+          RECT client{};
+          if (GetClientRect(hwnd, &client) != 0) {
+            SetBkMode(dc, TRANSPARENT);
+            DrawTextW(dc, text.c_str(), -1, &client,
+                      DT_CENTER | DT_VCENTER | DT_WORDBREAK | DT_NOPREFIX);
+          }
+        }
+        EndPaint(hwnd, &paint);
+      }
+      return 0;
+    }
     case WM_GETMINMAXINFO: {
       // Wave 3, item 6: the minimum is a CLIENT minimum — the track
       // size is the window rect AdjustWindowRectExForDpi computes from
@@ -843,6 +863,17 @@ window::~window() {
 // ---------------------------------------------------------------------------
 // Visibility + message loop
 // ---------------------------------------------------------------------------
+
+void window::set_placeholder_text(std::wstring text) {
+  placeholder_text_ = std::move(text);
+  if (handle_ != nullptr) {
+    InvalidateRect(static_cast<HWND>(handle_), nullptr, TRUE);
+  }
+}
+
+const std::wstring& window::placeholder_text() const noexcept {
+  return placeholder_text_;
+}
 
 void window::show() {
   if (handle_ == nullptr) {

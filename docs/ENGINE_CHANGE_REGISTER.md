@@ -149,6 +149,7 @@
 
 | REG-217 | 2026-12-11 | PR (`feat/timeline-evaluation`) | interchange | pure deterministic `evaluate_timeline()` in `engine/qcore-interchange` (O(T+C) time, O(A) space, single vector allocation, half-open boundaries, skips zero/negative-length clips, stable overlapping track order); added optional `track::id` (`std::string`, default empty) at end of `struct track` without changing tick representation or serialization; model carries no clip speed/retime field so none was invented; 12 portable unit/boundary/property tests in `InterchangeEvaluator`; counts 1172/1631/1629 to 1184/1643/1641. |
 | REG-218 | 2026-12-11 | PR (`feat/ffmpeg-dependency`) | codec | ORDER: FFmpeg as a pinned vcpkg dependency with the GPL feature the owner chose, and `qcore-codec`, the Windows codec module that links it; no manual download step. Counts: Windows +3, Linux unchanged. |
+| REG-219 | 2026-12-12 | PR (`fix/startup-degradation`) | host | A WebView2 startup failure degrades instead of exiting: `lifecycle_state::degraded`, `on_startup_failed` records the verdict and keeps the loop running, a native start screen in the host window, `host::startup_status_snapshot()`; the startup deadline becomes one constant (`kDefaultStartupDeadline`, 120 s) shared by host and adapter options, sized from the measured 4 s-26.4 s cold-start spread; tests require running-or-degraded and the degradation path is proven deliberately. Counts unchanged. |
 | REG-227 | 2026-12-12 | PR (`fix/ci-vcpkg-cache`) | ci | `prod-worker` restores the vcpkg binary cache: it was the only job that builds through vcpkg without the restore step, so every matrix rebuilt FFmpeg and the other ports from source in that job. Counts unchanged. |
 ---
 
@@ -160,6 +161,16 @@
 - Track 2, M1 through M6: building Movie Draft.
 
 Track 2 does not start until track 1 closes, and no phase carries work from both.
+
+**macOS is deferred out of v1** (owner decision, 2026-12-12 04:10). Windows only until the engine and Movie Draft actually work, produce and export; the macOS question reopens after that. In the plan above that means:
+
+- Metal is out of E3. The RHI is D3D12 only.
+- CoreAudio is out of E2. E2 closes on 4K at 60 with synchronised audio on Windows.
+- VideoToolbox is out of the E5 export path.
+- M6 final tuning is Windows only.
+- Module boundaries stay platform-neutral: no platform code inside the engine or the UI, and the header-hygiene gate stays. The door stays open at no cost now, which is the point of doing it this way.
+- The two Linux CI legs stay. They are not a target and nothing ships from them; they exist to catch platform code leaking into the engine before it reaches Windows. Linux in the matrix is not a shipping target and must not be read as one.
+
 
 **E0 queue, in order, with the register id each step lands under:**
 
@@ -177,7 +188,6 @@ Track 2 does not start until track 1 closes, and no phase carries work from both
 E0.6 is the frame_pool race and nothing else: it was written as two pieces of work in an earlier draft and the owner corrected it. E0.6 and E0.8 carry no id yet; each takes one at its own PR.
 
 PR #187 and PR #188 still carry REG-219 on their branches from before this map. #187 becomes REG-220 and #188 becomes REG-228 when each rebases onto `main`; until then the numbers in the table are the ones the register will hold, not the ones those branches show.
-
 
 ---
 
@@ -2029,6 +2039,23 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Constants**: FFmpeg `9.1` as the baseline `ba33ef1a` defines it; features `gpl` plus the port defaults; no other knobs, no local build flags. Deliberately no `overrides` entry: an override makes vcpkg resolve the version through the git versions database, and the CI checks the vcpkg submodule out shallow, so `git read-tree` fails with "failed to unpack tree object" (run 48863803607). The baseline pins the same version without that resolution.
 - **Verification**: two gtest cases on the Windows legs assert `av_version_info()` is non-empty, `LIBAVCODEC_VERSION_MAJOR > 0`, and that `avutil_license()` names the GPL - the licence decision is checked, not assumed. The MSVC PDB test is registered with the module. Count gates must read 1646/1646/1646/1646 Windows and 1644 asan with Linux at 1184.
 - **Revert**: revert the merge commit; `vcpkg.json` drops the dependency and the module directory goes with it, leaving counts back at 1643/1641/1184.
+
+### REG-219 · host: a startup failure degrades, and the deadline stops bounding a cold start
+
+- **Date**: 2026-12-12.
+- **PR/commit**: PR (`fix/startup-degradation`), branched from `main` at `a49ab8c`.
+- **What changed**:
+  - `lifecycle_state::degraded` (`lifecycle.hpp`): the host is alive, its loop runs, the web layer is not there. Transitions added: `created -> degraded`, `starting -> degraded`, `degraded -> shutting_down`; `lifecycle_state_name` gains `"degraded"`.
+  - `host.cpp`'s `on_startup_failed` records the failure and moves to `degraded` instead of posting `WM_QUIT`; `run()` enters the loop for `degraded` as it does for `running`, and `request_shutdown()` / `perform_shutdown()` accept it, so a degraded host closes cleanly with `kExitClean`.
+  - `window`: `set_placeholder_text()` plus a `WM_PAINT` branch that draws it. The degraded screen leads with a plain sentence; the hop report is reachable through `host::startup_status_snapshot()` and the support bundle rather than being the first thing a user reads. A missing or too-old Runtime gets its own sentence, because it is the one startup failure a person can act on.
+  - `host::startup_status_snapshot()` returns `{state, progress, failure_message}`.
+  - One deadline, deliberately: `kDefaultStartupDeadline` (120 s) is declared once in `webview.hpp` and defaulted into both `host_options::startup_deadline` and `webview_options::startup_deadline`. The literal `20000` is gone from both headers - it was two values that had to agree, which is how they drift.
+  - Tests: `host_test_wait.hpp` gains a `degraded` outcome; the nine startup waits in `test_host_activation.cpp` and `test_host_identity.cpp` treat running-or-degraded as success and fail only on `failed`/`timed_out`; `HostLifecycleWin32.StalledStartupFailsAtDeadlineNamingTheHop` becomes `StalledStartupDegradesInsteadOfExiting` and asserts the degraded state, a live host, the hop-naming verdict, and a clean shutdown.
+- **Why**: a cold WebView2 controller creation measured 19.6 s (run 48897236076) and 25.9 s (run 48863195940) against a 20 s deadline, so the host refused to start and the process exited - an app that will not open on a slow or loaded machine. It also contradicted the rule that the web layer must never be able to stop the editor from opening. 120 s is 4.5x the worst measured start: a machine twice as slow as our slowest runner still opens, and a real hang is still caught.
+- **Files**: `engine/qcore-host/include/qcore/host/{lifecycle,host,webview,window}.hpp`, `engine/qcore-host/src/{lifecycle,host,window}.cpp`, `engine/qcore-host/tests/{host_test_wait.hpp,test_host_activation.cpp,test_host_identity.cpp,test_host_lifecycle.cpp}`, `docs/ENGINE_API.md`, this register.
+- **Constants**: `kDefaultStartupDeadline` 120000 ms (was 20000, declared twice); zero still disables; teardown watchdog unchanged at 15 s. `kExitStartupFailure` and `kExitRuntimeMissing` now cover only `host::create()` failures; an async startup failure, including a missing Runtime, degrades instead of exiting.
+- **Verification**: `StalledStartupDegradesInsteadOfExiting` drives `stall_environment_for_test` at a 2 s deadline and asserts the degraded state, `elapsed_ms >= 1985`, the hop-naming message, a still-running host and a clean shutdown; the lifecycle table test covers every state pair including `degraded`; the nine startup waits accept running-or-degraded and still fail with the hop report when the host dies. Counts unchanged because no test is added - one is rewritten. The cost, stated rather than hidden: the Windows suites no longer prove the web surface actually came up, so a genuine "web never loads" regression reads as a degraded pass instead of a red. What keeps it honest is the 120 s deadline at 4.5x the worst measured start and the deliberate stall test above.
+- **Revert**: revert the merge commit; the deadline returns to 20 s in both headers, startup failure returns to `kExitStartupFailure`, and the test returns to asserting the exit code.
 
 ### REG-227 · ci: prod-worker restores the vcpkg binary cache
 
