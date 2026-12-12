@@ -2,10 +2,11 @@
 # audio, decoding inside the worker process (never the UI thread).
 #
 # Item 1 of the codec plan is the dependency: FFmpeg comes from vcpkg at the
-# pinned baseline in vcpkg.json, with the GPL feature the owner chose, so there
-# is no manual download step and no unpinned source. This module is added only
-# on Windows, beside qcore-host, because the worker that will host decoding is
-# Windows-only and the vcpkg dependency is declared for Windows.
+# pinned baseline in vcpkg.json with the LGPL-only feature list the owner chose
+# on 2026-12-12, so there is no manual download step and no unpinned source.
+# This module is added only on Windows, beside qcore-host, because the worker
+# that will host decoding is Windows-only and the vcpkg dependency is declared
+# for Windows.
 #
 # The decode surface arrives in item 2; what is here now proves the link.
 find_package(FFMPEG REQUIRED)
@@ -49,6 +50,12 @@ if(QASSIMZ_BUILD_TESTS)
     GTest::gtest
     GTest::gtest_main
   )
+  if(WIN32)
+    # EnumProcessModules: the test proves FFmpeg is a loaded module and not
+    # code inside the executable, which is the half of the LGPL position that
+    # can be checked at run time.
+    target_link_libraries(qcore-codec-tests PRIVATE Psapi)
+  endif()
   qassimz_configure_test_target(qcore-codec-tests)
 
   include(GoogleTest)
