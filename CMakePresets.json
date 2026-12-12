@@ -215,6 +215,13 @@
       "output": {
         "outputOnFailure": true
       }
+    },
+    {
+      "name": "linux-gcc-tsan",
+      "configurePreset": "linux-gcc-tsan",
+      "output": {
+        "outputOnFailure": true
+      }
     }
   ],
   "version": 6
