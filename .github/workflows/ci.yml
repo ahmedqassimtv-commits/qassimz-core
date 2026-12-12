@@ -66,7 +66,8 @@ jobs:
   build-test:
     name: build+test (${{ matrix.preset }})
     runs-on: windows-2025
-    timeout-minutes: 30
+    # 30 -> 50: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -298,7 +299,8 @@ jobs:
   build-test-linux:
     name: build+test-linux (${{ matrix.preset }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 20 -> 35: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -414,7 +416,8 @@ jobs:
   static-analysis-tidy:
     name: static-analysis (clang-tidy shard ${{ matrix.shard }})
     runs-on: windows-2025
-    timeout-minutes: 25
+    # 25 -> 40: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -554,7 +557,8 @@ jobs:
   static-analysis-analyze:
     name: static-analysis (MSVC /analyze)
     runs-on: windows-2025
-    timeout-minutes: 25
+    # 25 -> 40: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 40
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -671,7 +675,8 @@ jobs:
     # The dump, report, PDB and manifest are uploaded as an artifact.
     name: crash-test (release, no ASan)
     runs-on: windows-2025
-    timeout-minutes: 20
+    # 20 -> 30: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 30
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -766,7 +771,8 @@ jobs:
   unsigned-worker-debug:
     name: unsigned-worker override (windows-msvc-debug)
     runs-on: windows-2025
-    timeout-minutes: 25
+    # 25 -> 40: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 40
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
