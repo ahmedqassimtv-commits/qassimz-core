@@ -5,6 +5,10 @@
       "name": "windows-msvc-debug"
     },
     {
+      "configurePreset": "windows-msvc-relwithdebinfo",
+      "name": "windows-msvc-relwithdebinfo"
+    },
+    {
       "configurePreset": "windows-msvc-release",
       "name": "windows-msvc-release"
     },
@@ -60,6 +64,14 @@
       "displayName": "Windows MSVC Debug",
       "inherits": "windows-base",
       "name": "windows-msvc-debug"
+    },
+    {
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      },
+      "displayName": "Windows MSVC RelWithDebInfo (daily default; /MD, consumes skia-win-x64-release)",
+      "inherits": "windows-base",
+      "name": "windows-msvc-relwithdebinfo"
     },
     {
       "cacheVariables": {
@@ -142,6 +154,13 @@
     {
       "configurePreset": "windows-msvc-release",
       "name": "windows-msvc-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "configurePreset": "windows-msvc-relwithdebinfo",
+      "name": "windows-msvc-relwithdebinfo",
       "output": {
         "outputOnFailure": true
       }

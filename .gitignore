@@ -1,5 +1,8 @@
 # Build outputs
 build/
+# ...except the documentation group that covers the build, which is a
+# directory named build on purpose (docs/README.md indexes it).
+!docs/build/
 out/
 vcpkg_installed/
 .vcpkg-binary-cache/
@@ -29,6 +32,10 @@ Release/
 *.ilk
 *.exp
 *.idb
+
+# Phase 1.5: unpacked Skia artifacts. Fetched from the skia-pin-* release or
+# built by .github/workflows/build-skia.yml; never committed.
+third_party/skia-artifacts/
 
 # Python bytecode: the gate scripts are run directly from the tree
 __pycache__/

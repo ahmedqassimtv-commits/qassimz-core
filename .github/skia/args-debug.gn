@@ -1,0 +1,43 @@
+# GN arguments for skia-win-x64-debug (is_debug=true, /MDd,
+# _ITERATOR_DEBUG_LEVEL=2).
+#
+# Same list as args-release.gn with one difference, and the difference is forced
+# by Skia itself rather than chosen here:
+#
+#   is_official_build = false
+#
+# gn/BUILDCONFIG.gn at the pinned commit declares is_debug = !is_official_build
+# and then asserts assert(!(is_debug && is_official_build)). The same assert is
+# present back to chrome/m90, so no Skia commit accepts an official build that
+# is also a debug build. A debug artifact therefore cannot keep
+# is_official_build = true; the stack notes' "same settings, configuration
+# differs" holds for everything that decides the CRT, the STL level and the
+# system libraries, which is what the link smoke checks, and not for
+# is_official_build.
+#
+# Everything else is identical on purpose: same commit, same system-library
+# decisions, same backend set.
+# See docs/build/configuration-matrix.md.
+
+is_official_build = false
+is_debug = true
+
+skia_enable_ganesh = true
+
+skia_use_icu = true
+skia_use_harfbuzz = true
+skia_use_freetype = true
+
+skia_use_system_icu = true
+skia_use_system_harfbuzz = true
+skia_use_system_freetype2 = true
+skia_use_system_libpng = true
+skia_use_system_zlib = true
+skia_use_system_expat = true
+
+skia_use_dawn = false
+skia_enable_skparagraph = false
+
+skia_use_direct3d = true
+skia_use_vulkan = true
+skia_use_gl = false

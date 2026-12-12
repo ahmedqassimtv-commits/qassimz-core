@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Skia pin gate (Phase 1.5, notes section 4 gate 6).
+
+The Skia commit is written in two places: env SKIA_COMMIT in
+.github/workflows/build-skia.yml (what gets built) and QASSIMZ_SKIA_COMMIT in
+cmake/SkiaImported.cmake (what gets imported). This gate fails when they
+disagree, when either is not a full commit hash, and when the checked-in GN
+argument files drift from the pinned decision set.
+
+What it checks:
+  1. the two pins are identical full 40-character commit hashes
+  2. .github/skia/args-release.gn and args-debug.gn exist and declare every
+     mandated argument with its mandated value
+  3. the two argument files differ only in is_debug and is_official_build
+     (the release artifact is an official build; the debug artifact cannot be,
+     because Skia asserts !(is_debug && is_official_build) - see the header of
+     args-debug.gn)
+  4. the workflow still builds and publishes both artifacts under the
+     skia-pin-<commit> release tag
+
+Exit codes: 0 pass, 1 violation, 2 usage or IO error.
+"""
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+WORKFLOW = Path(".github/workflows/build-skia.yml")
+IMPORT_MODULE = Path("cmake/SkiaImported.cmake")
+ARGS_FILES = {
+    "release": Path(".github/skia/args-release.gn"),
+    "debug": Path(".github/skia/args-debug.gn"),
+}
+
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+
+# The decision set from the stack notes (section 1.2), verbatim.
+MANDATED_FROM_NOTES = {
+    "skia_use_icu": "true",
+    "skia_use_harfbuzz": "true",
+    "skia_use_freetype": "true",
+    "skia_use_system_icu": "true",
+    "skia_use_system_harfbuzz": "true",
+    "skia_use_system_freetype2": "true",
+    "skia_use_system_libpng": "true",
+    "skia_use_system_zlib": "true",
+    "skia_use_system_expat": "true",
+    "skia_use_dawn": "false",
+    "skia_enable_skparagraph": "false",
+    "skia_use_direct3d": "true",
+    "skia_use_vulkan": "true",
+    "skia_use_gl": "false",
+}
+
+# Pinned here rather than in the notes' argument list, because the notes' decision
+# table says Ganesh and both GPU arguments are gated on it being on.
+PINNED_EXTRA = {
+    "skia_enable_ganesh": "true",
+}
+
+# is_debug and is_official_build are the only values that differ between the two
+# artifacts.
+PER_LEG = {
+    "release": {"is_debug": "false", "is_official_build": "true"},
+    "debug": {"is_debug": "true", "is_official_build": "false"},
+}
+
+EXPECTED_ARTIFACTS = ("skia-win-x64-release", "skia-win-x64-debug")
+
+
+def read(path):
+    full = REPO_ROOT / path
+    if not full.is_file():
+        raise SystemExit(f"check_skia_pin: missing file: {path}")
+    return full.read_text(encoding="utf-8")
+
+
+def parse_gn_args(text):
+    args = {}
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if "=" not in line:
+            print(f"  unparsable GN argument line: {raw!r}")
+            continue
+        key, value = line.split("=", 1)
+        args[key.strip()] = value.strip()
+    return args
+
+
+def check_pins():
+    problems = []
+    workflow = read(WORKFLOW)
+    module = read(IMPORT_MODULE)
+
+    workflow_pin = None
+    for line in workflow.splitlines():
+        match = re.match(r"^\s*SKIA_COMMIT:\s*(\S+)\s*$", line)
+        if match:
+            workflow_pin = match.group(1).strip("'\"")
+            break
+    if workflow_pin is None:
+        problems.append(f"{WORKFLOW}: no 'SKIA_COMMIT: <sha>' line under env")
+        workflow_pin = "<absent>"
+
+    module_pin = None
+    match = re.search(
+        r"set\(\s*QASSIMZ_SKIA_COMMIT\s+\"([0-9a-fA-F]+)\"", module)
+    if match:
+        module_pin = match.group(1)
+    else:
+        problems.append(f"{IMPORT_MODULE}: no set(QASSIMZ_SKIA_COMMIT \"<sha>\") line")
+        module_pin = "<absent>"
+
+    for label, value in (("workflow", workflow_pin), ("cmake", module_pin)):
+        if value not in ("<absent>",) and not COMMIT_RE.match(value):
+            problems.append(
+                f"{label} pin {value!r} is not a full 40-character lowercase commit hash")
+
+    if workflow_pin != module_pin:
+        problems.append(
+            "the pin disagrees between the workflow and the CMake import module:\n"
+            f"    {WORKFLOW}: {workflow_pin}\n"
+            f"    {IMPORT_MODULE}: {module_pin}\n"
+            "    a bump changes both files in one commit")
+
+    if workflow_pin not in ("<absent>",) and "skia-pin-" not in workflow:
+        problems.append(f"{WORKFLOW}: no skia-pin-<commit> release tag")
+    for artifact in EXPECTED_ARTIFACTS:
+        if artifact not in workflow:
+            problems.append(f"{WORKFLOW}: does not mention the {artifact} artifact")
+
+    return problems, workflow_pin
+
+
+def check_args():
+    problems = []
+    parsed = {}
+    for leg, path in ARGS_FILES.items():
+        if not (REPO_ROOT / path).is_file():
+            problems.append(f"missing GN argument file: {path}")
+            continue
+        parsed[leg] = parse_gn_args(read(path))
+
+    for leg, args in parsed.items():
+        for key, expected in list(MANDATED_FROM_NOTES.items()) + list(PINNED_EXTRA.items()):
+            if key not in args:
+                problems.append(f"{ARGS_FILES[leg]}: missing argument {key} = {expected}")
+            elif args[key] != expected:
+                problems.append(
+                    f"{ARGS_FILES[leg]}: {key} = {args[key]}, the pinned value is {expected}")
+        for key, expected in PER_LEG[leg].items():
+            if args.get(key) != expected:
+                problems.append(
+                    f"{ARGS_FILES[leg]}: {key} = {args.get(key)}, expected {expected} "
+                    f"for the {leg} artifact")
+
+    if len(parsed) == 2:
+        release, debug = parsed["release"], parsed["debug"]
+        for key in sorted(set(release) | set(debug)):
+            if key in PER_LEG["release"] or key in PER_LEG["debug"]:
+                continue
+            if release.get(key) != debug.get(key):
+                problems.append(
+                    f"the two artifacts differ on {key} "
+                    f"(release {release.get(key)!r}, debug {debug.get(key)!r}); only "
+                    "is_debug and is_official_build may differ between them")
+
+    return problems
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--quiet", action="store_true", help="print only failures")
+    args = parser.parse_args()
+
+    problems, pin = check_pins()
+    problems += check_args()
+
+    if problems:
+        for problem in problems:
+            print(f"check_skia_pin: {problem}")
+        return 1
+    if not args.quiet:
+        print(
+            "check_skia_pin: OK "
+            f"(pin {pin} in both places; "
+            f"{len(MANDATED_FROM_NOTES)} mandated GN arguments plus "
+            f"{len(PINNED_EXTRA)} pinned extra in both argument files; "
+            "both artifacts published)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
