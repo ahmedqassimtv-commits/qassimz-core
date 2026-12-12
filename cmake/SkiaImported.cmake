@@ -127,15 +127,32 @@ function(_qassimz_skia_import_target target artifact)
   if(TARGET ${target})
     return()
   endif()
+  if(NOT IS_DIRECTORY "${_dir}/include")
+    _qassimz_skia_missing_artifact("${artifact}" "include/ is missing")
+  endif()
+
+  # Skia's own sources say #include "include/core/SkSurface.h", so the artifact
+  # root is an include directory as well as include/ itself. gen/ holds generated
+  # headers and exists only when the build generated some; an empty directory does
+  # not survive zip and extraction, so listing it unconditionally makes CMake
+  # reject the imported target ("includes non-existent path") for a build that
+  # generated nothing. A path that is not there is not an include path, so it is
+  # added only when the extracted artifact actually carries it. include/ is not
+  # guarded that way on purpose: it is populated unconditionally and its absence
+  # means a broken artifact, which should stop here rather than surface later as a
+  # missing header.
+  set(_qassimz_skia_includes "${_dir}" "${_dir}/include")
+  if(IS_DIRECTORY "${_dir}/gen")
+    list(APPEND _qassimz_skia_includes "${_dir}/gen")
+  endif()
+
   add_library(${target} STATIC IMPORTED)
   set_target_properties(${target} PROPERTIES
     IMPORTED_LOCATION "${_dir}/lib/skia.lib"
-    # Skia's own sources say #include "include/core/SkSurface.h", so the
-    # artifact root is an include directory as well as include/ itself.
-    INTERFACE_INCLUDE_DIRECTORIES "${_dir};${_dir}/include;${_dir}/gen"
+    INTERFACE_INCLUDE_DIRECTORIES "${_qassimz_skia_includes}"
     # SYSTEM as well: Skia's headers are not ours, and the /analyze and
     # clang-tidy configurations must not hold them to this tree's warning bar.
-    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_dir};${_dir}/include;${_dir}/gen")
+    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_qassimz_skia_includes}")
   message(STATUS "QassimzSkia: ${target} <- ${_dir}/lib/skia.lib (commit ${QASSIMZ_SKIA_COMMIT})")
 endfunction()
 
