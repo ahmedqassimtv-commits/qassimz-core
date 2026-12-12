@@ -110,9 +110,12 @@ struct tiff_strip {
       out.samples_per_pixel = rd16(entry + 8U);
     }
   }
-  out.bytes.assign(file.begin() + static_cast<std::ptrdiff_t>(strip_offset),
-                   file.begin() +
-                       static_cast<std::ptrdiff_t>(strip_offset + strip_length));
+  // Widen each offset before adding: a cast on the sum would do the addition
+  // in uint32_t and then widen it, which is what
+  // bugprone-misplaced-widening-cast rejects.
+  const auto strip_begin = static_cast<std::ptrdiff_t>(strip_offset);
+  const auto strip_end = strip_begin + static_cast<std::ptrdiff_t>(strip_length);
+  out.bytes.assign(file.begin() + strip_begin, file.begin() + strip_end);
   return out;
 }
 
