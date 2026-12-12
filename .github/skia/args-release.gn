@@ -86,3 +86,17 @@ skia_use_dng_sdk = false
 # and zlib are exercised through Skia (tests/skia_link_smoke.cpp:70), and
 # png_encode does not depend on png_decode (BUILD.gn:1330-1345).
 skia_use_libpng_encode = true
+
+# --- The C runtime ------------------------------------------------------------
+# The line at the top of this file said "/MD" and nothing set it, so the artifact
+# inherited cl.exe's default, the static CRT, and the first link of the smoke
+# proved it:
+#   libcpmt.lib(iosptrs.obj) : error LNK2038: mismatch detected for
+#   'RuntimeLibrary': value 'MT_StaticRelease' doesn't match value
+#   'MD_DynamicRelease' in skia_link_smoke.cpp.obj
+# Skia's gn passes no /M flag of its own: the MSVC toolchain line in
+# gn/toolchain/BUILD.gn only forwards {{cflags}}, and nothing in Skia's gn outside
+# third_party mentions /MT, /MD or MultiThreaded. So the artifact was never
+# choosing the static CRT, it was inheriting it; passing the flag explicitly is
+# the whole fix. Pinned per leg in check_skia_pin.py so it cannot drift back.
+extra_cflags += [ "/MD" ]

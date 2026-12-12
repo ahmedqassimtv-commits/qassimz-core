@@ -12,7 +12,8 @@ What it checks:
   2. .github/skia/args-release.gn and args-debug.gn exist and declare every
      mandated argument with its mandated value, including the codec set and the
      compiler define that has to ride in extra_cflags
-  3. the two argument files differ only in is_debug and is_official_build
+  3. the two argument files differ only in is_debug, is_official_build and the
+     C runtime flag each one passes
      (the release artifact is an official build; the debug artifact cannot be,
      because Skia asserts !(is_debug && is_official_build) - see the header of
      args-debug.gn)
@@ -99,6 +100,16 @@ PER_LEG = {
     "debug": {"is_debug": "true", "is_official_build": "false"},
 }
 
+# The C runtime each artifact is compiled against. Skia's gn passes no /M flag of
+# its own (gn/toolchain/BUILD.gn only forwards {{cflags}}), so without these the
+# artifacts inherit cl.exe's default, the static CRT, and then refuse to link
+# against a /MD consumer with LNK2038 RuntimeLibrary. Per leg, because the debug
+# artifact is consumed by a /MDd build.
+PER_LEG_CRT = {
+    "release": "/MD",
+    "debug": "/MDd",
+}
+
 EXPECTED_ARTIFACTS = ("skia-win-x64-release", "skia-win-x64-debug")
 
 
@@ -119,7 +130,15 @@ def parse_gn_args(text):
             print(f"  unparsable GN argument line: {raw!r}")
             continue
         key, value = line.split("=", 1)
-        args[key.strip()] = value.strip()
+        key = key.strip()
+        value = value.strip()
+        # `x += [ ... ]` appends to the list already assigned, so a later append
+        # must not hide an earlier assignment: keep one entry per argument name.
+        if key.endswith("+"):
+            key = key[:-1].strip()
+            args[key] = (args.get(key, "") + " " + value).strip()
+            continue
+        args[key] = value
     return args
 
 
@@ -198,11 +217,26 @@ def check_args():
                     f"{ARGS_FILES[leg]}: extra_cflags does not carry -D{define}; "
                     "without it Skia's FreeType host includes <dlfcn.h>, which does "
                     "not exist on Windows")
+        flags = set(re.findall(r"/[A-Za-z0-9_-]+", cflags))
+        wanted_crt = PER_LEG_CRT[leg]
+        if wanted_crt not in flags:
+            problems.append(
+                f"{ARGS_FILES[leg]}: extra_cflags does not pass {wanted_crt}; without "
+                "it the artifact inherits cl.exe's default static CRT and cannot link "
+                "against a /MD consumer (LNK2038 RuntimeLibrary)")
+        for other_crt in sorted(set(PER_LEG_CRT.values()) - {wanted_crt} & flags):
+            problems.append(
+                f"{ARGS_FILES[leg]}: extra_cflags passes {other_crt}, which is the "
+                "other artifact's C runtime")
 
     if len(parsed) == 2:
         release, debug = parsed["release"], parsed["debug"]
         for key in sorted(set(release) | set(debug)):
             if key in PER_LEG["release"] or key in PER_LEG["debug"]:
+                continue
+            # extra_cflags carries the per-leg CRT flag (PER_LEG_CRT), so it is
+            # expected to differ; every other argument must match.
+            if key == "extra_cflags":
                 continue
             if release.get(key) != debug.get(key):
                 problems.append(
@@ -234,6 +268,7 @@ def main():
             f"{len(PINNED_EXTRA)} pinned extra and "
             f"{len(PINNED_CODECS)} pinned codec arguments in both argument files; "
             f"{len(REQUIRED_CFLAG_DEFINES)} required compiler define in extra_cflags; "
+            f"CRT {PER_LEG_CRT['release']} on release and {PER_LEG_CRT['debug']} on debug; "
             "both artifacts published)")
     return 0
 
