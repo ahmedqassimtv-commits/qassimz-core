@@ -10,8 +10,8 @@ argument files drift from the pinned decision set.
 What it checks:
   1. the two pins are identical full 40-character commit hashes
   2. .github/skia/args-release.gn and args-debug.gn exist and declare every
-     mandated argument with its mandated value, including the compiler define
-     that has to ride in extra_cflags
+     mandated argument with its mandated value, including the codec set and the
+     compiler define that has to ride in extra_cflags
   3. the two argument files differ only in is_debug and is_official_build
      (the release artifact is an official build; the debug artifact cannot be,
      because Skia asserts !(is_debug && is_official_build) - see the header of
@@ -60,6 +60,25 @@ MANDATED_FROM_NOTES = {
 # table says Ganesh and both GPU arguments are gated on it being on.
 PINNED_EXTRA = {
     "skia_enable_ganesh": "true",
+}
+
+# The codec set. Nothing in this tree decodes through Skia: qcore-image has its own
+# decoders and qcore-codec decodes through FFmpeg, and the only Skia consumer is
+# tests/skia_link_smoke.cpp, which encodes a PNG so the system libpng and zlib are
+# exercised through Skia. So every decoder is off, the encoders we do not use are
+# off, and the PNG encoder is on. These are decisions, not defaults: at the pinned
+# commit every one of them is true except skia_use_dng_sdk, which is derived from
+# the jpeg flag and zlib (gn/skia.gni:185) and is stated so a later flip of the
+# jpeg flag cannot bring the DNG SDK back silently.
+PINNED_CODECS = {
+    "skia_use_libjpeg_turbo_decode": "false",
+    "skia_use_libjpeg_turbo_encode": "false",
+    "skia_use_libpng_decode": "false",
+    "skia_use_libpng_encode": "true",
+    "skia_use_libwebp_decode": "false",
+    "skia_use_libwebp_encode": "false",
+    "skia_use_wuffs": "false",
+    "skia_use_dng_sdk": "false",
 }
 
 # Compiler defines that are not GN arguments of their own, so they have to ride in
@@ -159,7 +178,9 @@ def check_args():
         parsed[leg] = parse_gn_args(read(path))
 
     for leg, args in parsed.items():
-        for key, expected in list(MANDATED_FROM_NOTES.items()) + list(PINNED_EXTRA.items()):
+        for key, expected in (list(MANDATED_FROM_NOTES.items()) +
+                              list(PINNED_EXTRA.items()) +
+                              list(PINNED_CODECS.items())):
             if key not in args:
                 problems.append(f"{ARGS_FILES[leg]}: missing argument {key} = {expected}")
             elif args[key] != expected:
@@ -210,7 +231,8 @@ def main():
             "check_skia_pin: OK "
             f"(pin {pin} in both places; "
             f"{len(MANDATED_FROM_NOTES)} mandated GN arguments plus "
-            f"{len(PINNED_EXTRA)} pinned extra in both argument files; "
+            f"{len(PINNED_EXTRA)} pinned extra and "
+            f"{len(PINNED_CODECS)} pinned codec arguments in both argument files; "
             f"{len(REQUIRED_CFLAG_DEFINES)} required compiler define in extra_cflags; "
             "both artifacts published)")
     return 0
