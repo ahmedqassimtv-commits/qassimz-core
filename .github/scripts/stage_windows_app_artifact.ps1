@@ -12,15 +12,119 @@
 
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory)][string]$BuildDir,
-  [Parameter(Mandatory)][string]$StageDir,
+  # Not mandatory so that -SelfTest can run without a build: the self-test
+  # proves the FFmpeg check fires, and a check nobody has seen fire is a claim
+  # about a regex rather than a control.
+  [string]$BuildDir,
+  [string]$StageDir,
   # Which app to stage, relative to the build directory. Defaults keep the
   # original FontDraft call sites working unchanged.
   [string]$AppDir = 'apps/fontdraft',
-  [string]$ExeName = 'fontdraft.exe'
+  [string]$ExeName = 'fontdraft.exe',
+  [switch]$SelfTest
 )
 
 $ErrorActionPreference = 'Stop'
+
+# --- FFmpeg must travel as separate, replaceable DLLs -----------------------
+# The engine links FFmpeg under the LGPL (docs/LICENCE-NOTES.md section 4), and
+# the LGPL permits a closed-source binary only while the libraries stay dynamic
+# and replaceable: a compatible build has to be droppable in their place. A
+# static link puts FFmpeg's code inside our executable, where it cannot be
+# replaced and where the licence of the whole binary changes.
+#
+# The check itself is Test-FfmpegLicence below, which takes an import list and
+# an executable's bytes so that -SelfTest can prove each outcome on a real
+# filesystem without a Windows build: the static-link case, the dynamic case
+# with the DLL staged, and the dynamic case with the DLL missing.
+$ffmpegImportPattern = '^av(codec|format|util|filter|device)|^sw(scale|resample)'
+$ffmpegMarkerPattern = 'Lav[cfuid][0-9]+\.[0-9]+'
+
+# Latin-1 round-trips every byte, so a marker is found wherever it sits in the
+# file. ReadAllBytes rather than Get-Content: an executable is not text.
+function Read-ExecutableText {
+  param([Parameter(Mandatory)][string]$Path)
+  return [System.Text.Encoding]::GetEncoding(28591).GetString(
+    [System.IO.File]::ReadAllBytes($Path))
+}
+
+function Test-FfmpegLicence {
+  param(
+    [Parameter(Mandatory)][string]$Name,
+    [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Imports,
+    [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+    [AllowEmptyCollection()][string[]]$Staged = @()
+  )
+  $avImports = @($Imports | Where-Object { $_ -match $script:ffmpegImportPattern })
+  $markers = @([regex]::Matches($Text, $script:ffmpegMarkerPattern) |
+    ForEach-Object { $_.Value } | Sort-Object -Unique)
+  if ($markers.Count -gt 0 -and $avImports.Count -eq 0) {
+    return [pscustomobject]@{
+      Name = $Name
+      Status = 'static-link'
+      AvDlls = @()
+      Markers = $markers
+      Detail = ("$Name contains FFmpeg's own version markers (" + ($markers -join ', ') + ") and imports no FFmpeg DLL, so FFmpeg is statically linked into it. The engine links FFmpeg under the LGPL, which needs the libraries to travel as separate, replaceable DLLs: a static link puts them inside our binary and changes the licence of the whole binary. See docs/LICENCE-NOTES.md section 4.")
+    }
+  }
+  $missing = @($avImports | Where-Object { $Staged -notcontains $_ })
+  if ($missing.Count -gt 0) {
+    return [pscustomobject]@{
+      Name = $Name
+      Status = 'missing-dll'
+      AvDlls = $avImports
+      Markers = $markers
+      Detail = ("$Name imports " + ($missing -join ', ') + " and the artifact does not contain it; LGPL replaceability needs the DLL to travel beside the executable")
+    }
+  }
+  return [pscustomobject]@{
+    Name = $Name
+    Status = 'ok'
+    AvDlls = $avImports
+    Markers = $markers
+    Detail = ("$Name imports $($avImports.Count) FFmpeg DLL(s) and carries $($markers.Count) FFmpeg version marker(s)")
+  }
+}
+
+function Invoke-FfmpegSelfTest {
+  # Each case is a real file on disk, read back through the same byte path the
+  # gate uses, so the encoding and the regex are exercised and not just the
+  # branching.
+  $root = Join-Path ([System.IO.Path]::GetTempPath()) ("ffmpeg-licence-selftest-" + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $root | Out-Null
+  $cases = @(
+    @{ Name = 'static link (markers, no av* import)'; File = 'static.exe'; Bytes = "MZ....Lavc62.11.100....Lavf62.11.100...."; Imports = @('kernel32.dll'); Staged = @(); Expect = 'static-link' },
+    @{ Name = 'dynamic link, DLL staged';             File = 'dynamic.exe'; Bytes = "MZ....no markers here....";         Imports = @('kernel32.dll', 'avcodec-62.dll'); Staged = @('avcodec-62.dll'); Expect = 'ok' },
+    @{ Name = 'dynamic link, DLL missing';             File = 'missing.exe'; Bytes = "MZ....no markers here....";         Imports = @('kernel32.dll', 'avcodec-62.dll'); Staged = @(); Expect = 'missing-dll' },
+    @{ Name = 'no FFmpeg at all';                      File = 'clean.exe';   Bytes = "MZ....nothing to see....";          Imports = @('kernel32.dll'); Staged = @(); Expect = 'ok' }
+  )
+  $failures = 0
+  try {
+    foreach ($case in $cases) {
+      $path = Join-Path $root $case.File
+      [System.IO.File]::WriteAllBytes($path, [System.Text.Encoding]::GetEncoding(28591).GetBytes($case.Bytes))
+      $text = Read-ExecutableText -Path $path
+      $result = Test-FfmpegLicence -Name $case.Name -Imports $case.Imports -Text $text -Staged $case.Staged
+      $ok = $result.Status -eq $case.Expect
+      if (-not $ok) { $failures++ }
+      $label = if ($ok) { 'ok  ' } else { 'FAIL' }
+      Write-Host ("self-test {0} {1}: expected {2}, got {3}" -f $label, $case.Name, $case.Expect, $result.Status)
+    }
+  } finally {
+    Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+  }
+  Write-Host ("self-test: {0} failure(s)" -f $failures)
+  if ($failures -gt 0) { return 1 }
+  return 0
+}
+
+if ($SelfTest) {
+  exit (Invoke-FfmpegSelfTest)
+}
+
+if ([string]::IsNullOrEmpty($BuildDir) -or [string]::IsNullOrEmpty($StageDir)) {
+  throw "-BuildDir and -StageDir are required unless -SelfTest is given"
+}
 
 $appDir = Join-Path $BuildDir $AppDir
 $exe = Join-Path $appDir $ExeName
@@ -114,50 +218,24 @@ if ($missing.Count -gt 0) {
   throw ("$ExeName imports DLLs that are not in the artifact: " + ($missing -join ', '))
 }
 
-# --- FFmpeg must travel as separate, replaceable DLLs -----------------------
-# The engine links FFmpeg under the LGPL (docs/LICENCE-NOTES.md section 4), and
-# the LGPL permits a closed-source binary only while the libraries stay dynamic
-# and replaceable: a compatible build has to be droppable in their place. A
-# static link puts FFmpeg's code inside our executable, where it cannot be
-# replaced and where the licence of the whole binary changes.
-#
-# Two things are checked, and the second is the one that matters:
-#   1. every av* DLL the executable imports is in the artifact. The import walk
-#      above already copies it there; it is listed here so the property is
-#      visible in the log instead of inferred from "nothing failed".
-#   2. no FFmpeg code is inside the executable. FFmpeg's own version strings
-#      (Lavc62.11.100, Lavf62.11.100, ...) exist in any binary that contains it,
-#      so a marker in an executable that imports no av* DLL is a static link,
-#      and the job fails rather than shipping it.
-$ffmpegImportPattern = '^av(codec|format|util|filter|device)|^sw(scale|resample)'
-$ffmpegMarkerPattern = 'Lav[cfuid][0-9]+\.[0-9]+'
+# --- FFmpeg: the licence property, on the artifact we just built -----------
 $licenceTargets = @([pscustomobject]@{ Path = $exe; Name = $ExeName })
 $workerCandidate = Join-Path $BuildDir 'bin/qassimz-ipc-worker.exe'
 if (Test-Path $workerCandidate) {
   # The worker is a shipped binary too, and it is where decoding will live.
   $licenceTargets += [pscustomobject]@{ Path = $workerCandidate; Name = 'qassimz-ipc-worker.exe' }
 }
+$stagedNames = @(Get-ChildItem $StageDir -File | ForEach-Object { $_.Name.ToLowerInvariant() })
 $ffmpegDlls = @()
 foreach ($target in $licenceTargets) {
   $targetImports = (& dumpbin /dependents $target.Path) |
     Select-String -Pattern '^\s+([A-Za-z0-9_.\-]+\.dll)\s*$' |
     ForEach-Object { $_.Matches[0].Groups[1].Value.ToLowerInvariant() } |
     Sort-Object -Unique
-  $avImports = @($targetImports | Where-Object { $_ -match $ffmpegImportPattern })
-  $text = [System.Text.Encoding]::GetEncoding(28591).GetString(
-    [System.IO.File]::ReadAllBytes($target.Path))
-  $markers = @([regex]::Matches($text, $ffmpegMarkerPattern) |
-    ForEach-Object { $_.Value } | Sort-Object -Unique)
-  if ($markers.Count -gt 0 -and $avImports.Count -eq 0) {
-    throw ("$($target.Name) contains FFmpeg's own version markers (" + ($markers -join ', ') + ") and imports no FFmpeg DLL, so FFmpeg is statically linked into it. The engine links FFmpeg under the LGPL, which needs the libraries to travel as separate, replaceable DLLs: a static link puts them inside our binary and changes the licence of the whole binary. See docs/LICENCE-NOTES.md section 4.")
-  }
-  foreach ($name in $avImports) {
-    if (-not (Test-Path (Join-Path $StageDir $name))) {
-      throw ("$($target.Name) imports $name and it is not in the artifact; LGPL replaceability needs the DLL to travel beside the executable")
-    }
-    $ffmpegDlls += $name
-  }
-  Write-Host ("ffmpeg check: {0}: {1} FFmpeg import(s), {2} FFmpeg version marker(s)" -f $target.Name, $avImports.Count, $markers.Count)
+  $result = Test-FfmpegLicence -Name $target.Name -Imports @($targetImports) -Text (Read-ExecutableText -Path $target.Path) -Staged $stagedNames
+  if ($result.Status -ne 'ok') { throw $result.Detail }
+  $ffmpegDlls += $result.AvDlls
+  Write-Host ("ffmpeg check: " + $result.Detail)
 }
 if ($ffmpegDlls.Count -eq 0) {
   Write-Host "ffmpeg check: no shipped executable links FFmpeg yet, so no FFmpeg DLL travels with this artifact; the marker check above fails if one ever contains it instead"
