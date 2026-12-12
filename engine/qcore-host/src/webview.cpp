@@ -540,6 +540,7 @@ class webview_adapter : public webview {
       return void_error("navigate_to: URL is not valid UTF-8",
                         qcore::errors::kInvalidArgument);
     }
+    record_hop(startup_hop::navigation_requested);
     const HRESULT hr = core_->Navigate(wide.value().c_str());
     if (SUCCEEDED(hr)) {
       last_navigation_url_ = url;
@@ -714,6 +715,7 @@ class webview_adapter : public webview {
       // One-shot completion handler; `this` capture bounded as documented
       // in the file header.
       const auto alive = alive_;
+      record_hop(startup_hop::controller_requested);
       const HRESULT hr = environment_->CreateCoreWebView2Controller(
           parent_,
           Microsoft::WRL::Callback<
@@ -1831,7 +1833,7 @@ class webview_adapter : public webview {
   bool ready_signalled_ = false;
   std::chrono::steady_clock::time_point startup_started_at_{};
   std::chrono::steady_clock::time_point last_hop_at_{};
-  std::array<startup_hop_timing, 4> hops_{};
+  std::array<startup_hop_timing, 6> hops_{};
   startup_hop last_hop_ = startup_hop::none;
   // ORDER F: set when the deadline fires; the snapshot then reports
   // this elapsed, so verdict and report share one clock.

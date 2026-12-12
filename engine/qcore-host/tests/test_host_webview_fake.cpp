@@ -298,3 +298,36 @@ TEST(FakeWebview, SdkVersionIsPinned) {
 }
 
 }  // namespace
+
+// The startup hop vocabulary is what a stalled start reports, so the two request
+// hops are tested here rather than only observed in a log: a run that stalls
+// inside CreateCoreWebView2Controller has to be distinguishable from one whose
+// callback never came back, and that distinction lives in these names.
+TEST(StartupHop, RequestHopsAreNamedAndOrderedBetweenTheirCompletions) {
+  using qcore::host::startup_hop;
+  using qcore::host::startup_hop_name;
+  EXPECT_STREQ(startup_hop_name(startup_hop::controller_requested),
+               "controller requested");
+  EXPECT_STREQ(startup_hop_name(startup_hop::navigation_requested),
+               "navigation requested");
+  // The chain order is what makes a report readable: a request always precedes
+  // the completion it belongs to, and the environment hops bracket the rest.
+  EXPECT_LT(static_cast<int>(startup_hop::environment_requested),
+            static_cast<int>(startup_hop::environment_created));
+  EXPECT_LT(static_cast<int>(startup_hop::environment_created),
+            static_cast<int>(startup_hop::controller_requested));
+  EXPECT_LT(static_cast<int>(startup_hop::controller_requested),
+            static_cast<int>(startup_hop::controller_created));
+  EXPECT_LT(static_cast<int>(startup_hop::controller_created),
+            static_cast<int>(startup_hop::navigation_requested));
+  EXPECT_LT(static_cast<int>(startup_hop::navigation_requested),
+            static_cast<int>(startup_hop::navigation_completed));
+}
+
+// Every hop the chain can report has a slot in the snapshot's array; a hop with
+// no slot would be recorded in the log and lost from the report.
+TEST(StartupHop, TheProgressArrayHasASlotForEveryHop) {
+  qcore::host::startup_progress progress;
+  EXPECT_GE(progress.hops.size(),
+            static_cast<std::size_t>(qcore::host::startup_hop::navigation_completed));
+}
