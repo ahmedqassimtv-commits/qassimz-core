@@ -1,5 +1,5 @@
 // qcore-media YUV pixel formats (I420, NV12, UYVY) and BT.709 limited-range
-// YUV <-> RGBA conversion tests (REG-220).
+// YUV <-> RGBA conversion tests (REG-219).
 #include <gtest/gtest.h>
 
 #include <array>
