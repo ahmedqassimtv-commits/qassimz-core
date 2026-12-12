@@ -182,9 +182,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.vcpkg-binary-cache
-          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json', '.github/skia/vcpkg.json') }}
+          key: vcpkg-skia-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json', '.github/skia/vcpkg.json') }}
           restore-keys: |
-            vcpkg-${{ runner.os }}-ba33ef1a-
+            vcpkg-skia-${{ runner.os }}-ba33ef1a-
       - name: Prove the Skia vcpkg set matches the engine's
         # Fails on a baseline drift, a forgotten override, a feature-set
         # difference, or a version constraint the full graph imposes on one of
@@ -485,9 +485,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.vcpkg-binary-cache
-          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json', '.github/skia/vcpkg.json') }}
+          key: vcpkg-skia-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json', '.github/skia/vcpkg.json') }}
           restore-keys: |
-            vcpkg-${{ runner.os }}-ba33ef1a-
+            vcpkg-skia-${{ runner.os }}-ba33ef1a-
       - name: Install the system libraries the artifact needs
         # Same subset manifest as the artifact build, so the smoke links against
         # the same headers and import libraries the artifact was built with.
