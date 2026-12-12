@@ -172,7 +172,7 @@ Track 2 does not start until track 1 closes, and no phase carries work from both
 | E0.5 | PR #188: the Phase 1.5 build foundation | REG-228 |
 | E0.6 | the frame_pool race | assigned at its PR |
 | E0.7 | home.list_recent | REG-226 |
-| E0.8 | the FFmpeg static test and its recorded decision | assigned at its PR |
+| E0.8 | build FFmpeg statically for the worker (it is a shared build today: vcpkg x64-windows with --disable-static --enable-shared), and record the decision | assigned at its PR |
 
 E0.6 is the frame_pool race and nothing else: it was written as two pieces of work in an earlier draft and the owner corrected it. E0.6 and E0.8 carry no id yet; each takes one at its own PR.
 
