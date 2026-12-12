@@ -36,9 +36,9 @@ qcore::result<void> lifecycle::transition(lifecycle_state next) {
                next == lifecycle_state::failed);
       break;
     case lifecycle_state::running:
-      legal = (next == lifecycle_state::shutting_down);
-      break;
     case lifecycle_state::degraded:
+      // Both are live hosts: shutting down is the only way out, and the
+      // teardown is the same one.
       legal = (next == lifecycle_state::shutting_down);
       break;
     case lifecycle_state::shutting_down:

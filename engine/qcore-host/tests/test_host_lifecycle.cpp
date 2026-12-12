@@ -38,7 +38,6 @@ bool IsLegal(transition_probe probe) {
              probe.to == lifecycle_state::degraded ||
              probe.to == lifecycle_state::failed;
     case lifecycle_state::running:
-      return probe.to == lifecycle_state::shutting_down;
     case lifecycle_state::degraded:
       return probe.to == lifecycle_state::shutting_down;
     case lifecycle_state::shutting_down:
