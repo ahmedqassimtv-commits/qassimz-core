@@ -10,7 +10,8 @@ argument files drift from the pinned decision set.
 What it checks:
   1. the two pins are identical full 40-character commit hashes
   2. .github/skia/args-release.gn and args-debug.gn exist and declare every
-     mandated argument with its mandated value
+     mandated argument with its mandated value, including the compiler define
+     that has to ride in extra_cflags
   3. the two argument files differ only in is_debug and is_official_build
      (the release artifact is an official build; the debug artifact cannot be,
      because Skia asserts !(is_debug && is_official_build) - see the header of
@@ -60,6 +61,17 @@ MANDATED_FROM_NOTES = {
 PINNED_EXTRA = {
     "skia_enable_ganesh": "true",
 }
+
+# Compiler defines that are not GN arguments of their own, so they have to ride in
+# extra_cflags. Without SK_FREETYPE_MINIMUM_RUNTIME_VERSION_IS_BUILD_VERSION, Skia's
+# FreeType host falls back to a runtime-version flag whose DLOPEN bit makes it
+# include <dlfcn.h>, which does not exist on Windows (C1083). This is the same
+# define Skia's own bundled FreeType target publishes at
+# third_party/freetype2/BUILD.gn:32, and at the pinned commit the flag it clears
+# controls nothing else.
+REQUIRED_CFLAG_DEFINES = (
+    "SK_FREETYPE_MINIMUM_RUNTIME_VERSION_IS_BUILD_VERSION=1",
+)
 
 # is_debug and is_official_build are the only values that differ between the two
 # artifacts.
@@ -158,6 +170,13 @@ def check_args():
                 problems.append(
                     f"{ARGS_FILES[leg]}: {key} = {args.get(key)}, expected {expected} "
                     f"for the {leg} artifact")
+        cflags = args.get("extra_cflags", "")
+        for define in REQUIRED_CFLAG_DEFINES:
+            if f"-D{define}" not in cflags:
+                problems.append(
+                    f"{ARGS_FILES[leg]}: extra_cflags does not carry -D{define}; "
+                    "without it Skia's FreeType host includes <dlfcn.h>, which does "
+                    "not exist on Windows")
 
     if len(parsed) == 2:
         release, debug = parsed["release"], parsed["debug"]
@@ -192,6 +211,7 @@ def main():
             f"(pin {pin} in both places; "
             f"{len(MANDATED_FROM_NOTES)} mandated GN arguments plus "
             f"{len(PINNED_EXTRA)} pinned extra in both argument files; "
+            f"{len(REQUIRED_CFLAG_DEFINES)} required compiler define in extra_cflags; "
             "both artifacts published)")
     return 0
 
