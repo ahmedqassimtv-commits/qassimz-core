@@ -246,6 +246,7 @@ jobs:
           name: qassimz-host-release
           path: out/build/windows-msvc-release/qassimz-host-artifact/
           if-no-files-found: error
+
   # D-04: build the configuration that ships, and prove it
   # carries none of the test surface. Runs on the same runner
   # and caches as build-test.
