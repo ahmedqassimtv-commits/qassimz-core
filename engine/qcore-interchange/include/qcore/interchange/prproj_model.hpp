@@ -2,14 +2,21 @@
 // model (ORDER 65 §4.4 item 3, Stage E).
 //
 // The reader in this module produces qcore::project objects instead of the
-// flat timeline_project alone. Every element the model does not keep is
-// recorded in the timeline's import_report with its tag and its location, so a
-// caller can see what the model is missing instead of guessing.
+// flat timeline_project alone.
 //
-// preserved_prproj_xml stays for the writer until the writer is modelled
-// (ORDER 65 §6 Stage E, and §4.4 item 3 says plainly that two sources of truth
-// for one project is the defect the section exists to prevent). This change
-// does not touch the writer.
+// What the model keeps: every element that states an ObjectID or ObjectUID,
+// with its class, its name, the parameters it states (keyed by Premiere's own
+// ParameterID, or by the Param slot Index when the file states no id), the
+// base64 payloads, and every tag with how often it appears (tag_counts).
+//
+// What it does not keep, and does say: content it recognises but does not
+// type is recorded in the timeline's import_report with its tag and location -
+// keyframe lists (prproj_keyframes_not_modelled), clip objects no track item
+// reaches (prproj_offtimeline_clip), empty <Sequence> markers, unknown
+// classes, and every failure to parse an id, a value or a blob. Content it
+// does not recognise at all is counted in tag_counts and carried unchanged in
+// preserved_prproj_xml, which is the document the writer splices into; that
+// is the guarantee, and the report is the map of what the model can edit.
 //
 // Dependency: qcore-interchange (L3) includes qcore-project (L3). ORDER 65
 // §4.4 item 3 names that same-layer dependency ("the .prproj reader produces

@@ -301,4 +301,55 @@ TEST(InterchangePrprojModel, ReadsAreStableAcrossTwoPasses) {
   EXPECT_EQ(first.value().class_ids, second.value().class_ids);
 }
 
+
+TEST(InterchangePrprojModel, SanitisedRealProjectBuildsTheModel) {
+  // The same reader on the real Premiere project in tests/fixtures (sanitised;
+  // see tests/fixtures/README.md). The counts are this reader's output.
+  const std::vector<std::uint8_t> bytes =
+      read_fixture_bytes("prproj_two_sequences.prproj");
+  const auto res = read_prproj_model(bytes);
+  ASSERT_TRUE(res.has_value()) << res.error().message;
+  const prproj_model& model = res.value();
+
+  EXPECT_EQ(model.object_count(), 1223U);
+  EXPECT_EQ(model.numeric_objects, 1122U);
+  EXPECT_EQ(model.guid_objects, 101U);
+  EXPECT_EQ(model.dual_objects, 0U);
+  EXPECT_EQ(model.class_count(), 69U);
+  EXPECT_EQ(model.tag_count(), 451U);
+  EXPECT_EQ(model.element_count, 13338U);
+  EXPECT_EQ(model.reference_count, 1900U);
+  EXPECT_EQ(model.unresolved_references, 0U);
+  EXPECT_EQ(model.blob_count(), 43U);
+
+  std::size_t properties = 0;
+  for (const project::object& object : model.objects.objects()) {
+    properties += object.properties.size();
+  }
+  EXPECT_EQ(properties, 245U);
+
+  // The model types no keyframe list, and says so: 23 parameters state one and
+  // each is a finding, not a silent gap.
+  EXPECT_TRUE(model.keyframe_tracks.empty());
+  std::size_t keyframe_findings = 0;
+  std::size_t unreferenced_clip_findings = 0;
+  std::size_t empty_sequence_findings = 0;
+  for (const import_finding& finding : model.timeline.report.dropped) {
+    if (finding.kind == "prproj_keyframes_not_modelled") {
+      keyframe_findings += 1;
+    } else if (finding.kind == "prproj_offtimeline_clip") {
+      unreferenced_clip_findings += 1;
+    } else if (finding.kind == "prproj_empty_sequence_marker") {
+      empty_sequence_findings += 1;
+    }
+  }
+  EXPECT_EQ(keyframe_findings, 23U);
+  EXPECT_EQ(unreferenced_clip_findings, 1U);
+  EXPECT_EQ(empty_sequence_findings, 4U);
+
+  // The flat view still arrives, unchanged.
+  EXPECT_EQ(model.timeline.sequences.size(), 2U);
+  EXPECT_EQ(model.timeline.media.size(), 28U);
+}
+
 }  // namespace

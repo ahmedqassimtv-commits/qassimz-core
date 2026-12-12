@@ -63,7 +63,8 @@ TEST(InterchangeQdproj, RoundTripsFullProjectWithTimelineColorAndEffects) {
       .id = "fx-1",
       .name = "Lumetri Color",
       .enabled = true,
-      .numeric_params = {effect_param_ref{.name = "Exposure", .value = 0.5}},
+      .numeric_params = {effect_param_ref{
+          .name = "Exposure", .value = 0.5, .parameter_id = std::string{}}},
   });
   v1.clips.push_back(std::move(clip));
   v1.transitions.push_back(transition_ref{

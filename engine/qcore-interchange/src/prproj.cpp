@@ -6,15 +6,28 @@
 //   - Caps uncompressed output at kMaxPrprojUncompressedBytes (64 MiB).
 //   - Verifies both the 8-byte gzip trailer CRC-32 and ISIZE BEFORE passing
 //     bytes to the XML parser.
-//   - Refuses PremiereData Version > kMaxSupportedPrprojVersion.
+//   - Accepts any PremiereData Version from 1 upward: a version newer than
+//     kMaxSupportedPrprojVersion is parsed for everything this reader knows and
+//     recorded in report.dropped, never refused (the owner's decision 4).
 //   - Resolves the flat ObjectID / ObjectUID graph, maps known Premiere
 //     Lumetri Color parameters into clip.color_preset_json, and records
 //     unknown classes and opaque binary/base64 payloads in report.dropped.
-//   - On write_prproj(): if project.preserved_prproj_xml is present, patches
-//     the preserved XML DOM in-place (keeping all unknown Premiere classes and
-//     opaque base64 blobs verbatim); otherwise constructs a clean
-//     <PremiereData Version="3"> graph from scratch, and writes a verified
-//     RFC-1952 gzip container with exact CRC-32 and ISIZE.
+//   - Effect parameter values are the one place a value crosses a double:
+//     effect_param_ref::value is a double by the model's design, so a
+//     parameter stated above 2^53 would round if it were written. Two bounds
+//     keep that harmless today: the writer never rewrites a value the user did
+//     not change (text_states_number compares the parsed numbers, so an
+//     unchanged value produces no edit and the file stays byte-identical), and
+//     a parameter whose element states a keyframe list is refused outright
+//     (prproj_keyframes_not_modelled). Ticks never take that path: they are
+//     read with from_chars into std::int64_t and written with std::to_string.
+//   - On write_prproj(): if project.preserved_prproj_xml is present, collects
+//     an edit list against the preserved source and splices it in, so every
+//     byte the model does not own is returned unchanged - including bytes this
+//     reader does not understand. A save with no edits returns the original
+//     gzip container unchanged. Otherwise constructs a clean
+//     <PremiereData Version="3"> graph from scratch. Either way the container
+//     is a verified RFC-1952 gzip with exact CRC-32 and ISIZE.
 #include "qcore/interchange/formats.hpp"
 
 #include <algorithm>
@@ -27,6 +40,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -552,8 +566,19 @@ void collect_clip_effects(const xml_node& item_node,
             char* endp = nullptr;
             const double val = std::strtod(cur.c_str(), &endp);
             if (endp != cur.c_str()) {
-              eff.numeric_params.push_back(
-                  effect_param_ref{.name = pname, .value = val});
+              // Premiere's own parameter id travels with the value. A writer
+              // that matched on the display name alone would write one
+              // parameter's value into a sibling that happens to share the
+              // name; the id is what tells them apart.
+              std::string parameter_id;
+              if (const std::string* pid = p_obj->attr("ParameterID");
+                  pid != nullptr) {
+                parameter_id = *pid;
+              } else {
+                parameter_id = p_obj->child_text("ParameterID");
+              }
+              eff.numeric_params.push_back(effect_param_ref{
+                  .name = pname, .value = val, .parameter_id = parameter_id});
               report.record_understood();
             }
           }
@@ -626,10 +651,170 @@ void resolve_subclip_media(const xml_node& cti,
          tag == "AudioComponentParam" || tag == "VideoComponentParam";
 }
 
-// Patches a preserved PremiereData XML DOM in-place from edits made in
-// `project`, keeping all unknown classes and opaque base64 blobs verbatim.
-void patch_preserved_prproj_dom(xml_node& root,
-                                const timeline_project& project) {
+// Splices model-owned values into the preserved source instead of
+// re-serialising the document.
+//
+// Why not serialise the DOM: a DOM cannot reproduce the source's indentation,
+// its choice of self-closing versus paired empty elements, or the spelling of
+// its character entities. Any of those differences makes a save that changed
+// nothing produce a different file, which the owner's decision 1 forbids. So
+// the preserved source is the document, every element the model can change
+// carries the byte span of its text, and a save is a list of replacements
+// against those spans. Everything else - unknown classes, base64 payloads,
+// UI state, keyframe lists, off-timeline clips - is returned untouched because
+// nobody writes it.
+
+[[nodiscard]] std::string trim_spaces(std::string_view sv) {
+  std::size_t begin = 0;
+  std::size_t end = sv.size();
+  auto is_space = [](char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+  };
+  while (begin < end && is_space(sv[begin])) {
+    ++begin;
+  }
+  while (end > begin && is_space(sv[end - 1])) {
+    --end;
+  }
+  return std::string(sv.substr(begin, end - begin));
+}
+
+[[nodiscard]] std::string format_real(double value) {
+  char buffer[64];
+  const auto res = std::to_chars(buffer, buffer + sizeof(buffer), value);
+  if (res.ec != std::errc()) {
+    return std::string{};
+  }
+  return std::string(buffer, res.ptr);
+}
+
+// True when the text already states exactly this number, in any spelling.
+// "100." and "100" are the same value and a save must not rewrite either.
+[[nodiscard]] bool text_states_number(std::string_view text, double value) {
+  const std::string trimmed = trim_spaces(text);
+  if (trimmed.empty()) {
+    return false;
+  }
+  char* end = nullptr;
+  const double stated = std::strtod(trimmed.c_str(), &end);
+  if (end == trimmed.c_str()) {
+    return false;
+  }
+  while (end != nullptr && *end != '\0') {
+    if (*end != ' ' && *end != '\t' && *end != '\r' && *end != '\n') {
+      return false;
+    }
+    ++end;
+  }
+  return stated == value;
+}
+
+[[nodiscard]] std::string parameter_id_of(const xml_node& param) {
+  if (const std::string* id = param.attr("ParameterID"); id != nullptr) {
+    return trim_spaces(*id);
+  }
+  return trim_spaces(param.child_text("ParameterID"));
+}
+
+[[nodiscard]] xml_node* find_element_by_object_id(xml_node& node,
+                                                  std::string_view id) {
+  if (const std::string* oid = node.attr("ObjectID");
+      oid != nullptr && *oid == id) {
+    return &node;
+  }
+  if (const std::string* uid = node.attr("ObjectUID");
+      uid != nullptr && *uid == id) {
+    return &node;
+  }
+  for (xml_node& child : node.children) {
+    if (xml_node* hit = find_element_by_object_id(child, id);
+        hit != nullptr) {
+      return hit;
+    }
+  }
+  return nullptr;
+}
+
+struct preserved_edit_context {
+  std::vector<xml_edit>* edits = nullptr;
+  import_report* report = nullptr;
+  std::vector<std::pair<std::size_t, std::size_t>> removed;
+
+  [[nodiscard]] bool inside_removed(std::size_t offset) const noexcept {
+    for (const auto& [begin, end] : removed) {
+      if (offset >= begin && offset < end) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // One text replacement. A named-field request rather than a parameter list,
+  // because the value and the location are both strings and a call site that
+  // passed them in the wrong order would still compile. That is the same shape
+  // as the defect this writer exists to remove - a parameter identified by its
+  // position instead of by its name - so it does not get to live here.
+  struct text_edit {
+    const xml_node* node = nullptr;
+    std::string_view value;
+    std::string_view location;
+  };
+
+  // Replaces one element's text with the request's value, or records why it
+  // could not.
+  void set_text(const text_edit& edit) {
+    const xml_node& node = *edit.node;
+    if (!node.from_source) {
+      report->record_dropped(import_finding{
+          .kind = "prproj_writer_no_span",
+          .location = std::string(edit.location),
+          .detail = "element was not parsed from the preserved source, so its "
+                    "text cannot be spliced",
+      });
+      return;
+    }
+    if (inside_removed(node.text_begin)) {
+      return;
+    }
+    if (std::string_view{node.text} == edit.value) {
+      return;
+    }
+    edits->push_back(xml_edit{.offset = node.text_begin,
+                              .length = node.text_end - node.text_begin,
+                              .text = escape_xml(edit.value)});
+  }
+
+  // One child-element text replacement, for the same reason set_text takes a
+  // request: three strings in a row are three strings a caller can swap.
+  struct child_edit {
+    const xml_node* parent = nullptr;
+    std::string_view tag;
+    std::string_view value;
+    std::string_view location;
+  };
+
+  void set_child(const child_edit& edit) {
+    const xml_node& parent = *edit.parent;
+    const xml_node* child = parent.find_child(edit.tag);
+    const std::string location =
+        std::string(edit.location) + "/" + std::string(edit.tag);
+    if (child == nullptr) {
+      report->record_dropped(import_finding{
+          .kind = "prproj_writer_missing_element",
+          .location = location,
+          .detail = "the file states no <" + std::string(edit.tag) +
+                    "> here; this writer changes stated values and does not "
+                    "insert elements",
+      });
+      return;
+    }
+    set_text({.node = child, .value = edit.value, .location = location});
+  }
+};
+
+void collect_preserved_prproj_edits(xml_node& root,
+                                    const timeline_project& project,
+                                    preserved_edit_context& ctx) {
   mutable_object_index index;
   index.by_id.reserve(root.children.size());
   index.by_uid.reserve(root.children.size());
@@ -652,24 +837,59 @@ void patch_preserved_prproj_dom(xml_node& root,
     return nullptr;
   };
 
-  // Patch Media items
+  // Deletion (owner decision 7). The element's whole span goes; references to
+  // it are the caller's business, because only the document layer knows
+  // whether a reference was meant to go too.
+  for (const std::string& id : project.removed_object_ids) {
+    xml_node* node = lookup(id);
+    if (node == nullptr) {
+      node = find_element_by_object_id(root, id);
+    }
+    if (node == nullptr) {
+      ctx.report->record_dropped(import_finding{
+          .kind = "prproj_remove_unknown_object",
+          .location = "PremiereData",
+          .detail = "removal named object '" + id +
+                    "', which this document does not state",
+      });
+      continue;
+    }
+    ctx.removed.emplace_back(node->begin, node->end);
+    ctx.edits->push_back(xml_edit{.offset = node->begin,
+                                  .length = node->end - node->begin,
+                                  .text = std::string{}});
+  }
+
+  // Media titles and paths.
   for (const media_ref& m : project.media) {
-    if (xml_node* m_node = lookup(m.id); m_node != nullptr && m_node->tag == "Media") {
-      if (!m.name.empty()) {
-        m_node->set_child_text("Title", m.name);
-      }
-      if (!m.path.empty()) {
-        m_node->set_child_text("ActualMediaFilePath", m.path);
-        m_node->set_child_text("FilePath", m.path);
-      }
+    xml_node* m_node = lookup(m.id);
+    if (m_node == nullptr || m_node->tag != "Media") {
+      continue;
+    }
+    const std::string location = "Media/" + m.id;
+    if (!m.name.empty()) {
+      ctx.set_child({.parent = m_node, .tag = "Title", .value = m.name, .location = location});
+    }
+    if (!m.path.empty()) {
+      ctx.set_child({.parent = m_node,
+                     .tag = "ActualMediaFilePath",
+                     .value = m.path,
+                     .location = location});
+      ctx.set_child({.parent = m_node,
+                     .tag = "FilePath",
+                     .value = m.path,
+                     .location = location});
     }
   }
 
-  // Patch Sequences, ClipTrackItems, SubClips, and numeric effect params
+  // Sequences, track items, subclips and effect values.
   for (const sequence& seq : project.sequences) {
     if (xml_node* seq_node = lookup(seq.id);
         seq_node != nullptr && seq_node->tag == "Sequence") {
-      seq_node->set_child_text("Name", seq.name);
+      ctx.set_child({.parent = seq_node,
+                     .tag = "Name",
+                     .value = seq.name,
+                     .location = std::string("Sequence/") + seq.id});
     }
 
     for (const track& trk : seq.tracks) {
@@ -682,29 +902,42 @@ void patch_preserved_prproj_dom(xml_node& root,
         if (cti == nullptr) {
           continue;
         }
+        const std::string item_location = "ClipTrackItem/" + clip.id;
         if (xml_node* ti = cti->find_child_mut("TrackItem"); ti != nullptr) {
-          ti->set_child_text("Start", std::to_string(clip.start_ticks));
-          ti->set_child_text("End", std::to_string(clip.end_ticks));
+          ctx.set_child({.parent = ti,
+                         .tag = "Start",
+                         .value = std::to_string(clip.start_ticks),
+                         .location = item_location});
+          ctx.set_child({.parent = ti,
+                         .tag = "End",
+                         .value = std::to_string(clip.end_ticks),
+                         .location = item_location});
         }
         if (xml_node* subclip_node = index.resolve(cti->find_child("SubClip"));
             subclip_node != nullptr) {
           if (!clip.name.empty()) {
-            subclip_node->set_child_text("Name", clip.name);
+            ctx.set_child({.parent = subclip_node,
+                           .tag = "Name",
+                           .value = clip.name,
+                           .location = std::string("SubClip/") + clip.id});
           }
           if (xml_node* clip_node =
                   index.resolve(subclip_node->find_child("Clip"));
               clip_node != nullptr) {
             if (xml_node* base_clip = clip_node->find_child_mut("Clip");
                 base_clip != nullptr) {
-              base_clip->set_child_text("InPoint",
-                                        std::to_string(clip.in_ticks));
-              base_clip->set_child_text("OutPoint",
-                                        std::to_string(clip.out_ticks));
+              ctx.set_child({.parent = base_clip,
+                             .tag = "InPoint",
+                             .value = std::to_string(clip.in_ticks),
+                             .location = item_location});
+              ctx.set_child({.parent = base_clip,
+                             .tag = "OutPoint",
+                             .value = std::to_string(clip.out_ticks),
+                             .location = item_location});
             }
           }
         }
 
-        // Patch numeric parameters on existing components by effect ID + param name
         for (const effect_ref& eff : clip.effects) {
           xml_node* comp_obj = lookup(eff.id);
           if (comp_obj == nullptr) {
@@ -714,24 +947,82 @@ void patch_preserved_prproj_dom(xml_node& root,
           if (comp_base == nullptr) {
             continue;
           }
-          comp_base->set_child_text("Bypass", eff.enabled ? "false" : "true");
-          if (xml_node* params = comp_base->find_child_mut("Params");
-              params != nullptr) {
-            for (const xml_node& p_entry : params->children) {
-              xml_node* p_obj = index.resolve(&p_entry);
-              if (p_obj == nullptr) {
-                continue;
-              }
-              const std::string pname = p_obj->child_text("Name");
-              for (const effect_param_ref& ep : eff.numeric_params) {
-                if (ep.name == pname) {
-                  std::ostringstream oss;
-                  oss << ep.value;
-                  p_obj->set_child_text("CurrentValue", oss.str());
-                  break;
-                }
+          const std::string comp_location = "Component/" + eff.id;
+          ctx.set_child({.parent = comp_base,
+                         .tag = "Bypass",
+                         .value = eff.enabled ? "false" : "true",
+                         .location = comp_location});
+          xml_node* params = comp_base->find_child_mut("Params");
+          if (params == nullptr) {
+            continue;
+          }
+          for (const xml_node& p_entry : params->children) {
+            xml_node* p_obj = index.resolve(&p_entry);
+            if (p_obj == nullptr) {
+              continue;
+            }
+            const std::string param_id = parameter_id_of(*p_obj);
+            std::string p_location = comp_location;
+            p_location.append("/Param[").append(param_id).append("]");
+            if (param_id.empty()) {
+              // Owner decision 5: never fall back to the display name. A
+              // parameter the file does not identify is left alone.
+              ctx.report->record_dropped(import_finding{
+                  .kind = "prproj_param_without_id",
+                  .location = p_location,
+                  .detail = "parameter states no ParameterID; the writer will "
+                            "not address it by name",
+              });
+              continue;
+            }
+            const effect_param_ref* wanted = nullptr;
+            for (const effect_param_ref& ep : eff.numeric_params) {
+              if (ep.parameter_id == param_id) {
+                wanted = &ep;
+                break;
               }
             }
+            if (wanted == nullptr) {
+              continue;
+            }
+            const xml_node* keyframes = p_obj->find_child("Keyframes");
+            if (keyframes != nullptr && !trim_spaces(keyframes->text).empty()) {
+              // Writing a value beside keyframes the model does not own
+              // produces a document that contradicts itself. Refuse, and say
+              // so, until the model carries the track.
+              ctx.report->record_dropped(import_finding{
+                  .kind = "prproj_keyframes_not_modelled",
+                  .location = p_location + "/Keyframes",
+                  .detail = "parameter states a keyframe list this model does "
+                            "not own; its value was not written",
+              });
+              continue;
+            }
+            const xml_node* current = p_obj->find_child("CurrentValue");
+            if (current == nullptr) {
+              ctx.report->record_dropped(import_finding{
+                  .kind = "prproj_param_value_not_written",
+                  .location = p_location,
+                  .detail = "parameter states no CurrentValue and this writer "
+                            "does not insert elements",
+              });
+              continue;
+            }
+            if (text_states_number(current->text, wanted->value)) {
+              continue;
+            }
+            const std::string formatted = format_real(wanted->value);
+            if (formatted.empty()) {
+              ctx.report->record_dropped(import_finding{
+                  .kind = "prproj_param_value_not_written",
+                  .location = p_location,
+                  .detail = "value could not be formatted as a number",
+              });
+              continue;
+            }
+            ctx.set_text({.node = current,
+                          .value = formatted,
+                          .location = p_location + "/CurrentValue"});
           }
         }
       }
@@ -1001,24 +1292,38 @@ qcore::result<timeline_project> read_prproj(
         "prproj: <PremiereData> missing Version attribute"));
   }
   std::int64_t ver_num = 0;
-  if (!parse_i64(*ver_attr, ver_num) || ver_num < 1) {
+  if (!parse_i64(*ver_attr, ver_num) ||
+      ver_num < static_cast<std::int64_t>(kMinSupportedPrprojVersion)) {
+    // The floor, not a ceiling: below version 1 the element graph this reader
+    // walks does not exist, so there is nothing to parse rather than
+    // something unknown.
     return qcore::result<timeline_project>::err(make_error(
         errors::kUnsupportedVersion,
-        "prproj: invalid PremiereData Version '" + *ver_attr + "'"));
-  }
-  if (static_cast<std::uint32_t>(ver_num) > kMaxSupportedPrprojVersion) {
-    return qcore::result<timeline_project>::err(make_error(
-        errors::kUnsupportedVersion,
-        "prproj: PremiereData Version " + *ver_attr +
-            " is newer than supported version " +
-            std::to_string(kMaxSupportedPrprojVersion)));
+        "prproj: PremiereData Version '" + *ver_attr +
+            "' is below the oldest version this reader understands (" +
+            std::to_string(kMinSupportedPrprojVersion) + ")"));
   }
 
   timeline_project project;
   project.source_format = "prproj";
   project.source_version = *ver_attr;
   project.preserved_prproj_xml = xml_str.value();
+  project.preserved_prproj_gzip.assign(gzip_bytes.begin(), gzip_bytes.end());
   project.report.record_understood();
+  if (static_cast<std::uint32_t>(ver_num) > kMaxSupportedPrprojVersion) {
+    // Owner decision 4: parse what is known and record the rest, never refuse.
+    // Everything this reader does not recognise is still carried by the
+    // preserved source, so a newer file opens, edits and saves.
+    project.report.record_dropped(import_finding{
+        .kind = "prproj_newer_version",
+        .location = "PremiereData",
+        .detail = "PremiereData Version " + *ver_attr +
+                  " is newer than the version this reader was written against (" +
+                  std::to_string(kMaxSupportedPrprojVersion) +
+                  "); known elements were parsed and everything else is "
+                  "carried unchanged in the preserved source",
+    });
+  }
 
   object_index index;
   index.by_id.reserve(root.children.size());
@@ -1071,6 +1376,21 @@ qcore::result<timeline_project> read_prproj(
     if (m.path.empty()) {
       m.path = child.child_text("FilePath");
     }
+    // What the file itself states about availability. The names below are the
+    // ones a project uses to mark an item offline, or to point at a proxy or a
+    // render file; a project that states none of them leaves all three false
+    // and the availability pass answers from the path alone.
+    auto states_true = [&](std::string_view tag) {
+      const std::string text = child.child_text(tag);
+      return text == "true" || text == "1";
+    };
+    m.offline_stated = states_true("Offline") || states_true("IsOffline") ||
+                       states_true("MediaOffline");
+    m.proxy_stated = !child.child_text("ProxyPath").empty() ||
+                     !child.child_text("ProxyFilePath").empty() ||
+                     states_true("ProxyMedia");
+    m.render_stated = !child.child_text("RenderFilePath").empty() ||
+                      states_true("RenderFile");
     project.media.push_back(std::move(m));
     project.report.record_understood();
   }
@@ -1202,6 +1522,12 @@ qcore::result<timeline_project> read_prproj(
 
 qcore::result<std::vector<std::uint8_t>> write_prproj(
     const timeline_project& project) {
+  import_report discarded;
+  return write_prproj(project, discarded);
+}
+
+qcore::result<std::vector<std::uint8_t>> write_prproj(
+    const timeline_project& project, import_report& report) {
   std::string xml_payload;
   if (!project.preserved_prproj_xml.empty()) {
     auto parsed = parse_xml(project.preserved_prproj_xml);
@@ -1209,8 +1535,25 @@ qcore::result<std::vector<std::uint8_t>> write_prproj(
       return qcore::result<std::vector<std::uint8_t>>::err(parsed.error());
     }
     xml_node root = std::move(parsed).take_value();
-    patch_preserved_prproj_dom(root, project);
-    xml_payload = serialize_xml(root);
+    std::vector<xml_edit> edits;
+    preserved_edit_context ctx;
+    ctx.edits = &edits;
+    ctx.report = &report;
+    collect_preserved_prproj_edits(root, project, ctx);
+    auto spliced =
+        apply_xml_edits(project.preserved_prproj_xml, std::move(edits));
+    if (!spliced.has_value()) {
+      return qcore::result<std::vector<std::uint8_t>>::err(spliced.error());
+    }
+    xml_payload = std::move(spliced).take_value();
+    // A save that changed nothing returns the file exactly as it arrived,
+    // gzip container included, so "open and save without edits" is byte
+    // identity rather than byte identity after decompression.
+    if (xml_payload == project.preserved_prproj_xml &&
+        !project.preserved_prproj_gzip.empty()) {
+      return qcore::result<std::vector<std::uint8_t>>::ok(
+          project.preserved_prproj_gzip);
+    }
   } else {
     if (project.sequences.empty()) {
       return qcore::result<std::vector<std::uint8_t>>::err(make_error(
@@ -1585,6 +1928,11 @@ struct model_walk_state {
   std::vector<std::pair<bool, std::string>> references;
   std::size_t element_count = 0;
   std::size_t duplicate_object_ids = 0;
+  // Clip objects seen anywhere, with the id the file states and the path it
+  // sits at, and the track-item objects a <TrackItems> list names. Together
+  // they say which clips sit on no timeline at all.
+  std::vector<std::tuple<std::string, std::string, std::string>> clip_objects;
+  std::vector<std::string> track_item_ids;
 };
 
 // One pass over the document. An object is any element that states an ObjectID
@@ -1635,6 +1983,33 @@ void walk_model(const xml_node& node, const std::string& path,
     }
   }
 
+  // Content this model recognises but does not type, recorded rather than
+  // silently dropped: a keyframe list on a parameter, and an empty <Sequence>
+  // marker (four of them sit inside <SequenceSource> in a real file and are not
+  // timelines).
+  if (node.tag == "TrackItems") {
+    for (const xml_node& entry : node.children) {
+      if (const std::string* ref = entry.attr("ObjectRef"); ref != nullptr) {
+        state.track_item_ids.push_back(*ref);
+      }
+    }
+  }
+  if (node.tag == "Keyframes" && !trim_ascii(node.text).empty()) {
+    model.timeline.report.record_dropped(import_finding{
+        .kind = "prproj_keyframes_not_modelled",
+        .location = path,
+        .detail = "keyframe list is not modelled; the preserved source keeps "
+                  "it unchanged",
+    });
+  }
+  if (node.tag == "Sequence" && node.children.empty()) {
+    model.timeline.report.record_dropped(import_finding{
+        .kind = "prproj_empty_sequence_marker",
+        .location = path,
+        .detail = "empty <Sequence> marker is not a timeline",
+    });
+  }
+
   project::object_table::index child_owner = owner;
   bool child_has_owner = has_owner;
   const std::string* number_text = node.attr("ObjectID");
@@ -1667,6 +2042,10 @@ void walk_model(const xml_node& node, const std::string& path,
             .detail = "ObjectUID '" + *guid_text + "' is not a 16-byte GUID",
         });
       }
+    }
+    if (number_text != nullptr &&
+        (node.tag == "VideoClip" || node.tag == "AudioClip")) {
+      state.clip_objects.emplace_back(node.tag, *number_text, path);
     }
     if (const std::string* class_text = node.attr("ClassID");
         class_text != nullptr) {
@@ -1830,6 +2209,74 @@ void build_prproj_model(const xml_node& root, prproj_model& model) {
   model.tag_counts.assign(state.tags.begin(), state.tags.end());
   model.reference_count = state.references.size();
 
+  if (!state.clip_objects.empty() && !state.track_item_ids.empty()) {
+    // Everything reachable from a track item is on a timeline. Anything else
+    // is a clip the file states but no timeline shows: Premiere keeps them in
+    // the project, this model has no place for them, and the preserved source
+    // carries them unchanged. Saying so is the difference between a documented
+    // gap and a silent one.
+    std::unordered_set<std::uint32_t> reachable;
+    std::vector<std::pair<std::uint32_t, int>> worklist;
+    for (const std::string& id_text : state.track_item_ids) {
+      std::uint32_t id = 0;
+      if (parse_u32(id_text, id) && reachable.insert(id).second) {
+        worklist.emplace_back(id, 0);
+      }
+    }
+    while (!worklist.empty()) {
+      const auto [id, depth] = worklist.back();
+      worklist.pop_back();
+      if (depth >= 4) {
+        continue;
+      }
+      const auto it = objects_by_id.find(id);
+      if (it == objects_by_id.end()) {
+        continue;
+      }
+      std::vector<const xml_node*> stack{it->second};
+      while (!stack.empty()) {
+        const xml_node* node = stack.back();
+        stack.pop_back();
+        if (const std::string* ref = node->attr("ObjectRef"); ref != nullptr) {
+          std::uint32_t next = 0;
+          if (parse_u32(*ref, next) && reachable.insert(next).second) {
+            worklist.emplace_back(next, depth + 1);
+          }
+        }
+        for (const xml_node& child : node->children) {
+          stack.push_back(&child);
+        }
+      }
+    }
+
+    std::size_t off_timeline = 0;
+    std::string examples;
+    for (const auto& [tag, id, path] : state.clip_objects) {
+      std::uint32_t number = 0;
+      if (!parse_u32(id, number) || reachable.count(number) != 0U) {
+        continue;
+      }
+      ++off_timeline;
+      if (examples.size() < 200) {
+        if (!examples.empty()) {
+          examples += ", ";
+        }
+        examples += path;
+      }
+    }
+    if (off_timeline > 0) {
+      model.timeline.report.record_dropped(import_finding{
+          .kind = "prproj_offtimeline_clip",
+          .location = "PremiereData",
+          .detail = std::to_string(off_timeline) +
+                    " VideoClip/AudioClip object(s) are reachable from no track "
+                    "item, so no timeline shows them and this model does not "
+                    "keep them; the preserved source carries them unchanged. "
+                    "First: " + examples,
+      });
+    }
+  }
+
   if (state.duplicate_object_ids > 0) {
     model.timeline.report.record_dropped(import_finding{
         .kind = "prproj_duplicate_object_id",
@@ -1883,22 +2330,29 @@ qcore::result<prproj_model> read_prproj_model_xml(std::string_view xml) {
         "prproj: <PremiereData> missing Version attribute"));
   }
   std::int64_t version_number = 0;
-  if (!parse_i64(*version, version_number) || version_number < 1) {
+  if (!parse_i64(*version, version_number) ||
+      version_number < static_cast<std::int64_t>(kMinSupportedPrprojVersion)) {
     return qcore::result<prproj_model>::err(make_error(
         errors::kUnsupportedVersion,
-        "prproj: invalid PremiereData Version '" + *version + "'"));
-  }
-  if (static_cast<std::uint32_t>(version_number) > kMaxSupportedPrprojVersion) {
-    return qcore::result<prproj_model>::err(make_error(
-        errors::kUnsupportedVersion,
-        "prproj: PremiereData Version " + *version +
-            " is newer than supported version " +
-            std::to_string(kMaxSupportedPrprojVersion)));
+        "prproj: PremiereData Version '" + *version +
+            "' is below the oldest version this reader understands (" +
+            std::to_string(kMinSupportedPrprojVersion) + ")"));
   }
 
   prproj_model model;
   model.timeline.source_format = "prproj";
   model.timeline.source_version = *version;
+  if (static_cast<std::uint32_t>(version_number) > kMaxSupportedPrprojVersion) {
+    model.timeline.report.record_dropped(import_finding{
+        .kind = "prproj_newer_version",
+        .location = "PremiereData",
+        .detail = "PremiereData Version " + *version +
+                  " is newer than the version this reader was written against (" +
+                  std::to_string(kMaxSupportedPrprojVersion) +
+                  "); known elements were parsed and everything else is "
+                  "carried unchanged in the preserved source",
+    });
+  }
   build_prproj_model(root, model);
   return qcore::result<prproj_model>::ok(std::move(model));
 }
@@ -1922,7 +2376,15 @@ qcore::result<prproj_model> read_prproj_model(
     return qcore::result<prproj_model>::err(timeline.error());
   }
   prproj_model model = std::move(model_result).value();
+  // The model pass's own findings survive the flat view replacing `timeline`;
+  // they describe what the model could not type, which the flat reader never
+  // looks at.
+  std::vector<import_finding> model_findings =
+      std::move(model.timeline.report.dropped);
   model.timeline = timeline.value();
+  for (import_finding& finding : model_findings) {
+    model.timeline.report.record_dropped(std::move(finding));
+  }
   return qcore::result<prproj_model>::ok(std::move(model));
 }
 

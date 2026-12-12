@@ -2,6 +2,7 @@
 // (ORDER 64).
 #include "qcore/interchange/xml_dom.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -157,6 +158,7 @@ class xml_parser {
     }
 
     // input_[pos_] == '<'
+    const std::size_t element_begin = pos_;
     ++pos_;
     const std::string_view tag_sv = parse_name();
     if (tag_sv.empty()) {
@@ -177,10 +179,16 @@ class xml_parser {
       }
       if (input_[pos_] == '>') {
         ++pos_;
+        node.text_begin = pos_;
         break;
       }
       if (input_.substr(pos_, 2) == "/>") {
         pos_ += 2;
+        node.begin = element_begin;
+        node.end = pos_;
+        node.text_begin = pos_;
+        node.text_end = pos_;
+        node.from_source = true;
         return qcore::result<xml_node>::ok(std::move(node));
       }
       const std::string_view attr_name = parse_name();
@@ -225,6 +233,7 @@ class xml_parser {
     while (pos_ < input_.size()) {
       if (input_[pos_] == '<') {
         if (input_.substr(pos_, 2) == "</") {
+          const std::size_t content_end = pos_;
           pos_ += 2;
           const std::string_view close_tag = parse_name();
           skip_ws();
@@ -240,6 +249,15 @@ class xml_parser {
                 "mismatched closing tag </" + std::string(close_tag) +
                     "> for <" + node.tag + ">"));
           }
+          node.begin = element_begin;
+          node.end = pos_;
+          // The text run that follows the start tag: up to the first child
+          // element when there is one, otherwise up to the end tag. This DOM
+          // joins every text run into `text`; the span is the one a writer may
+          // splice, so it stops at the first child.
+          node.text_end =
+              node.children.empty() ? content_end : node.children.front().begin;
+          node.from_source = true;
           return qcore::result<xml_node>::ok(std::move(node));
         }
         if (input_.substr(pos_, 4) == "<!--") {
@@ -410,6 +428,30 @@ std::string serialize_xml(const xml_node& root) {
   serialize_xml_node(root, out);
   out.push_back('\n');
   return out;
+}
+
+qcore::result<std::string> apply_xml_edits(std::string_view source,
+                                           std::vector<xml_edit> edits) {
+  std::sort(edits.begin(), edits.end(), [](const xml_edit& a, const xml_edit& b) {
+    return a.offset < b.offset;
+  });
+  std::size_t cursor = 0;
+  std::string out;
+  out.reserve(source.size());
+  for (const xml_edit& edit : edits) {
+    if (edit.offset < cursor || edit.offset > source.size() ||
+        edit.length > source.size() - edit.offset) {
+      return qcore::result<std::string>::err(errors::make_error(
+          errors::kInternal,
+          "prproj: overlapping or out-of-range edit at byte " +
+              std::to_string(edit.offset)));
+    }
+    out.append(source.substr(cursor, edit.offset - cursor));
+    out.append(edit.text);
+    cursor = edit.offset + edit.length;
+  }
+  out.append(source.substr(cursor));
+  return qcore::result<std::string>::ok(std::move(out));
 }
 
 }  // namespace qcore::interchange

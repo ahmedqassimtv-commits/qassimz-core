@@ -265,7 +265,8 @@ qcore::result<timeline_project> read_xmeml(std::string_view xml) {
                               char* endp = nullptr;
                               const double d = std::strtod(pval.c_str(), &endp);
                               if (endp != pval.c_str()) {
-                                er.numeric_params.push_back({pname, d});
+                                er.numeric_params.push_back(
+                                    {pname, d, std::string{}});
                               }
                             }
                           }

@@ -53,13 +53,57 @@ struct media_ref {
   std::string name;
   std::string path;
   std::int64_t duration_ticks = 0;
+  // What the file itself says about this item's availability. A report that
+  // probed only the filesystem would call a project's own offline marker news,
+  // and would call generated media missing.
+  bool offline_stated = false;
+  bool proxy_stated = false;
+  bool render_stated = false;
 
   bool operator==(const media_ref& other) const = default;
+};
+
+// What a media item's availability turned out to be. `unchecked` is what a
+// project says before report_media_availability() has run; the rest are that
+// pass's answers.
+enum class media_availability : std::uint8_t {
+  unchecked = 0,
+  present = 1,
+  missing = 2,
+  // Media the project generates rather than reads: black video, a graphic, a
+  // title, a colour matte. Its FilePath is a packed FourCC, not a file.
+  generated = 3,
+  // The item states no path at all.
+  no_path = 4,
+  // The project already states the item offline: the user knows, and this
+  // report is not the place to tell them again as if it were new.
+  stated_offline = 5,
+};
+
+struct media_status {
+  std::string media_id;
+  std::string name;
+  std::string path;
+  media_availability state = media_availability::unchecked;
+  // For generated media: the four characters the packed value decodes to
+  // ("Blak", "Grap") and the label this reader resolves them to. Empty
+  // otherwise.
+  std::string generated_type;
+  std::string generated_label;
+  bool proxy_stated = false;
+  bool render_stated = false;
 };
 
 struct effect_param_ref {
   std::string name;
   double value = 0.0;
+  // The parameter id the source file states for this parameter (Premiere's
+  // own ParameterID), when it states one. It is the parameter's identity: a
+  // component can carry two parameters with the same display name, and a
+  // writer that matched on `name` would write one parameter's value into the
+  // other. Empty means the file stated no id, and a writer must then leave the
+  // parameter alone rather than guess.
+  std::string parameter_id;
 
   bool operator==(const effect_param_ref& other) const = default;
 };
@@ -152,6 +196,9 @@ struct import_finding {
 struct import_report {
   std::size_t understood_count = 0;
   std::vector<import_finding> dropped;
+  // One row per media item, filled by report_media_availability(). Decision 3:
+  // missing media is reported here and never fails the open.
+  std::vector<media_status> media;
 
   void record_understood() noexcept { understood_count += 1; }
   void record_dropped(import_finding finding) {
@@ -170,9 +217,17 @@ struct timeline_project {
   // Project-level serialized qcore-color JSON presets stored in .qdproj.
   std::vector<std::string> color_presets_json;
   // When loaded from a .prproj file, retains the original uncompressed XML so
-  // write_prproj() can apply edits in-place without losing opaque Premiere
-  // classes or base64 blobs.
+  // write_prproj() can splice edits into it without losing opaque Premiere
+  // classes or base64 blobs, or any byte the model does not own.
   std::string preserved_prproj_xml;
+  // The gzip container the file arrived in. A save with no edits writes these
+  // bytes back unchanged, so opening a project and saving it untouched returns
+  // the identical file, container and all.
+  std::vector<std::uint8_t> preserved_prproj_gzip;
+  // Objects the document no longer holds, by the ObjectID or ObjectUID the
+  // file states for them. Deletion is expressed here before the writer exists:
+  // write_prproj() drops the element's span and leaves every other byte alone.
+  std::vector<std::string> removed_object_ids;
   import_report report;
 };
 
