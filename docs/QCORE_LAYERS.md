@@ -65,7 +65,7 @@ Every module under `engine/` at the inventory point appears exactly once in this
 
 ## 4. Modules that were new in this map
 
-These modules are named as new in the section 2.1 table. Twelve of the fifteen now exist on `main`; the rest are still planned (qcore-codec waits on the FFmpeg licence decision; qcore-gpu and qcore-ml are deferred). The status column is a fact about `engine/` on the date below, not a promise, so check `engine/` for the current list.
+These modules are named as new in the section 2.1 table. Twelve of the fifteen now exist on `main`; the rest are still planned (qcore-codec links FFmpeg under the licence decision recorded on 2026-12-12 and its decode surface is the next item; qcore-gpu and qcore-ml are deferred). The status column is a fact about `engine/` on the date below, not a promise, so check `engine/` for the current list.
 
 | Module | Planned layer | Status |
 |---|---|---|
@@ -76,7 +76,7 @@ These modules are named as new in the section 2.1 table. Twelve of the fifteen n
 | `qcore-audio` | L3 media and document core | exists on `main` (audio Stage A, REG-190, merged); sample formats, channel layouts, buffer and block descriptors, the f32 mix bus and the metering path. It links `qcore-base` only, and carries no codec, no file I/O and no device yet |
 | `qcore-video` | L3 media and document core | on `main` (video Stage A REG-192, Stage B REG-193, Stage C REG-195); the owning frame over `qcore-media`'s descriptor, the frame request/response pair, a bounded frame cache with one documented eviction rule, the decode scheduler skeleton, the decoder backend seam with its explicit running/ended/failed terminal state, one portable reference backend and the driver that joins them. It links `qcore-base` and `qcore-media`, and carries no container, no real decoder, no GPU surface and no audio sync yet |
 | `qcore-text` | L3 media and document core | ORDER 68 Stage A (REG-194); styles, glyphs, shaped runs and lines as value types, with the empty-input shaping contract. It depends on `qcore-base` and `qcore-image` headers only, and carries no shaping engine, no opened font and no pixels yet; FreeType and HarfBuzz arrive statically linked in Stage B |
-| `qcore-codec` | L5 backends | planned; ORDER 65 Stage G waits on the FFmpeg licence decision (pick 5.5) |
+| `qcore-codec` | L5 backends | planned; links FFmpeg under the 2026-12-12 licence decision (LGPL-only, dynamic), decode surface next |
 | `qcore-gpu` | L5 backends | exists on `main` (Stage A, REG-202, merged in PR #162); portable device contract with texture descriptors, a 16384 dimension cap and a 256 MiB per-surface cap, error block 15001-15099. It links `qcore-base` only, and binds no D3D11 or D3D12 backend yet |
 | `qcore-ml` | L5 backends | planned (deferred) |
 | `qcore-render` | L3 media and document core | exists on `main` (Stage A, REG-205, merged in PR #160); render graph DAG compiler and bounded LRU tile cache, error block 16001-16099. It links `qcore-base` only, and binds no GPU backend yet |
