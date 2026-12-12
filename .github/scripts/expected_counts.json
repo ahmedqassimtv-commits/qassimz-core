@@ -1,11 +1,11 @@
 {
-  "junit-linux-gcc-asan.xml": 1215,
-  "junit-linux-gcc-debug.xml": 1215,
-  "junit-windows-msvc-analyze.xml": 1677,
-  "junit-windows-msvc-asan.xml": 1675,
-  "junit-windows-msvc-debug.xml": 1677,
-  "junit-windows-msvc-release-cxx23.xml": 1677,
-  "junit-windows-msvc-release.xml": 1677,
+  "junit-linux-gcc-asan.xml": 1226,
+  "junit-linux-gcc-debug.xml": 1226,
+  "junit-windows-msvc-analyze.xml": 1689,
+  "junit-windows-msvc-asan.xml": 1687,
+  "junit-windows-msvc-debug.xml": 1689,
+  "junit-windows-msvc-release-cxx23.xml": 1689,
+  "junit-windows-msvc-release.xml": 1689,
   "_portable_suites": [
     "AexDescribe",
     "AexPe",
@@ -126,6 +126,7 @@
     "ProtocolErrors",
     "ProtocolOptions",
     "ProtocolUrl",
+    "RecentProjectsTest",
     "ReentrancyGuard",
     "RenderGraph",
     "Result",
@@ -171,5 +172,5 @@
     "WorkerTokenLoad",
     "WriteCrashReport"
   ],
-  "junit-linux-gcc-tsan.xml": 1215
+  "junit-linux-gcc-tsan.xml": 1226
 }

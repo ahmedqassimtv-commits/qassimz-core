@@ -42,6 +42,8 @@
 #include "document_open.hpp"
 #include "host_paths.hpp"
 #include "protocol_url.hpp"
+#include "recent_projects.hpp"
+#include "recent_projects_bridge.hpp"
 #include "single_instance_handoff.hpp"
 
 namespace {
@@ -662,6 +664,92 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
       qcore::logging::logger::instance().warning(
           "app.get_state could not be registered",
           "qassimz.host.app_state");
+    }
+  }
+  // Home screen: the recent-project list (home.list_recent and
+  // home.remove_recent). The store borrows the host's own database
+  // connection: bridge handlers run on the UI thread, which is the
+  // thread the storage runtime is confined to, so no second connection
+  // and no second writer is opened. Storage disabled is the embedder
+  // case, not the shipped app; the list is then empty and a remove
+  // reports false, which the UI renders the same way as "no recents".
+  {
+    auto recent = std::make_shared<qassimz::host_app::recent_projects>(
+        app_host->database());
+    if (app_host->database() == nullptr) {
+      qcore::logging::logger::instance().warning(
+          "storage is disabled: the recent-project list stays empty",
+          "qassimz.host.recent");
+    }
+    const auto registered_recent_list = app_host->register_handler(
+        "home.list_recent",
+        [recent](const qcore::host::json_value& payload) {
+          using reply = qcore::result<qcore::host::json_value>;
+          try {
+            qassimz::host_app::list_recent_request request;
+            if (!qassimz::host_app::read_list_recent_request(payload,
+                                                             request)) {
+              return reply::err(qcore::make_error(
+                  qcore::errors::kInvalidArgument,
+                  "home.list_recent payload is not the documented shape",
+                  "qassimz.host.recent"));
+            }
+            const qcore::result<qassimz::host_app::recent_project_page> page =
+                recent->list(request.cursor, request.limit);
+            if (!page.has_value()) {
+              qcore::logging::logger::instance().warning(
+                  "the recent-project list could not be read: " +
+                      page.error().message,
+                  "qassimz.host.recent");
+              return reply::err(page.error());
+            }
+            return reply::ok(
+                qassimz::host_app::make_list_recent_reply(page.value()));
+          } catch (...) {
+            return reply::err(qcore::make_error(
+                qcore::errors::kInternal,
+                "home.list_recent failed unexpectedly",
+                "qassimz.host.recent"));
+          }
+        },
+        qassimz::host_app::validate_list_recent_request);
+    const auto registered_recent_remove = app_host->register_handler(
+        "home.remove_recent",
+        [recent](const qcore::host::json_value& payload) {
+          using reply = qcore::result<qcore::host::json_value>;
+          try {
+            qassimz::host_app::remove_recent_request request;
+            if (!qassimz::host_app::read_remove_recent_request(payload,
+                                                               request)) {
+              return reply::err(qcore::make_error(
+                  qcore::errors::kInvalidArgument,
+                  "home.remove_recent payload is not the documented shape",
+                  "qassimz.host.recent"));
+            }
+            const qcore::result<bool> removed =
+                recent->remove(request.project_id);
+            if (!removed.has_value()) {
+              qcore::logging::logger::instance().warning(
+                  "a recent project could not be removed: " +
+                      removed.error().message,
+                  "qassimz.host.recent");
+              return reply::err(removed.error());
+            }
+            return reply::ok(
+                qassimz::host_app::make_remove_recent_reply(removed.value()));
+          } catch (...) {
+            return reply::err(qcore::make_error(
+                qcore::errors::kInternal,
+                "home.remove_recent failed unexpectedly",
+                "qassimz.host.recent"));
+          }
+        },
+        qassimz::host_app::validate_remove_recent_request);
+    if (!registered_recent_list.has_value() ||
+        !registered_recent_remove.has_value()) {
+      qcore::logging::logger::instance().warning(
+          "recent-project bridge handlers could not be registered",
+          "qassimz.host.recent");
     }
   }
   // REG-197: the previous exit. The teardown watchdog terminates the process

@@ -286,6 +286,12 @@ struct host_worker_status {
 // definition lives in storage_runtime.hpp and host.cpp owns the
 // unique_ptr<storage_runtime> (host's destructor is out-of-line).
 class storage_runtime;
+// The same treatment for the connection database() lends the app
+// layer: host.hpp stays free of the storage headers, and a caller that
+// uses the connection includes qcore/storage/database.hpp itself.
+namespace qcore::storage {
+class database;
+}  // namespace qcore::storage
 // Same pattern for the worker supervisor (worker_supervisor.hpp).
 class worker_supervisor;
 
@@ -389,6 +395,18 @@ class host {
   // disabled at open. The same state is emitted to the UI as the
   // "host.storage_status" bridge event once the host is running.
   host_storage_status storage_status() const;
+
+  // The authoritative database connection, or nullptr when storage is
+  // disabled (host_options::storage_root empty) or create() has not
+  // finished. UI thread only, like the storage runtime it belongs to: a
+  // database is confined to the thread that opened it, and that is the
+  // thread bridge handlers run on, so an app handler may use this
+  // directly. The app layer owns its own tables (the home screen's
+  // recent list, for one); a second connection to qassimz.db would be a
+  // second writer to state the instance lock and the migration path
+  // already govern, so the host lends its connection instead of the app
+  // opening one.
+  qcore::storage::database* database() noexcept;
 
   // Native window handle (HWND as void*), for the app layer to
   // own its dialogs to the host window. Null before create()

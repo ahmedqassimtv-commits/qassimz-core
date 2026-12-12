@@ -15,12 +15,15 @@ add_executable(qassimz-host-tests
   test_document_open.cpp
   test_selftest.cpp
   ../src/app_state.cpp
+  test_recent_projects.cpp
   ../src/association_win32.cpp
   ../src/crash_notice.cpp
   ../src/command_line.cpp
   ../src/document_open.cpp
   ../src/document_router.cpp
   ../src/protocol_url.cpp
+  ../src/recent_projects.cpp
+  ../src/recent_projects_bridge.cpp
   ../src/selftest.cpp
   ../src/single_instance_handoff.cpp
 )
@@ -48,11 +51,15 @@ if(WIN32)
 else()
   # On Linux qcore-host is not built; compile portable activation.cpp
   # directly (same pattern as engine/qcore-host/tests/CMakeLists.txt).
-  # bridge.cpp is portable too (pure protocol, no Win32), so the app.get_state
-  # dispatch test runs here against the real bridge instead of a stand-in.
+  # bridge.cpp and security.cpp are portable too (pure protocol and pure
+  # state machine, no Win32), so the app.get_state dispatch test runs here
+  # against the real bridge instead of a stand-in; host_schema.cpp is
+  # portable for the same reason, so the recent-project suite drives the
+  # real migration and the real table on Linux instead of a copy of the SQL.
   target_sources(qassimz-host-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/engine/qcore-host/src/activation.cpp
     ${CMAKE_SOURCE_DIR}/engine/qcore-host/src/bridge.cpp
+    ${CMAKE_SOURCE_DIR}/engine/qcore-host/src/host_schema.cpp
     ${CMAKE_SOURCE_DIR}/engine/qcore-host/src/security.cpp
   )
   target_link_libraries(qassimz-host-tests PRIVATE
