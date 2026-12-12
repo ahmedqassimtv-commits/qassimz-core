@@ -103,7 +103,10 @@ settings_selftest_request parse_settings_selftest_flag_win32(
   for (int i = 1; i < argc; ++i) {
     owned.push_back(qcore::path_to_utf8(argv[i]));
   }
-  ::LocalFree(argv);
+  // LocalFree takes an HLOCAL; the cast is explicit because LPWSTR* to
+  // void* is a multi-level pointer conversion that C++ will not make quietly
+  // on the reader's behalf.
+  ::LocalFree(static_cast<void*>(argv));
   std::vector<std::string_view> views;
   views.reserve(owned.size());
   for (const std::string& token : owned) {
@@ -121,7 +124,17 @@ namespace {
 class scratch_directory {
  public:
   scratch_directory() = default;
-  ~scratch_directory() { (void)remove(); }
+  ~scratch_directory() {
+    // A destructor that throws during unwinding terminates the process, and
+    // this one deletes a directory, so the removal cannot be allowed to
+    // propagate. The explicit remove() the caller makes before printing its
+    // result is where a failure is reported; anything left here is swallowed.
+    try {
+      (void)remove();
+    } catch (...) {
+      // Deliberately swallowed: a destructor has nobody to report to.
+    }
+  }
 
   scratch_directory(const scratch_directory&) = delete;
   scratch_directory& operator=(const scratch_directory&) = delete;
@@ -159,13 +172,20 @@ class scratch_directory {
     if (path_.empty()) {
       return true;
     }
-    std::error_code error;
-    std::filesystem::remove_all(path_, error);
-    if (error) {
+    // The error_code overload does not throw, but the path operations around
+    // it can allocate, so the whole removal is guarded: the answer is a
+    // bool, never an exception.
+    try {
+      std::error_code error;
+      std::filesystem::remove_all(path_, error);
+      if (error) {
+        return false;
+      }
+      path_.clear();
+      return true;
+    } catch (...) {
       return false;
     }
-    path_.clear();
-    return true;
   }
 
  private:
