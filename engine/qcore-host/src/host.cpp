@@ -693,7 +693,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
     storage_runtime_options storage_options;
     storage_options.root = options.storage_root;
     storage_options.migrations = host_migrations();
-    storage_options.max_schema_version = 1;
+    storage_options.max_schema_version = kHostSchemaVersion;
     qcore::result<std::unique_ptr<storage_runtime>> opened =
         storage_runtime::open(storage_options);
     if (!opened.has_value()) {
@@ -2752,6 +2752,15 @@ host_storage_status host::storage_status() const {
   status.degraded = current.degraded;
   status.notes = current.degraded_notes;
   return status;
+}
+
+qcore::storage::database* host::database() noexcept {
+  // The runtime owns the one connection to qassimz.db, and a database is
+  // confined to the thread that opened it (the UI thread, which is also
+  // the thread bridge handlers dispatch on). Lending the connection is
+  // what keeps a second writer out of state the instance lock and the
+  // migration path already govern.
+  return storage_ != nullptr ? &storage_->database() : nullptr;
 }
 
 void host::emit_storage_status() {

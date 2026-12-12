@@ -86,6 +86,13 @@ class revocation_timestamp_store;
 
 namespace qcore::host {
 
+// The schema version host_migrations() brings a database to, and the
+// default of storage_runtime_options::max_schema_version. One number
+// for both: the schema the host writes and the schema it will open
+// must not be able to drift apart, and they would if each lived in its
+// own literal.
+inline constexpr std::uint32_t kHostSchemaVersion = 2;
+
 struct storage_runtime_options {
   // Storage root: the application's secured data directory. Every
   // storage file lives directly under it (instance.lock,
@@ -95,13 +102,16 @@ struct storage_runtime_options {
   // Migrations to apply at open, strictly ascending by to_version.
   std::vector<qcore::storage::migration> migrations;
   // Highest schema version this build can open; a newer database is
-  // rejected unmodified (kStorageSchemaTooNew).
-  std::uint32_t max_schema_version = 1;
+  // rejected unmodified (kStorageSchemaTooNew). Defaults to
+  // kHostSchemaVersion.
+  std::uint32_t max_schema_version = kHostSchemaVersion;
   qcore::storage::cache_options cache;
 };
 
-// The host's own schema. v1 creates host_meta (start bookkeeping).
-// Future host tables land as new entries here, never by editing v1.
+// The host's own schema, defined in host_schema.cpp. v1 creates
+// host_meta (start bookkeeping); v2 adds recent_projects (the home
+// screen's recent-project list). Future host tables land as new
+// entries there, never by editing an existing version.
 std::vector<qcore::storage::migration> host_migrations();
 
 struct storage_state {
