@@ -36,6 +36,25 @@ enum class startup_outcome : std::uint8_t {
 
 constexpr int kStartupOutcomeCeilingSeconds = 180;
 
+// How long a test waits for the host to publish (the window and bridge exist and
+// the startup chain has reached `create`). Derived from measurement, not from a
+// round number.
+//
+// Measured cold paths: the environment hop alone took 10,620 ms (job
+// 150790020700) and 10,449 ms (job 150802640554) on two asan runs of the same
+// test, and a cold controller took 26,448 ms cumulatively (run 48863195940,
+// "startup hop: controller created elapsed_ms=26448 step_ms=25946"). At 15 s
+// this wait sat below the measured cold path, so it failed roughly one asan run
+// in three and every failure cost a merge attempt on whatever PR was in flight.
+// 60 s is more than twice the worst measured cold path.
+//
+// What this bound is for: catching a hang. It is deliberately above measured
+// slow-mode startup, and raising it is not a statement that a long blank window
+// is acceptable - slow startup is a tracked product defect with its own item,
+// and the product's own ceiling is kDefaultStartupDeadline (120 s) in
+// qcore/host/webview.hpp, which stays where it is.
+constexpr int kStartupPublishSeconds = 60;
+
 template <typename Host>
 startup_outcome wait_for_startup_outcome(Host* host_instance,
                                          const std::atomic<int>& exit_code) {

@@ -54,10 +54,11 @@ using qcore::host::host_options;
 using qcore::host::security_policy;
 using qcore::host::window_options;
 
-// ORDER F, corrected: a wait that expects `running` outlasts the host's 20 s
-// startup deadline, because a real stall is explained by the deadline, not by the
-// test's own timeout. Publication happens before the deadline can matter.
-constexpr int kStartupPublishSeconds = 15;
+// ORDER F, corrected: a wait that expects `running` outlasts the host's startup
+// deadline, because a real stall is explained by the deadline, not by the test's
+// own timeout. The publish wait lives in host_test_wait.hpp, sized from
+// measurement and shared with the activation tests.
+using qcore::host::test::kStartupPublishSeconds;
 constexpr int kStartupRunningSeconds = 25;
 
 // ---------------------------------------------------------------------------
