@@ -162,6 +162,24 @@ inline constexpr std::uintptr_t kActivationTimerId = 2;
 // WM_TIMER id for the ORDER D startup deadline: armed at create(),
 // killed when startup settles (ready or failed).
 inline constexpr std::uintptr_t kStartupDeadlineTimerId = 3;
+
+// The native start screen a degraded host paints. A plain sentence first: the
+// hop report is for us, and it stays reachable through host::startup_status()
+// and the support bundle rather than being the first thing a person reads.
+inline constexpr wchar_t kDegradedStartScreenText[] =
+    L"The editor could not load its web surface and is running without it.\n"
+    L"\n"
+    L"Startup detail is in the log and in the support bundle.";
+
+// The one startup failure a person can act on, so it gets its own sentence
+// instead of the generic one: a missing or too-old Runtime is an install, not
+// a mystery.
+inline constexpr wchar_t kDegradedRuntimeMissingText[] =
+    L"The editor could not load its web surface because the Microsoft Edge "
+    L"WebView2 Runtime is missing or out of date.\n"
+    L"\n"
+    L"The editor is running without it; install the Runtime to bring the "
+    L"surface back.";
 inline constexpr unsigned int kActivationPollIntervalMs = 200;
 // App-message id (WM_APP + this) carrying degradation delivery
 // out of the timer path into the message loop (Phase 06).
@@ -1484,18 +1502,21 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
     }
   };
   // on_startup_failed: the async startup chain failed (environment or
-  // controller creation). Records the exit code (kExitRuntimeMissing when
-  // the Runtime is missing, else kExitStartupFailure) and ends the message
-  // even when the loop has not started yet — the queued WM_QUIT ends
-  // run() immediately. This does NOT go through request_shutdown(): a
-  // startup failure is not a user shutdown, and it can arrive while
-  // the lifecycle is still `created` (before run()) or `starting`.
-  // Lifecycle bookkeeping: starting->failed is the only legal move to
-  // `failed`; from `created` there is none, so the state stays `created`
-  // and run() exits on the queued WM_QUIT instead. From `running` (a
-  // late failure after readiness) there is no legal move either — the
-  // quit alone ends the loop. A second failure while already failed /
-  // shutting_down / stopped is ignored: quit was already posted.
+  // controller creation). The host DEGRADES: it records the failure, keeps
+  // the message loop running and stays usable, because a slow or broken web
+  // layer must never be able to stop the editor from opening.
+  //
+  // Lifecycle bookkeeping: `starting` -> `degraded` and `created` ->
+  // `degraded` are both legal (a failure can arrive before run() or during
+  // startup). A failure after readiness (`running`) is a different thing —
+  // the web layer came up and then broke — and is handled by the recovery
+  // machine, not here; the guard below records it and leaves the state alone.
+  // The deadline timer is killed either way: it exists to catch a hang, and
+  // the hang has been named.
+  //
+  // Nothing here posts WM_QUIT. The only startup failure that still ends the
+  // process is one that leaves no window to show a message in, which is
+  // handled in create().
   adapter_options.on_startup_failed = [self](const qcore::error& error) {
     if (self->webview_ != nullptr) {
       self->settled_startup_progress_ =
@@ -1506,45 +1527,39 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
                 kStartupDeadlineTimerId);
     }
     self->startup_failure_message_ = error.message;
-    self->exit_code_ = exit_code_for_startup_error(error);
-    log_host(qcore::logging::level::fatal, "WebView2 startup failed",
+    log_host(qcore::logging::level::error,
+             "WebView2 startup failed; the host continues degraded",
              {{"error", error.message},
               {"code", std::to_string(error.code)},
-              {"exit_code", std::to_string(self->exit_code_)}});
+              {"would_be_exit_code",
+               std::to_string(exit_code_for_startup_error(error))}});
     if (self->window_ != nullptr) {
-      // The memory timer (if already set) dies with the window, but kill
-      // it now so no sampling callback can fire between the failure and
-      // teardown.
-      KillTimer(static_cast<HWND>(self->window_->native_handle()),
-                kMemoryTimerId);
-      if (self->activation_enabled_) {
-        KillTimer(static_cast<HWND>(self->window_->native_handle()),
-                  kActivationTimerId);
-      }
+      // The native start screen replaces the web surface. The window keeps
+      // its message loop and its other timers: the host is degraded, not
+      // stopping.
+      self->window_->set_placeholder_text(
+          error.code == kErrorWebView2RuntimeMissing ? kDegradedRuntimeMissingText
+                                                    : kDegradedStartScreenText);
+      InvalidateRect(
+          static_cast<HWND>(self->window_->native_handle()), nullptr, TRUE);
     }
     switch (self->lifecycle_.state()) {
       case lifecycle_state::created:
-        // No legal transition to `failed`; run() exits on the quit below.
-        PostQuitMessage(self->exit_code_);
-        break;
       case lifecycle_state::starting: {
-        const qcore::result<void> to_failed =
-            self->lifecycle_.transition(lifecycle_state::failed);
-        if (!to_failed.has_value()) {
+        const qcore::result<void> to_degraded =
+            self->lifecycle_.transition(lifecycle_state::degraded);
+        if (!to_degraded.has_value()) {
           log_host(qcore::logging::level::error,
-                   "on_startup_failed: lifecycle transition to failed "
+                   "on_startup_failed: lifecycle transition to degraded "
                    "failed",
-                   {{"error", to_failed.error().message}});
+                   {{"error", to_degraded.error().message}});
         }
-        PostQuitMessage(self->exit_code_);
         break;
       }
-      case lifecycle_state::running:
-        PostQuitMessage(self->exit_code_);
-        break;
       default:
-        // failed / shutting_down / stopped: quit was already posted or
-        // the host is already tearing down; nothing more to do.
+        // running / degraded / shutting_down / stopped: the state already
+        // says what happened (or the host is tearing down). The failure is
+        // recorded above either way.
         break;
     }
   };
@@ -1892,6 +1907,15 @@ startup_progress host::startup_progress_for_test() const {
   return webview_->startup_progress_snapshot();
 }
 
+host::startup_status host::startup_status_snapshot() const {
+  startup_status status;
+  status.state = lifecycle_.state();
+  status.failure_message = startup_failure_message_;
+  status.progress = webview_ == nullptr ? settled_startup_progress_
+                                        : webview_->startup_progress_snapshot();
+  return status;
+}
+
 int host::run() {
   // The window and the WebView2 STA belong to the create() thread's
   // message queue; a loop pumped on any other thread would never see
@@ -1911,11 +1935,16 @@ int host::run() {
   if (window_ == nullptr) {
     log_host(qcore::logging::level::error,
              "host::run called with no window");
-  } else if (lifecycle_.state() == lifecycle_state::running) {
-    // Already running: on_ready fired before run() was called and moved
-    // the lifecycle to running itself — enter the loop directly.
+  } else if (lifecycle_.state() == lifecycle_state::running ||
+             lifecycle_.state() == lifecycle_state::degraded) {
+    // Already running or already degraded: startup settled before run() was
+    // called (on_ready or on_startup_failed fired first) — enter the loop
+    // directly. A degraded host runs its loop exactly like a healthy one;
+    // that is the whole point of degrading instead of exiting.
     log_host(qcore::logging::level::info,
-             "host already running; entering the message loop");
+             "host already started; entering the message loop",
+             {{"state",
+               std::string(lifecycle_state_name(lifecycle_.state()))}});
     should_run_loop = true;
   } else {
     const qcore::result<void> started =
@@ -2199,7 +2228,8 @@ qcore::result<void> host::request_shutdown() {
     PostQuitMessage(exit_code_);
     return qcore::result<void>::ok();
   }
-  if (lifecycle_.state() != lifecycle_state::running) {
+  if (lifecycle_.state() != lifecycle_state::running &&
+      lifecycle_.state() != lifecycle_state::degraded) {
     return qcore::result<void>::ok();
   }
   // D-08: do NOT tear down here. request_shutdown() is called
@@ -2220,7 +2250,8 @@ qcore::result<void> host::request_shutdown() {
 }
 
 qcore::result<void> host::perform_shutdown() {
-  if (lifecycle_.state() != lifecycle_state::running) {
+  if (lifecycle_.state() != lifecycle_state::running &&
+      lifecycle_.state() != lifecycle_state::degraded) {
     return qcore::result<void>::ok();
   }
   const qcore::result<void> shutting_down =

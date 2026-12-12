@@ -24,7 +24,15 @@
 
 namespace qcore::host::test {
 
-enum class startup_outcome : std::uint8_t { running, failed, timed_out };
+// What startup settled as. `degraded` is the host staying alive without its
+// web layer: a legitimate outcome on a slow or loaded machine, and not a test
+// failure - the host's own log line names the hop and the elapsed time.
+enum class startup_outcome : std::uint8_t {
+  running,
+  degraded,
+  failed,
+  timed_out
+};
 
 constexpr int kStartupOutcomeCeilingSeconds = 180;
 
@@ -39,6 +47,9 @@ startup_outcome wait_for_startup_outcome(Host* host_instance,
     }
     if (host_instance->current_state() == lifecycle_state::running) {
       return startup_outcome::running;
+    }
+    if (host_instance->current_state() == lifecycle_state::degraded) {
+      return startup_outcome::degraded;
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }

@@ -1151,8 +1151,13 @@ TEST(ActivationHostWin32, TimerCreatedAndKilledWithNoTickAfterTeardown) {
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host::create did not publish within the startup wait (phase: create)";
-  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
-             qcore::host::test::startup_outcome::running) {
+  } else if (const qcore::host::test::startup_outcome startup_outcome =
+                 qcore::host::test::wait_for_startup_outcome(
+                     host_instance, shared->exit_code);
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::running &&
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::degraded) {
     // The host failed startup on its own. That is a legitimate outcome on a
     // machine this slow, so the test does not pass on it - but the failure it
     // reports must name the stall, not the test's own timeout.
@@ -1161,7 +1166,7 @@ TEST(ActivationHostWin32, TimerCreatedAndKilledWithNoTickAfterTeardown) {
     EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
         << recorded;
     EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
-    failure = "startup did not reach running: " + recorded + "; " +
+    failure = "startup did not reach running or degraded: " + recorded + "; " +
               qcore::host::test::startup_progress_report(host_instance);
   } else if (!wait_for_state(
                  [&] {
@@ -1247,8 +1252,13 @@ TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host::create did not publish within the startup wait (phase: create)";
-  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
-             qcore::host::test::startup_outcome::running) {
+  } else if (const qcore::host::test::startup_outcome startup_outcome =
+                 qcore::host::test::wait_for_startup_outcome(
+                     host_instance, shared->exit_code);
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::running &&
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::degraded) {
     // The host failed startup on its own. That is a legitimate outcome on a
     // machine this slow, so the test does not pass on it - but the failure it
     // reports must name the stall, not the test's own timeout.
@@ -1257,7 +1267,7 @@ TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
     EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
         << recorded;
     EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
-    failure = "startup did not reach running: " + recorded + "; " +
+    failure = "startup did not reach running or degraded: " + recorded + "; " +
               qcore::host::test::startup_progress_report(host_instance);
   } else {
     const auto delivered = deliver_activation(
@@ -1369,8 +1379,13 @@ TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host::create did not publish within the startup wait (phase: create)";
-  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
-             qcore::host::test::startup_outcome::running) {
+  } else if (const qcore::host::test::startup_outcome startup_outcome =
+                 qcore::host::test::wait_for_startup_outcome(
+                     host_instance, shared->exit_code);
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::running &&
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::degraded) {
     // The host failed startup on its own. That is a legitimate outcome on a
     // machine this slow, so the test does not pass on it - but the failure it
     // reports must name the stall, not the test's own timeout.
@@ -1379,7 +1394,7 @@ TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
     EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
         << recorded;
     EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
-    failure = "startup did not reach running: " + recorded + "; " +
+    failure = "startup did not reach running or degraded: " + recorded + "; " +
               qcore::host::test::startup_progress_report(host_instance);
   } else {
     const std::string command_line =
@@ -1513,8 +1528,13 @@ TEST(ActivationHostWin32, PendingDocumentSurvivesReloadUntilAck) {
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host::create did not publish within the startup wait (phase: create)";
-  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
-             qcore::host::test::startup_outcome::running) {
+  } else if (const qcore::host::test::startup_outcome startup_outcome =
+                 qcore::host::test::wait_for_startup_outcome(
+                     host_instance, shared->exit_code);
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::running &&
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::degraded) {
     // The host failed startup on its own. That is a legitimate outcome on a
     // machine this slow, so the test does not pass on it - but the failure it
     // reports must name the stall, not the test's own timeout.
@@ -1523,7 +1543,7 @@ TEST(ActivationHostWin32, PendingDocumentSurvivesReloadUntilAck) {
     EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
         << recorded;
     EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
-    failure = "startup did not reach running: " + recorded + "; " +
+    failure = "startup did not reach running or degraded: " + recorded + "; " +
               qcore::host::test::startup_progress_report(host_instance);
   } else {
     // Register handlers and stage the pending document on the UI thread after

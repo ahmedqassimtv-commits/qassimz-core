@@ -13,10 +13,11 @@ namespace {
 using qcore::host::lifecycle;
 using qcore::host::lifecycle_state;
 
-constexpr std::array<lifecycle_state, 6> kAllStates = {
-    lifecycle_state::created, lifecycle_state::starting,
-    lifecycle_state::running, lifecycle_state::shutting_down,
-    lifecycle_state::stopped, lifecycle_state::failed,
+constexpr std::array<lifecycle_state, 7> kAllStates = {
+    lifecycle_state::created,  lifecycle_state::starting,
+    lifecycle_state::running,  lifecycle_state::degraded,
+    lifecycle_state::shutting_down, lifecycle_state::stopped,
+    lifecycle_state::failed,
 };
 
 // One transition, bundled so the two states cannot be swapped at the call
@@ -30,11 +31,15 @@ struct transition_probe {
 bool IsLegal(transition_probe probe) {
   switch (probe.from) {
     case lifecycle_state::created:
-      return probe.to == lifecycle_state::starting;
+      return probe.to == lifecycle_state::starting ||
+             probe.to == lifecycle_state::degraded;
     case lifecycle_state::starting:
       return probe.to == lifecycle_state::running ||
+             probe.to == lifecycle_state::degraded ||
              probe.to == lifecycle_state::failed;
     case lifecycle_state::running:
+      return probe.to == lifecycle_state::shutting_down;
+    case lifecycle_state::degraded:
       return probe.to == lifecycle_state::shutting_down;
     case lifecycle_state::shutting_down:
       return probe.to == lifecycle_state::stopped ||
@@ -60,6 +65,10 @@ lifecycle LifecycleInState(lifecycle_state target) {
     case lifecycle_state::running:
       EXPECT_TRUE(machine.transition(lifecycle_state::starting).has_value());
       EXPECT_TRUE(machine.transition(lifecycle_state::running).has_value());
+      break;
+    case lifecycle_state::degraded:
+      EXPECT_TRUE(machine.transition(lifecycle_state::starting).has_value());
+      EXPECT_TRUE(machine.transition(lifecycle_state::degraded).has_value());
       break;
     case lifecycle_state::shutting_down:
       EXPECT_TRUE(machine.transition(lifecycle_state::starting).has_value());

@@ -2,11 +2,17 @@
 //
 // Pure logic, headless-testable. The transition table (§5.2 of the plan)
 // is a FROZEN contract — the only legal moves:
-//   created       -> starting
-//   starting      -> running | failed
+//   created       -> starting | degraded
+//   starting      -> running | degraded | failed
 //   running       -> shutting_down
+//   degraded      -> shutting_down
 //   shutting_down -> stopped | failed
 //   failed        -> stopped
+//
+// `degraded` is the startup-failure state: the web layer never came up, the
+// host is still alive and its loop still runs. A failure can arrive before
+// run() (state `created`) or during startup (state `starting`), so both move
+// to it, and it shuts down like any live host.
 // Every other move returns err() (qcore::errors::kInvalidArgument,
 // category "host.lifecycle") and leaves the state unchanged.
 
@@ -21,13 +27,18 @@ qcore::result<void> lifecycle::transition(lifecycle_state next) {
   bool legal = false;
   switch (current) {
     case lifecycle_state::created:
-      legal = (next == lifecycle_state::starting);
+      legal = (next == lifecycle_state::starting ||
+               next == lifecycle_state::degraded);
       break;
     case lifecycle_state::starting:
       legal = (next == lifecycle_state::running ||
+               next == lifecycle_state::degraded ||
                next == lifecycle_state::failed);
       break;
     case lifecycle_state::running:
+      legal = (next == lifecycle_state::shutting_down);
+      break;
+    case lifecycle_state::degraded:
       legal = (next == lifecycle_state::shutting_down);
       break;
     case lifecycle_state::shutting_down:
