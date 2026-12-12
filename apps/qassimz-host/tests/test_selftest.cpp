@@ -70,24 +70,17 @@ TEST(HostSelftestFlag, TheBoundIsInclusiveAndAboveItIsRefused) {
   EXPECT_EQ(over.saves, kSettingsSelftestDefaultSaves);
 }
 
-TEST(HostSelftestRun, SavesEveryRoundAndLeavesAReadableFile) {
+TEST(HostSelftestRun, SavesEveryRoundAndTouchesNothingOutsideItsOwnLog) {
   const std::filesystem::path dir =
       std::filesystem::temp_directory_path() / "qassimz-selftest-test";
   std::error_code ignored;
   std::filesystem::remove_all(dir, ignored);
   std::filesystem::create_directories(dir);
-  const std::filesystem::path settings = dir / "settings.json";
 
-  EXPECT_TRUE(qassimz::host_app::run_settings_save_selftest(settings, 3));
-  EXPECT_TRUE(std::filesystem::exists(settings));
-  std::ifstream in(settings);
-  const std::string contents((std::istreambuf_iterator<char>(in)),
-                             std::istreambuf_iterator<char>());
-  EXPECT_NE(contents.find("schema_version"), std::string::npos) << contents;
-  EXPECT_NE(contents.find("selftest.save_index"), std::string::npos) << contents;
+  EXPECT_TRUE(qassimz::host_app::run_settings_save_selftest(dir, 3));
 
-  // The transcript is the evidence the manual check produces: a printed
-  // result alone is lost when the exe is launched without a console.
+  // The log is the evidence the manual check produces: a printed result
+  // alone is lost when the exe is launched without a console.
   const std::filesystem::path log = dir / "settings-selftest.log";
   ASSERT_TRUE(std::filesystem::exists(log));
   std::ifstream log_in(log);
@@ -96,6 +89,17 @@ TEST(HostSelftestRun, SavesEveryRoundAndLeavesAReadableFile) {
   EXPECT_NE(transcript.find("RESULT: PASS - 3/3 saves succeeded"),
             std::string::npos) << transcript;
   EXPECT_NE(transcript.find("save 3/3: PASS"), std::string::npos) << transcript;
+
+  // The saves went to a directory of their own and it is gone: the
+  // directory it was pointed at holds the log and nothing else, so the real
+  // settings file was never written.
+  int entries = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+    ++entries;
+    EXPECT_EQ(entry.path().filename(), "settings-selftest.log")
+        << entry.path().string();
+  }
+  EXPECT_EQ(entries, 1);
 
   std::filesystem::remove_all(dir, ignored);
 }

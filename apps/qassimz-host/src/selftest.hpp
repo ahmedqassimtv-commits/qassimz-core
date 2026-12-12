@@ -11,6 +11,11 @@
 // saves through the real settings_store::save() -> atomic_file replace path
 // and prints one PASS/FAIL line per save. It runs only when the flag is
 // present, opens no window and creates no host.
+//
+// It writes to a throwaway directory it creates and deletes, never to the
+// real settings file. A diagnostic that can damage the configuration it is
+// meant to protect is worse than the gap it closes. Only the transcript log
+// survives, beside the app's own data, and it is a log and nothing else.
 #pragma once
 
 #include <cstddef>
@@ -49,11 +54,15 @@ struct settings_selftest_request {
     const wchar_t* command_line);
 #endif
 
-// Performs `saves` settings writes against `settings_path`, each one a real
-// atomic replace, and prints one line per save plus a summary. Returns true
-// when every save succeeded. The path is the app's own settings file, so
-// Defender scans the same location the application uses.
+// Performs `saves` settings writes, each one a real atomic replace, inside a
+// temporary directory this function creates and removes, and prints one line
+// per save plus a summary. Returns true when every save succeeded.
+//
+// `log_directory` receives `settings-selftest.log`, the transcript that is the
+// evidence the manual check produces; nothing else is written there. The
+// settings file the application actually uses is never opened, read or
+// written, so running this cannot change or lose the owner's configuration.
 [[nodiscard]] bool run_settings_save_selftest(
-    const std::filesystem::path& settings_path, int saves);
+    const std::filesystem::path& log_directory, int saves);
 
 }  // namespace qassimz::host_app

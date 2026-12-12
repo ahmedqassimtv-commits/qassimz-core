@@ -113,7 +113,68 @@ settings_selftest_request parse_settings_selftest_flag_win32(
 }
 #endif
 
-bool run_settings_save_selftest(const std::filesystem::path& settings_path,
+namespace {
+
+// A directory under the system temporary path, created on demand and removed
+// when this object goes out of scope, so no exit path leaves settings files
+// behind.
+class scratch_directory {
+ public:
+  scratch_directory() = default;
+  ~scratch_directory() { (void)remove(); }
+
+  scratch_directory(const scratch_directory&) = delete;
+  scratch_directory& operator=(const scratch_directory&) = delete;
+  scratch_directory(scratch_directory&&) = delete;
+  scratch_directory& operator=(scratch_directory&&) = delete;
+
+  [[nodiscard]] const std::filesystem::path& path() const { return path_; }
+
+  [[nodiscard]] bool create() {
+    std::error_code error;
+    const std::filesystem::path base =
+        std::filesystem::temp_directory_path(error);
+    if (error) {
+      return false;
+    }
+    const auto stamp =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    for (int attempt = 0; attempt < 8; ++attempt) {
+      const std::filesystem::path candidate =
+          base / ("qassimz-selftest-" + std::to_string(stamp) + "-" +
+                  std::to_string(attempt));
+      std::error_code created_error;
+      if (std::filesystem::create_directory(candidate, created_error)) {
+        path_ = candidate;
+        return true;
+      }
+      if (created_error) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  [[nodiscard]] bool remove() {
+    if (path_.empty()) {
+      return true;
+    }
+    std::error_code error;
+    std::filesystem::remove_all(path_, error);
+    if (error) {
+      return false;
+    }
+    path_.clear();
+    return true;
+  }
+
+ private:
+  std::filesystem::path path_;
+};
+
+}  // namespace
+
+bool run_settings_save_selftest(const std::filesystem::path& log_directory,
                                 int saves) {
 #ifdef _WIN32
   attach_parent_console();
@@ -123,7 +184,7 @@ bool run_settings_save_selftest(const std::filesystem::path& settings_path,
   // wait for one, so a printed result alone can vanish before anyone reads
   // it. The log is the evidence the manual check is meant to produce.
   const std::filesystem::path log_path =
-      settings_path.parent_path() / "settings-selftest.log";
+      log_directory / "settings-selftest.log";
   std::ofstream log(log_path, std::ios::out | std::ios::trunc);
 
   const auto emit = [&log](const std::string& line) {
@@ -136,15 +197,27 @@ bool run_settings_save_selftest(const std::filesystem::path& settings_path,
   };
 
   emit("QASSIMZ settings-save self-test");
-  emit("  file : " + settings_path.string());
   emit("  log  : " + log_path.string());
   emit("  saves: " + std::to_string(saves));
+
+  // Every save happens in a directory this run creates and deletes. The
+  // settings file the application actually uses is never opened: a
+  // diagnostic that can damage the configuration it is meant to protect is
+  // worse than the gap it closes.
+  scratch_directory scratch;
+  if (!scratch.create()) {
+    emit("");
+    emit("RESULT: FAIL - could not create a temporary directory");
+    return false;
+  }
+  const std::filesystem::path settings_path = scratch.path() / "settings.json";
+  emit("  file : " + settings_path.string() + " (temporary, removed at the end)");
   emit("");
 
   qcore::result<qcore::storage::settings_store> loaded =
       qcore::storage::settings_store::load(settings_path);
   if (!loaded.has_value()) {
-    emit("RESULT: FAIL - could not open the settings file: " +
+    emit("RESULT: FAIL - could not open the temporary settings file: " +
          loaded.error().to_string());
     return false;
   }
@@ -182,6 +255,11 @@ bool run_settings_save_selftest(const std::filesystem::path& settings_path,
   }
 
   emit("");
+  const bool removed = scratch.remove();
+  if (!removed) {
+    emit("note: the temporary directory could not be removed: " +
+         scratch.path().string());
+  }
   if (failures == 0) {
     emit("RESULT: PASS - " + std::to_string(saves) + "/" +
          std::to_string(saves) + " saves succeeded");

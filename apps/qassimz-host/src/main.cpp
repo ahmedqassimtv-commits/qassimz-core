@@ -133,13 +133,14 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // nothing in the host could perform a settings save, so the manual check
   // that proves atomic_file survives a real Defender lock could not be run by
   // anyone. It runs only when the flag is present: no window, no host, no
-  // bridge. The path is the app's own settings file, so Defender scans the
-  // location the application actually writes.
+  // bridge. Its saves go to a throwaway directory it creates and deletes, so
+  // the owner's real configuration is never touched; only the transcript log
+  // is written here, beside the app's own data.
   const qassimz::host_app::settings_selftest_request selftest =
       qassimz::host_app::parse_settings_selftest_flag_win32(command_line);
   if (selftest.present) {
     const bool passed = qassimz::host_app::run_settings_save_selftest(
-        data_directory.value() / "settings.json", selftest.saves);
+        data_directory.value(), selftest.saves);
     return passed ? qcore::host::kExitClean
                   : qcore::host::kExitStartupFailure;
   }
