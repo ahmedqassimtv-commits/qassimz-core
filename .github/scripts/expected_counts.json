@@ -1,11 +1,11 @@
 {
-  "junit-linux-gcc-asan.xml": 1212,
-  "junit-linux-gcc-debug.xml": 1212,
-  "junit-windows-msvc-analyze.xml": 1674,
-  "junit-windows-msvc-asan.xml": 1672,
-  "junit-windows-msvc-debug.xml": 1674,
-  "junit-windows-msvc-release-cxx23.xml": 1674,
-  "junit-windows-msvc-release.xml": 1674,
+  "junit-linux-gcc-asan.xml": 1215,
+  "junit-linux-gcc-debug.xml": 1215,
+  "junit-windows-msvc-analyze.xml": 1677,
+  "junit-windows-msvc-asan.xml": 1675,
+  "junit-windows-msvc-debug.xml": 1677,
+  "junit-windows-msvc-release-cxx23.xml": 1677,
+  "junit-windows-msvc-release.xml": 1677,
   "_portable_suites": [
     "AexDescribe",
     "AexPe",
@@ -164,10 +164,12 @@
     "VideoCache",
     "VideoFrame",
     "VideoPool",
+    "VideoPoolThreads",
     "VideoScheduler",
     "WorkerDemoHandlers",
     "WorkerDocumentPayload",
     "WorkerTokenLoad",
     "WriteCrashReport"
-  ]
+  ],
+  "junit-linux-gcc-tsan.xml": 1215
 }
