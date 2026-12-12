@@ -154,6 +154,7 @@
 | REG-221 | 2026-12-12 | PR (pending, `fix/long-timeline-and-byte-order`) | media | the frame/ticks pair converts a long timeline exactly: the scale is reduced by gcd and the product taken in 128 bits, so 60000/1001 no longer fails at frame 36,274 (10 min 5.17 s); 2 portable tests, counts +2. |
 | REG-222 | 2026-12-12 | PR (pending, `fix/long-timeline-and-byte-order`) | interchange | `frames_to_ticks` returns `result<int64_t>` and delegates to qcore-media instead of overflowing silently; 10 call sites in the xmeml reader and 6 in the OTIO/EDL reader updated; 1 portable test, counts +1. |
 | REG-223 | 2026-12-12 | PR (pending, `fix/long-timeline-and-byte-order`) | image | tiff16 samples follow the file's declared little-endian order: the writer swaps them out and the reader back, so a conforming reader sees 32,108 rather than 27,773; 1 portable test, counts +1. |
+| REG-224 | 2026-12-12 | PR (pending, `fix/long-timeline-and-byte-order`) | fonts | `is_safe_relative` treats the backslash as a separator, so a Windows traversal is refused before the filesystem is touched; 1 portable test, counts +1. |
 | REG-227 | 2026-12-12 | PR (`fix/ci-vcpkg-cache`) | ci | `prod-worker` restores the vcpkg binary cache: it was the only job that builds through vcpkg without the restore step, so every matrix rebuilt FFmpeg and the other ports from source in that job. Counts unchanged. |
 | REG-229 | 2026-12-12 | PR (`feat/e0.9-manual-checks`) | host | E0.9: the host can perform the GAP-02 settings save headlessly (`--selftest-settings-saves[=N]`, default 20, no window, no host, no bridge) inside a throwaway directory it creates and deletes, never the real settings file, and CI publishes the host it built (`qassimz-host-release`) through the import-table staging script the FontDraft artifact already used, release only because a debug artifact would need the non-redistributable debug CRT; 7 portable tests; counts 1188/1650/1648 to 1195/1657/1655. **A diagnostic, not a feature: to be removed or gated before shipping.** |
 ---
@@ -2110,6 +2111,17 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Constants**: 16-bit samples only. 32-bit float samples are untouched: they are written from a host-order `memcpy`, which a little-endian header matches on this platform, and a big-endian host would need its own change - noted here rather than assumed.
 - **Verification**: local GCC build; `ColorEncode.Tiff16SamplesFollowTheDeclaredByteOrder` passes, the other 20 colour tests are unchanged, and the 120 image tests pass. One golden value moves: the corpus hash for `tiff_rgb16.tif` goes from `0x3e36771f8aaa6864` to `0x7cd12315b2a74c16`, because that fixture is a little-endian 16-bit TIFF whose samples the old reader returned byte-swapped. The file declares 574, 0, 0, 3,333, 0, 977 for its first two pixels and the new decode produces exactly those, where the old one produced 15,874, 0, 0, 3,333, 0, 977's neighbours - the evaluator reads 16-bit document samples big-endian (`qcore-color/src/evaluator.cpp:530-533`), which is the order the corpus now records. CI has not run on this change.
 - **Revert**: revert the commit range; the writer and reader go back to copying samples verbatim.
+
+### REG-224 · fonts: the file source refuses a backslash traversal
+
+- **Date**: 2026-12-12.
+- **PR/commit**: PR (pending, branch `fix/long-timeline-and-byte-order`), based on `main` at `fe88cb2`.
+- **What changed**: `engine/qcore-fonts/src/file_source.cpp`: `is_safe_relative` splits components on `/` and `\` (`find_first_of`) and refuses a leading backslash as well as a leading slash, so a rooted or UNC path is refused. `engine/qcore-fonts/tests/test_fonts_index.cpp`: `FontsFileSource.RefusesWindowsSeparatorTraversalAndKeepsRelativeNames`.
+- **Why**: the check split on `/` only, so `..\..\Windows\win.ini`, `..\x` and `a\..\..\b` all passed it. Measured against a real root: `../etc/passwd` was refused, and the backslash forms were not - they reached the filesystem and failed there only because this build treats the whole string as one file name. On Windows the same accepted string is the traversal.
+- **Files**: `engine/qcore-fonts/src/file_source.cpp`, `engine/qcore-fonts/tests/test_fonts_index.cpp`, `.github/scripts/expected_counts.json`, this register.
+- **Constants**: none; the separator set is the platform's, not a tunable.
+- **Verification**: local GCC build; the new test and the 23 other fonts tests pass. CI has not run on this change.
+- **Revert**: revert the commit range; the check goes back to `/` only.
 
 
 ### REG-227 · ci: prod-worker restores the vcpkg binary cache
