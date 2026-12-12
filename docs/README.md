@@ -41,7 +41,7 @@ Architecture decision records live in [`adr/`](adr/). A record's status line say
 
 | Document | Status | Covers |
 |---|---|---|
-| [`adr/ADR-001-codec-boundary.md`](adr/ADR-001-codec-boundary.md) | Proposed, owner decision pending | FFmpeg (LGPL, dynamically linked) behind `qcore-codec`; blocks ORDER 65 Stage G. |
+| [`adr/ADR-001-codec-boundary.md`](adr/ADR-001-codec-boundary.md) | Accepted 2026-12-11; superseded 2026-12-12: LGPL-only, dynamically linked, replaceable DLLs | FFmpeg behind `qcore-codec`. The licence decision is recorded and the dependency links; the decode surface is the next item. |
 
 ## Audits and open items
 

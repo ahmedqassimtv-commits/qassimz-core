@@ -16,8 +16,25 @@
       "name": "ffmpeg",
       "platform": "windows",
       "features": [
-        "gpl"
-      ]
+        "avcodec",
+        "avformat",
+        "avfilter",
+        "swscale",
+        "swresample",
+        "avdevice",
+        "nvcodec",
+        "amf",
+        "qsv",
+        "dav1d",
+        "svt-av1",
+        "openh264",
+        "vpx",
+        "opus",
+        "mp3lame",
+        "vorbis",
+        "webp"
+      ],
+      "default-features": false
     },
     "freetype",
     "harfbuzz",

@@ -56,3 +56,28 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Skia pin and GN arguments
         run: python3 .github/scripts/check_skia_pin.py
+
+  # E0.8: the engine links FFmpeg under the LGPL, and that holds only while the
+  # feature list stays LGPL-only and the libraries travel as separate DLLs.
+  # Two checks, both cheap, both with a self-test that plants a violation:
+  #   - check_ffmpeg_licence.py: the manifest, the port's resolved dependency
+  #     closure at the pinned baseline (submodules are checked out for this job
+  #     alone so that check really runs), and the configure flags.
+  #   - stage_windows_app_artifact.ps1 -SelfTest: the artifact check that fails
+  #     when FFmpeg ends up inside a shipped executable. The full staging run
+  #     needs a Windows build and dumpbin; its logic is proven here.
+  ffmpeg-licence:
+    name: ffmpeg licence
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - name: Licence gate self-test
+        run: python3 .github/scripts/check_ffmpeg_licence.py --self-test
+      - name: FFmpeg licence
+        run: python3 .github/scripts/check_ffmpeg_licence.py
+      - name: Artifact check self-test
+        run: pwsh -NoProfile -File .github/scripts/stage_windows_app_artifact.ps1 -SelfTest
