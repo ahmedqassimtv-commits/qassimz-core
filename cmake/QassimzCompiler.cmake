@@ -87,6 +87,18 @@ function(qassimz_configure_target target)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
       target_link_options(${target} PRIVATE -fsanitize=address,undefined)
     endif()
+    if(QASSIMZ_ENABLE_TSAN)
+      # E0.6: the only mechanism in this project that turns "the race is gone"
+      # into a fact rather than an absence of symptoms. It cannot coexist with
+      # ASan in one binary, so the presets are mutually exclusive and the guard
+      # below refuses the combination rather than producing a build that
+      # silently drops one of them.
+      if(QASSIMZ_ENABLE_ASAN)
+        message(FATAL_ERROR "QASSIMZ_ENABLE_TSAN and QASSIMZ_ENABLE_ASAN cannot both be ON")
+      endif()
+      target_compile_options(${target} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+      target_link_options(${target} PRIVATE -fsanitize=thread)
+    endif()
   endif()
 endfunction()
 
