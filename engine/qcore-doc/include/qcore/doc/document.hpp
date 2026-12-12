@@ -16,9 +16,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <tuple>
 #include <utility>
 
+#include "qcore/interchange/model.hpp"
 #include "qcore/project/keyframe.hpp"
 #include "qcore/project/object.hpp"
 #include "qcore/project/property.hpp"
@@ -74,6 +76,18 @@ public:
   [[nodiscard]] int merge_token(std::uint32_t kind, index position,
                                 project::property_id id);
 
+  // The timeline this document owns, when it has one. Empty until a project
+  // reader or a caller fills it, and a document that never grew one is exactly
+  // the document this class was before the member existed - which is what keeps
+  // the .prproj writer byte-identical for a project no timeline was built from.
+  // The timeline is a value here, not a pointer: the commands that edit it swap
+  // one value for another, and that swap is what makes each of them exactly one
+  // undoable step.
+  [[nodiscard]] const interchange::sequence* timeline() const noexcept;
+  [[nodiscard]] interchange::sequence* mutable_timeline() noexcept;
+  void set_timeline(interchange::sequence value);
+  void clear_timeline() noexcept;
+
   // Model state only: the objects and their tracks. Merge tokens are
   // bookkeeping and are not part of it.
   bool operator==(const document& other) const;
@@ -87,6 +101,7 @@ private:
   std::map<track_key, project::keyframe_track> tracks_;
   std::map<token_key, int> merge_tokens_;
   int next_merge_token_ = 1;
+  std::optional<interchange::sequence> timeline_;
 };
 
 }  // namespace qcore::doc

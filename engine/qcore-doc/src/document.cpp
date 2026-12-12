@@ -6,6 +6,23 @@
 #include "qcore/doc/errors.hpp"
 
 namespace qcore::doc {
+
+const interchange::sequence* document::timeline() const noexcept {
+  return timeline_ ? &*timeline_ : nullptr;
+}
+
+interchange::sequence* document::mutable_timeline() noexcept {
+  return timeline_ ? &*timeline_ : nullptr;
+}
+
+void document::set_timeline(interchange::sequence value) {
+  timeline_ = std::move(value);
+}
+
+void document::clear_timeline() noexcept {
+  timeline_.reset();
+}
+
 result<document::index> document::add(project::object value) {
   return objects_.add(std::move(value));
 }
@@ -93,7 +110,7 @@ int document::merge_token(std::uint32_t kind, index position,
 
 bool document::operator==(const document& other) const {
   return objects_.objects() == other.objects_.objects() &&
-         tracks_ == other.tracks_;
+         tracks_ == other.tracks_ && timeline_ == other.timeline_;
 }
 
 bool document::operator!=(const document& other) const {

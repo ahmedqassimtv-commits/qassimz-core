@@ -76,7 +76,7 @@ qcore already has twelve engine modules plus two executables. This section does 
 
 ### 2.2 The dependency rule
 
-A module may include a module at a lower layer, or one at the same layer when the same-layer dependency is named in this order. Never a higher one. L1 knows no module name as a type; it knows names as strings, because the registry is what resolves them.
+A module may include a module at a lower layer, or one at the same layer when the same-layer dependency is named in this order. Never a higher one. One same-layer dependency is named here as of 2026-12-12: **`qcore-doc` includes `qcore-interchange`**, because the nine timeline verbs (insert, overwrite, lift, extract, ripple, roll, slip, slide, razor) are operations on a sequence and its tracks, and `qcore-doc`'s `timeline_edit` command applies one of them and swaps the track. The edge runs one way only - `qcore-interchange` includes nothing from `qcore-doc`, and its CMake says so. L1 knows no module name as a type; it knows names as strings, because the registry is what resolves them.
 
 *Inference:* qcore's current twelve modules already sit in this shape except for three gaps: there is no L3 module that owns media types and time, there is no L4 module that owns a plugin boundary, and there is no L5 module that owns codecs. The three new modules in the table above are exactly those gaps. This is falsified if `qcore-image` or `qcore-interchange` already carries a media-type header that a frame or a tick belongs in.
 

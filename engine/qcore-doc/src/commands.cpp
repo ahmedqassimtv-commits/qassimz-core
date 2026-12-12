@@ -271,4 +271,54 @@ int move_clip::merge_id() const noexcept {
   return merge_id_;
 }
 
+
+timeline_edit::timeline_edit(document& target, std::size_t track_index,
+                             interchange::track edited)
+    : target_(&target), track_index_(track_index), edited_(std::move(edited)) {}
+
+result<void> timeline_edit::redo() {
+  if (!has_prior_) {
+    interchange::sequence* timeline = target_->mutable_timeline();
+    if (timeline == nullptr) {
+      return command_error(errors::kDocNoTimeline,
+                           "the document owns no timeline");
+    }
+    if (track_index_ >= timeline->tracks.size()) {
+      return command_error(errors::kDocNoSuchTrack,
+                           "track index is out of range");
+    }
+    interchange::track& slot = timeline->tracks[track_index_];
+    if (slot.id != edited_.id || slot.kind != edited_.kind ||
+        slot.index != edited_.index) {
+      return command_error(qcore::errors::kInvalidArgument,
+                           "the edited track is not the track at this index");
+    }
+    prior_ = slot;
+    has_prior_ = true;
+    std::swap(slot, edited_);
+    return result<void>::ok();
+  }
+  interchange::sequence* timeline = target_->mutable_timeline();
+  if (timeline == nullptr || track_index_ >= timeline->tracks.size()) {
+    return command_error(errors::kDocNoTimeline,
+                         "the document owns no timeline");
+  }
+  std::swap(timeline->tracks[track_index_], edited_);
+  return result<void>::ok();
+}
+
+result<void> timeline_edit::undo() {
+  if (!has_prior_) {
+    return command_error(errors::kDocNothingToUndo,
+                         "the command has not been applied");
+  }
+  interchange::sequence* timeline = target_->mutable_timeline();
+  if (timeline == nullptr || track_index_ >= timeline->tracks.size()) {
+    return command_error(errors::kDocNoTimeline,
+                         "the document owns no timeline");
+  }
+  std::swap(timeline->tracks[track_index_], edited_);
+  return result<void>::ok();
+}
+
 }  // namespace qcore::doc

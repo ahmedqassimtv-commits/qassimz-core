@@ -28,6 +28,8 @@ inline constexpr int kDocNullCommand = 8005;
 inline constexpr int kDocNullListener = 8006;
 inline constexpr int kDocUnknownListener = 8007;
 inline constexpr int kDocMacroOpen = 8008;
+inline constexpr int kDocNoTimeline = 8009;
+inline constexpr int kDocNoSuchTrack = 8010;
 
 // A remove_keyframe for a position the track does not hold. An alias of the
 // common kNotFound, named here because a caller distinguishes "there is no
