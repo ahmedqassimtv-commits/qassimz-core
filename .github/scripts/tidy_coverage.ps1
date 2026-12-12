@@ -26,7 +26,19 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 
 $files = @(Get-ChildItem -LiteralPath $CountsDir -Filter 'tidy-shard-*-counts.txt' -Recurse -File)
 if ($files.Count -ne $ShardCount) {
-    throw "tidy coverage: expected $ShardCount shard counts files, found $($files.Count)."
+    # Name the shards that produced nothing. A shard that failed writes no
+    # counts, so this job reddens as a consequence of that shard's own red - and
+    # without the names it reads as a second, independent defect. It is not: the
+    # missing shard's log is the one to read, not this one.
+    $present = @()
+    foreach ($f in $files) {
+        if ($f.Name -match 'tidy-shard-(\d+)-counts\.txt') {
+            $present += [int]$Matches[1]
+        }
+    }
+    $missing = @(0..($ShardCount - 1) | Where-Object { $present -notcontains $_ })
+    $names = ($missing | ForEach-Object { "shard $_" }) -join ', '
+    throw "tidy coverage: expected $ShardCount shard counts files, found $($files.Count); missing: $names. A missing shard failed before writing its counts, so read that shard's job log rather than this one."
 }
 
 $shards = @{}
