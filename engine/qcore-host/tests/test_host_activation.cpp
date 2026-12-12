@@ -1087,12 +1087,12 @@ TEST(ActivationWin32, TwoProcessHandoff) {
 namespace {
 
 // ORDER F, corrected: a wait that expects the host to reach `running` has to
-// outlast the host's 20 s startup deadline, because when startup really stalls
-// the deadline is the event that explains it - a shorter wait reports the test's
-// own timeout instead, which is what the first version of this did and what made
-// a slow runner look like a bare 15 s failure. Publication happens before the
-// deadline can matter, so that wait stays short.
-constexpr int kStartupPublishSeconds = 15;
+// outlast the host's startup deadline, because when startup really stalls the
+// deadline is the event that explains it - a shorter wait reports the test's own
+// timeout instead, which is what the first version of this did and what made a
+// slow runner look like a bare 15 s failure. The publish wait lives in
+// host_test_wait.hpp, sized from measurement and shared with the identity tests.
+using qcore::host::test::kStartupPublishSeconds;
 constexpr int kStartupRunningSeconds = 25;
 
 template <typename Predicate>
