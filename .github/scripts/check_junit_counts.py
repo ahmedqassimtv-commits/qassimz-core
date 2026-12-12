@@ -73,7 +73,16 @@ def parse_junit(path: Path) -> tuple[int, Counter[str], list[str], list[str]]:
 # measurement visible only in $GITHUB_STEP_SUMMARY, a page nobody reads when a
 # budget is being re-derived. The gate therefore echoes these lines into the job
 # log, passing or failing. Add a prefix here when a new instrument is added.
+#
+# A prefix match is not enough for every instrument: the host's console sink
+# writes through the logger, so its lines begin with a timestamp and a level
+# ("2026-12-12T21:25:34Z [INFO] [host.webview] startup hop: environment created
+# elapsed_ms=10449 step_ms=10449"). The marker sits inside the line, and a
+# startswith test silently echoes nothing - which is how the first version of
+# this missed every hop line on a passing run. Markers listed here are matched
+# anywhere in the line.
 MEASUREMENT_PREFIXES = ("SPIKE-RESULT", "SPIKE-FAIL", "MEASURE ")
+MEASUREMENT_CONTAINS = ("startup hop",)
 
 
 def echo_measurements(path: Path) -> None:
@@ -91,6 +100,17 @@ def echo_measurements(path: Path) -> None:
             stripped = line.strip()
             if stripped.startswith(MEASUREMENT_PREFIXES):
                 print(f"measurement {name}: {stripped}")
+                continue
+            for marker in MEASUREMENT_CONTAINS:
+                at = stripped.find(marker)
+                if at >= 0:
+                    # Print from the marker: the timestamp and level in front of
+                    # it are redundant here (the echo tags the test and the log
+                    # carries its own time), and a long line arrives truncated
+                    # around 180 characters, which cut the numbers off the hop
+                    # lines until this dropped the prefix.
+                    print(f"measurement {name}: {stripped[at:]}")
+                    break
 
 
 def check_ctest_binaries(

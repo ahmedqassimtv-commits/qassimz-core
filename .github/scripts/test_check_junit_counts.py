@@ -266,9 +266,6 @@ class CompareAgainstBaseTest(unittest.TestCase):
         self.assertIn("no common ancestor", failures[0][3])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class EchoMeasurementsTest(unittest.TestCase):
     """A measurement a test prints must reach the job log, not just a page.
@@ -323,3 +320,68 @@ class EchoMeasurementsTest(unittest.TestCase):
             with contextlib.redirect_stdout(buffer):
                 check_junit_counts.echo_measurements(path)
             self.assertEqual(buffer.getvalue(), "")
+
+
+class StartupHopEchoTest(unittest.TestCase):
+    """A hop line from a passing start must reach the log with its own test.
+
+    The host prints one line per hop. On a failure those lines reach the log
+    through --output-on-failure; on a healthy run nothing carries them, which is
+    why a budget sized from failures alone is sized from the worst case. Two
+    cases: the line survives with both of its numbers, and two tests' lines stay
+    attributable to the test that printed them.
+    """
+
+    def _echo(self, cases: list[tuple[str, str]]) -> str:
+        body = "".join(
+            f'<testcase name="{name}" classname="host" time="1.0">'
+            f"<system-out>{out}</system-out></testcase>\n"
+            for name, out in cases
+        )
+        report = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            f'<testsuite name="s" tests="{len(cases)}" failures="0">{body}</testsuite>\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "junit.xml"
+            path.write_text(report, encoding="utf-8")
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                check_junit_counts.echo_measurements(path)
+            return buffer.getvalue()
+
+    def test_hop_line_is_echoed_with_both_of_its_numbers(self) -> None:
+        # The real shape: the host's console sink goes through the logger, so
+        # the line carries a timestamp and a level before the marker. A
+        # startswith test passes on a bare line and echoes nothing in practice,
+        # which is exactly the mistake this case now pins.
+        out = self._echo([(
+            "ActivationHost.SlowMode",
+            "2026-12-12T21:25:45Z [INFO] [host.webview] startup hop: "
+            "environment created elapsed_ms=10620 step_ms=10620\n",
+        )])
+        self.assertIn(
+            "measurement ActivationHost.SlowMode: startup hop: environment created",
+            out,
+        )
+        self.assertIn("elapsed_ms=10620", out)
+        self.assertIn("step_ms=10620", out)
+
+    def test_two_tests_hop_lines_stay_attributable(self) -> None:
+        out = self._echo([
+            ("First.Host",
+             "2026-12-12T21:25:34Z [INFO] [host.webview] startup hop: "
+             "controller requested elapsed_ms=9 step_ms=9\n"),
+            ("Second.Host",
+             "2026-12-12T21:25:44Z [INFO] [host.webview] startup hop: "
+             "controller created elapsed_ms=812 step_ms=803\n"),
+        ])
+        first, second = out.splitlines()
+        self.assertIn("measurement First.Host:", first)
+        self.assertIn("controller requested", first)
+        self.assertIn("measurement Second.Host:", second)
+        self.assertIn("controller created", second)
+
+
+if __name__ == "__main__":
+    unittest.main()
