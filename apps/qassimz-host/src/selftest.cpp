@@ -160,15 +160,20 @@ class scratch_directory {
     return false;
   }
 
-  // noexcept by construction: the error_code overload of remove_all reports
-  // failure through the code instead of throwing, and everything else here is
-  // a noexcept path operation. The caller reads the bool; nothing propagates.
+  // noexcept, and honestly so: the error_code overload reports a failure it
+  // knows about, and the catch turns anything else into the same false return,
+  // so nothing can escape. The destructor calls this and cannot throw, which
+  // is the property that matters, without the destructor having to catch.
   [[nodiscard]] bool remove() noexcept {
     if (path_.empty()) {
       return true;
     }
     std::error_code error;
-    std::filesystem::remove_all(path_, error);
+    try {
+      std::filesystem::remove_all(path_, error);
+    } catch (...) {
+      return false;
+    }
     if (error) {
       return false;
     }
