@@ -87,24 +87,39 @@ jobs:
     name: prepare release
     # Runs on pull requests too, but only resolves the tag there: a PR has no
     # release to publish to, and its artifacts travel through the run instead.
-    # The job itself must not be skipped, because skia-artifact needs it.
+    # No write scope here, on purpose. A pull_request event runs the workflow
+    # file from the PR's own branch, so a branch that edits this file chooses
+    # what this job does; it must never also hand that job a token that can
+    # publish. Creating the release is create-release's job, and that one
+    # cannot run on a pull request at all.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Resolve the release tag
         id: tag
         run: echo "tag=skia-pin-${SKIA_COMMIT:0:12}" >> "$GITHUB_OUTPUT"
+
+  create-release:
+    name: create release
+    # The only job in this workflow that may write. Skipped on a pull request,
+    # so the write scope is unreachable from a PR path.
+    if: github.event_name != 'pull_request'
+    needs: prepare-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
       - name: Create the release when it does not exist
-        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tag="${{ steps.tag.outputs.tag }}"
+          tag="${{ needs.prepare-release.outputs.tag }}"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "release $tag already exists; assets will be replaced"
           else
@@ -115,11 +130,20 @@ jobs:
 
   skia-artifact:
     name: build skia-win-x64-${{ matrix.config }}
-    needs: prepare-release
+    needs: [prepare-release, create-release]
+    # Skipped and failed are different here. On a pull request create-release is
+    # skipped, which needs.create-release.result reports as "skipped", and the
+    # build must still run: its artifacts travel through the run. If
+    # prepare-release failed there is no tag, and if create-release failed the
+    # push has nowhere to publish, so in either of those cases the build must
+    # not run. !cancelled() only keeps a superseded run from being resurrected.
+    if: ${{ !cancelled() && needs.prepare-release.result == 'success' && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped') }}
     runs-on: windows-2025
     timeout-minutes: 90
+    # Read only: this job runs on pull requests, so it must not hold a write
+    # token. Publishing the release assets is publish-release-assets' job.
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -346,18 +370,47 @@ jobs:
           print(f"{dest}: {dest.stat().st_size} bytes")
           PY
       - name: Upload the artifact for this run
-        # A pull request publishes nothing; the link smoke reads the zip from
-        # this run's artifacts instead. if-no-files-found: error so a run that
-        # produced no zip fails here rather than handing the smoke an empty bag.
-        if: github.event_name == 'pull_request'
+        # Always, on every event. The link smoke and the release publisher both
+        # read the zip from this run's artifacts, so neither depends on a
+        # release existing yet. if-no-files-found: error so a run that produced
+        # no zip fails here rather than handing a consumer an empty bag.
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: skia-win-x64-${{ matrix.config }}
           path: dist/skia-win-x64-${{ matrix.config }}.zip
           if-no-files-found: error
+
+  publish-release-assets:
+    name: publish skia-win-x64-${{ matrix.config }}
+    # The second and last job that may write, and like create-release it cannot
+    # run on a pull request. It only moves the zips this run already built onto
+    # the release, so the build itself never holds a write token.
+    if: github.event_name != 'pull_request'
+    needs: [prepare-release, skia-artifact]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [release, debug]
+    steps:
+      - name: Download the artifact this run built
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ARTIFACT: skia-win-x64-${{ matrix.config }}
+        run: |
+          mkdir -p dist
+          gh run download "${GITHUB_RUN_ID}" -n "${ARTIFACT}" -D dist
+          if [ ! -f "dist/${ARTIFACT}.zip" ]; then
+            found=$(find dist -name "${ARTIFACT}.zip" -print -quit)
+            if [ -n "$found" ]; then mv "$found" "dist/${ARTIFACT}.zip"; fi
+          fi
+          test -f "dist/${ARTIFACT}.zip" || { echo "no ${ARTIFACT}.zip in this run"; exit 1; }
       - name: Publish the artifact
-        if: github.event_name != 'pull_request'
-        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -442,15 +495,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.prepare-release.outputs.tag }}
           ARTIFACT: ${{ matrix.artifact }}
         run: |
+          # Always from this run's artifacts, never from the release: on a push
+          # the release upload is a separate job that may still be running, and
+          # on a pull request there is no release at all. One path, one source.
           mkdir -p dist third_party/skia-artifacts
-          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-            gh run download "${GITHUB_RUN_ID}" -n "${ARTIFACT}" -D dist
-          else
-            gh release download "$TAG" -p "${ARTIFACT}.zip" -D dist
-          fi
+          gh run download "${GITHUB_RUN_ID}" -n "${ARTIFACT}" -D dist
           if [ ! -f "dist/${ARTIFACT}.zip" ]; then
             found=$(find dist -name "${ARTIFACT}.zip" -print -quit)
             if [ -n "$found" ]; then mv "$found" "dist/${ARTIFACT}.zip"; fi
