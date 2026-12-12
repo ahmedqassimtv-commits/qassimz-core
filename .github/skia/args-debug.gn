@@ -41,3 +41,21 @@ skia_enable_skparagraph = false
 skia_use_direct3d = true
 skia_use_vulkan = true
 skia_use_gl = false
+
+# --- FreeType on Windows ------------------------------------------------------
+# Windows plus FreeType is off Skia's default matrix: gn/skia.gni leaves
+# skia_use_freetype = false on Windows, where Skia's text backend is DirectWrite,
+# so src/ports/SkFontHost_FreeType.cpp had never been compiled on Windows before
+# this artifact existed. With skia_use_system_freetype2 = true nothing defines
+# SK_FREETYPE_MINIMUM_RUNTIME_VERSION_IS_BUILD_VERSION, so that file falls back to
+# its default runtime-version flag, and the flag's SK_FREETYPE_DLOPEN bit makes it
+# include <dlfcn.h>, which does not exist on Windows (C1083). At this pin the bit's
+# only remaining effect is that include: no dlopen call is left in the translation
+# unit, so this define removes the include and changes nothing else.
+#
+# It is the same define Skia's own bundled FreeType target publishes
+# (third_party/freetype2/BUILD.gn:32). Keep this line identical in both argument
+# files: check_skia_pin.py requires every argument but is_debug and
+# is_official_build to match, and the workflow appends its runner plumbing with
+# extra_cflags += so this list survives.
+extra_cflags = [ "-DSK_FREETYPE_MINIMUM_RUNTIME_VERSION_IS_BUILD_VERSION=1" ]
