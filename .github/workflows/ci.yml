@@ -66,8 +66,16 @@ jobs:
   build-test:
     name: build+test (${{ matrix.preset }})
     runs-on: windows-2025
-    # 30 -> 50: the vcpkg install for the post-#188 dependency set is why this budget moved
-    timeout-minutes: 50
+    # 30 -> 50 -> 70: the vcpkg install for the post-#188 dependency set is why this
+    # budget moved the first time. The second time is a manifest change: the vcpkg
+    # binary cache key is vcpkg-<os>-<pin>-<hash of vcpkg.json> with a prefix
+    # restore-keys, so changing the manifest rebuilds FFmpeg and everything that
+    # consumes it on every Windows job. On the E0.8 head (09db12b) that took these
+    # legs from 14m29s-15m09s on main c283238 to 45m36s-47m55s: Configure 2037s
+    # against 23s warm (88x, 71% of the job), Build +48s (the FFmpeg header and link
+    # cost of qcore-codec, which is permanent), Test unchanged to the second. The
+    # budget is headroom for a dependency install, not cover for a slow test.
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -457,8 +465,13 @@ jobs:
   static-analysis-tidy:
     name: static-analysis (clang-tidy shard ${{ matrix.shard }})
     runs-on: windows-2025
-    # 25 -> 40: the vcpkg install for the post-#188 dependency set is why this budget moved
-    timeout-minutes: 40
+    # 25 -> 40 -> 60: the vcpkg install for the post-#188 dependency set moved this
+    # budget the first time; a manifest change is why it moved again. Every shard
+    # configures the whole project before it runs a check, so every shard pays the
+    # install when the manifest changes. On the E0.8 head, shard 0 spent 1974s in
+    # "Configure for sharded tidy" against 21s warm, and the check itself grew 46s
+    # (342s vs 296s) - 32 of its 40 minutes were the install, not the analysis.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -736,8 +749,11 @@ jobs:
     # The dump, report, PDB and manifest are uploaded as an artifact.
     name: crash-test (release, no ASan)
     runs-on: windows-2025
-    # 20 -> 30: the vcpkg install for the post-#188 dependency set is why this budget moved
-    timeout-minutes: 30
+    # 20 -> 30 -> 45: the vcpkg install for the post-#188 dependency set moved this
+    # budget the first time, and a manifest change moved it again for the same
+    # reason. This job restores the same manifest-keyed binary cache as build-test,
+    # so it pays the same partial rebuild whenever vcpkg.json changes.
+    timeout-minutes: 45
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
