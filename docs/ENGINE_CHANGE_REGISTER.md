@@ -149,8 +149,37 @@
 
 | REG-217 | 2026-12-11 | PR (`feat/timeline-evaluation`) | interchange | pure deterministic `evaluate_timeline()` in `engine/qcore-interchange` (O(T+C) time, O(A) space, single vector allocation, half-open boundaries, skips zero/negative-length clips, stable overlapping track order); added optional `track::id` (`std::string`, default empty) at end of `struct track` without changing tick representation or serialization; model carries no clip speed/retime field so none was invented; 12 portable unit/boundary/property tests in `InterchangeEvaluator`; counts 1172/1631/1629 to 1184/1643/1641. |
 | REG-218 | 2026-12-11 | PR (`feat/ffmpeg-dependency`) | codec | ORDER: FFmpeg as a pinned vcpkg dependency with the GPL feature the owner chose, and `qcore-codec`, the Windows codec module that links it; no manual download step. Counts: Windows +3, Linux unchanged. |
-| REG-227 | 2026-12-12 | PR (`fix/ci-vcpkg-cache`) | ci | `prod-worker` restores the vcpkg binary cache: it was the only job that builds through vcpkg without the restore step, so every matrix rebuilt FFmpeg and the other ports from source in that job. Counts unchanged. |
 ---
+
+## 1.5 Phase map: E0-E5, then M1-M6, and the E0 queue
+
+**Two tracks, in order, and nothing mixes them** (owner directive, 2026-12-12 03:44):
+
+- Track 1, E0 through E5: closing the engine.
+- Track 2, M1 through M6: building Movie Draft.
+
+Track 2 does not start until track 1 closes, and no phase carries work from both.
+
+**E0 queue, in order, with the register id each step lands under:**
+
+| Step | Work | Register |
+|---|---|---|
+| E0.1 | prod-worker restores the vcpkg binary cache (this PR) | REG-227 |
+| E0.2 | PR #189: a WebView2 startup failure degrades instead of closing the app | REG-219 |
+| E0.3 | PR #187: I420, NV12 and UYVY pixel formats | REG-220 |
+| E0.4 | the five-commit correctness series | REG-221 to REG-225 |
+| E0.5 | PR #188: the Phase 1.5 build foundation | REG-228 |
+| E0.6 | the frame_pool race | assigned at its PR |
+| E0.7 | home.list_recent | REG-226 |
+| E0.8 | the FFmpeg static test and its recorded decision | assigned at its PR |
+
+E0.6 is the frame_pool race and nothing else: it was written as two pieces of work in an earlier draft and the owner corrected it. E0.6 and E0.8 carry no id yet; each takes one at its own PR.
+
+PR #187 and PR #188 still carry REG-219 on their branches from before this map. #187 becomes REG-220 and #188 becomes REG-228 when each rebases onto `main`; until then the numbers in the table are the ones the register will hold, not the ones those branches show.
+
+
+---
+
 
 ## 2. القيود
 
@@ -1999,14 +2028,3 @@
 - **Constants**: FFmpeg `9.1` as the baseline `ba33ef1a` defines it; features `gpl` plus the port defaults; no other knobs, no local build flags. Deliberately no `overrides` entry: an override makes vcpkg resolve the version through the git versions database, and the CI checks the vcpkg submodule out shallow, so `git read-tree` fails with "failed to unpack tree object" (run 48863803607). The baseline pins the same version without that resolution.
 - **Verification**: two gtest cases on the Windows legs assert `av_version_info()` is non-empty, `LIBAVCODEC_VERSION_MAJOR > 0`, and that `avutil_license()` names the GPL - the licence decision is checked, not assumed. The MSVC PDB test is registered with the module. Count gates must read 1646/1646/1646/1646 Windows and 1644 asan with Linux at 1184.
 - **Revert**: revert the merge commit; `vcpkg.json` drops the dependency and the module directory goes with it, leaving counts back at 1643/1641/1184.
-
-### REG-227 · ci: prod-worker restores the vcpkg binary cache
-
-- **Date**: 2026-12-12.
-- **PR/commit**: PR (`fix/ci-vcpkg-cache`), branched from `main` at `a49ab8c`.
-- **What changed**: `.github/workflows/ci.yml`: the `prod-worker` job gains the `Restore vcpkg binary cache` step, identical to the one the other five vcpkg-building jobs carry (`actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9`, key `vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}`, same restore prefix), placed between `Bootstrap vcpkg` and `Configure (windows-msvc-release-prod)`. No other job, key, path or limit changes.
-- **Why**: `prod-worker` was the only job that configures and builds through vcpkg without restoring the binary cache, so its configure step rebuilt every port from source, FFmpeg included, on every matrix run. That is minutes of pure waste per run and part of why the job limit had to be raised to 45.
-- **Files**: `.github/workflows/ci.yml`, this register.
-- **Constants**: the cache key is the existing `vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}` with the existing restore prefix; no new secret, variable or timeout change.
-- **Verification**: the next `prod-worker` run is the proof: with a warm cache the restore replaces the source build, and the configure step no longer rebuilds FFmpeg. No source or test file changes, so the count gates are untouched at linux 1188, windows 1650, asan 1648.
-- **Revert**: revert the merge commit; the job goes back to building ports from source, which is slower but not incorrect.
