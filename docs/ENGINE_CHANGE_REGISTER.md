@@ -2152,7 +2152,7 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 ### REG-228 · build: the Phase 1.5 foundation — vcpkg stack, pinned Skia artifacts, STL pair, platform gates
 
 - **Date**: 2026-12-12.
-- **PR/commit**: PR #188 (`feat/phase1.5-build-foundation`), rebased onto `main` at `c7c33c3`; cut on `feat/ffmpeg-dependency` at `39940ea4` (which was `main` at `dd6bc4d` plus REG-218).
+- **PR/commit**: PR #188 (`feat/phase1.5-build-foundation`), rebased onto `main` at `f7c267b`; cut on `feat/ffmpeg-dependency` at `39940ea4` (which was `main` at `dd6bc4d` plus REG-218).
 - **What changed**:
   - `vcpkg.json`: adds `freetype`, `harfbuzz`, `icu` and `opencolorio` beside the existing `gtest`, `libsodium`, `sqlite3`, `webview2`, `zlib` and the `ffmpeg` entry REG-218 already added, on the repository's existing `x64-windows` overlay triplet (dynamic CRT). No second triplet, no `x64-windows-static`.
   - `.github/skia/args-release.gn`, `.github/skia/args-debug.gn` (new): the GN argument sets Skia is built with, checked in so a change to them is a reviewable one-line diff.
