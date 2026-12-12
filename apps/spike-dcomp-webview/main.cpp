@@ -38,7 +38,30 @@ namespace {
 
 constexpr int kWindowWidth = 960;
 constexpr int kWindowHeight = 640;
+// How long the frame measurement runs, once the page has navigated.
 constexpr double kRunSeconds = 4.0;
+// The precondition's own budget, separate from the measurement window above.
+//
+// This test asks two questions in order: does the page navigate, and once it
+// has, does the compositor present frames. They used to share the 4-second
+// window, measured from before device, environment and controller creation, so
+// on a loaded runner the second question was answered before the first had been
+// asked: the failure read "visual hosting did not present frames" while
+// navigation had not completed and nothing had been asked to present.
+//
+// 30 s is set against what is measured, not against taste. The startup hop
+// before the navigation - controller creation - has been measured at 4 s to
+// 26.4 s on the CI runners when four Windows legs run at once
+// (docs/ENGINE_API.md, "Startup deadline": 26448 ms in CI run 48863195940), so
+// a budget below 30 s would still be inside the range a loaded runner is known
+// to produce. The navigation itself was never timed separately before this
+// change: the old build timed one window for everything, so the figure for it
+// has been an estimate of about a second rather than a measurement. nav_ms is
+// now printed on every run, so the first run after this change replaces the
+// estimate with a number and the budget can be re-derived from it instead of
+// being trusted. The ctest TIMEOUT stays at 120 s: this budget plus the
+// measurement window fits inside it with room for the teardown.
+constexpr double kNavigationBudgetSeconds = 30.0;
 
 const char* kHtml =
     "<!doctype html><html><head><meta charset='utf-8'><style>"
@@ -378,6 +401,10 @@ struct Spike {
 
     LARGE_INTEGER run_start{};
     QueryPerformanceCounter(&run_start);
+    LARGE_INTEGER measure_start{};
+    bool measuring = false;
+    double navigation_ms = 0.0;
+    bool navigation_timed_out = false;
     bool running = true;
     while (running) {
       MSG msg{};
@@ -388,36 +415,56 @@ struct Spike {
       }
       LARGE_INTEGER now{};
       QueryPerformanceCounter(&now);
-      const double elapsed_s = qpc_ms(run_start, now) / 1000.0;
+      const double since_start_s = qpc_ms(run_start, now) / 1000.0;
       if (navigation_done) {
-        render_frame(elapsed_s);
-      }
-      if (elapsed_s >= kRunSeconds) {
+        if (!measuring) {
+          // The precondition is met. The measurement window starts here, so the
+          // 4 seconds measure presentation and nothing else, and the elapsed
+          // navigation is recorded whether or not frames follow.
+          measuring = true;
+          measure_start = now;
+          navigation_ms = since_start_s * 1000.0;
+        }
+        const double measured_s = qpc_ms(measure_start, now) / 1000.0;
+        render_frame(measured_s);
+        if (measured_s >= kRunSeconds) {
+          break;
+        }
+      } else if (since_start_s >= kNavigationBudgetSeconds) {
+        // The precondition's budget ran out. That is a different failure from
+        // "presented no frames", and report() says so.
+        navigation_timed_out = true;
+        navigation_ms = since_start_s * 1000.0;
         break;
       }
       if (!navigation_done) Sleep(5);
     }
-    return report(run_start);
+    return report(run_start, navigation_ms, navigation_timed_out);
   }
 
-  int report(LARGE_INTEGER run_start) {
+  int report(LARGE_INTEGER run_start, double navigation_ms,
+             bool navigation_timed_out) {
     LARGE_INTEGER run_end{};
     QueryPerformanceCounter(&run_end);
     const double total_s = qpc_ms(run_start, run_end) / 1000.0;
     const double fps =
-        frames > 0 ? static_cast<double>(frames) / total_s : 0.0;
+        frames > 0 ? static_cast<double>(frames) / kRunSeconds : 0.0;
     const double cpu_ms =
         frames > 0 ? cpu_ms_total / static_cast<double>(frames) : 0.0;
     const double present_ms =
         frames > 0 ? present_ms_total / static_cast<double>(frames) : 0.0;
     char line[256];
+    // nav_ms is printed on every run, passing or failing, so drift on a loaded
+    // runner shows as a number climbing towards the budget long before it
+    // reddens anything.
     std::snprintf(line, sizeof(line),
-                  "SPIKE-RESULT navigation=%d rect_known=%d frames=%llu "
-                  "fps=%.2f cpu_ms_per_frame=%.3f "
-                  "present_ms_per_frame=%.3f vsync=Present(1,0)",
-                  navigation_done ? 1 : 0, rect_known ? 1 : 0,
+                  "SPIKE-RESULT navigation=%d nav_ms=%.1f nav_budget_ms=%.0f "
+                  "rect_known=%d frames=%llu fps=%.2f cpu_ms_per_frame=%.3f "
+                  "present_ms_per_frame=%.3f total_ms=%.1f vsync=Present(1,0)",
+                  navigation_done ? 1 : 0, navigation_ms,
+                  kNavigationBudgetSeconds * 1000.0, rect_known ? 1 : 0,
                   static_cast<unsigned long long>(frames), fps, cpu_ms,
-                  present_ms);
+                  present_ms, total_s * 1000.0);
     std::printf("%s\n", line);
     // ctest --output-on-failure hides a passing test's stdout; the CI job
     // summary is where the measurement surfaces.
@@ -432,12 +479,22 @@ struct Spike {
       }
       std::free(summary);
     }
-    if (!navigation_done || frames == 0) {
+    if (navigation_timed_out || !navigation_done) {
+      // The precondition, not the measurement. Say which one ran out.
       std::printf(
-          "SPIKE-FAIL visual hosting did not present frames "
-          "(navigation=%d frames=%llu)\n",
-          navigation_done ? 1 : 0,
-          static_cast<unsigned long long>(frames));
+          "SPIKE-FAIL navigation did not complete within %.0fs "
+          "(nav_ms=%.1f navigation=%d)\n",
+          kNavigationBudgetSeconds, navigation_ms,
+          navigation_done ? 1 : 0);
+      return 1;
+    }
+    if (frames == 0) {
+      // Navigation completed and the page was asked to present: this is the
+      // failure this spike exists to catch.
+      std::printf(
+          "SPIKE-FAIL navigation completed but no frames were presented "
+          "(nav_ms=%.1f frames=0)\n",
+          navigation_ms);
       return 1;
     }
     return 0;
