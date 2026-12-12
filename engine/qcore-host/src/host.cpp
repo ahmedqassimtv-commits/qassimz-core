@@ -2159,7 +2159,8 @@ qcore::result<void> host::request_shutdown() {
     const lifecycle_state state = lifecycle_.state();
     if (state == lifecycle_state::created ||
         state == lifecycle_state::starting ||
-        state == lifecycle_state::running) {
+        state == lifecycle_state::running ||
+        state == lifecycle_state::degraded) {
       // Latch BEFORE posting: from here on the request is recorded
       // even if the WM_CLOSE is delayed behind startup work or the
       // post fails — on_ready and run() honor the latch on the UI
