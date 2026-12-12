@@ -498,7 +498,7 @@ jobs:
             --triplet x64-windows --clean-after-build `
             --x-install-root="${{ github.workspace }}/third_party/vcpkg/installed"
           if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed with exit code $LASTEXITCODE" }
-      - name: Download the published artifact
+      - name: Download the published artifacts
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -508,23 +508,43 @@ jobs:
           # Always from this run's artifacts, never from the release: on a push
           # the release upload is a separate job that may still be running, and
           # on a pull request there is no release at all. One path, one source.
+          #
+          # Both artifacts are downloaded, not only the one this leg links
+          # against. cmake/SkiaImported.cmake imports both unconditionally,
+          # because a multi-config MSVC generator configures once for every
+          # configuration and so needs both directories present. This leg is
+          # single-config: it links against ${ARTIFACT} and needs the other one
+          # only to exist. Fetching one and configuring against a module that
+          # needs two is what made every leg fail with "the directory does not
+          # exist" while the artifact it actually wanted was fine.
           mkdir -p dist third_party/skia-artifacts
-          gh run download "${GITHUB_RUN_ID}" -n "${ARTIFACT}" -D dist
-          if [ ! -f "dist/${ARTIFACT}.zip" ]; then
-            found=$(find dist -name "${ARTIFACT}.zip" -print -quit)
-            if [ -n "$found" ]; then mv "$found" "dist/${ARTIFACT}.zip"; fi
+          missing=""
+          for name in skia-win-x64-release skia-win-x64-debug; do
+            gh run download "${GITHUB_RUN_ID}" -n "${name}" -D dist || true
+            if [ ! -f "dist/${name}.zip" ]; then
+              found=$(find dist -name "${name}.zip" -print -quit)
+              if [ -n "$found" ]; then mv "$found" "dist/${name}.zip"; fi
+            fi
+            if [ ! -f "dist/${name}.zip" ]; then
+              echo "::error::artifact '${name}' is absent from run ${GITHUB_RUN_ID}; the configure needs both Skia artifacts and this leg links against ${ARTIFACT}"
+              missing="${missing} ${name}"
+            fi
+          done
+          if [ -n "${missing}" ]; then
+            echo "::error::missing from this run:${missing} - the build jobs must finish before the link smoke can configure"
+            exit 1
           fi
-          test -f "dist/${ARTIFACT}.zip" || { echo "no ${ARTIFACT}.zip in this run"; exit 1; }
-          python - "dist/${ARTIFACT}.zip" "third_party/skia-artifacts/${ARTIFACT}" <<'PY'
+          python - <<'PY'
           import pathlib
-          import sys
           import zipfile
 
-          archive, dest = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-          dest.mkdir(parents=True, exist_ok=True)
-          with zipfile.ZipFile(archive) as zf:
-              zf.extractall(dest)
-          print(f"extracted {archive} -> {dest}")
+          for name in ("skia-win-x64-release", "skia-win-x64-debug"):
+              archive = pathlib.Path("dist") / f"{name}.zip"
+              dest = pathlib.Path("third_party/skia-artifacts") / name
+              dest.mkdir(parents=True, exist_ok=True)
+              with zipfile.ZipFile(archive) as zf:
+                  zf.extractall(dest)
+              print(f"extracted {archive} -> {dest}")
           PY
       - name: Configure the link smoke
         shell: bash
