@@ -244,6 +244,13 @@ jobs:
           if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
             & third_party/vcpkg/bootstrap-vcpkg.bat
           }
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
       - name: Configure (windows-msvc-release-prod)
         run: cmake --preset windows-msvc-release-prod
       - name: Build production worker
