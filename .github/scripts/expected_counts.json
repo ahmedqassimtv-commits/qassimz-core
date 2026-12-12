@@ -170,5 +170,6 @@
     "WorkerDocumentPayload",
     "WorkerTokenLoad",
     "WriteCrashReport"
-  ]
+  ],
+  "junit-linux-gcc-tsan.xml": 1215
 }

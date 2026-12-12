@@ -32,6 +32,9 @@ option(QASSIMZ_ENABLE_ASAN "Build with AddressSanitizer" OFF)
 # flipping it on is the one line that moves Skia into every configuration of
 # the main matrix. See docs/build/configuration-matrix.md.
 option(QASSIMZ_WITH_SKIA "Import the pinned Skia artifacts and build the link smoke" OFF)
+# ThreadSanitizer, Linux only (E0.6): MSVC has no TSAN, and the two sanitizers
+# cannot share a binary. Its own preset, its own CI job.
+option(QASSIMZ_ENABLE_TSAN "Build with ThreadSanitizer (Linux only)" OFF)
 option(QASSIMZ_ALLOW_UNSIGNED_WORKER
   "Development override: host starts the worker without trust checks (loud UNSIGNED warning). Never in a release build." OFF)
 # Order 52: the unsigned-worker override must be impossible in a

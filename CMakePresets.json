@@ -141,6 +141,15 @@
         "QASSIMZ_ENABLE_ASAN": "ON"
       },
       "toolchainFile": "${sourceDir}/third_party/vcpkg/scripts/buildsystems/vcpkg.cmake"
+    },
+    {
+      "name": "linux-gcc-tsan",
+      "displayName": "Linux GCC ThreadSanitizer (portable units, E0.6)",
+      "inherits": "linux-gcc-debug",
+      "cacheVariables": {
+        "QASSIMZ_ENABLE_TSAN": "ON"
+      },
+      "toolchainFile": "${sourceDir}/third_party/vcpkg/scripts/buildsystems/vcpkg.cmake"
     }
   ],
   "testPresets": [
