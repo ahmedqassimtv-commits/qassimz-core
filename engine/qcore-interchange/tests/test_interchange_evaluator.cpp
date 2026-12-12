@@ -268,7 +268,8 @@ TEST(InterchangeEvaluator, ActiveClipCarriesOrderedEffectsView) {
   fx1.id = "fx-blur";
   fx1.name = "Gaussian Blur";
   fx1.enabled = true;
-  fx1.numeric_params.push_back(effect_param_ref{"radius", 4.5});
+  fx1.numeric_params.push_back(
+      effect_param_ref{"radius", 4.5, std::string{}});
   effect_ref fx2;
   fx2.id = "fx-color";
   fx2.name = "Color Balance";

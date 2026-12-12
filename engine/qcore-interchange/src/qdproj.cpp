@@ -324,6 +324,7 @@ qcore::result<timeline_project> read_qdproj(std::string_view json) {
                         eff.numeric_params.push_back(effect_param_ref{
                             .name = pname,
                             .value = pval.as_number(),
+                            .parameter_id = std::string{},
                         });
                       }
                     }

@@ -10,6 +10,7 @@
 # files corrupts it silently, and the SHA-256 recorded in
 # engine/qcore-image/tests/fixtures/README.md is what would break.
 *.psd  binary
+*.prproj  binary
 *.psb  binary
 *.xcf  binary
 *.qdt  binary

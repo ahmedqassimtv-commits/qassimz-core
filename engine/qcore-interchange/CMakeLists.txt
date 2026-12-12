@@ -7,6 +7,7 @@ add_library(qcore-interchange STATIC
   src/qdproj.cpp
   src/prproj.cpp
   src/evaluator.cpp
+  src/media_availability.cpp
 )
 
 target_include_directories(qcore-interchange PUBLIC
