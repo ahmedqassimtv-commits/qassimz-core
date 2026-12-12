@@ -146,3 +146,38 @@ TEST(AexPe, RefusesAResourceDirectoryOutsideTheImage) {
 }
 
 }  // namespace
+
+TEST(AexPe, AVersionNodeCutOffByTheEndOfTheBlobReadsNoValue) {
+  // A version blob whose root node's child starts at byte 92 and declares a
+  // length of 200 in a 100-byte blob. The child's key runs into the last two
+  // bytes, so the value cursor lands on 104 after align4 - past the end of the
+  // blob. The reader clamps it, so the node parses with no value instead of
+  // taking a subspan past the buffer.
+  std::vector<std::uint8_t> blob(100U, 0U);
+  const auto put16 = [&blob](std::size_t at, std::uint16_t value) {
+    blob[at] = static_cast<std::uint8_t>(value & 0xFFU);
+    blob[at + 1U] = static_cast<std::uint8_t>((value >> 8U) & 0xFFU);
+  };
+  // Root: length 100, no value, type 0, and a 42-character key, so the header
+  // (6) plus the key and its terminator (84 + 2) put the first child at 92.
+  put16(0U, 100U);
+  put16(2U, 0U);
+  put16(4U, 0U);
+  for (std::size_t i = 0; i < 42U; ++i) {
+    blob[6U + (i * 2U)] = static_cast<std::uint8_t>('R');
+  }
+  // Child at 92: length 200 (past the blob), value length 2, type 1, key "A".
+  put16(92U, 200U);
+  put16(94U, 2U);
+  put16(96U, 1U);
+  blob[98U] = static_cast<std::uint8_t>('A');
+
+  const std::vector<std::uint8_t> image =
+      pe_builder().add_id_resource(16U, blob).build();
+  const auto described = describe_image(image, "cut-off-version.aex");
+  ASSERT_TRUE(described.has_value()) << described.error().message;
+  const auto& strings = described.value().version_strings;
+  ASSERT_EQ(strings.size(), 1U);
+  EXPECT_EQ(strings.begin()->first, "A");
+  EXPECT_TRUE(strings.begin()->second.empty());
+}

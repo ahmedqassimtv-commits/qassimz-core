@@ -104,8 +104,22 @@ qcore::result<timeline_project> read_xmeml(std::string_view xml) {
 
   std::map<std::string, std::size_t> media_by_id;
 
+  // A frame count becomes ticks through the module's one conversion, and a
+  // count that does not fit in int64 fails the read instead of landing in the
+  // model as a plausible tick.
+  const auto set_ticks = [](std::int64_t& field, std::int64_t frames,
+                            rational_rate rate) -> qcore::result<void> {
+    const auto ticks = frames_to_ticks(frames, rate);
+    if (!ticks.has_value()) {
+      return qcore::result<void>::err(ticks.error());
+    }
+    field = ticks.value();
+    return qcore::result<void>::ok();
+  };
+
   auto register_file = [&](const xml_node& file_node,
-                           rational_rate seq_rate) -> std::string {
+                           rational_rate seq_rate)
+      -> qcore::result<std::string> {
     std::string fid;
     if (const std::string* id_attr = file_node.attr("id"); id_attr != nullptr) {
       fid = *id_attr;
@@ -120,23 +134,31 @@ qcore::result<timeline_project> read_xmeml(std::string_view xml) {
       ref.path = file_node.child_text("pathurl");
       const std::int64_t dur_frames =
           parse_i64(file_node.child_text("duration"), 0);
-      ref.duration_ticks = frames_to_ticks(dur_frames, seq_rate);
+      if (const auto converted = set_ticks(ref.duration_ticks, dur_frames, seq_rate);
+          !converted.has_value()) {
+        return qcore::result<std::string>::err(converted.error());
+      }
       media_by_id[fid] = proj.media.size();
       proj.media.push_back(std::move(ref));
       proj.report.record_understood();
     }
-    return fid;
+    return qcore::result<std::string>::ok(std::move(fid));
   };
 
-  auto parse_sequence_node = [&](const xml_node& seq_node) {
+  auto parse_sequence_node = [&](const xml_node& seq_node)
+      -> qcore::result<void> {
     sequence seq;
     if (const std::string* sid = seq_node.attr("id"); sid != nullptr) {
       seq.id = *sid;
     }
     seq.name = seq_node.child_text("name");
     seq.fps = parse_xmeml_rate(seq_node.find_child("rate"));
-    seq.duration_ticks = frames_to_ticks(
-        parse_i64(seq_node.child_text("duration"), 0), seq.fps);
+    if (const auto converted = set_ticks(
+            seq.duration_ticks,
+            parse_i64(seq_node.child_text("duration"), 0), seq.fps);
+        !converted.has_value()) {
+      return qcore::result<void>::err(converted.error());
+    }
     proj.report.record_understood();
 
     for (const xml_node& child : seq_node.children) {
@@ -146,9 +168,15 @@ qcore::result<timeline_project> read_xmeml(std::string_view xml) {
         m.comment = child.child_text("comment");
         const std::int64_t in_f = parse_i64(child.child_text("in"), 0);
         const std::int64_t out_f = parse_i64(child.child_text("out"), -1);
-        m.position_ticks = frames_to_ticks(in_f, seq.fps);
+        if (const auto converted = set_ticks(m.position_ticks, in_f, seq.fps);
+            !converted.has_value()) {
+          return qcore::result<void>::err(converted.error());
+        }
         if (out_f > in_f) {
-          m.duration_ticks = frames_to_ticks(out_f - in_f, seq.fps);
+          if (const auto converted = set_ticks(m.duration_ticks, out_f - in_f, seq.fps);
+              !converted.has_value()) {
+            return qcore::result<void>::err(converted.error());
+          }
         }
         seq.markers.push_back(std::move(m));
         proj.report.record_understood();
@@ -185,17 +213,37 @@ qcore::result<timeline_project> read_xmeml(std::string_view xml) {
                     item.find_child("rate") != nullptr
                         ? parse_xmeml_rate(item.find_child("rate"))
                         : seq.fps;
-                clip.start_ticks = frames_to_ticks(
-                    parse_i64(item.child_text("start"), 0), seq.fps);
-                clip.end_ticks = frames_to_ticks(
-                    parse_i64(item.child_text("end"), 0), seq.fps);
-                clip.in_ticks = frames_to_ticks(
-                    parse_i64(item.child_text("in"), 0), clip_rate);
-                clip.out_ticks = frames_to_ticks(
-                    parse_i64(item.child_text("out"), 0), clip_rate);
+                if (const auto converted = set_ticks(
+                        clip.start_ticks,
+                        parse_i64(item.child_text("start"), 0), seq.fps);
+                    !converted.has_value()) {
+                  return qcore::result<void>::err(converted.error());
+                }
+                if (const auto converted = set_ticks(
+                        clip.end_ticks,
+                        parse_i64(item.child_text("end"), 0), seq.fps);
+                    !converted.has_value()) {
+                  return qcore::result<void>::err(converted.error());
+                }
+                if (const auto converted = set_ticks(
+                        clip.in_ticks,
+                        parse_i64(item.child_text("in"), 0), clip_rate);
+                    !converted.has_value()) {
+                  return qcore::result<void>::err(converted.error());
+                }
+                if (const auto converted = set_ticks(
+                        clip.out_ticks,
+                        parse_i64(item.child_text("out"), 0), clip_rate);
+                    !converted.has_value()) {
+                  return qcore::result<void>::err(converted.error());
+                }
                 if (const xml_node* fnode = item.find_child("file");
                     fnode != nullptr) {
-                  clip.media_id = register_file(*fnode, clip_rate);
+                  const auto media_id = register_file(*fnode, clip_rate);
+                  if (!media_id.has_value()) {
+                    return qcore::result<void>::err(media_id.error());
+                  }
+                  clip.media_id = media_id.value();
                 }
                 for (const xml_node& cchild : item.children) {
                   if (cchild.tag == "filter") {
@@ -242,8 +290,14 @@ qcore::result<timeline_project> read_xmeml(std::string_view xml) {
                 }
                 const std::int64_t s = parse_i64(item.child_text("start"), 0);
                 const std::int64_t e = parse_i64(item.child_text("end"), s);
-                tr_ref.start_ticks = frames_to_ticks(s, seq.fps);
-                tr_ref.duration_ticks = frames_to_ticks(e - s, seq.fps);
+                if (const auto converted = set_ticks(tr_ref.start_ticks, s, seq.fps);
+                    !converted.has_value()) {
+                  return qcore::result<void>::err(converted.error());
+                }
+                if (const auto converted = set_ticks(tr_ref.duration_ticks, e - s, seq.fps);
+                    !converted.has_value()) {
+                  return qcore::result<void>::err(converted.error());
+                }
                 tr.transitions.push_back(std::move(tr_ref));
                 proj.report.record_understood();
               } else if (item.tag != "enabled" && item.tag != "locked") {
@@ -258,17 +312,25 @@ qcore::result<timeline_project> read_xmeml(std::string_view xml) {
       }
     }
     proj.sequences.push_back(std::move(seq));
+    return qcore::result<void>::ok();
   };
 
   for (const xml_node& child : root.children) {
     if (child.tag == "sequence") {
-      parse_sequence_node(child);
+      const auto parsed_sequence = parse_sequence_node(child);
+      if (!parsed_sequence.has_value()) {
+        return qcore::result<timeline_project>::err(parsed_sequence.error());
+      }
     } else if (child.tag == "project") {
       proj.name = child.child_text("name");
       if (const xml_node* kids = child.find_child("children"); kids != nullptr) {
         for (const xml_node& k : kids->children) {
           if (k.tag == "sequence") {
-            parse_sequence_node(k);
+            const auto parsed_sequence = parse_sequence_node(k);
+            if (!parsed_sequence.has_value()) {
+              return qcore::result<timeline_project>::err(
+                  parsed_sequence.error());
+            }
           } else {
             proj.report.record_dropped(
                 {"project_child", "project/children/" + k.tag,

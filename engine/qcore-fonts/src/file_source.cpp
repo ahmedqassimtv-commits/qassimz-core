@@ -25,15 +25,17 @@ using qcore::result;
 
 // A path from the index is always relative and always inside the root. The
 // check happens before the filesystem is touched, so "..", an absolute path
-// and a Windows drive letter are refused rather than resolved.
+// and a Windows drive letter are refused rather than resolved. Both separators
+// count, because on Windows a backslash separates: "..\..\Windows\win.ini"
+// is a traversal there even though this build would open it as one file name.
 [[nodiscard]] bool is_safe_relative(std::string_view relative_path) {
   if (relative_path.empty()) return false;
-  if (relative_path.front() == '/') return false;
+  if (relative_path.front() == '/' || relative_path.front() == '\\') return false;
   if (relative_path.find('\0') != std::string_view::npos) return false;
   if (relative_path.size() > 1 && relative_path[1] == ':') return false;
   std::size_t start = 0;
   while (start <= relative_path.size()) {
-    const std::size_t end = relative_path.find('/', start);
+    const std::size_t end = relative_path.find_first_of("/\\", start);
     const std::string_view part = relative_path.substr(start, end == std::string_view::npos ? std::string_view::npos
                                                                                            : end - start);
     if (part == "..") return false;

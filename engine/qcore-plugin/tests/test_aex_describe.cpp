@@ -137,3 +137,20 @@ TEST(AexDescribe, RefusesAFileThatDoesNotExist) {
 }
 
 }  // namespace
+
+TEST(AexDescribe, RecordsASuiteNameThatEndsInTheSixCharacterSuffix) {
+  // The suffix is " Suite", six characters. A five-character comparison against
+  // a six-character literal never matched, so no suite name was ever recorded;
+  // now a run that ends in the suffix lands in named_suites, and one that only
+  // contains the word does not.
+  const std::vector<std::uint8_t> image =
+      pe_builder()
+          .add_export("EffectMainExtra")
+          .add_data("Adobe Photoshop Suite")
+          .add_data("Suite Peekaboo")
+          .build();
+  const auto described = describe_image(image, "suite.aex");
+  ASSERT_TRUE(described.has_value());
+  ASSERT_EQ(described.value().named_suites.size(), 1U);
+  EXPECT_EQ(described.value().named_suites[0], "Adobe Photoshop Suite");
+}

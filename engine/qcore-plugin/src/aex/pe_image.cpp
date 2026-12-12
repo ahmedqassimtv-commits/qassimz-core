@@ -192,6 +192,12 @@ bool read_version_node(std::span<const std::uint8_t> blob,
   const std::string key =
       utf16_to_utf8(blob.subspan(key_start), (cursor - key_start) / 2U);
   cursor = align4(cursor + 2U);
+  if (cursor > blob.size()) {
+    // The node is cut off by the end of the blob: align4 has taken the cursor
+    // past it, and a subspan from there is undefined behaviour. Clamp it so the
+    // value below reads nothing rather than past the buffer.
+    cursor = blob.size();
+  }
   const std::size_t value_bytes =
       (value_type == 1U) ? static_cast<std::size_t>(value_length) * 2U
                          : static_cast<std::size_t>(value_length);

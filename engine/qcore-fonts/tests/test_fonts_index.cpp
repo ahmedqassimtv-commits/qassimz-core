@@ -303,3 +303,33 @@ TEST(FontsFileSource, RootMustBeADirectory) {
   ASSERT_FALSE(source.has_value());
   EXPECT_EQ(source.error().code, qcore::fonts::errors::kFontsSourceFailed);
 }
+
+TEST(FontsFileSource, RefusesWindowsSeparatorTraversalAndKeepsRelativeNames) {
+  // A backslash separates on Windows, so a path the index supplies with one is
+  // a traversal there even though this build would treat the whole string as a
+  // single file name. The check refuses it before the filesystem is touched.
+  temp_dir dir;
+  write_file(dir.path() / "sub" / "ok.txt", "ok");
+  auto opened = file_source::open(dir.path());
+  ASSERT_TRUE(opened.has_value());
+  file_source source = std::move(opened).take_value();
+
+  const char* refused[] = {"..\\..\\Windows\\win.ini", "..\\x",
+                           "a\\..\\..\\b", "..\\sub\\ok.txt",
+                           "\\\\server\\share\\font.ttf"};
+  for (const char* path : refused) {
+    auto fetched = source.fetch(path, dir.path() / "sink.bin");
+    ASSERT_FALSE(fetched.has_value()) << path;
+    EXPECT_EQ(fetched.error().code, qcore::fonts::errors::kFontsSourceRejected)
+        << path;
+  }
+
+  // A plain relative path still passes, and so does one that only contains a
+  // backslash as part of a name rather than as a leading separator.
+  auto fetched = source.fetch("sub/ok.txt", dir.path() / "sink.txt");
+  ASSERT_TRUE(fetched.has_value());
+  std::ifstream input(dir.path() / "sink.txt", std::ios::binary);
+  const std::string copied((std::istreambuf_iterator<char>(input)),
+                           std::istreambuf_iterator<char>());
+  EXPECT_EQ(copied, "ok");
+}

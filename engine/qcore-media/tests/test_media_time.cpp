@@ -389,3 +389,72 @@ TEST(MediaTime, RejectsTickOverflow) {
   ASSERT_TRUE(fits.has_value());
   EXPECT_EQ(fits.value(), 871441000LL * kTicksPerFrame24);
 }
+
+TEST(MediaTime, ConvertsLongTimelinesExactly) {
+  // 60000/1001: one frame is 4,237,833,600 ticks, so 36,273 frames are
+  // 36,273 * 4,237,833,600 = 153,718,938,172,800 ticks and 36,274 frames are
+  // 153,723,176,006,400. 36,274 frames is 605.1712 s, which is 10 minutes
+  // 5.17 seconds: a ten-minute clip at 59.94 has to convert, and it used to
+  // be the first frame that overflowed the remainder multiply.
+  const auto before = frames_to_ticks(36273, kRateNtsc60);
+  ASSERT_TRUE(before.has_value());
+  EXPECT_EQ(before.value(), 153718938172800LL);
+  const auto boundary = frames_to_ticks(36274, kRateNtsc60);
+  ASSERT_TRUE(boundary.has_value());
+  EXPECT_EQ(boundary.value(), 153723176006400LL);
+
+  // The same boundary read back: 153,718,938,172,800 ticks is frame 36,273 and
+  // 153,723,176,006,400 is frame 36,274, both exactly.
+  const auto back_before = ticks_to_frames(153718938172800LL, kRateNtsc60);
+  ASSERT_TRUE(back_before.has_value());
+  EXPECT_EQ(back_before.value(), 36273LL);
+  const auto back_boundary = ticks_to_frames(153723176006400LL, kRateNtsc60);
+  ASSERT_TRUE(back_boundary.has_value());
+  EXPECT_EQ(back_boundary.value(), 36274LL);
+
+  // An hour of 59.94 is 216,000 frames = 216,000 * 4,237,833,600 =
+  // 915,372,057,600,000 ticks, which is 3,603.6 s and not 3,600 s.
+  const auto hour = frames_to_ticks(216000, kRateNtsc60);
+  ASSERT_TRUE(hour.has_value());
+  EXPECT_EQ(hour.value(), 915372057600000LL);
+  const auto hour_back = ticks_to_frames(915372057600000LL, kRateNtsc60);
+  ASSERT_TRUE(hour_back.has_value());
+  EXPECT_EQ(hour_back.value(), 216000LL);
+
+  // A negative count converts by magnitude, so the sign is exact too.
+  const auto negative = frames_to_ticks(-36274, kRateNtsc60);
+  ASSERT_TRUE(negative.has_value());
+  EXPECT_EQ(negative.value(), -153723176006400LL);
+
+  // The first frame count whose ticks no longer fit in int64 is 2,176,435,630:
+  // 2,176,435,629 * 4,237,833,600 = 9,223,372,036,813,334,400 is still below
+  // 9,223,372,036,854,775,807, and the next one is past it. That is refused,
+  // not wrapped.
+  const auto last = frames_to_ticks(2176435629LL, kRateNtsc60);
+  ASSERT_TRUE(last.has_value());
+  EXPECT_EQ(last.value(), 9223372036813334400LL);
+  const auto past = frames_to_ticks(2176435630LL, kRateNtsc60);
+  ASSERT_FALSE(past.has_value());
+  EXPECT_EQ(past.error().code, qcore::errors::kInvalidArgument);
+  EXPECT_NE(past.error().message.find("overflow"), std::string::npos);
+}
+
+TEST(MediaTime, SentinelMinusOneHundredHoursRoundTrips) {
+  // Premiere's "no value" sentinel is -100 hours of ticks:
+  // -100 * 3600 * 254,016,000,000 = -91,445,760,000,000,000.
+  constexpr std::int64_t kSentinelTicks = -91445760000000000LL;
+  // At 24 fps that is a whole number of frames, -8,640,000, so the pair is
+  // exact in both directions.
+  const auto frames = ticks_to_frames(kSentinelTicks, kRate24);
+  ASSERT_TRUE(frames.has_value());
+  EXPECT_EQ(frames.value(), -8640000LL);
+  const auto back = frames_to_ticks(frames.value(), kRate24);
+  ASSERT_TRUE(back.has_value());
+  EXPECT_EQ(back.value(), kSentinelTicks);
+  // At 60000/1001 it is not a whole number of frames (-21,578,421.6...), so the
+  // conversion truncates toward zero by less than one frame and still refuses
+  // nothing: the tick count is inside int64 either way.
+  const auto ntsc_frames = ticks_to_frames(kSentinelTicks, kRateNtsc60);
+  ASSERT_TRUE(ntsc_frames.has_value());
+  EXPECT_EQ(ntsc_frames.value(), -21578421LL);
+}

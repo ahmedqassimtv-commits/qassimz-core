@@ -174,7 +174,7 @@ TEST(InterchangePrproj, WritesFreshPrprojWithLumetriColorAndRoundTrips) {
       .id = "media-hero-1",
       .name = "HeroShot.mov",
       .path = "/media/HeroShot.mov",
-      .duration_ticks = frames_to_ticks(240, rational_rate{24, 1}),
+      .duration_ticks = frames_to_ticks(240, rational_rate{24, 1}).value(),
   });
 
   sequence seq;
@@ -190,10 +190,10 @@ TEST(InterchangePrproj, WritesFreshPrprojWithLumetriColorAndRoundTrips) {
   vc.id = "vclip-1";
   vc.name = "Hero Shot Graded";
   vc.media_id = "media-hero-1";
-  vc.start_ticks = frames_to_ticks(0, seq.fps);
-  vc.end_ticks = frames_to_ticks(96, seq.fps);
-  vc.in_ticks = frames_to_ticks(12, seq.fps);
-  vc.out_ticks = frames_to_ticks(108, seq.fps);
+  vc.start_ticks = frames_to_ticks(0, seq.fps).value();
+  vc.end_ticks = frames_to_ticks(96, seq.fps).value();
+  vc.in_ticks = frames_to_ticks(12, seq.fps).value();
+  vc.out_ticks = frames_to_ticks(108, seq.fps).value();
   vc.effects.push_back(effect_ref{
       .id = "lumetri-1",
       .name = "Lumetri Color",
@@ -227,10 +227,10 @@ TEST(InterchangePrproj, WritesFreshPrprojWithLumetriColorAndRoundTrips) {
   ASSERT_EQ(dst.sequences[0].tracks[0].clips.size(), 1U);
   const clip_item& rclip = dst.sequences[0].tracks[0].clips[0];
   EXPECT_EQ(rclip.name, "Hero Shot Graded");
-  EXPECT_EQ(rclip.start_ticks, frames_to_ticks(0, rational_rate{24, 1}));
-  EXPECT_EQ(rclip.end_ticks, frames_to_ticks(96, rational_rate{24, 1}));
-  EXPECT_EQ(rclip.in_ticks, frames_to_ticks(12, rational_rate{24, 1}));
-  EXPECT_EQ(rclip.out_ticks, frames_to_ticks(108, rational_rate{24, 1}));
+  EXPECT_EQ(rclip.start_ticks, frames_to_ticks(0, rational_rate{24, 1}).value());
+  EXPECT_EQ(rclip.end_ticks, frames_to_ticks(96, rational_rate{24, 1}).value());
+  EXPECT_EQ(rclip.in_ticks, frames_to_ticks(12, rational_rate{24, 1}).value());
+  EXPECT_EQ(rclip.out_ticks, frames_to_ticks(108, rational_rate{24, 1}).value());
   ASSERT_EQ(rclip.effects.size(), 1U);
   EXPECT_EQ(rclip.effects[0].name, "Lumetri Color");
   EXPECT_EQ(rclip.effects[0].numeric_params.size(), 4U);

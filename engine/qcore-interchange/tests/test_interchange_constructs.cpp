@@ -316,7 +316,7 @@ TEST(InterchangeConstructs, EdlCmx3600DissolveClipNameAndSemicolonTimecode) {
   ASSERT_EQ(df.value().sequences[0].tracks.size(), 1U);
   ASSERT_EQ(df.value().sequences[0].tracks[0].clips.size(), 1U);
   EXPECT_EQ(df.value().sequences[0].tracks[0].clips[0].in_ticks,
-            frames_to_ticks(30, rational_rate{30000, 1001}));
+            frames_to_ticks(30, rational_rate{30000, 1001}).value());
 }
 
 // XMEML writer: a video track and an audio track survive a round trip with
@@ -327,13 +327,13 @@ TEST(InterchangeConstructs, XmemlWriterRoundTripsVideoAndAudioTracks) {
   src.media.push_back(media_ref{.id = "m1",
                                 .name = "A002.mov",
                                 .path = "file:///media/A002.mov",
-                                .duration_ticks = frames_to_ticks(240, rational_rate{24, 1})});
+                                .duration_ticks = frames_to_ticks(240, rational_rate{24, 1}).value()});
 
   sequence seq;
   seq.id = "seq1";
   seq.name = "Assembly";
   seq.fps = rational_rate{24, 1};
-  seq.duration_ticks = frames_to_ticks(96, seq.fps);
+  seq.duration_ticks = frames_to_ticks(96, seq.fps).value();
 
   track v1;
   v1.kind = track_kind::video;
@@ -344,13 +344,13 @@ TEST(InterchangeConstructs, XmemlWriterRoundTripsVideoAndAudioTracks) {
   video_clip.name = "Picture";
   video_clip.media_id = "m1";
   video_clip.start_ticks = 0;
-  video_clip.end_ticks = frames_to_ticks(48, seq.fps);
+  video_clip.end_ticks = frames_to_ticks(48, seq.fps).value();
   video_clip.in_ticks = 0;
-  video_clip.out_ticks = frames_to_ticks(48, seq.fps);
+  video_clip.out_ticks = frames_to_ticks(48, seq.fps).value();
   v1.clips.push_back(std::move(video_clip));
   v1.transitions.push_back(transition_ref{.name = "Cross Dissolve",
-                                          .start_ticks = frames_to_ticks(36, seq.fps),
-                                          .duration_ticks = frames_to_ticks(12, seq.fps)});
+                                          .start_ticks = frames_to_ticks(36, seq.fps).value(),
+                                          .duration_ticks = frames_to_ticks(12, seq.fps).value()});
 
   track a1;
   a1.kind = track_kind::audio;
@@ -361,16 +361,16 @@ TEST(InterchangeConstructs, XmemlWriterRoundTripsVideoAndAudioTracks) {
   audio_clip.name = "Dialogue";
   audio_clip.media_id = "m1";
   audio_clip.start_ticks = 0;
-  audio_clip.end_ticks = frames_to_ticks(96, seq.fps);
+  audio_clip.end_ticks = frames_to_ticks(96, seq.fps).value();
   audio_clip.in_ticks = 0;
-  audio_clip.out_ticks = frames_to_ticks(96, seq.fps);
+  audio_clip.out_ticks = frames_to_ticks(96, seq.fps).value();
   a1.clips.push_back(std::move(audio_clip));
 
   seq.tracks.push_back(std::move(v1));
   seq.tracks.push_back(std::move(a1));
   marker cue;
   cue.name = "Cue";
-  cue.position_ticks = frames_to_ticks(24, seq.fps);
+  cue.position_ticks = frames_to_ticks(24, seq.fps).value();
   cue.duration_ticks = 0;
   seq.markers.push_back(std::move(cue));
   const rational_rate seq_fps = seq.fps;
@@ -387,12 +387,44 @@ TEST(InterchangeConstructs, XmemlWriterRoundTripsVideoAndAudioTracks) {
   EXPECT_EQ(out.tracks[0].name, "V1");
   EXPECT_EQ(out.tracks[1].name, "A1");
   ASSERT_EQ(out.tracks[0].clips.size(), 1U);
-  EXPECT_EQ(out.tracks[0].clips[0].end_ticks, frames_to_ticks(48, seq_fps));
+  EXPECT_EQ(out.tracks[0].clips[0].end_ticks, frames_to_ticks(48, seq_fps).value());
   ASSERT_EQ(out.tracks[0].transitions.size(), 1U);
   EXPECT_EQ(out.tracks[0].transitions[0].duration_ticks,
-            frames_to_ticks(12, seq_fps));
+            frames_to_ticks(12, seq_fps).value());
   ASSERT_EQ(out.markers.size(), 1U);
-  EXPECT_EQ(out.markers[0].position_ticks, frames_to_ticks(24, seq_fps));
+  EXPECT_EQ(out.markers[0].position_ticks, frames_to_ticks(24, seq_fps).value());
 }
 
 }  // namespace
+
+TEST(InterchangeConstructs, FramesToTicksIsExactPastTenMinutesAndRefusesOverflow) {
+  // This module keeps its own rate type and hands the arithmetic to
+  // qcore-media, so a long timeline converts exactly instead of overflowing
+  // the way the old local multiply did. At 60000/1001 one frame is
+  // 4,237,833,600 ticks, so 36,273 frames (10 minutes 5.17 s of 59.94) is
+  // 153,718,938,172,800 ticks and the next frame is 153,723,176,006,400.
+  const rational_rate ntsc60{60000, 1001};
+  const auto before = frames_to_ticks(36273, ntsc60);
+  ASSERT_TRUE(before.has_value());
+  EXPECT_EQ(before.value(), 153718938172800LL);
+  const auto boundary = frames_to_ticks(36274, ntsc60);
+  ASSERT_TRUE(boundary.has_value());
+  EXPECT_EQ(boundary.value(), 153723176006400LL);
+  // An hour of 59.94 is 216,000 frames, which is 915,372,057,600,000 ticks.
+  const auto hour = frames_to_ticks(216000, ntsc60);
+  ASSERT_TRUE(hour.has_value());
+  EXPECT_EQ(hour.value(), 915372057600000LL);
+  // A count whose ticks do not fit in int64 is reported, never returned as a
+  // plausible tick: 2,176,435,630 frames is 9,223,372,041,051,168,000 ticks,
+  // past 9,223,372,036,854,775,807, while 2,176,435,629 frames still fits.
+  const auto last = frames_to_ticks(2176435629LL, ntsc60);
+  ASSERT_TRUE(last.has_value());
+  EXPECT_EQ(last.value(), 9223372036813334400LL);
+  const auto past = frames_to_ticks(2176435630LL, ntsc60);
+  ASSERT_FALSE(past.has_value());
+  EXPECT_EQ(past.error().code, qcore::errors::kInvalidArgument);
+  EXPECT_NE(past.error().message.find("overflow"), std::string::npos);
+  // A rate with no meaning is refused too, rather than read as zero ticks.
+  const auto bad_rate = frames_to_ticks(1, rational_rate{0, 1});
+  ASSERT_FALSE(bad_rate.has_value());
+}

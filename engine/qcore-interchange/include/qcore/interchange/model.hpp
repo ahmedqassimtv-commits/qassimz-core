@@ -25,12 +25,15 @@ struct rational_rate {
   bool operator==(const rational_rate& other) const = default;
 };
 
-[[nodiscard]] inline std::int64_t frames_to_ticks(std::int64_t frames,
-                                                  rational_rate rate) noexcept {
-  if (rate.num <= 0 || rate.den <= 0) {
-    return 0;
-  }
-  return (frames * kTicksPerSecond * rate.den) / rate.num;
+// Frames to ticks. This module keeps its own rate type and hands the
+// arithmetic to qcore::media, which owns the one definition of the tick base:
+// the conversion is exact for a long timeline and refuses, rather than
+// returning a plausible tick, when the count does not fit in int64 or the rate
+// has no meaning.
+[[nodiscard]] inline qcore::result<std::int64_t> frames_to_ticks(
+    std::int64_t frames, rational_rate rate) {
+  return qcore::media::frames_to_ticks(
+      frames, qcore::media::rational_rate{rate.num, rate.den});
 }
 
 [[nodiscard]] inline std::int64_t ticks_to_frames(std::int64_t ticks,

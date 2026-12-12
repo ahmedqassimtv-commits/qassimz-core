@@ -56,16 +56,83 @@ constexpr std::uint64_t kInt64NegativeLimit = std::uint64_t{1} << 63U;
   return true;
 }
 
-// a + b, or false when the sum does not fit in int64.
-[[nodiscard]] bool checked_add(std::int64_t a, std::int64_t b,
-                               std::int64_t* out) noexcept {
-  if (b > 0 && a > std::numeric_limits<std::int64_t>::max() - b) {
+// a / b for positive a and b: the reduction that keeps the wide product in
+// frames_to_ticks and ticks_to_frames as small as the fraction allows.
+[[nodiscard]] constexpr std::int64_t greatest_common_divisor(
+    std::int64_t a, std::int64_t b) noexcept {
+  while (b != 0) {
+    const std::int64_t remainder = a % b;
+    a = b;
+    b = remainder;
+  }
+  return a;
+}
+
+// The ticks-per-frame scale, wrapped in a named type: two bare std::uint64_t
+// parameters would invite exactly the swap that
+// bugprone-easily-swappable-parameters warns about, and the scale and the
+// count it multiplies are different things.
+struct ticks_scale {
+  std::uint64_t value = 0;
+};
+
+// (value * scale) / divisor, exactly, or false when the divisor is zero or the
+// quotient does not fit in 64 bits. The product is taken in 128 bits as two
+// 64-bit halves because MSVC has no 128-bit integer type, and a long timeline
+// needs the wide product to stay exact.
+[[nodiscard]] bool mul_div_u64(std::uint64_t value, ticks_scale scale,
+                               std::uint64_t divisor,
+                               std::uint64_t* quotient) noexcept {
+  const std::uint64_t value_low = value & 0xFFFFFFFFULL;
+  const std::uint64_t value_high = value >> 32U;
+  const std::uint64_t scale_low = scale.value & 0xFFFFFFFFULL;
+  const std::uint64_t scale_high = scale.value >> 32U;
+  const std::uint64_t low_low = value_low * scale_low;
+  const std::uint64_t low_high = value_low * scale_high;
+  const std::uint64_t high_low = value_high * scale_low;
+  const std::uint64_t high_high = value_high * scale_high;
+  const std::uint64_t middle = (low_low >> 32U) + (low_high & 0xFFFFFFFFULL) +
+                               (high_low & 0xFFFFFFFFULL);
+  const std::uint64_t product_low =
+      (low_low & 0xFFFFFFFFULL) | (middle << 32U);
+  const std::uint64_t product_high = high_high + (low_high >> 32U) +
+                                     (high_low >> 32U) + (middle >> 32U);
+  if (divisor == 0U || product_high >= divisor) {
     return false;
   }
-  if (b < 0 && a < std::numeric_limits<std::int64_t>::min() - b) {
+  // Shift and subtract, one bit at a time: the quotient fits in 64 bits
+  // because the product's high half is below the divisor.
+  std::uint64_t remainder = product_high;
+  std::uint64_t result = 0;
+  for (int bit = 63; bit >= 0; --bit) {
+    const std::uint64_t carry = remainder >> 63U;
+    const auto shift = static_cast<unsigned>(bit);
+    remainder = (remainder << 1U) | ((product_low >> shift) & 1ULL);
+    if (carry != 0U || remainder >= divisor) {
+      remainder -= divisor;
+      result |= (1ULL << shift);
+    }
+  }
+  *quotient = result;
+  return true;
+}
+
+// |value| with a sign, or false when it does not fit in int64.
+[[nodiscard]] bool signed_from_magnitude(std::uint64_t value, bool negative,
+                                         std::int64_t* out) noexcept {
+  if (!negative) {
+    if (value > kInt64PositiveLimit) {
+      return false;
+    }
+    *out = static_cast<std::int64_t>(value);
+    return true;
+  }
+  if (value > kInt64NegativeLimit) {
     return false;
   }
-  *out = a + b;
+  *out = (value == kInt64NegativeLimit)
+             ? std::numeric_limits<std::int64_t>::min()
+             : -static_cast<std::int64_t>(value);
   return true;
 }
 
@@ -137,34 +204,35 @@ result<std::int64_t> frames_to_ticks(std::int64_t frames,
   if (!is_valid_rate(rate)) {
     return rate_refused(rate);
   }
-  // (frames * kTicksPerSecond * den) / num, evaluated as
-  //   whole * scale + (remainder * scale) / num   with frames = whole*num + remainder
-  // so that a large frame count does not overflow on the way.
+  // (frames * kTicksPerSecond * den) / num, with the fraction reduced by the
+  // factors the scale and num share and the product taken in 128 bits, so a
+  // long timeline stays exact. The only refusal left is a tick count that does
+  // not fit in int64 - 60000/1001 reaches that at 36,274 frames, which is
+  // 10 minutes 5.17 seconds, and a timeline that long is normal use.
   std::int64_t scale = 0;
   if (!checked_mul(kTicksPerSecond, rate.den, &scale)) {
     return value_refused(errors::kInvalidArgument,
                          "ticks per frame overflow the 64-bit tick range: rate den=" +
                              std::to_string(rate.den));
   }
-  const std::int64_t whole = frames / rate.num;
-  const std::int64_t remainder = frames % rate.num;
-  std::int64_t high = 0;
-  std::int64_t low_scaled = 0;
-  if (!checked_mul(whole, scale, &high) ||
-      !checked_mul(remainder, scale, &low_scaled)) {
+  const std::int64_t common = greatest_common_divisor(scale, rate.num);
+  scale /= common;
+  const std::int64_t num = rate.num / common;
+  std::uint64_t ticks = 0;
+  std::int64_t signed_ticks = 0;
+  bool exact = mul_div_u64(magnitude(frames), ticks_scale{static_cast<std::uint64_t>(scale)},
+                           static_cast<std::uint64_t>(num), &ticks);
+  if (exact) {
+    exact = signed_from_magnitude(ticks, frames < 0, &signed_ticks);
+  }
+  if (!exact) {
     return value_refused(
         errors::kInvalidArgument,
         "frame count " + std::to_string(frames) +
             " overflows the 64-bit tick range at rate num=" +
             std::to_string(rate.num) + " den=" + std::to_string(rate.den));
   }
-  std::int64_t ticks = 0;
-  if (!checked_add(high, low_scaled / rate.num, &ticks)) {
-    return value_refused(errors::kInvalidArgument,
-                         "frame count " + std::to_string(frames) +
-                             " overflows the 64-bit tick range");
-  }
-  return result<std::int64_t>::ok(ticks);
+  return result<std::int64_t>::ok(signed_ticks);
 }
 
 result<std::int64_t> ticks_to_frames(std::int64_t ticks,
@@ -172,33 +240,32 @@ result<std::int64_t> ticks_to_frames(std::int64_t ticks,
   if (!is_valid_rate(rate)) {
     return rate_refused(rate);
   }
-  // (ticks * num) / (kTicksPerSecond * den), evaluated the same way with
-  // ticks = whole * scale + remainder, so a long sequence does not overflow.
+  // (ticks * num) / (kTicksPerSecond * den), reduced and taken in 128 bits the
+  // same way, so a position far into a long sequence converts exactly.
   std::int64_t scale = 0;
   if (!checked_mul(kTicksPerSecond, rate.den, &scale)) {
     return value_refused(errors::kInvalidArgument,
                          "ticks per frame overflow the 64-bit tick range: rate den=" +
                              std::to_string(rate.den));
   }
-  const std::int64_t whole = ticks / scale;
-  const std::int64_t remainder = ticks % scale;
-  std::int64_t high = 0;
-  std::int64_t low_scaled = 0;
-  if (!checked_mul(whole, rate.num, &high) ||
-      !checked_mul(remainder, rate.num, &low_scaled)) {
+  const std::int64_t common = greatest_common_divisor(scale, rate.num);
+  scale /= common;
+  const std::int64_t num = rate.num / common;
+  std::uint64_t frames = 0;
+  std::int64_t signed_frames = 0;
+  bool exact = mul_div_u64(magnitude(ticks), ticks_scale{static_cast<std::uint64_t>(num)},
+                           static_cast<std::uint64_t>(scale), &frames);
+  if (exact) {
+    exact = signed_from_magnitude(frames, ticks < 0, &signed_frames);
+  }
+  if (!exact) {
     return value_refused(
         errors::kInvalidArgument,
         "tick count " + std::to_string(ticks) +
             " overflows the 64-bit frame range at rate num=" +
             std::to_string(rate.num) + " den=" + std::to_string(rate.den));
   }
-  std::int64_t frames = 0;
-  if (!checked_add(high, low_scaled / scale, &frames)) {
-    return value_refused(errors::kInvalidArgument,
-                         "tick count " + std::to_string(ticks) +
-                             " overflows the 64-bit frame range");
-  }
-  return result<std::int64_t>::ok(frames);
+  return result<std::int64_t>::ok(signed_frames);
 }
 
 result<std::string> format_timecode(std::int64_t frames, rational_rate rate,

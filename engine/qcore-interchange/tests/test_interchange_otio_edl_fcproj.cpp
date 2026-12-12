@@ -18,7 +18,7 @@ TEST(InterchangeOtioEdlFcproj, OtioWriteAndReadRoundTripAndDroppedSchemaReport) 
       .id = "m1",
       .name = "Shot01.exr",
       .path = "file:///media/Shot01.exr",
-      .duration_ticks = frames_to_ticks(240, rational_rate{24, 1}),
+      .duration_ticks = frames_to_ticks(240, rational_rate{24, 1}).value(),
   });
   sequence seq;
   seq.id = "s1";
@@ -32,18 +32,18 @@ TEST(InterchangeOtioEdlFcproj, OtioWriteAndReadRoundTripAndDroppedSchemaReport) 
       .id = "c1",
       .name = "Shot 01",
       .media_id = "m1",
-      .start_ticks = frames_to_ticks(24, seq.fps),  // 1s leading gap
-      .end_ticks = frames_to_ticks(96, seq.fps),
-      .in_ticks = frames_to_ticks(10, seq.fps),
-      .out_ticks = frames_to_ticks(82, seq.fps),
+      .start_ticks = frames_to_ticks(24, seq.fps).value(),  // 1s leading gap
+      .end_ticks = frames_to_ticks(96, seq.fps).value(),
+      .in_ticks = frames_to_ticks(10, seq.fps).value(),
+      .out_ticks = frames_to_ticks(82, seq.fps).value(),
       .effects = {},
       .color_preset_json = {},
   });
   seq.tracks.push_back(std::move(v1));
   seq.markers.push_back(marker{
       .name = "Grade Note",
-      .position_ticks = frames_to_ticks(48, seq.fps),
-      .duration_ticks = frames_to_ticks(12, seq.fps),
+      .position_ticks = frames_to_ticks(48, seq.fps).value(),
+      .duration_ticks = frames_to_ticks(12, seq.fps).value(),
       .comment = "Warm highlights",
   });
   src.sequences.push_back(std::move(seq));
@@ -58,9 +58,9 @@ TEST(InterchangeOtioEdlFcproj, OtioWriteAndReadRoundTripAndDroppedSchemaReport) 
   ASSERT_EQ(parsed.value().sequences[0].tracks[0].clips.size(), 1U);
   const clip_item& c = parsed.value().sequences[0].tracks[0].clips[0];
   EXPECT_EQ(c.name, "Shot 01");
-  EXPECT_EQ(c.start_ticks, frames_to_ticks(24, rational_rate{24, 1}));
-  EXPECT_EQ(c.end_ticks, frames_to_ticks(96, rational_rate{24, 1}));
-  EXPECT_EQ(c.in_ticks, frames_to_ticks(10, rational_rate{24, 1}));
+  EXPECT_EQ(c.start_ticks, frames_to_ticks(24, rational_rate{24, 1}).value());
+  EXPECT_EQ(c.end_ticks, frames_to_ticks(96, rational_rate{24, 1}).value());
+  EXPECT_EQ(c.in_ticks, frames_to_ticks(10, rational_rate{24, 1}).value());
   ASSERT_EQ(parsed.value().sequences[0].markers.size(), 1U);
   EXPECT_EQ(parsed.value().sequences[0].markers[0].name, "Grade Note");
 
@@ -99,10 +99,10 @@ TEST(InterchangeOtioEdlFcproj, EdlCmx3600RoundTripAndSpeedLineDropReport) {
       .id = "e1",
       .name = "SCENE_01_TAKE_02.MOV",
       .media_id = "A001",
-      .start_ticks = frames_to_ticks(0, seq.fps),
-      .end_ticks = frames_to_ticks(48, seq.fps),
-      .in_ticks = frames_to_ticks(24, seq.fps),
-      .out_ticks = frames_to_ticks(72, seq.fps),
+      .start_ticks = frames_to_ticks(0, seq.fps).value(),
+      .end_ticks = frames_to_ticks(48, seq.fps).value(),
+      .in_ticks = frames_to_ticks(24, seq.fps).value(),
+      .out_ticks = frames_to_ticks(72, seq.fps).value(),
       .effects = {},
       .color_preset_json = {},
   });
@@ -120,8 +120,8 @@ TEST(InterchangeOtioEdlFcproj, EdlCmx3600RoundTripAndSpeedLineDropReport) {
   ASSERT_EQ(parsed.value().sequences[0].tracks[0].clips.size(), 1U);
   const clip_item& clip = parsed.value().sequences[0].tracks[0].clips[0];
   EXPECT_EQ(clip.name, "SCENE_01_TAKE_02.MOV");
-  EXPECT_EQ(clip.in_ticks, frames_to_ticks(24, rational_rate{24, 1}));
-  EXPECT_EQ(clip.end_ticks, frames_to_ticks(48, rational_rate{24, 1}));
+  EXPECT_EQ(clip.in_ticks, frames_to_ticks(24, rational_rate{24, 1}).value());
+  EXPECT_EQ(clip.end_ticks, frames_to_ticks(48, rational_rate{24, 1}).value());
 
   // Dissolve + M2 speed change line
   const std::string edl_with_m2 =
@@ -133,7 +133,7 @@ TEST(InterchangeOtioEdlFcproj, EdlCmx3600RoundTripAndSpeedLineDropReport) {
   ASSERT_TRUE(m2_res.has_value()) << m2_res.error().message;
   ASSERT_EQ(m2_res.value().sequences[0].tracks[0].transitions.size(), 1U);
   EXPECT_EQ(m2_res.value().sequences[0].tracks[0].transitions[0].duration_ticks,
-            frames_to_ticks(12, rational_rate{24, 1}));
+            frames_to_ticks(12, rational_rate{24, 1}).value());
   ASSERT_EQ(m2_res.value().report.dropped.size(), 1U);
   EXPECT_EQ(m2_res.value().report.dropped[0].kind, "edl_speed_change");
 }
