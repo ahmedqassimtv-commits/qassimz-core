@@ -127,7 +127,13 @@ enum class startup_hop : std::uint8_t {
   none = 0,
   environment_requested,
   environment_created,
+  // The request hops for the two steps whose call can block: the call being
+  // issued is a different fact from its callback arriving, and without both
+  // lines a run that stalls inside CreateCoreWebView2Controller cannot be told
+  // apart from one whose callback never came back.
+  controller_requested,
   controller_created,
+  navigation_requested,
   navigation_completed,
 };
 
@@ -137,8 +143,12 @@ inline const char* startup_hop_name(startup_hop hop) noexcept {
       return "environment requested";
     case startup_hop::environment_created:
       return "environment created";
+    case startup_hop::controller_requested:
+      return "controller requested";
     case startup_hop::controller_created:
       return "controller created";
+    case startup_hop::navigation_requested:
+      return "navigation requested";
     case startup_hop::navigation_completed:
       return "navigation completed";
     case startup_hop::none:
@@ -156,7 +166,7 @@ struct startup_hop_timing {
 };
 
 struct startup_progress {
-  std::array<startup_hop_timing, 4> hops{};
+  std::array<startup_hop_timing, 6> hops{};
   startup_hop last_hop = startup_hop::none;
   std::int64_t elapsed_ms = 0;
 };
