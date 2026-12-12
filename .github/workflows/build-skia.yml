@@ -248,7 +248,10 @@ jobs:
       # --- Configure ----------------------------------------------------------
       # The checked-in arguments come first; the two extra_cflags/extra_ldflags
       # lines are machine-specific plumbing (where vcpkg put the headers and the
-      # import libraries on this runner), not part of the pinned decision set.
+      # import libraries on this runner), not part of the pinned decision set. They
+      # append to the argument file's lists rather than replacing them, because the
+      # argument files carry a compiler define in extra_cflags and a plain
+      # assignment here would silently drop it.
       - name: Write args.gn
         shell: bash
         env:
@@ -263,12 +266,17 @@ jobs:
             cat "${ARGS_FILE}"
             echo ""
             echo "# --- vcpkg include and library plumbing for this runner ---"
-            echo "extra_cflags = [ \"/I${installed}/include\", \"/I${installed}/include/harfbuzz\", \"/I${installed}/include/freetype2\" ]"
+            echo "extra_cflags += [ \"/I${installed}/include\", \"/I${installed}/include/harfbuzz\", \"/I${installed}/include/freetype2\" ]"
             echo "extra_cflags_c = [ \"/I${installed}/include\", \"/I${installed}/include/harfbuzz\", \"/I${installed}/include/freetype2\" ]"
             echo "extra_cflags_cc = [ \"/I${installed}/include\", \"/I${installed}/include/harfbuzz\", \"/I${installed}/include/freetype2\" ]"
             echo "extra_ldflags = [ \"/LIBPATH:${installed}/lib\" ]"
           } > ".skia/out/${OUT_DIR}/args.gn"
           cat ".skia/out/${OUT_DIR}/args.gn"
+          # The merged file must still carry the FreeType define the argument file
+          # pins; without it the FreeType host includes <dlfcn.h> and the build dies
+          # with C1083, which is a confusing way to learn about a lost assignment.
+          grep -q "SK_FREETYPE_MINIMUM_RUNTIME_VERSION_IS_BUILD_VERSION=1" ".skia/out/${OUT_DIR}/args.gn" \
+            || { echo "args.gn lost SK_FREETYPE_MINIMUM_RUNTIME_VERSION_IS_BUILD_VERSION=1"; exit 1; }
       - name: gn gen
         shell: bash
         working-directory: .skia
