@@ -41,10 +41,14 @@ on:
       - 'LICENSE'
   workflow_dispatch:
 
-# A newer push to the same ref supersedes the in-flight run (saves runner
-# minutes on rapid successive pushes; each run still verifies its own HEAD).
+# On a pull request a newer push to the same ref supersedes the in-flight run,
+# which is what we want: only the head matters there. On a push to main every
+# sha gets its own group instead, because a run on main is the verdict on what
+# shipped - cancelling an older sha leaves a commit nobody can point at, and a
+# re-run of an old sha must not be able to cancel a newer one. The cost is that
+# two rapid merges each run a full matrix; that is the cheaper mistake.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: true
 
 permissions:
