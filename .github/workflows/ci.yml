@@ -305,6 +305,7 @@ jobs:
         include:
           - preset: linux-gcc-debug
           - preset: linux-gcc-asan
+          - preset: linux-gcc-tsan
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
