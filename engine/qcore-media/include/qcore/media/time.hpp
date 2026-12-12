@@ -66,14 +66,18 @@ enum class drop_frame_mode : std::uint8_t {
 
 // Frames to ticks: (frames * kTicksPerSecond * den) / num, truncated toward
 // zero. Exact whenever num divides kTicksPerSecond * den, which holds for
-// every rate named in kTicksPerSecond's comment. Refuses an invalid rate and
-// refuses a result that would overflow int64 instead of wrapping.
+// every rate named in kTicksPerSecond's comment. The fraction is reduced by
+// the factors num shares with kTicksPerSecond * den and the product is taken
+// in 128 bits, so a long timeline converts exactly: the only refusal is a tick
+// count that does not fit in int64 (about 1.15 years at 60000/1001), and an
+// invalid rate.
 [[nodiscard]] result<std::int64_t> frames_to_ticks(std::int64_t frames,
                                                    rational_rate rate);
 
 // Ticks to frames: (ticks * num) / (kTicksPerSecond * den), truncated toward
 // zero, so the pair is exact at the rates above and a position inside a frame
-// stays inside it. Refuses an invalid rate and an int64 overflow.
+// stays inside it. Reduced and multiplied the same way, and refused only when
+// the frame count does not fit in int64.
 [[nodiscard]] result<std::int64_t> ticks_to_frames(std::int64_t ticks,
                                                    rational_rate rate);
 

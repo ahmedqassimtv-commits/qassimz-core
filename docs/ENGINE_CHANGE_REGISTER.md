@@ -151,6 +151,7 @@
 | REG-218 | 2026-12-11 | PR (`feat/ffmpeg-dependency`) | codec | ORDER: FFmpeg as a pinned vcpkg dependency with the GPL feature the owner chose, and `qcore-codec`, the Windows codec module that links it; no manual download step. Counts: Windows +3, Linux unchanged. |
 | REG-219 | 2026-12-12 | PR (`fix/startup-degradation`) | host | A WebView2 startup failure degrades instead of exiting: `lifecycle_state::degraded`, `on_startup_failed` records the verdict and keeps the loop running, a native start screen in the host window, `host::startup_status_snapshot()`; the startup deadline becomes one constant (`kDefaultStartupDeadline`, 120 s) shared by host and adapter options, sized from the measured 4 s-26.4 s cold-start spread; tests require running-or-degraded and the degradation path is proven deliberately. Counts unchanged. |
 | REG-220 | 2026-12-11 | PR (`feat/media-yuv-formats`) | media | YUV pixel formats (I420, NV12, UYVY) with plane names, layout/size calculation, named validation errors (14001-14007), and zero-allocation ITU-R BT.709-6 limited-range YUV <-> RGBA8 conversion in `qcore-media`; 10 portable tests in `MediaYuv`; counts 1188/1650/1648 to 1198/1660/1658. |
+| REG-221 | 2026-12-12 | PR (pending, `fix/long-timeline-and-byte-order`) | media | the frame/ticks pair converts a long timeline exactly: the scale is reduced by gcd and the product taken in 128 bits, so 60000/1001 no longer fails at frame 36,274 (10 min 5.17 s); 2 portable tests, counts +2. |
 | REG-227 | 2026-12-12 | PR (`fix/ci-vcpkg-cache`) | ci | `prod-worker` restores the vcpkg binary cache: it was the only job that builds through vcpkg without the restore step, so every matrix rebuilt FFmpeg and the other ports from source in that job. Counts unchanged. |
 | REG-229 | 2026-12-12 | PR (`feat/e0.9-manual-checks`) | host | E0.9: the host can perform the GAP-02 settings save headlessly (`--selftest-settings-saves[=N]`, default 20, no window, no host, no bridge) inside a throwaway directory it creates and deletes, never the real settings file, and CI publishes the host it built (`qassimz-host-release`) through the import-table staging script the FontDraft artifact already used, release only because a debug artifact would need the non-redistributable debug CRT; 7 portable tests; counts 1188/1650/1648 to 1195/1657/1655. **A diagnostic, not a feature: to be removed or gated before shipping.** |
 ---
@@ -862,6 +863,7 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Verification**: Linux GCC local build of `qcore-json` and its suite on the rebased tree: 23/23 (19 tests on main, the array tests among them, plus 4 new: `IntegerAboveTwoToTheFiftyThreeKeepsEveryDigit`, `UnsignedIntegerAboveTwoToTheFiftyThreeKeepsEveryDigit`, `ParsedIntegerLiteralKeepsEveryDigit`, `AsIntegerRejectsFractionalAndOutOfRangeValues`). All four fail on the pre-fix code (no exact accessor exists there, and the serialized value is the rounded one shown above). Counts move by exactly +4 portable cases against `main` at `888ba40e`, counted from the `TEST` macros rather than assumed: Linux 717 -> 721 (debug and ASan), Windows analyze/debug/release/release-cxx23 1121 -> 1125, Windows ASan 1119 -> 1123; the 103 portable suites are unchanged because no suite was added.
 - **Revert**: revert this PR's commits; no other module depends on the new accessors, and `as_number()` behaviour is unchanged.
 - **Notes**: `engine/qcore-image` is untouched. The Windows and clang-tidy jobs remain CI-only until this PR's run: no MSVC toolchain is available where the change was prepared.
+
 ### REG-158 · TIFF decoder: cast the IFD offset to std::size_t before the range check
 
 - **Date**: 2026-12-08.
@@ -901,6 +903,7 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Verification**: Linux GCC local build of the `qcore-doc` suite: 42/42 plain and 42/42 under `-fsanitize=address` (40 cases in `test_doc_stack.cpp`, 38 of them pre-existing, plus the two property cases), and the ASan build reproduces the old red configuration before the seam (`AddressSanitizer: alloc-dealloc-mismatch`, the global `operator new` replacement freeing memory the sanitizer allocated) and passes after it. Both new tests fail on the base commit with `C++ exception with description "std::bad_alloc" thrown in the test body` — the allocation failure escapes `push()`/`end_macro()` there. Counts move by exactly +2 portable cases against `main` at `f6f3378`, counted from the `TEST` macros (main has 38 in `test_doc_stack.cpp`, this branch has 40): Linux 721 -> 723 (debug and ASan), Windows analyze/debug/release/release-cxx23 1125 -> 1127, Windows ASan 1123 -> 1125; the 103 portable suites are unchanged because no suite was added.
 - **Revert**: revert this PR's commits; the only behaviour that changes is the refusal path, which had no defined behaviour before.
 - **Notes**: `engine/qcore-image` is untouched. Windows and clang-tidy jobs remain CI-only for this PR.
+
 ### REG-156 · One absolute-path rule (audit finding)
 
 - **Date**: 2026-12-08.
@@ -913,6 +916,7 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Verification**: Linux GCC local build: `qcore-base` suite green with the 3 new `PathText` tests (`AcceptsPosixDriveLetterAndUncForms`, `RejectsRelativeDriveRelativeAndRootedForms`, `RootedPosixPathIsAbsoluteOnEveryPlatform`); the four touched translation units (`host/tests/test_host_activation.cpp`, `host/src/activation.cpp`, `security/src/path_containment.cpp`, `apps/qassimz-ipc-worker/src/document_payload.cpp`) compile clean at `-Wall -Wextra -Werror -Wpedantic`. The three tests fail to compile before the change (the shared function does not exist) and the host suite's existing absolute-path tests now exercise the shared rule. Counts move by 3 portable cases against `main` at `574a925`, counted from the `TEST` macros (`test_qcore_foundation.cpp` has 73 on main and 76 here): Linux 723 -> 726 (debug and ASan), Windows analyze/debug/release/release-cxx23 1127 -> 1130, Windows ASan 1125 -> 1128. The three new cases are one new suite, so `_portable_suites` gains `PathText` (103 -> 104).
 - **Revert**: revert this PR's commits; restore the host's own `is_absolute_path_utf8` and the two `std::filesystem::path::is_absolute` call sites.
 - **Notes**: `engine/qcore-image` is untouched. `is_absolute_path_utf8` is header-inline, so no CMake change and no new target. Windows and clang-tidy jobs remain CI-only for this PR.
+
 ### REG-157 · Error codes are a partition (audit finding)
 
 - **Date**: 2026-12-08.
@@ -937,7 +941,6 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Constants**: `kMaxJsonDepth = 32` (`engine/qcore-json/include/qcore/json/json.hpp`); default `parse_options::allow_arrays = false`.
 - **Verification**: three new portable tests in `test_json.cpp` (`Json.ParsesArraysWhenEnabled`, `Json.NestedArraysAndObjectsRoundTrip`, `Json.RejectsMalformedAndDeepArrays`), with the existing `Json.RejectsArrays` still asserting the loud `bad_json:` refusal; all four run in `linux-gcc-debug`, `linux-gcc-asan` and the four Windows presets.
 
-
 ### REG-160 · image: the canonical decode layer and the from-scratch WebP decoder (ORDER 55 PR2)
 
 - **Date**: 2026-12-08.
@@ -954,7 +957,6 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Constants** (read from the tree, `engine/qcore-image/src/limits.hpp`): `kImageMaxDimension = 300000`; `kImageMaxDecodedBytes = 268435456` (256 MiB); `kImageMaxFramesRead = 1`; `kImageDecodeTimeBudgetMs = 2000`; `kImageMaxFileBytes = kImageMaxDecodedBytes * 4` (1 GiB); `format_id::webp = 19`; decode error codes 4012-4020.
 - **Verification**: corpus and reference-hash tests per format on the PR's CI run; the tunables table in this register cites this entry as the source for the six constants above, which is why the block exists.
 - **Revert**: revert the PR's commit range on `main`; the decode layer's consumers revert with it.
-
 
 ### REG-161 · ORDER 64 verification tests and the document statements they contradicted
 
@@ -1316,6 +1318,7 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Constants**: no engine constant changes. The count manifest moves by exactly one portable test, read from `main` at `c1ea414`: Linux 899 to 900, Windows 1308 to 1309, Windows ASan 1306 to 1307, portable suites unchanged. The one test is `ImageWebpReference.RealPhotographsMatchLibwebp`, a single `TEST()` in a file every preset builds. No existing expected value moves, so the baseline does not move: the ten new cases add coverage, they do not re-baseline an existing case.
 - **Verification**: the image suite was built and run outside the project's CMake build (g++ 11, `-std=c++20 -Wall -Wextra -Wpedantic -Werror`, GoogleTest 1.14.0): 117 of 117 pass, 116 before. The new test bites: with the fix reverted it fails on four of the ten fixtures with wrong hashes, so the fixtures demonstrably exercise the regression rather than merely existing. Against libwebp 1.6.0 built from source with SIMD disabled, decoded per-pixel in RGB: 0 of 360 generated files differ (was 57 of 360, max delta 19) and 0 of 27 real-photograph files differ (8 of 27 before the fix, max delta 3); the q90 photographs are clean before the fix as well, which is consistent with their carrying no all-zero-coefficient macroblock. clang-tidy 22.1.8, the pinned version, reports zero findings on `webp_vp8.cpp`. The Windows leg, `/analyze` and ASan are CI-only for this change.
 - **Notes**: the reference hashes were produced the way REG-168's were, outside the engine: libwebp 1.6.0's decode, then the canonical rule in a separate Python implementation (each channel widened as `value * 257`, premultiplied by alpha as `(c * a + 32767) / 65535`, stored little-endian R, G, B, A uint16, rows hashed with FNV-1a 64), then cross-checked against this engine's own decode of the same file; all ten agree. The photograph sources are CC0 from Wikimedia Commons and the licence was read from the Commons API's own metadata rather than assumed; an earlier candidate set from picsum.photos (Unsplash) was discarded uncommitted because its redistribution terms were not established. The fixtures were encoded by reference `cwebp` 1.6.0 from raw YUV420 input converted from the source JPEGs, so the bitstream is the reference encoder's. This entry closes the open question in REG-168's Notes; the remaining gap it named, the 300-file harness that produced the original checked-in corpus, is still absent from the repository, but the divergence it was needed to characterise is now fixed and covered by fixtures that live in the tree.
+
 ### REG-173 · `Logging.DroppedRecordsProduceSummaryLine`: forced overflow, pinned working directory
 
 - **Date**: 2026-12-09.
@@ -1558,6 +1561,7 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
   - The snapshot is at most one resize or move stale. For a best-effort restore that is the right trade: a saved frame that is a moment old restores to a sane place, and a shutdown that hangs restores to nothing at all.
   - Skipping the save is safe by construction: the early return sits before `secure_data_directory`, before the `.tmp` file is opened and before the replace, so a skipped save writes nothing, creates no temp file, and leaves the previous state file exactly as it was. The next start reads the last good state or, with no file, behaves as a first start.
   - Deliberately not changed: the teardown step, the watchdog, its deadline, and the rest of the shutdown path.
+
 ### REG-192 · qcore-video Stage A: the frame, the request/response pair, the frame cache and the decode scheduler
 
 - **Date**: 2026-12-10.
@@ -1735,7 +1739,6 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
   - **Test coverage, stated specifically.** Covered by tests that need no window, listed under Verification. Not covered: that `create()` calls the provisioning step with the right path and clears `state_file` on failure, that the shutdown path logs the new outcomes, and that `write_teardown_failure_record` leaves a missing or reparse-point parent alone. Those are Win32-only code with no headless seam and are verified by reading only. `directory_query_failed` is covered at the per-component mapping with a synthetic error, not through a real failing query. The junction tests assert their fixture and fail if it cannot be made.
   - The walk had a second effect worth recording: because it opened every object in the profile on every save, a single locked or unreadable file anywhere in the profile made the save fail, and the save cost grew with the profile even when nothing needed correcting. After this change a save touches one file.
 
-
 ### REG-199 · app: qcore-app Stage A — suite app registry and per-app path isolation
 
 - **Date**: 2026-12-11.
@@ -1749,7 +1752,6 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Constants**: none of its own in Stage A; the module validates the manifest's declared values rather than defining new limits (read from the tree: `app_registry.hpp` declares no `constexpr` limits).
 - **Verification**: the 8 portable tests and the Windows PDB check on PR #157's CI run; counts as recorded in the index row.
 - **Revert**: revert the PR's commit range on `main` (`07b3bf1` merge); no on-disk format changes to undo.
-
 
 ### REG-200 · tests: the cleanup catch lives in one place
 
@@ -1843,6 +1845,7 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
   - **Bounded waits, detach on timeout.** Same discipline as the neighbouring tests: every wait is bounded (20 s to publish, 30 s for `run()` to return after the shutdown request, 15 s for the destructor afterwards), a runner that misses its bound is detached rather than joined, and the first failure is recorded before any assertion so a fatal assertion cannot return with the thread still joinable. Worst case is about 65 s against the 180 s ctest timeout.
   - **Whole names, not prefixes.** The absence check compares the `step` field against the three ordered-path names as complete strings. A substring search would have been wrong here and would have failed on the test's own data: the destructor step is `webview_close_destructor`, which contains `webview_close`. The assertion logic was run standalone on Linux, outside the repo build, with the fourteen expected records (no failures), with an ordered-path record injected (fails on the count), and with one record renamed to `webview_close` while keeping the count at fourteen (fails on the absence check). That exercises the assertion, not the host path, which still needs Windows.
   - **Why the count is exact.** The ordered shutdown path writes its own `teardown step` records (`save_state`, `kill_timer`, `worker_stop`, `webview_close`, `window_reset`), so a test that accepted at least fourteen would still pass if `perform_shutdown()` had run and would prove nothing about the path it claims. On this test's path it does not run: the shutdown is requested while the host is in `created`, `run()` moves `created` to `starting` before it checks the latch, and `request_shutdown()` in `starting` moves the lifecycle to `failed` and posts `WM_QUIT` without calling `perform_shutdown()`, which requires `running` (`host.cpp`, the `starting` branch of `request_shutdown()` and the state guard at the top of `perform_shutdown()`). So fourteen is the true count here, and the exact assertion is what turns the path claim from an argument into a check: if the run ever takes the ordered path, the test fails on the count and on the named step.
+
 ### REG-206 · ci: the count gate compares against the base, not only against the branch's own manifest
 
 - **Date**: 2026-12-11.
@@ -1988,6 +1991,7 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Constants**: production default unchanged, `host_options::startup_deadline = 20000` ms (mirrored in `webview_options`); test constant `kStartupWaitSeconds = 15` per file; `kHostReadyBudget` 45000 to 15000 ms. No new production constant.
 - **Verification**: every Windows leg green on the PR head. The forced-stall test asserts the hop-naming line it produces - the message contains `startup deadline exceeded`, `last hop: environment requested` and an elapsed, and the reported elapsed is at least the 2000 ms deadline it enforced - so a run carries that evidence instead of a claim. A grep over the three host test files shows no startup wait at or above the deadline: every wait covering create, startup or the ready state uses `kStartupWaitSeconds = 15`, the one elapsed lower bound is a tolerance (`1985` against 2000), and the 30 s waits that remain cover shutdown or teardown and say so in their message. The 20 s waits that remain in `test_host_identity.cpp` cover storage-probe degradation, not startup.
 - **Revert**: revert the PR's commit range on `main`; test bounds and the reported-elapsed clamp revert together.
+
 ### REG-215 · spike: a Direct3D frame inside the WebView2 window (visual hosting)
 
 - **Date**: 2026-12-11.
@@ -2070,6 +2074,18 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Constants**: ITU-R BT.709-6 studio/limited range (`Kr=0.2126`, `Kg=0.7152`, `Kb=0.0722`; `Y in [16, 235]`, `Cb/Cr in [16, 240]`); stride alignment 2 bytes for 4:2:0 (`I420`, `NV12`), 4 bytes for `UYVY`; even width+height required for 4:2:0, even width required for `UYVY`; `O(W*H)` time, `O(1)` space (zero per-frame heap allocations); round-trip solid-block tolerance `<= 2` per 8-bit channel.
 - **Verification**: 10 new portable tests in `MediaYuv` covering plane names/counts, byte sizes, invalid/misaligned strides, odd/edge dimensions (`1x1`, `2x2`, `3x5`, `2x3`), BT.709 reference colors, RGBA <-> I420/NV12/UYVY round-trips, destination guard canaries, and mismatch/format rejections; counts move from linux 1188 / windows 1650 / asan 1648 to 1198 / 1660 / 1658.
 - **Revert**: revert the merge commit; YUV formats and conversion are additive and no existing serialization or RGBA caller changes.
+
+### REG-221 · media: the frame/ticks pair is exact for a long timeline
+
+- **Date**: 2026-12-12.
+- **PR/commit**: PR (pending, branch `fix/long-timeline-and-byte-order`), based on `main` at `fe88cb2`.
+- **What changed**: `engine/qcore-media/src/time.cpp`: `frames_to_ticks` and `ticks_to_frames` reduce `kTicksPerSecond * den` against `rate.num` by their greatest common divisor, then take the remaining product in 128 bits as two 64-bit halves with a shift-and-subtract divide - no `__int128`, because MSVC has no such type. The old remainder-multiply path and the `checked_add` helper it used are removed. `engine/qcore-media/include/qcore/media/time.hpp`: both declarations restate the contract. `engine/qcore-media/tests/test_media_time.cpp`: `MediaTime.ConvertsLongTimelinesExactly` and `MediaTime.SentinelMinusOneHundredHoursRoundTrips`.
+- **Why**: at 60000/1001 `frames_to_ticks` failed at frame 36,274, which is 605.1712 s or 10 minutes 5.17 seconds, because `remainder * (kTicksPerSecond * 1001)` reached 9.22e18; `ticks_to_frames` failed at tick 153,722,867,280,913, the same point. A ten-minute 59.94 clip is normal use, so the fix is wider arithmetic rather than a clamp or a refusal.
+- **Files**: `engine/qcore-media/src/time.cpp`, `engine/qcore-media/include/qcore/media/time.hpp`, `engine/qcore-media/tests/test_media_time.cpp`, `.github/scripts/expected_counts.json`, this register.
+- **Constants**: `kTicksPerSecond` stays 254,016,000,000. The audit's 254,270,016,000,000 is that constant times 1001, the per-frame scale at 60000/1001, not a tick rate. The only refusal left is a result outside int64: at 60000/1001 the last frame count that converts is 2,176,435,629 (9,223,372,036,813,334,400 ticks) and 2,176,435,630 is refused with `kInvalidArgument`.
+- **Verification**: local GCC build; both new tests pass, and so do the 17 pre-existing `MediaTime` tests. CI has not run on this change.
+- **Revert**: revert the commit range; the conversions go back to the remainder-multiply form and the counts back to 1184/1646/1644.
+
 
 ### REG-227 · ci: prod-worker restores the vcpkg binary cache
 
