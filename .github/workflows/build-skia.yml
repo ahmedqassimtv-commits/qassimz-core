@@ -68,9 +68,11 @@ on:
       - 'cmake/SkiaImported.cmake'
       - 'vcpkg.json'
 
-# A newer push supersedes the in-flight run, as ci.yml does.
+# A newer push supersedes the in-flight run on a pull request, as ci.yml does.
+# On a push to main each sha gets its own group, for the same reason: a
+# build-skia run on main is the verdict on the artifacts that shipped.
 concurrency:
-  group: build-skia-${{ github.ref }}
+  group: build-skia-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: true
 
 permissions:
