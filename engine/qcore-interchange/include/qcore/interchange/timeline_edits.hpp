@@ -62,6 +62,17 @@
 
 namespace qcore::interchange {
 
+// What a slip needs: the clip, how far to move its media window, and the media's
+// own duration. The last two are the same type, so they are named fields rather
+// than adjacent arguments - the module's convention since REG-236, and the reason
+// is not style: two int64s in a row are swapped by mistake and the compiler says
+// nothing.
+struct slip_request {
+  std::string_view clip_id;
+  std::int64_t delta_ticks = 0;
+  std::int64_t media_duration_ticks = 0;
+};
+
 // Which edge of a clip a ripple trim moves.
 enum class clip_edge : std::uint8_t {
   in = 0,
@@ -98,12 +109,11 @@ enum class clip_edge : std::uint8_t {
                                              std::string_view left_clip_id,
                                              std::int64_t delta_ticks);
 
-// Moves the clip's in and out inside its media by `delta_ticks`. Refused when
-// the delta runs past the media's handle, given the media's own duration.
+// Moves the clip's in and out inside its media. Refused when the delta runs past
+// the media's handle, which is why the request carries the media's own duration:
+// a slip without it cannot know whether the move is possible.
 [[nodiscard]] qcore::result<track> slip_clip(track source,
-                                             std::string_view clip_id,
-                                             std::int64_t delta_ticks,
-                                             std::int64_t media_duration_ticks);
+                                             const slip_request& request);
 
 // Moves the clip along the timeline, trimming the previous clip's out and the
 // next clip's in by the same delta. Refused at either end of a track: there is

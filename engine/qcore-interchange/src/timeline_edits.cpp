@@ -23,6 +23,14 @@ namespace {
   return qcore::result<void>::err(errors::make_error(code, std::move(message)));
 }
 
+[[nodiscard]] std::string with_id(const char* prefix, std::string_view id,
+                                 const char* suffix) {
+  std::string message(prefix);
+  message.append(id);
+  message.append(suffix);
+  return message;
+}
+
 [[nodiscard]] std::int64_t length_of(const clip_item& clip) noexcept {
   return clip.end_ticks - clip.start_ticks;
 }
@@ -102,8 +110,8 @@ qcore::result<track> insert_clip(track source, clip_item clip,
   }
   if (has_id(source, clip.id)) {
     return refuse_track(errors::kEditDuplicateId,
-                        "a clip with id '" + clip.id +
-                            "' is already on the track");
+                        with_id("a clip with id '", clip.id,
+                                    "' is already on the track"));
   }
 
   const std::int64_t span = length_of(clip);
@@ -128,8 +136,8 @@ qcore::result<track> insert_clip(track source, clip_item clip,
     right.id = existing.id + ".b";
     if (has_id(source, right.id) || right.id == clip.id) {
       return refuse_track(errors::kEditDuplicateId,
-                          "the split id '" + right.id +
-                              "' is already in use");
+                          with_id("the split id '", right.id,
+                                      "' is already in use"));
     }
     right.start_ticks = at_ticks + span;
     right.end_ticks = existing.end_ticks + span;
@@ -163,8 +171,8 @@ qcore::result<track> overwrite_clip(track source, clip_item clip,
   }
   if (has_id(source, clip.id)) {
     return refuse_track(errors::kEditDuplicateId,
-                        "a clip with id '" + clip.id +
-                            "' is already on the track");
+                        with_id("a clip with id '", clip.id,
+                                    "' is already on the track"));
   }
 
   const std::int64_t cover_start = at_ticks;
@@ -189,8 +197,8 @@ qcore::result<track> overwrite_clip(track source, clip_item clip,
       tail.id = existing.id + ".b";
       if (has_id(source, tail.id) || tail.id == clip.id) {
         return refuse_track(errors::kEditDuplicateId,
-                            "the split tail id '" + tail.id +
-                                "' is already in use");
+                            with_id("the split tail id '", tail.id,
+                                        "' is already in use"));
       }
       tail.start_ticks = cover_end;
       tail.in_ticks = existing.in_ticks + (cover_end - existing.start_ticks);
@@ -228,8 +236,7 @@ qcore::result<track> lift_clip(track source, std::string_view clip_id) {
   const std::optional<std::size_t> position = find_clip(source, clip_id);
   if (!position) {
     return refuse_track(errors::kEditUnknownClip,
-                        "no clip with id '" + std::string(clip_id) +
-                            "' on the track");
+                        with_id("no clip with id '", clip_id, "' on the track"));
   }
   source.clips.erase(source.clips.begin() +
                      static_cast<std::ptrdiff_t>(*position));
@@ -244,8 +251,7 @@ qcore::result<track> extract_clip(track source, std::string_view clip_id) {
   const std::optional<std::size_t> position = find_clip(source, clip_id);
   if (!position) {
     return refuse_track(errors::kEditUnknownClip,
-                        "no clip with id '" + std::string(clip_id) +
-                            "' on the track");
+                        with_id("no clip with id '", clip_id, "' on the track"));
   }
   const std::int64_t gap = length_of(source.clips[*position]);
   const std::int64_t removed_start = source.clips[*position].start_ticks;
@@ -269,8 +275,7 @@ qcore::result<track> ripple_clip(track source, std::string_view clip_id,
   const std::optional<std::size_t> position = find_clip(source, clip_id);
   if (!position) {
     return refuse_track(errors::kEditUnknownClip,
-                        "no clip with id '" + std::string(clip_id) +
-                            "' on the track");
+                        with_id("no clip with id '", clip_id, "' on the track"));
   }
   if (delta_ticks == 0) {
     return refuse_track(qcore::errors::kInvalidArgument,
@@ -321,8 +326,7 @@ qcore::result<track> roll_clip(track source, std::string_view left_clip_id,
   const std::optional<std::size_t> position = find_clip(source, left_clip_id);
   if (!position) {
     return refuse_track(errors::kEditUnknownClip,
-                        "no clip with id '" + std::string(left_clip_id) +
-                            "' on the track");
+                        with_id("no clip with id '", left_clip_id, "' on the track"));
   }
   if (*position + 1 >= source.clips.size()) {
     return refuse_track(errors::kEditNoBoundary,
@@ -345,9 +349,10 @@ qcore::result<track> roll_clip(track source, std::string_view left_clip_id,
   return qcore::result<track>::ok(std::move(source));
 }
 
-qcore::result<track> slip_clip(track source, std::string_view clip_id,
-                               std::int64_t delta_ticks,
-                               std::int64_t media_duration_ticks) {
+qcore::result<track> slip_clip(track source, const slip_request& request) {
+  const std::string_view clip_id = request.clip_id;
+  const std::int64_t delta_ticks = request.delta_ticks;
+  const std::int64_t media_duration_ticks = request.media_duration_ticks;
   const qcore::result<void> pre = check_preconditions(source);
   if (!pre.has_value()) {
     return qcore::result<track>::err(pre.error());
@@ -355,8 +360,7 @@ qcore::result<track> slip_clip(track source, std::string_view clip_id,
   const std::optional<std::size_t> position = find_clip(source, clip_id);
   if (!position) {
     return refuse_track(errors::kEditUnknownClip,
-                        "no clip with id '" + std::string(clip_id) +
-                            "' on the track");
+                        with_id("no clip with id '", clip_id, "' on the track"));
   }
   if (delta_ticks == 0) {
     return refuse_track(qcore::errors::kInvalidArgument,
@@ -399,8 +403,7 @@ qcore::result<track> slide_clip(track source, std::string_view clip_id,
   const std::optional<std::size_t> position = find_clip(source, clip_id);
   if (!position) {
     return refuse_track(errors::kEditUnknownClip,
-                        "no clip with id '" + std::string(clip_id) +
-                            "' on the track");
+                        with_id("no clip with id '", clip_id, "' on the track"));
   }
   if (*position == 0 || *position + 1 >= source.clips.size()) {
     return refuse_track(errors::kEditNoNeighbour,
@@ -440,13 +443,12 @@ qcore::result<track> razor_clip(track source, std::string_view clip_id,
   const std::optional<std::size_t> position = find_clip(source, clip_id);
   if (!position) {
     return refuse_track(errors::kEditUnknownClip,
-                        "no clip with id '" + std::string(clip_id) +
-                            "' on the track");
+                        with_id("no clip with id '", clip_id, "' on the track"));
   }
   if (has_id(source, right_clip_id)) {
     return refuse_track(errors::kEditDuplicateId,
-                        "a clip with id '" + std::string(right_clip_id) +
-                            "' is already on the track");
+                        with_id("a clip with id '", right_clip_id,
+                                    "' is already on the track"));
   }
   clip_item& left = source.clips[*position];
   if (at_ticks <= left.start_ticks || at_ticks >= left.end_ticks) {

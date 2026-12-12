@@ -125,7 +125,7 @@ TEST(TimelineEdits, RollAtTheLastClipIsRefused) {
 }
 
 TEST(TimelineEdits, SlipMovesTheMediaWindowAndNotTheClip) {
-  const auto edited = slip_clip(three_clips(), "A", 10, 1000);
+  const auto edited = slip_clip(three_clips(), {"A", 10, 1000});
   ASSERT_TRUE(edited.has_value());
   EXPECT_EQ(clip(edited.value(), "A")->in_ticks, 10);
   EXPECT_EQ(clip(edited.value(), "A")->start_ticks, 0);
@@ -133,7 +133,7 @@ TEST(TimelineEdits, SlipMovesTheMediaWindowAndNotTheClip) {
 }
 
 TEST(TimelineEdits, SlipPastTheMediaHandleIsRefusedNotClamped) {
-  const auto edited = slip_clip(three_clips(), "A", -10, 1000);
+  const auto edited = slip_clip(three_clips(), {"A", -10, 1000});
   ASSERT_FALSE(edited.has_value());
   EXPECT_EQ(edited.error().code, errors::kEditNoHandle);
 }
