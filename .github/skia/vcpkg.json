@@ -1,0 +1,19 @@
+{
+  "name": "qassimz-skia",
+  "version": "0.0.0",
+  "builtin-baseline": "ba33ef1a2fb3c6519e819cd767bb8fd1677f1323",
+  "dependencies": [
+    "expat",
+    "freetype",
+    "harfbuzz",
+    "icu",
+    "libpng",
+    "zlib"
+  ],
+  "overrides": [
+    {
+      "name": "zlib",
+      "version": "1.4"
+    }
+  ]
+}

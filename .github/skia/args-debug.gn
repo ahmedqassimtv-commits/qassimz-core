@@ -41,3 +41,67 @@ skia_enable_skparagraph = false
 skia_use_direct3d = true
 skia_use_vulkan = true
 skia_use_gl = false
+
+# --- FreeType on Windows ------------------------------------------------------
+# Windows plus FreeType is off Skia's default matrix: gn/skia.gni leaves
+# skia_use_freetype = false on Windows, where Skia's text backend is DirectWrite,
+# so src/ports/SkFontHost_FreeType.cpp had never been compiled on Windows before
+# this artifact existed. With skia_use_system_freetype2 = true nothing defines
+# SK_FREETYPE_MINIMUM_RUNTIME_VERSION_IS_BUILD_VERSION, so that file falls back to
+# its default runtime-version flag, and the flag's SK_FREETYPE_DLOPEN bit makes it
+# include <dlfcn.h>, which does not exist on Windows (C1083). At this pin the bit's
+# only remaining effect is that include: no dlopen call is left in the translation
+# unit, so this define removes the include and changes nothing else.
+#
+# It is the same define Skia's own bundled FreeType target publishes
+# (third_party/freetype2/BUILD.gn:32). Keep this line identical in both argument
+# files: check_skia_pin.py requires every argument but is_debug and
+# is_official_build to match, and the workflow appends its runner plumbing with
+# extra_cflags += so this list survives.
+extra_cflags = [ "-DSK_FREETYPE_MINIMUM_RUNTIME_VERSION_IS_BUILD_VERSION=1" ]
+
+# --- Codecs: none of them, except the PNG encoder -----------------------------
+# Nothing in this tree decodes through Skia. qcore-image has its own decoders
+# (png, jpeg, webp, tiff, psd, kra/xcf, ora/pdn, pdf, svg) and qcore-codec
+# decodes video and audio through FFmpeg; the only Skia consumer in the
+# repository is tests/skia_link_smoke.cpp. Turning the decoders and the unused
+# encoders off keeps a second decoder for every format out of the process, the
+# same argument as one FreeType.
+#
+# It also removes the second build failure this file caused. At their defaults
+# jpeg came from skia_use_system_libjpeg_turbo = is_official_build &&
+# !is_canvaskit (third_party/libjpeg-turbo/BUILD.gn:9), so the release artifact
+# wanted a system jpeglib.h that the subset manifest does not install, while the
+# debug artifact would have bundled its own libjpeg-turbo from
+# third_party/externals: two artifacts with different codec provenance, and
+# nothing would have caught it because the smoke only encodes PNG.
+skia_use_libjpeg_turbo_decode = false
+skia_use_libjpeg_turbo_encode = false
+skia_use_libpng_decode = false
+skia_use_libwebp_decode = false
+skia_use_libwebp_encode = false
+skia_use_wuffs = false
+# Derived from the jpeg flag and zlib today (gn/skia.gni:185); stated so that a
+# later flip of the jpeg flag cannot silently bring the DNG SDK back.
+skia_use_dng_sdk = false
+
+# The one codec that stays. The link smoke encodes a PNG so the system libpng
+# and zlib are exercised through Skia (tests/skia_link_smoke.cpp:70), and
+# png_encode does not depend on png_decode (BUILD.gn:1330-1345).
+skia_use_libpng_encode = true
+
+# --- The C runtime ------------------------------------------------------------
+# The line at the top of this file said "/MDd" and nothing set it, so the artifact
+# inherited cl.exe's default, the static CRT, and the first link of the smoke
+# proved it:
+#   libcpmt.lib(iosptrs.obj) : error LNK2038: mismatch detected for
+#   'RuntimeLibrary': value 'MT_StaticRelease' doesn't match value
+#   'MD_DynamicRelease' in skia_link_smoke.cpp.obj
+# Skia's gn passes no /M flag of its own: the MSVC toolchain line in
+# gn/toolchain/BUILD.gn only forwards {{cflags}}, and nothing in Skia's gn outside
+# third_party mentions /MT, /MD or MultiThreaded. So the artifact was never
+# choosing the static CRT, it was inheriting it; passing the flag explicitly is
+# the whole fix. This leg takes the debug CRT because the debug artifact is
+# consumed by a /MDd build, the release leg takes /MD for the same reason, and
+# check_skia_pin.py pins both per leg so neither can drift back.
+extra_cflags += [ "/MDd" ]

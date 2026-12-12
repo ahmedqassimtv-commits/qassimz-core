@@ -127,15 +127,32 @@ function(_qassimz_skia_import_target target artifact)
   if(TARGET ${target})
     return()
   endif()
+  if(NOT IS_DIRECTORY "${_dir}/include")
+    _qassimz_skia_missing_artifact("${artifact}" "include/ is missing")
+  endif()
+
+  # Skia's own sources say #include "include/core/SkSurface.h", so the artifact
+  # root is an include directory as well as include/ itself. gen/ holds generated
+  # headers and exists only when the build generated some; an empty directory does
+  # not survive zip and extraction, so listing it unconditionally makes CMake
+  # reject the imported target ("includes non-existent path") for a build that
+  # generated nothing. A path that is not there is not an include path, so it is
+  # added only when the extracted artifact actually carries it. include/ is not
+  # guarded that way on purpose: it is populated unconditionally and its absence
+  # means a broken artifact, which should stop here rather than surface later as a
+  # missing header.
+  set(_qassimz_skia_includes "${_dir}" "${_dir}/include")
+  if(IS_DIRECTORY "${_dir}/gen")
+    list(APPEND _qassimz_skia_includes "${_dir}/gen")
+  endif()
+
   add_library(${target} STATIC IMPORTED)
   set_target_properties(${target} PROPERTIES
     IMPORTED_LOCATION "${_dir}/lib/skia.lib"
-    # Skia's own sources say #include "include/core/SkSurface.h", so the
-    # artifact root is an include directory as well as include/ itself.
-    INTERFACE_INCLUDE_DIRECTORIES "${_dir};${_dir}/include;${_dir}/gen"
+    INTERFACE_INCLUDE_DIRECTORIES "${_qassimz_skia_includes}"
     # SYSTEM as well: Skia's headers are not ours, and the /analyze and
     # clang-tidy configurations must not hold them to this tree's warning bar.
-    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_dir};${_dir}/include;${_dir}/gen")
+    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_qassimz_skia_includes}")
   message(STATUS "QassimzSkia: ${target} <- ${_dir}/lib/skia.lib (commit ${QASSIMZ_SKIA_COMMIT})")
 endfunction()
 
@@ -150,7 +167,17 @@ _qassimz_skia_import_target(Skia::win-x64-debug skia-win-x64-debug)
 # other half of that decision.
 find_package(Freetype CONFIG REQUIRED)
 find_package(harfbuzz CONFIG REQUIRED)
-find_package(ICU CONFIG REQUIRED COMPONENTS uc)
+# ICU is the one port here that ships no CMake config package: vcpkg builds it with
+# autotools and installs only share/icu/vcpkg-cmake-wrapper.cmake. That wrapper
+# applies its library-finding fixups only when the caller's arguments carry none of
+# CONFIGS/HINTS/NAMES/NO_MODULE/PATH_SUFFIXES/PATHS (it filters "${ARGS}" on exactly
+# that regex at vcpkg-cmake-wrapper.cmake:3 and tests for an empty result at :4), so
+# with CONFIG present it skips them and asks for a config package the port does not
+# ship. This call therefore omits CONFIG on purpose and takes the module-mode path,
+# where CMake's own FindICU plus the wrapper produce ICU::uc. Do not add CONFIG back
+# for consistency with its neighbours: freetype, harfbuzz, png, zlib and expat are
+# CMake-built ports with real config packages, ICU is not.
+find_package(ICU REQUIRED COMPONENTS uc)
 find_package(PNG CONFIG REQUIRED)
 find_package(ZLIB CONFIG REQUIRED)
 # Expat backs Skia's SVG decoding (skia_use_expat). Optional here: nothing in
