@@ -68,53 +68,52 @@ constexpr std::uint64_t kInt64NegativeLimit = std::uint64_t{1} << 63U;
   return a;
 }
 
-// A 128-bit unsigned product, in two halves: MSVC has no 128-bit integer type,
-// and a long timeline needs the wide product to stay exact.
-struct product_128 {
-  std::uint64_t high = 0;
-  std::uint64_t low = 0;
+// The ticks-per-frame scale, wrapped in a named type: two bare std::uint64_t
+// parameters would invite exactly the swap that
+// bugprone-easily-swappable-parameters warns about, and the scale and the
+// count it multiplies are different things.
+struct ticks_scale {
+  std::uint64_t value = 0;
 };
 
-[[nodiscard]] product_128 mul_u64(std::uint64_t a, std::uint64_t b) noexcept {
-  const std::uint64_t a_low = a & 0xFFFFFFFFULL;
-  const std::uint64_t a_high = a >> 32U;
-  const std::uint64_t b_low = b & 0xFFFFFFFFULL;
-  const std::uint64_t b_high = b >> 32U;
-  const std::uint64_t low_low = a_low * b_low;
-  const std::uint64_t low_high = a_low * b_high;
-  const std::uint64_t high_low = a_high * b_low;
-  const std::uint64_t high_high = a_high * b_high;
+// (value * scale) / divisor, exactly, or false when the divisor is zero or the
+// quotient does not fit in 64 bits. The product is taken in 128 bits as two
+// 64-bit halves because MSVC has no 128-bit integer type, and a long timeline
+// needs the wide product to stay exact.
+[[nodiscard]] bool mul_div_u64(std::uint64_t value, ticks_scale scale,
+                               std::uint64_t divisor,
+                               std::uint64_t* quotient) noexcept {
+  const std::uint64_t value_low = value & 0xFFFFFFFFULL;
+  const std::uint64_t value_high = value >> 32U;
+  const std::uint64_t scale_low = scale.value & 0xFFFFFFFFULL;
+  const std::uint64_t scale_high = scale.value >> 32U;
+  const std::uint64_t low_low = value_low * scale_low;
+  const std::uint64_t low_high = value_low * scale_high;
+  const std::uint64_t high_low = value_high * scale_low;
+  const std::uint64_t high_high = value_high * scale_high;
   const std::uint64_t middle = (low_low >> 32U) + (low_high & 0xFFFFFFFFULL) +
                                (high_low & 0xFFFFFFFFULL);
-  product_128 out;
-  out.low = (low_low & 0xFFFFFFFFULL) | (middle << 32U);
-  out.high = high_high + (low_high >> 32U) + (high_low >> 32U) +
-             (middle >> 32U);
-  return out;
-}
-
-// (value * multiplier) / divisor for unsigned 64-bit terms, exactly, or false
-// when the product needs more than 128 bits or the quotient needs more than 64.
-[[nodiscard]] bool mul_div_u64(std::uint64_t value,
-                               std::uint64_t multiplier,
-                               std::uint64_t divisor,
-                               std::uint64_t* out) noexcept {
-  const product_128 product = mul_u64(value, multiplier);
-  if (product.high >= divisor) {
-    return false;  // the quotient alone would not fit in 64 bits
+  const std::uint64_t product_low =
+      (low_low & 0xFFFFFFFFULL) | (middle << 32U);
+  const std::uint64_t product_high = high_high + (low_high >> 32U) +
+                                     (high_low >> 32U) + (middle >> 32U);
+  if (divisor == 0U || product_high >= divisor) {
+    return false;
   }
-  std::uint64_t remainder = product.high;
-  std::uint64_t quotient = 0;
+  // Shift and subtract, one bit at a time: the quotient fits in 64 bits
+  // because the product's high half is below the divisor.
+  std::uint64_t remainder = product_high;
+  std::uint64_t result = 0;
   for (int bit = 63; bit >= 0; --bit) {
     const std::uint64_t carry = remainder >> 63U;
     const auto shift = static_cast<unsigned>(bit);
-    remainder = (remainder << 1U) | ((product.low >> shift) & 1ULL);
+    remainder = (remainder << 1U) | ((product_low >> shift) & 1ULL);
     if (carry != 0U || remainder >= divisor) {
       remainder -= divisor;
-      quotient |= (1ULL << shift);
+      result |= (1ULL << shift);
     }
   }
-  *out = quotient;
+  *quotient = result;
   return true;
 }
 
@@ -221,7 +220,7 @@ result<std::int64_t> frames_to_ticks(std::int64_t frames,
   const std::int64_t num = rate.num / common;
   std::uint64_t ticks = 0;
   std::int64_t signed_ticks = 0;
-  bool exact = mul_div_u64(magnitude(frames), static_cast<std::uint64_t>(scale),
+  bool exact = mul_div_u64(magnitude(frames), ticks_scale{static_cast<std::uint64_t>(scale)},
                            static_cast<std::uint64_t>(num), &ticks);
   if (exact) {
     exact = signed_from_magnitude(ticks, frames < 0, &signed_ticks);
@@ -254,7 +253,7 @@ result<std::int64_t> ticks_to_frames(std::int64_t ticks,
   const std::int64_t num = rate.num / common;
   std::uint64_t frames = 0;
   std::int64_t signed_frames = 0;
-  bool exact = mul_div_u64(magnitude(ticks), static_cast<std::uint64_t>(num),
+  bool exact = mul_div_u64(magnitude(ticks), ticks_scale{static_cast<std::uint64_t>(num)},
                            static_cast<std::uint64_t>(scale), &frames);
   if (exact) {
     exact = signed_from_magnitude(frames, ticks < 0, &signed_frames);
