@@ -13,7 +13,7 @@ target_include_directories(qcore-doc PUBLIC
     $<INSTALL_INTERFACE:include>
 )
 qassimz_configure_target(qcore-doc)
-target_link_libraries(qcore-doc PUBLIC qcore-base qcore-logging qcore-project)
+target_link_libraries(qcore-doc PUBLIC qcore-base qcore-logging qcore-project qcore-interchange)
 
 # Test seam (audit fix): the allocation-failure hook the two recording
 # tests use is declared in stack.hpp and defined in stack.cpp under
@@ -31,6 +31,10 @@ if(QASSIMZ_BUILD_TESTS)
         tests/test_doc_stack.cpp
         tests/test_doc_stack_property.cpp
         tests/test_doc_commands.cpp
+        tests/test_doc_timeline_edit.cpp
+    )
+    target_compile_definitions(qcore-doc-tests PRIVATE
+        QASSIMZ_INTERCHANGE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../qcore-interchange/tests/fixtures"
     )
     target_link_libraries(qcore-doc-tests PRIVATE
         qcore-doc

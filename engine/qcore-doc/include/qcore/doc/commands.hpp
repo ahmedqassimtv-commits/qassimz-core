@@ -25,6 +25,7 @@
 
 #include "qcore/doc/command.hpp"
 #include "qcore/doc/document.hpp"
+#include "qcore/interchange/model.hpp"
 #include "qcore/project/keyframe.hpp"
 #include "qcore/project/object.hpp"
 #include "qcore/project/property.hpp"
@@ -124,6 +125,36 @@ private:
   project::property_value prior_;
   bool has_prior_ = false;
   int merge_id_ = kNoMergeId;
+};
+
+// Applies one timeline verb's result to the document's timeline.
+//
+// The verb is a pure function on a track (qcore::interchange's timeline_edits)
+// and this command does not re-implement any of it: it holds the track as it was
+// and the track as the verb left it, and redo()/undo() swap one for the other.
+// That is why every one of the nine verbs is exactly one undoable step and why
+// none of them needs a transaction - a razor cannot half happen, because the
+// only mutation is a whole-value swap that either happens or is refused before
+// it starts.
+//
+// redo() refuses a document with no timeline (kDocNoTimeline), a track index out
+// of range (kDocNoSuchTrack) and a track whose id, kind or index disagrees with
+// the one at that position (kInvalidArgument): an edit must not silently land on
+// a different track than the one the verb was computed against.
+class timeline_edit final : public command {
+public:
+  timeline_edit(document& target, std::size_t track_index,
+                interchange::track edited);
+
+  [[nodiscard]] result<void> redo() override;
+  [[nodiscard]] result<void> undo() override;
+
+private:
+  document* target_;
+  std::size_t track_index_;
+  interchange::track edited_;
+  interchange::track prior_;
+  bool has_prior_ = false;
 };
 
 }  // namespace qcore::doc

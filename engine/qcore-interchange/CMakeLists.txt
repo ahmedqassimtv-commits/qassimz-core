@@ -8,6 +8,7 @@ add_library(qcore-interchange STATIC
   src/prproj.cpp
   src/evaluator.cpp
   src/media_availability.cpp
+  src/timeline_edits.cpp
 )
 
 target_include_directories(qcore-interchange PUBLIC
@@ -45,6 +46,7 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_interchange_constructs.cpp
     tests/test_interchange_prproj_model.cpp
     tests/test_interchange_evaluator.cpp
+    tests/test_interchange_timeline_edits.cpp
   )
   target_link_libraries(qcore-interchange-tests PRIVATE
     qcore-interchange
