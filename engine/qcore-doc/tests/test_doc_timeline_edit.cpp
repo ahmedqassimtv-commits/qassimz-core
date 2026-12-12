@@ -48,20 +48,21 @@ interchange::sequence one_track() {
   return value;
 }
 
-document with_timeline() {
-  document target;
-  target.set_timeline(one_track());
-  return target;
-}
+// document is deliberately non-copyable and non-movable (a command addresses a
+// row, never a copy of the table), so a test fills one in place.
+void give_timeline(document& target) { target.set_timeline(one_track()); }
 
 TEST(DocTimelineEdit, AppliesTheEditedTrackAndUndoesItInOneStep) {
-  document target = with_timeline();
+  document target;
+  give_timeline(target);
   const interchange::track before = *target.timeline()->tracks.data();
   const auto edited = interchange::extract_clip(before, "A");
   ASSERT_TRUE(edited.has_value());
 
   undo_stack stack;
-  ASSERT_TRUE(stack.push(std::make_unique<timeline_edit>(target, 0, edited.value())));
+  ASSERT_TRUE(
+      stack.push(std::make_unique<timeline_edit>(target, 0, edited.value()))
+          .has_value());
   EXPECT_EQ(stack.count(), 1u);
   ASSERT_EQ(target.timeline()->tracks[0].clips.size(), 1u);
   EXPECT_EQ(target.timeline()->tracks[0].clips[0].id, "B");
@@ -87,7 +88,8 @@ TEST(DocTimelineEdit, ADocumentWithNoTimelineRefusesTheEdit) {
 }
 
 TEST(DocTimelineEdit, ATrackIndexOutOfRangeIsRefused) {
-  document target = with_timeline();
+  document target;
+  give_timeline(target);
   undo_stack stack;
   const auto pushed =
       stack.push(std::make_unique<timeline_edit>(target, 7, *target.timeline()->tracks.data()));
@@ -96,7 +98,8 @@ TEST(DocTimelineEdit, ATrackIndexOutOfRangeIsRefused) {
 }
 
 TEST(DocTimelineEdit, AnEditedTrackFromAnotherTrackIsRefused) {
-  document target = with_timeline();
+  document target;
+  give_timeline(target);
   undo_stack stack;
   interchange::track other;
   other.id = "t9";
