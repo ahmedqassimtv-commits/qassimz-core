@@ -553,8 +553,13 @@ TEST(HostLifecycleWin32, BridgeShutdownDeliversReply) {
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
-  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
-             qcore::host::test::startup_outcome::running) {
+  } else if (const qcore::host::test::startup_outcome startup_outcome =
+                 qcore::host::test::wait_for_startup_outcome(
+                     host_instance, shared->exit_code);
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::running &&
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::degraded) {
     // The host failed startup on its own. That is a legitimate outcome on a
     // machine this slow, so the test does not pass on it - but the failure it
     // reports must name the stall, not the test's own timeout.
@@ -563,7 +568,7 @@ TEST(HostLifecycleWin32, BridgeShutdownDeliversReply) {
     EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
         << recorded;
     EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
-    failure = "startup did not reach running: " + recorded + "; " +
+    failure = "startup did not reach running or degraded: " + recorded + "; " +
               qcore::host::test::startup_progress_report(host_instance);
   } else {
     // The seam message must be a valid bridge envelope: step 4
@@ -706,8 +711,13 @@ TEST(HostLifecycleWin32, DegradationBoxIsSingleAndShutdownClean) {
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
-  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
-             qcore::host::test::startup_outcome::running) {
+  } else if (const qcore::host::test::startup_outcome startup_outcome =
+                 qcore::host::test::wait_for_startup_outcome(
+                     host_instance, shared->exit_code);
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::running &&
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::degraded) {
     // The host failed startup on its own. That is a legitimate outcome on a
     // machine this slow, so the test does not pass on it - but the failure it
     // reports must name the stall, not the test's own timeout.
@@ -716,7 +726,7 @@ TEST(HostLifecycleWin32, DegradationBoxIsSingleAndShutdownClean) {
     EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
         << recorded;
     EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
-    failure = "startup did not reach running: " + recorded + "; " +
+    failure = "startup did not reach running or degraded: " + recorded + "; " +
               qcore::host::test::startup_progress_report(host_instance);
   } else {
     host_instance->note_degradation_for_test("first degradation");
@@ -848,8 +858,13 @@ TEST(HostLifecycleWin32, DegradationDeliveryDefersShutdownUntilCallbackReturns) 
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
-  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
-             qcore::host::test::startup_outcome::running) {
+  } else if (const qcore::host::test::startup_outcome startup_outcome =
+                 qcore::host::test::wait_for_startup_outcome(
+                     host_instance, shared->exit_code);
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::running &&
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::degraded) {
     // The host failed startup on its own. That is a legitimate outcome on a
     // machine this slow, so the test does not pass on it - but the failure it
     // reports must name the stall, not the test's own timeout.
@@ -858,7 +873,7 @@ TEST(HostLifecycleWin32, DegradationDeliveryDefersShutdownUntilCallbackReturns) 
     EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
         << recorded;
     EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
-    failure = "startup did not reach running: " + recorded + "; " +
+    failure = "startup did not reach running or degraded: " + recorded + "; " +
               qcore::host::test::startup_progress_report(host_instance);
   } else {
     host_instance->note_degradation_for_test("first degradation");
@@ -946,8 +961,13 @@ TEST(HostLifecycleWin32, StorageProbeFailureQueuesOneDegradation) {
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
-  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
-             qcore::host::test::startup_outcome::running) {
+  } else if (const qcore::host::test::startup_outcome startup_outcome =
+                 qcore::host::test::wait_for_startup_outcome(
+                     host_instance, shared->exit_code);
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::running &&
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::degraded) {
     // The host failed startup on its own. That is a legitimate outcome on a
     // machine this slow, so the test does not pass on it - but the failure it
     // reports must name the stall, not the test's own timeout.
@@ -956,7 +976,7 @@ TEST(HostLifecycleWin32, StorageProbeFailureQueuesOneDegradation) {
     EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
         << recorded;
     EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
-    failure = "startup did not reach running: " + recorded + "; " +
+    failure = "startup did not reach running or degraded: " + recorded + "; " +
               qcore::host::test::startup_progress_report(host_instance);
   } else {
     // Break storage under the running host, on the UI thread
@@ -1096,8 +1116,13 @@ TEST(HostLifecycleWin32,
           kStartupPublishSeconds) ||
       host_instance == nullptr) {
     failure = "host was not published within the startup wait (phase: create)";
-  } else if (wait_for_startup_outcome(host_instance, shared->exit_code) !=
-             qcore::host::test::startup_outcome::running) {
+  } else if (const qcore::host::test::startup_outcome startup_outcome =
+                 qcore::host::test::wait_for_startup_outcome(
+                     host_instance, shared->exit_code);
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::running &&
+             startup_outcome !=
+                 qcore::host::test::startup_outcome::degraded) {
     // The host failed startup on its own. That is a legitimate outcome on a
     // machine this slow, so the test does not pass on it - but the failure it
     // reports must name the stall, not the test's own timeout.
@@ -1106,7 +1131,7 @@ TEST(HostLifecycleWin32,
     EXPECT_NE(recorded.find("startup deadline exceeded"), std::string::npos)
         << recorded;
     EXPECT_NE(recorded.find("last hop:"), std::string::npos) << recorded;
-    failure = "startup did not reach running: " + recorded + "; " +
+    failure = "startup did not reach running or degraded: " + recorded + "; " +
               qcore::host::test::startup_progress_report(host_instance);
   } else {
     live_handle = host_instance->cached_window_handle_for_test();
@@ -1169,7 +1194,7 @@ bool wait_for_state_deadline(const std::function<bool()>& predicate,
   return predicate();
 }
 
-TEST(HostLifecycleWin32, StalledStartupFailsAtDeadlineNamingTheHop) {
+TEST(HostLifecycleWin32, StalledStartupDegradesInsteadOfExiting) {
   struct shared_state {
     std::atomic<qcore::host::host*> published{nullptr};
     std::atomic<bool> create_failed{false};
@@ -1207,19 +1232,28 @@ TEST(HostLifecycleWin32, StalledStartupFailsAtDeadlineNamingTheHop) {
   ASSERT_TRUE(published) << "host::create did not publish within the startup wait (phase: create)";
   ASSERT_NE(host_instance, nullptr) << "host::create failed";
 
-  // The deadline is 2 s; run() must end well inside the 30 s budget
-  // with the startup-failure exit code, not by the test giving up.
-  const bool exited = wait_for_state_deadline(
-      [&] { return state->exit_code.load(std::memory_order_acquire) != -1; },
+  // ORDER: the web layer must never stop the editor from opening. A stalled
+  // start no longer ends the process - it settles into `degraded`, the loop
+  // keeps running and the verdict is readable. The deadline here is 2 s.
+  const bool degraded = wait_for_state_deadline(
+      [&] {
+        return host_instance->startup_status_snapshot().state ==
+               qcore::host::lifecycle_state::degraded;
+      },
       kStartupPublishSeconds);
-  ASSERT_TRUE(exited)
-      << "stalled startup did not end at its deadline within the startup wait (phase: startup); last hop: "
+  ASSERT_TRUE(degraded)
+      << "stalled startup did not settle into degraded within the startup "
+         "wait (phase: startup); last hop: "
       << qcore::host::startup_hop_name(
              host_instance->startup_progress_for_test().last_hop);
-  EXPECT_EQ(state->exit_code.load(std::memory_order_acquire),
-            qcore::host::kExitStartupFailure);
-  const auto progress = host_instance->startup_progress_for_test();
-  EXPECT_EQ(progress.last_hop, qcore::host::startup_hop::environment_requested)
+  EXPECT_EQ(state->exit_code.load(std::memory_order_acquire), -1)
+      << "a degraded host must still be running, not exited";
+
+  const qcore::host::host::startup_status status =
+      host_instance->startup_status_snapshot();
+  EXPECT_EQ(status.state, qcore::host::lifecycle_state::degraded);
+  EXPECT_EQ(status.progress.last_hop,
+            qcore::host::startup_hop::environment_requested)
       << "the stall is before the environment request completes";
   // The deadline timer is armed a fraction of a millisecond before the
   // adapter starts its own clock, and WM_TIMER granularity is 15.6 ms, so a
@@ -1227,20 +1261,29 @@ TEST(HostLifecycleWin32, StalledStartupFailsAtDeadlineNamingTheHop) {
   // snapshot reports (main push run 48792996045 read 1999). One timer tick
   // of slack keeps the assertion meaningful: a start that failed early
   // reports single-digit milliseconds, not 1985.
-  EXPECT_GE(progress.elapsed_ms, 1985)
+  EXPECT_GE(status.progress.elapsed_ms, 1985)
       << "the stall must run the 2 s deadline, not fail early";
-  // ORDER F: the failure the user sees is the point of the deadline, so
-  // assert the line itself - the hop, and an elapsed at or above the
-  // deadline it enforced - instead of trusting that it reached a log.
-  const std::string startup_failure =
-      host_instance->startup_failure_message_for_test();
-  EXPECT_NE(startup_failure.find("startup deadline exceeded"), std::string::npos)
-      << startup_failure;
-  EXPECT_NE(startup_failure.find("last hop: environment requested"),
+  // ORDER F: the verdict the user and the support bundle read is the point of
+  // the deadline, so assert the line itself - the hop, and an elapsed at or
+  // above the deadline it enforced - instead of trusting that it reached a log.
+  EXPECT_NE(status.failure_message.find("startup deadline exceeded"),
             std::string::npos)
-      << startup_failure;
-  EXPECT_NE(startup_failure.find("elapsed "), std::string::npos)
-      << startup_failure;
+      << status.failure_message;
+  EXPECT_NE(status.failure_message.find("last hop: environment requested"),
+            std::string::npos)
+      << status.failure_message;
+  EXPECT_NE(status.failure_message.find("elapsed "), std::string::npos)
+      << status.failure_message;
+
+  // A degraded host shuts down like any other live host, and the exit code is
+  // clean: the user closed a window, they did not crash.
+  static_cast<void>(host_instance->request_shutdown());
+  const bool exited = wait_for_state_deadline(
+      [&] { return state->exit_code.load(std::memory_order_acquire) != -1; },
+      30);
+  ASSERT_TRUE(exited) << "a degraded host did not shut down within 30 s";
+  EXPECT_EQ(state->exit_code.load(std::memory_order_acquire),
+            qcore::host::kExitClean);
 
   if (state->finished.load(std::memory_order_acquire)) {
     runner.join();
@@ -1248,4 +1291,5 @@ TEST(HostLifecycleWin32, StalledStartupFailsAtDeadlineNamingTheHop) {
     runner.detach();
   }
 }
+
 #endif  // defined(_WIN32)

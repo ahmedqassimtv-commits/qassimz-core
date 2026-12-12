@@ -38,3 +38,7 @@ __pycache__/
 # pull request, never uploaded to a CI cache or artifact.
 fixtures-local/
 *.aex
+
+# CTest writes its own bookkeeping here the moment anyone runs ctest in-tree;
+# it is not source and must never be committed.
+Testing/

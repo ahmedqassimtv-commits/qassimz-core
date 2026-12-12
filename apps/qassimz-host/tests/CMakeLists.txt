@@ -13,6 +13,7 @@ add_executable(qassimz-host-tests
   test_protocol_url.cpp
   test_association_router.cpp
   test_document_open.cpp
+  test_selftest.cpp
   ../src/app_state.cpp
   ../src/association_win32.cpp
   ../src/crash_notice.cpp
@@ -20,6 +21,7 @@ add_executable(qassimz-host-tests
   ../src/document_open.cpp
   ../src/document_router.cpp
   ../src/protocol_url.cpp
+  ../src/selftest.cpp
   ../src/single_instance_handoff.cpp
 )
 target_include_directories(qassimz-host-tests PRIVATE

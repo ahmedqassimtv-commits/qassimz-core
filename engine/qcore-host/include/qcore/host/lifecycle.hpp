@@ -31,6 +31,11 @@ enum class lifecycle_state : std::uint8_t {
   created,
   starting,
   running,
+  // The host is alive and its message loop runs, but the web layer could not
+  // start. The editor is usable; the web surface is not. This is a state the
+  // host stays in, not an exit: a slow or broken WebView2 must never be able
+  // to stop the editor from opening.
+  degraded,
   shutting_down,
   stopped,
   failed
@@ -45,6 +50,8 @@ inline constexpr std::string_view lifecycle_state_name(
       return "starting";
     case lifecycle_state::running:
       return "running";
+    case lifecycle_state::degraded:
+      return "degraded";
     case lifecycle_state::shutting_down:
       return "shutting_down";
     case lifecycle_state::stopped:

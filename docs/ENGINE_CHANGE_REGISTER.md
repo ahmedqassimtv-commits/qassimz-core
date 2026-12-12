@@ -149,8 +149,51 @@
 
 | REG-217 | 2026-12-11 | PR (`feat/timeline-evaluation`) | interchange | pure deterministic `evaluate_timeline()` in `engine/qcore-interchange` (O(T+C) time, O(A) space, single vector allocation, half-open boundaries, skips zero/negative-length clips, stable overlapping track order); added optional `track::id` (`std::string`, default empty) at end of `struct track` without changing tick representation or serialization; model carries no clip speed/retime field so none was invented; 12 portable unit/boundary/property tests in `InterchangeEvaluator`; counts 1172/1631/1629 to 1184/1643/1641. |
 | REG-218 | 2026-12-11 | PR (`feat/ffmpeg-dependency`) | codec | ORDER: FFmpeg as a pinned vcpkg dependency with the GPL feature the owner chose, and `qcore-codec`, the Windows codec module that links it; no manual download step. Counts: Windows +3, Linux unchanged. |
-| REG-219 | 2026-12-11 | PR (`feat/media-yuv-formats`) | media | YUV pixel formats (I420, NV12, UYVY) with plane names, layout/size calculation, named validation errors (14001-14007), and zero-allocation ITU-R BT.709-6 limited-range YUV <-> RGBA8 conversion in `qcore-media`; 10 portable tests in `MediaYuv`; counts 1188/1650/1648 to 1198/1660/1658. |
+| REG-219 | 2026-12-12 | PR (`fix/startup-degradation`) | host | A WebView2 startup failure degrades instead of exiting: `lifecycle_state::degraded`, `on_startup_failed` records the verdict and keeps the loop running, a native start screen in the host window, `host::startup_status_snapshot()`; the startup deadline becomes one constant (`kDefaultStartupDeadline`, 120 s) shared by host and adapter options, sized from the measured 4 s-26.4 s cold-start spread; tests require running-or-degraded and the degradation path is proven deliberately. Counts unchanged. |
+| REG-220 | 2026-12-11 | PR (`feat/media-yuv-formats`) | media | YUV pixel formats (I420, NV12, UYVY) with plane names, layout/size calculation, named validation errors (14001-14007), and zero-allocation ITU-R BT.709-6 limited-range YUV <-> RGBA8 conversion in `qcore-media`; 10 portable tests in `MediaYuv`; counts 1188/1650/1648 to 1198/1660/1658. |
+| REG-227 | 2026-12-12 | PR (`fix/ci-vcpkg-cache`) | ci | `prod-worker` restores the vcpkg binary cache: it was the only job that builds through vcpkg without the restore step, so every matrix rebuilt FFmpeg and the other ports from source in that job. Counts unchanged. |
+| REG-229 | 2026-12-12 | PR (`feat/e0.9-manual-checks`) | host | E0.9: the host can perform the GAP-02 settings save headlessly (`--selftest-settings-saves[=N]`, default 20, no window, no host, no bridge) inside a throwaway directory it creates and deletes, never the real settings file, and CI publishes the host it built (`qassimz-host-release`) through the import-table staging script the FontDraft artifact already used, release only because a debug artifact would need the non-redistributable debug CRT; 7 portable tests; counts 1188/1650/1648 to 1195/1657/1655. **A diagnostic, not a feature: to be removed or gated before shipping.** |
 ---
+
+## 1.5 Phase map: E0-E5, then M1-M6, and the E0 queue
+
+**Two tracks, in order, and nothing mixes them** (owner directive, 2026-12-12 03:44):
+
+- Track 1, E0 through E5: closing the engine.
+- Track 2, M1 through M6: building Movie Draft.
+
+Track 2 does not start until track 1 closes, and no phase carries work from both.
+
+**macOS is deferred out of v1** (owner decision, 2026-12-12 04:10). Windows only until the engine and Movie Draft actually work, produce and export; the macOS question reopens after that. In the plan above that means:
+
+- Metal is out of E3. The RHI is D3D12 only.
+- CoreAudio is out of E2. E2 closes on 4K at 60 with synchronised audio on Windows.
+- VideoToolbox is out of the E5 export path.
+- M6 final tuning is Windows only.
+- Module boundaries stay platform-neutral: no platform code inside the engine or the UI, and the header-hygiene gate stays. The door stays open at no cost now, which is the point of doing it this way.
+- The two Linux CI legs stay. They are not a target and nothing ships from them; they exist to catch platform code leaking into the engine before it reaches Windows. Linux in the matrix is not a shipping target and must not be read as one.
+
+
+**E0 queue, in order, with the register id each step lands under:**
+
+| Step | Work | Register |
+|---|---|---|
+| E0.1 | prod-worker restores the vcpkg binary cache (this PR) | REG-227 |
+| E0.2 | PR #189: a WebView2 startup failure degrades instead of closing the app | REG-219 |
+| E0.3 | PR #187: I420, NV12 and UYVY pixel formats | REG-220 |
+| E0.4 | the five-commit correctness series | REG-221 to REG-225 |
+| E0.5 | PR #188: the Phase 1.5 build foundation | REG-228 |
+| E0.6 | the frame_pool race | assigned at its PR |
+| E0.7 | home.list_recent | REG-226 |
+| E0.8 | build FFmpeg statically for the worker (it is a shared build today: vcpkg x64-windows with --disable-static --enable-shared), and record the decision | assigned at its PR |
+| E0.9 | the host settings-save self-test for the GAP-02 manual check, and the published host artifact | REG-229 |
+
+E0.6 is the frame_pool race and nothing else: it was written as two pieces of work in an earlier draft and the owner corrected it. E0.6 and E0.8 carry no id yet; each takes one at its own PR.
+
+PR #187 and PR #188 still carry REG-219 on their branches from before this map. #187 becomes REG-220 and #188 becomes REG-228 when each rebases onto `main`; until then the numbers in the table are the ones the register will hold, not the ones those branches show.
+
+---
+
 
 ## 2. القيود
 
@@ -2000,7 +2043,24 @@
 - **Verification**: two gtest cases on the Windows legs assert `av_version_info()` is non-empty, `LIBAVCODEC_VERSION_MAJOR > 0`, and that `avutil_license()` names the GPL - the licence decision is checked, not assumed. The MSVC PDB test is registered with the module. Count gates must read 1646/1646/1646/1646 Windows and 1644 asan with Linux at 1184.
 - **Revert**: revert the merge commit; `vcpkg.json` drops the dependency and the module directory goes with it, leaving counts back at 1643/1641/1184.
 
-### REG-219 · media: YUV pixel formats (I420, NV12, UYVY) and BT.709 limited-range conversion
+### REG-219 · host: a startup failure degrades, and the deadline stops bounding a cold start
+
+- **Date**: 2026-12-12.
+- **PR/commit**: PR (`fix/startup-degradation`), branched from `main` at `a49ab8c`.
+- **What changed**:
+  - `lifecycle_state::degraded` (`lifecycle.hpp`): the host is alive, its loop runs, the web layer is not there. Transitions added: `created -> degraded`, `starting -> degraded`, `degraded -> shutting_down`; `lifecycle_state_name` gains `"degraded"`.
+  - `host.cpp`'s `on_startup_failed` records the failure and moves to `degraded` instead of posting `WM_QUIT`; `run()` enters the loop for `degraded` as it does for `running`, and `request_shutdown()` / `perform_shutdown()` accept it, so a degraded host closes cleanly with `kExitClean`.
+  - `window`: `set_placeholder_text()` plus a `WM_PAINT` branch that draws it. The degraded screen leads with a plain sentence; the hop report is reachable through `host::startup_status_snapshot()` and the support bundle rather than being the first thing a user reads. A missing or too-old Runtime gets its own sentence, because it is the one startup failure a person can act on.
+  - `host::startup_status_snapshot()` returns `{state, progress, failure_message}`.
+  - One deadline, deliberately: `kDefaultStartupDeadline` (120 s) is declared once in `webview.hpp` and defaulted into both `host_options::startup_deadline` and `webview_options::startup_deadline`. The literal `20000` is gone from both headers - it was two values that had to agree, which is how they drift.
+  - Tests: `host_test_wait.hpp` gains a `degraded` outcome; the nine startup waits in `test_host_activation.cpp` and `test_host_identity.cpp` treat running-or-degraded as success and fail only on `failed`/`timed_out`; `HostLifecycleWin32.StalledStartupFailsAtDeadlineNamingTheHop` becomes `StalledStartupDegradesInsteadOfExiting` and asserts the degraded state, a live host, the hop-naming verdict, and a clean shutdown.
+- **Why**: a cold WebView2 controller creation measured 19.6 s (run 48897236076) and 25.9 s (run 48863195940) against a 20 s deadline, so the host refused to start and the process exited - an app that will not open on a slow or loaded machine. It also contradicted the rule that the web layer must never be able to stop the editor from opening. 120 s is 4.5x the worst measured start: a machine twice as slow as our slowest runner still opens, and a real hang is still caught.
+- **Files**: `engine/qcore-host/include/qcore/host/{lifecycle,host,webview,window}.hpp`, `engine/qcore-host/src/{lifecycle,host,window}.cpp`, `engine/qcore-host/tests/{host_test_wait.hpp,test_host_activation.cpp,test_host_identity.cpp,test_host_lifecycle.cpp}`, `docs/ENGINE_API.md`, this register.
+- **Constants**: `kDefaultStartupDeadline` 120000 ms (was 20000, declared twice); zero still disables; teardown watchdog unchanged at 15 s. `kExitStartupFailure` and `kExitRuntimeMissing` now cover only `host::create()` failures; an async startup failure, including a missing Runtime, degrades instead of exiting.
+- **Verification**: `StalledStartupDegradesInsteadOfExiting` drives `stall_environment_for_test` at a 2 s deadline and asserts the degraded state, `elapsed_ms >= 1985`, the hop-naming message, a still-running host and a clean shutdown; the lifecycle table test covers every state pair including `degraded`; the nine startup waits accept running-or-degraded and still fail with the hop report when the host dies. Counts unchanged because no test is added - one is rewritten. The cost, stated rather than hidden: the Windows suites no longer prove the web surface actually came up, so a genuine "web never loads" regression reads as a degraded pass instead of a red. What keeps it honest is the 120 s deadline at 4.5x the worst measured start and the deliberate stall test above.
+- **Revert**: revert the merge commit; the deadline returns to 20 s in both headers, startup failure returns to `kExitStartupFailure`, and the test returns to asserting the exit code.
+
+### REG-220 · media: YUV pixel formats (I420, NV12, UYVY) and BT.709 limited-range conversion
 
 - **Date**: 2026-12-11.
 - **PR/commit**: PR (`feat/media-yuv-formats`) off `main`.
@@ -2010,3 +2070,30 @@
 - **Constants**: ITU-R BT.709-6 studio/limited range (`Kr=0.2126`, `Kg=0.7152`, `Kb=0.0722`; `Y in [16, 235]`, `Cb/Cr in [16, 240]`); stride alignment 2 bytes for 4:2:0 (`I420`, `NV12`), 4 bytes for `UYVY`; even width+height required for 4:2:0, even width required for `UYVY`; `O(W*H)` time, `O(1)` space (zero per-frame heap allocations); round-trip solid-block tolerance `<= 2` per 8-bit channel.
 - **Verification**: 10 new portable tests in `MediaYuv` covering plane names/counts, byte sizes, invalid/misaligned strides, odd/edge dimensions (`1x1`, `2x2`, `3x5`, `2x3`), BT.709 reference colors, RGBA <-> I420/NV12/UYVY round-trips, destination guard canaries, and mismatch/format rejections; counts move from linux 1188 / windows 1650 / asan 1648 to 1198 / 1660 / 1658.
 - **Revert**: revert the merge commit; YUV formats and conversion are additive and no existing serialization or RGBA caller changes.
+
+### REG-227 · ci: prod-worker restores the vcpkg binary cache
+
+- **Date**: 2026-12-12.
+- **PR/commit**: PR (`fix/ci-vcpkg-cache`), branched from `main` at `a49ab8c`.
+- **What changed**: `.github/workflows/ci.yml`: the `prod-worker` job gains the `Restore vcpkg binary cache` step, identical to the one the other five vcpkg-building jobs carry (`actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9`, key `vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}`, same restore prefix), placed between `Bootstrap vcpkg` and `Configure (windows-msvc-release-prod)`. No other job, key, path or limit changes.
+- **Why**: `prod-worker` was the only job that configures and builds through vcpkg without restoring the binary cache, so its configure step rebuilt every port from source, FFmpeg included, on every matrix run. That is minutes of pure waste per run and part of why the job limit had to be raised to 45.
+- **Files**: `.github/workflows/ci.yml`, this register.
+- **Constants**: the cache key is the existing `vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}` with the existing restore prefix; no new secret, variable or timeout change.
+- **Verification**: the next `prod-worker` run is the proof: with a warm cache the restore replaces the source build, and the configure step no longer rebuilds FFmpeg. No source or test file changes, so the count gates are untouched at linux 1188, windows 1650, asan 1648.
+- **Revert**: revert the merge commit; the job goes back to building ports from source, which is slower but not incorrect.
+
+### REG-229 · host: a headless settings-save self-test, and a published host artifact
+
+- **Date**: 2026-12-12.
+- **PR/commit**: PR (`feat/e0.9-manual-checks`), branched from `main` at `5e07e961`.
+- **What changed**:
+  - `apps/qassimz-host/src/selftest.{hpp,cpp}` (new): `parse_settings_selftest_flag()` reads `--selftest-settings-saves` with an optional count (`--selftest-settings-saves 5`, `--selftest-settings-saves=5`); the default is 20, the ceiling 1000, and an unusable count falls back to the default rather than failing the run. `run_settings_save_selftest()` creates a throwaway directory under the system temporary path, loads a settings store there, performs N saves of a changing integer, each one going through `settings_store::save()` and therefore through `atomic_file`'s replace, prints `save i/N: PASS|FAIL (ms)` and a final `RESULT: PASS - N/N saves succeeded` or `RESULT: FAIL - x of N saves failed`, and removes the directory on every exit path. The application's real settings file is never opened, read or written; only `settings-selftest.log` survives, beside the app's own data, and it carries the same lines the console prints.
+  - `apps/qassimz-host/src/main.cpp`: the flag is read immediately after the DLL-loading hardening and before the dump directory, the storage, the single-instance lock or any window. Present means the process runs the loop, prints, and exits with `kExitClean` or `kExitStartupFailure`; absent means nothing below it changes.
+  - `apps/qassimz-host/CMakeLists.txt`, `apps/qassimz-host/tests/CMakeLists.txt`: the new source, and `test_selftest.cpp`.
+  - `.github/scripts/stage_windows_app_artifact.ps1`: the FontDraft staging script, renamed and given `-AppDir` / `-ExeName`, so the host reuses the same import-table walk instead of a second copy; the FontDraft step is unchanged in behaviour through the defaults.
+  - `.github/workflows/ci.yml`: staging plus `actions/upload-artifact` on the leg that already builds the shipped configuration (`windows-msvc-release`), as `qassimz-host-release`. No new build job, no new step that builds anything. Release only: a Debug configuration links the debug CRT (`/MDd` is CMake's default and nothing here overrides it), so a debug artifact would either need Visual Studio installed on the machine that runs the check or ship `debug_nonredist` DLLs, which are not redistributable and this repository is public.
+- **Why**: GAP-02's manual check needs a host that can save settings, and no host could: the only build anyone could download was FontDraft's, and there was no way to exercise a save without a desktop. This makes the check runnable on the exact binary whose CI run is being cited. **This is a diagnostic, not a feature, and it is to be removed or gated before shipping.** It exists to close an open item, not to become part of the product; if it is still here at release time it needs its own decision, and the throwaway directory is what keeps it harmless in the meantime.
+- **Files**: `apps/qassimz-host/src/selftest.hpp`, `apps/qassimz-host/src/selftest.cpp`, `apps/qassimz-host/src/main.cpp`, `apps/qassimz-host/tests/test_selftest.cpp`, `apps/qassimz-host/CMakeLists.txt`, `apps/qassimz-host/tests/CMakeLists.txt`, `.github/scripts/stage_windows_app_artifact.ps1`, `.github/workflows/ci.yml`, `.github/scripts/expected_counts.json`, this register.
+- **Constants**: flag `--selftest-settings-saves`; default 20 saves; ceiling 1000; the settings key written is `selftest.save_index`; the settings file is `<system temp>/qassimz-selftest-<stamp>-<n>/settings.json`, created and deleted by the run; the transcript is `settings-selftest.log` in the app's data directory. The real `settings.json` is not a parameter of the function at all.
+- **Verification**: 7 gtest cases (`HostSelftestFlag` x6, `HostSelftestRun` x1) cover the flag's absence, the bare flag, the separate and `=` forms, unusable counts, the ceiling, and a real three-save run that must leave a log ending in `RESULT: PASS - 3/3 saves succeeded` while the directory it was pointed at holds that log and nothing else, which is the assertion that the saves did not land next to the caller. Count gates must read 1195 Linux and 1657/1657/1657/1657 Windows with 1655 asan. The artifact is proved by the staging step itself: it reads the built exe's import table and fails the job when any non-system import is missing, so a zip that would open with a missing-DLL dialog cannot be uploaded.
+- **Revert**: revert the merge commit; the flag, the tests and the upload step go with it, and the staging script keeps working for FontDraft through its defaults.

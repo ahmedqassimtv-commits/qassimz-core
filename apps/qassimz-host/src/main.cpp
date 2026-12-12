@@ -35,6 +35,7 @@
 #include "qcore/storage/errors.hpp"
 
 #include "app_state.hpp"
+#include "selftest.hpp"
 #include "association_win32.hpp"
 #include "command_line.hpp"
 #include "crash_notice.hpp"
@@ -128,6 +129,22 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     report_startup_failure(data_directory.error().to_string());
     return qcore::host::kExitStartupFailure;
   }
+  // E0.9 / GAP-02: the headless settings-save self-test. It exists because
+  // nothing in the host could perform a settings save, so the manual check
+  // that proves atomic_file survives a real Defender lock could not be run by
+  // anyone. It runs only when the flag is present: no window, no host, no
+  // bridge. Its saves go to a throwaway directory it creates and deletes, so
+  // the owner's real configuration is never touched; only the transcript log
+  // is written here, beside the app's own data.
+  const qassimz::host_app::settings_selftest_request selftest =
+      qassimz::host_app::parse_settings_selftest_flag_win32(command_line);
+  if (selftest.present) {
+    const bool passed = qassimz::host_app::run_settings_save_selftest(
+        data_directory.value(), selftest.saves);
+    return passed ? qcore::host::kExitClean
+                  : qcore::host::kExitStartupFailure;
+  }
+
   const auto dump_directory =
       qassimz::host_app::resolve_dump_directory(local_app_data.value());
   if (!dump_directory.has_value()) {
