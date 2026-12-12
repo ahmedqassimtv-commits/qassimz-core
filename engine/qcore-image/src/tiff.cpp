@@ -72,6 +72,17 @@ std::uint32_t rd32(const std::uint8_t* p, bool le) {
          static_cast<std::uint32_t>(p[3]);
 }
 
+// 16-bit samples are held big-endian in an image_document: that is what PNG
+// and PSD carry, and what their readers and writers copy verbatim. This writer
+// declares 'II' (little-endian), so a 16-bit sample has to be swapped on the
+// way out and back on the way in - otherwise the file states one order and
+// holds the other, and every conforming reader sees a byte-swapped pixel.
+void swap16_in_place(std::vector<std::uint8_t>& bytes) {
+  for (std::size_t i = 0; i + 1U < bytes.size(); i += 2U) {
+    std::swap(bytes[i], bytes[i + 1U]);
+  }
+}
+
 void wr_le16(std::vector<std::uint8_t>& out, std::uint16_t v) {
   out.push_back(static_cast<std::uint8_t>(v & 0xFFU));
   out.push_back(static_cast<std::uint8_t>((v >> 8U) & 0xFFU));
@@ -649,6 +660,12 @@ qcore::result<image_document> decode_tiff(std::span<const std::uint8_t> bytes) {
       }
     }
 
+    // A little-endian file holds little-endian 16-bit samples; the document
+    // holds them big-endian, the order PNG and PSD carry.
+    if (depth == bit_depth::bits16 && le) {
+      swap16_in_place(pixels);
+    }
+
     layer base;
     base.id = 1;
     base.kind = layer_kind::raster;
@@ -683,6 +700,12 @@ qcore::result<std::vector<std::uint8_t>> encode_tiff(
   if (!doc.layers.empty() && doc.layers[0].kind == layer_kind::raster &&
       doc.layers[0].pixels.size() == flat.size()) {
     flat = doc.layers[0].pixels;
+  }
+
+  // The declared order is little-endian (the header below), so the big-endian
+  // document samples go out little-endian.
+  if (doc.depth == bit_depth::bits16) {
+    swap16_in_place(flat);
   }
 
   std::vector<std::uint8_t> out;

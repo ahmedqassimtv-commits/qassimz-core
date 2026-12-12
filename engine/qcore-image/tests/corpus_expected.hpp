@@ -29,7 +29,7 @@ struct corpus_case {
 
 inline constexpr corpus_case kCorpusCases[] = {
     {"tiff_rgb8.tif", 0x9443bbbb77b1acadULL, 0x0000000000000000ULL, 37U, 23U, 1U, 1U, 0U, source_format::tiff, true, false, true},
-    {"tiff_rgb16.tif", 0x3e36771f8aaa6864ULL, 0x0000000000000000ULL, 29U, 19U, 1U, 1U, 0U, source_format::tiff, true, false, true},
+    {"tiff_rgb16.tif", 0x7cd12315b2a74c16ULL, 0x0000000000000000ULL, 29U, 19U, 1U, 1U, 0U, source_format::tiff, true, false, true},
     {"tiff_tiled.tif", 0x7946c49c8caec1f9ULL, 0x0000000000000000ULL, 40U, 32U, 1U, 1U, 0U, source_format::tiff, true, false, true},
     {"tiff_lzw.tif", 0x089ae6204c8772cbULL, 0x0000000000000000ULL, 33U, 21U, 1U, 1U, 0U, source_format::tiff, true, false, true},
     {"tiff_deflate.tif", 0xfc3ebac58952ed25ULL, 0x0000000000000000ULL, 33U, 21U, 1U, 1U, 0U, source_format::tiff, true, false, true},
