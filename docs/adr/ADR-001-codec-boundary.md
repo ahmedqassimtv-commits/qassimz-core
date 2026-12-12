@@ -12,6 +12,8 @@ ORDER 65 §5.5 recommends FFmpeg, built as LGPL, dynamically linked, with no GPL
 
 ## Decision
 
+**Superseded on 2026-12-12.** The engine links an LGPL-only, dynamically linked FFmpeg; see the entry at the end of this file. Everything below this line is the 2026-12-11 decision as it was taken, kept as the record of what was decided then and why - it is not a description of the current build.
+
 **Approved: FFmpeg, full build including the GPL components, behind `qcore-codec`.**
 
 - [x] **Approved:** FFmpeg, full build including the GPL components, behind `qcore-codec`.
@@ -19,13 +21,13 @@ ORDER 65 §5.5 recommends FFmpeg, built as LGPL, dynamically linked, with no GPL
 
 Decided by: the owner, Ahmed Mahrous, in writing on 2026-12-11 ("اعمل كل الخطوات دي والتوقيع وكل حاجة انت اعملها، معاك الموافقة"), relayed with these terms and no wider: full FFmpeg with GPL components is acceptable **because he is not selling the product and has said so explicitly**; the version is pinned and comes from the dependency manager, not a manual download.
 
-This supersedes the framing above it. The draft decision on this page proposed an **LGPL** build, dynamically linked, with no GPL components (`no --enable-gpl`, no `--enable-nonfree`). The owner was asked and chose the opposite, knowingly: the GPL build is the one that ships in the engine. That is a wider licence than the draft recommended, and the obligations it creates are written down in `docs/LICENCE-NOTES.md` §5 rather than left to be rediscovered.
+This supersedes the framing above it. The draft decision on this page proposed an **LGPL** build, dynamically linked, with no GPL components (`no --enable-gpl`, no `--enable-nonfree`). The owner was asked and chose the opposite, knowingly: the GPL build is the one that ships in the engine. That is a wider licence than the draft recommended, and the obligations it creates are written down in `docs/LICENCE-NOTES.md` §4 rather than left to be rediscovered.
 
 ## What approval commits the project to
 
 These come from ORDER 65 §5.5, §6 Stage G and §7, not from new design:
 
-1. ~~The build is dynamically linked and contains no GPL components.~~ **Superseded by the decision above:** the build is GPL-enabled. What still holds is the recording requirement: the pull request that first links it records the exact version, the feature set and where the build comes from in `docs/LICENCE-NOTES.md` §5.
+1. ~~The build is dynamically linked and contains no GPL components.~~ **Superseded by the decision above:** the build is GPL-enabled. What still holds is the recording requirement: the pull request that first links it records the exact version, the feature set and where the build comes from in `docs/LICENCE-NOTES.md` §4.
 2. The FFmpeg version is pinned and named: **9.1**, resolved through the vcpkg baseline `ba33ef1a` in `vcpkg.json`, built by vcpkg from source. There is no manual download step and no vendored copy.
 3. The dependency set is closed (README rule 4). Adding FFmpeg to `vcpkg.json` needs the written approval, licence review, supply-chain assessment and update policy that rule asks for. A recorded approval here covers the first of those only.
 4. The decoder runs behind the Stage F plugin ABI. Per ORDER 65 §3.6 plugins run in-process in v1; because a codec parses untrusted media, decode should run in `qassimz-ipc-worker`, not in the host process. That placement is a design question for the Stage G pull request and is listed here so it is not forgotten.
