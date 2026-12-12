@@ -512,7 +512,6 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   options.webview.on_ui_load_failed = [](const qcore::host::ui_load_failure& failure) {
     report_ui_load_failure(failure);
   };
-  options.teardown_watchdog_deadline = std::chrono::seconds(15);
 
   qcore::result<std::unique_ptr<qcore::host::host>> created =
       qcore::host::host::create(options);
