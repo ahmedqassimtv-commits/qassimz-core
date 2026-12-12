@@ -465,13 +465,16 @@ jobs:
   static-analysis-tidy:
     name: static-analysis (clang-tidy shard ${{ matrix.shard }})
     runs-on: windows-2025
-    # 25 -> 40 -> 60: the vcpkg install for the post-#188 dependency set moved this
-    # budget the first time; a manifest change is why it moved again. Every shard
-    # configures the whole project before it runs a check, so every shard pays the
-    # install when the manifest changes. On the E0.8 head, shard 0 spent 1974s in
-    # "Configure for sharded tidy" against 21s warm, and the check itself grew 46s
-    # (342s vs 296s) - 32 of its 40 minutes were the install, not the analysis.
-    timeout-minutes: 60
+    # The rule: 1.5x the worst observed FULLY COLD cost, where cold means the cache
+    # key did not exist before that run. Every shard configures the whole project
+    # before it runs a check, so every shard pays the install when the manifest
+    # changes, and a run that falls back to an older cache under the prefix
+    # restore-keys is only partially warm - the 40m07s this budget was set from came
+    # from a run like that.
+    # 25 -> 40 -> 60 -> 66: the post-#188 dependency set moved it once, a manifest
+    # change moved it again, and the third move is the first honest number: on main
+    # 130cbce, cold, the slowest shard ran 43m52s. 66 is 1.50x of 43m52s.
+    timeout-minutes: 66
     strategy:
       fail-fast: false
       matrix:
@@ -755,11 +758,18 @@ jobs:
     # The dump, report, PDB and manifest are uploaded as an artifact.
     name: crash-test (release, no ASan)
     runs-on: windows-2025
-    # 20 -> 30 -> 45: the vcpkg install for the post-#188 dependency set moved this
-    # budget the first time, and a manifest change moved it again for the same
-    # reason. This job restores the same manifest-keyed binary cache as build-test,
-    # so it pays the same partial rebuild whenever vcpkg.json changes.
-    timeout-minutes: 45
+    # The rule: 1.5x the worst observed FULLY COLD cost, where cold means the cache
+    # key did not exist before that run. A run that restores an older cache under
+    # the prefix restore-keys is partially warm and is not a cold measurement - the
+    # numbers these budgets replaced came from runs like that, which is why they
+    # moved twice in one day.
+    # 20 -> 30 -> 45 -> 68: the vcpkg install for the post-#188 dependency set moved
+    # this budget the first time, a manifest change moved it the second time, and
+    # the third move is the first honest number: on main 130cbce, with the cache key
+    # genuinely new, this job ran 44m56s against a 45-minute budget - four seconds
+    # from cancellation - where the 30m09s it had been set from was a partially warm
+    # run. 68 is 1.51x of 44m56s.
+    timeout-minutes: 68
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
