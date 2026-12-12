@@ -63,9 +63,56 @@ env:
   VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite"
 
 jobs:
+  warm-vcpkg:
+    # One job pays a cold dependency install and everybody else restores its
+    # cache, instead of twelve Windows jobs each paying it in parallel and only
+    # one saving (the manifest-derived key misses by construction whenever
+    # vcpkg.json changes). Measured on main at 130cbce: fourteen of the fifteen
+    # Windows jobs restored build-skia's cache for a different file set because
+    # the only copy of the right key was PR-scoped, and crash-test alone went
+    # 44m56s; on the fully warm runs that followed it was 9m47s and 10m06s.
+    # On a warm cache this job restores and exits in about a minute; on a cold
+    # one it installs once and the post-job cache save publishes the result.
+    name: warm vcpkg binary cache
+    runs-on: windows-2025
+    # 70, the same as a build+test leg: this job pays exactly what a cold leg pays.
+    timeout-minutes: 70
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Set up MSVC environment
+        uses: ./.github/actions/setup-msvc
+      - name: Restore vcpkg executable
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Install the dependency set when the exact key missed
+        # Configure runs the vcpkg manifest install. On a primary-key hit there
+        # is nothing to install and this step is skipped, which is what keeps a
+        # warm run at about a minute.
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        run: cmake --preset windows-msvc-release
+
   build-test:
     name: build+test (${{ matrix.preset }})
     runs-on: windows-2025
+    needs: warm-vcpkg
     # 30 -> 50 -> 70: the vcpkg install for the post-#188 dependency set is why this
     # budget moved the first time. The second time is a manifest change: the vcpkg
     # binary cache key is vcpkg-<os>-<pin>-<hash of vcpkg.json> with a prefix
@@ -283,6 +330,7 @@ jobs:
   prod-worker:
     name: production worker (no known demo strings)
     runs-on: windows-2025
+    needs: warm-vcpkg
     timeout-minutes: 45
     steps:
       - name: Check out
@@ -465,6 +513,7 @@ jobs:
   static-analysis-tidy:
     name: static-analysis (clang-tidy shard ${{ matrix.shard }})
     runs-on: windows-2025
+    needs: warm-vcpkg
     # The rule: 1.5x the worst observed FULLY COLD cost, where cold means the cache
     # key did not exist before that run. Every shard configures the whole project
     # before it runs a check, so every shard pays the install when the manifest
@@ -614,6 +663,7 @@ jobs:
   static-analysis-analyze:
     name: static-analysis (MSVC /analyze)
     runs-on: windows-2025
+    needs: warm-vcpkg
     # 25 -> 40 -> 60: the vcpkg install for the post-#188 dependency set moved this
     # budget the first time, and a manifest change is why it moved again. This job
     # pays the same cold Configure as build-test and the tidy shards. On the E0.8
@@ -758,6 +808,7 @@ jobs:
     # The dump, report, PDB and manifest are uploaded as an artifact.
     name: crash-test (release, no ASan)
     runs-on: windows-2025
+    needs: warm-vcpkg
     # The rule: 1.5x the worst observed FULLY COLD cost, where cold means the cache
     # key did not exist before that run. A run that restores an older cache under
     # the prefix restore-keys is partially warm and is not a cold measurement - the
@@ -864,6 +915,7 @@ jobs:
   unsigned-worker-debug:
     name: unsigned-worker override (windows-msvc-debug)
     runs-on: windows-2025
+    needs: warm-vcpkg
     # 25 -> 40 -> 45: the vcpkg install for the post-#188 dependency set moved this
     # budget the first time, and a manifest change is why it moved again. It pays the
     # same cold Configure as build-test and the tidy shards: 26m58s on the E0.8 head
