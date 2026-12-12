@@ -18,14 +18,14 @@ TEST(InterchangeXmemlFcpxml, XmemlWriteAndReadRoundTripPreservesExactTicks) {
       .id = "file-1",
       .name = "A001_C001.mov",
       .path = "file://localhost/media/A001_C001.mov",
-      .duration_ticks = frames_to_ticks(240, rational_rate{24, 1}),
+      .duration_ticks = frames_to_ticks(240, rational_rate{24, 1}).value(),
   });
 
   sequence seq;
   seq.id = "seq-1";
   seq.name = "Main Cut";
   seq.fps = rational_rate{24, 1};
-  seq.duration_ticks = frames_to_ticks(120, rational_rate{24, 1});
+  seq.duration_ticks = frames_to_ticks(120, rational_rate{24, 1}).value();
 
   track v1;
   v1.kind = track_kind::video;
@@ -35,10 +35,10 @@ TEST(InterchangeXmemlFcpxml, XmemlWriteAndReadRoundTripPreservesExactTicks) {
       .id = "clip-1",
       .name = "Opening Shot",
       .media_id = "file-1",
-      .start_ticks = frames_to_ticks(0, seq.fps),
-      .end_ticks = frames_to_ticks(72, seq.fps),
-      .in_ticks = frames_to_ticks(12, seq.fps),
-      .out_ticks = frames_to_ticks(84, seq.fps),
+      .start_ticks = frames_to_ticks(0, seq.fps).value(),
+      .end_ticks = frames_to_ticks(72, seq.fps).value(),
+      .in_ticks = frames_to_ticks(12, seq.fps).value(),
+      .out_ticks = frames_to_ticks(84, seq.fps).value(),
       .effects = {},
       .color_preset_json = {},
   });
@@ -46,23 +46,23 @@ TEST(InterchangeXmemlFcpxml, XmemlWriteAndReadRoundTripPreservesExactTicks) {
       .id = "clip-2",
       .name = "Second Shot",
       .media_id = "file-1",
-      .start_ticks = frames_to_ticks(72, seq.fps),
-      .end_ticks = frames_to_ticks(120, seq.fps),
-      .in_ticks = frames_to_ticks(100, seq.fps),
-      .out_ticks = frames_to_ticks(148, seq.fps),
+      .start_ticks = frames_to_ticks(72, seq.fps).value(),
+      .end_ticks = frames_to_ticks(120, seq.fps).value(),
+      .in_ticks = frames_to_ticks(100, seq.fps).value(),
+      .out_ticks = frames_to_ticks(148, seq.fps).value(),
       .effects = {},
       .color_preset_json = {},
   });
   v1.transitions.push_back(transition_ref{
       .name = "Cross Dissolve",
-      .start_ticks = frames_to_ticks(66, seq.fps),
-      .duration_ticks = frames_to_ticks(12, seq.fps),
+      .start_ticks = frames_to_ticks(66, seq.fps).value(),
+      .duration_ticks = frames_to_ticks(12, seq.fps).value(),
   });
   seq.tracks.push_back(std::move(v1));
   seq.markers.push_back(marker{
       .name = "VFX Cue",
-      .position_ticks = frames_to_ticks(48, seq.fps),
-      .duration_ticks = frames_to_ticks(24, seq.fps),
+      .position_ticks = frames_to_ticks(48, seq.fps).value(),
+      .duration_ticks = frames_to_ticks(24, seq.fps).value(),
       .comment = "Sky replacement",
   });
   src.sequences.push_back(std::move(seq));
@@ -82,13 +82,13 @@ TEST(InterchangeXmemlFcpxml, XmemlWriteAndReadRoundTripPreservesExactTicks) {
   ASSERT_EQ(dst.sequences[0].tracks[0].clips.size(), 2U);
   EXPECT_EQ(dst.sequences[0].tracks[0].clips[0].name, "Opening Shot");
   EXPECT_EQ(dst.sequences[0].tracks[0].clips[0].start_ticks,
-            frames_to_ticks(0, rational_rate{24, 1}));
+            frames_to_ticks(0, rational_rate{24, 1}).value());
   EXPECT_EQ(dst.sequences[0].tracks[0].clips[0].end_ticks,
-            frames_to_ticks(72, rational_rate{24, 1}));
+            frames_to_ticks(72, rational_rate{24, 1}).value());
   EXPECT_EQ(dst.sequences[0].tracks[0].clips[0].in_ticks,
-            frames_to_ticks(12, rational_rate{24, 1}));
+            frames_to_ticks(12, rational_rate{24, 1}).value());
   EXPECT_EQ(dst.sequences[0].tracks[0].clips[0].out_ticks,
-            frames_to_ticks(84, rational_rate{24, 1}));
+            frames_to_ticks(84, rational_rate{24, 1}).value());
   ASSERT_EQ(dst.sequences[0].tracks[0].transitions.size(), 1U);
   EXPECT_EQ(dst.sequences[0].tracks[0].transitions[0].name, "Cross Dissolve");
   ASSERT_EQ(dst.sequences[0].markers.size(), 1U);
@@ -178,7 +178,7 @@ TEST(InterchangeXmemlFcpxml, Fcpxml110ParsesResourcesClipsGapsAndMarkers) {
   EXPECT_EQ(proj.sequences[0].tracks[0].clips[0].name, "Intro");
   EXPECT_EQ(proj.sequences[0].tracks[0].clips[1].name, "Outro");
   EXPECT_EQ(proj.sequences[0].tracks[0].clips[1].start_ticks,
-            frames_to_ticks(36, rational_rate{24000, 1001}));
+            frames_to_ticks(36, rational_rate{24000, 1001}).value());
   ASSERT_EQ(proj.sequences[0].markers.size(), 1U);
   EXPECT_EQ(proj.sequences[0].markers[0].name, "Beat 1");
 }

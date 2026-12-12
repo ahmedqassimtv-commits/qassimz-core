@@ -70,25 +70,21 @@ using qcore::interchange::errors::make_error;
   // Common exact rational rates avoid floating-point rounding drift.
   if (std::abs(rate - 23.976) < 0.01) {
     const auto frames = static_cast<std::int64_t>(std::llround(value));
-    return qcore::result<std::int64_t>::ok(
-        frames_to_ticks(frames, rational_rate{24000, 1001}));
+    return frames_to_ticks(frames, rational_rate{24000, 1001});
   }
   if (std::abs(rate - 29.97) < 0.01) {
     const auto frames = static_cast<std::int64_t>(std::llround(value));
-    return qcore::result<std::int64_t>::ok(
-        frames_to_ticks(frames, rational_rate{30000, 1001}));
+    return frames_to_ticks(frames, rational_rate{30000, 1001});
   }
   if (std::abs(rate - 59.94) < 0.01) {
     const auto frames = static_cast<std::int64_t>(std::llround(value));
-    return qcore::result<std::int64_t>::ok(
-        frames_to_ticks(frames, rational_rate{60000, 1001}));
+    return frames_to_ticks(frames, rational_rate{60000, 1001});
   }
   const auto int_rate = static_cast<std::int64_t>(std::llround(rate));
   const auto int_val = static_cast<std::int64_t>(std::llround(value));
   if (int_rate > 0 && std::abs(rate - static_cast<double>(int_rate)) < 1e-6 &&
       std::abs(value - static_cast<double>(int_val)) < 1e-6) {
-    return qcore::result<std::int64_t>::ok(
-        frames_to_ticks(int_val, rational_rate{int_rate, 1}));
+    return frames_to_ticks(int_val, rational_rate{int_rate, 1});
   }
   // General fallback: convert seconds to integer ticks.
   const double ticks_d = (value / rate) * static_cast<double>(kTicksPerSecond);
@@ -210,7 +206,7 @@ using qcore::interchange::errors::make_error;
   const std::int64_t total_frames =
       ((hh.value() * 3600LL + mm.value() * 60LL + ss.value()) * nominal_fps) +
       ff.value();
-  return qcore::result<std::int64_t>::ok(frames_to_ticks(total_frames, fps));
+  return frames_to_ticks(total_frames, fps);
 }
 
 [[nodiscard]] std::string format_smpte_timecode(std::int64_t ticks,
@@ -776,10 +772,14 @@ qcore::result<timeline_project> read_edl(std::string_view text,
 
     track& target = (channel == "A" || channel == "AA") ? audio_track : video_track;
     if (transition_frames > 0) {
+      const auto transition_ticks = frames_to_ticks(transition_frames, fps);
+      if (!transition_ticks.has_value()) {
+        return qcore::result<timeline_project>::err(transition_ticks.error());
+      }
       transition_ref tr;
       tr.name = (edit_type == "D") ? "Dissolve" : std::string(edit_type);
       tr.start_ticks = clip.start_ticks;
-      tr.duration_ticks = frames_to_ticks(transition_frames, fps);
+      tr.duration_ticks = transition_ticks.value();
       target.transitions.push_back(std::move(tr));
     }
     target.clips.push_back(std::move(clip));

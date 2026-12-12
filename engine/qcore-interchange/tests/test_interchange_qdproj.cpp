@@ -33,7 +33,7 @@ TEST(InterchangeQdproj, RoundTripsFullProjectWithTimelineColorAndEffects) {
       .id = "m1",
       .name = "A001_C001.mov",
       .path = "/media/A001_C001.mov",
-      .duration_ticks = frames_to_ticks(240, rational_rate{24, 1}),
+      .duration_ticks = frames_to_ticks(240, rational_rate{24, 1}).value(),
   });
   src.lut_paths.push_back("/luts/kodak_2383.cube");
   src.color_presets_json.push_back(
@@ -43,7 +43,7 @@ TEST(InterchangeQdproj, RoundTripsFullProjectWithTimelineColorAndEffects) {
   seq.id = "seq-1";
   seq.name = "Director Cut";
   seq.fps = rational_rate{24000, 1001};
-  seq.duration_ticks = frames_to_ticks(120, seq.fps);
+  seq.duration_ticks = frames_to_ticks(120, seq.fps).value();
 
   track v1;
   v1.kind = track_kind::video;
@@ -53,10 +53,10 @@ TEST(InterchangeQdproj, RoundTripsFullProjectWithTimelineColorAndEffects) {
   clip.id = "c1";
   clip.name = "Opening Scene";
   clip.media_id = "m1";
-  clip.start_ticks = frames_to_ticks(0, seq.fps);
-  clip.end_ticks = frames_to_ticks(120, seq.fps);
-  clip.in_ticks = frames_to_ticks(24, seq.fps);
-  clip.out_ticks = frames_to_ticks(144, seq.fps);
+  clip.start_ticks = frames_to_ticks(0, seq.fps).value();
+  clip.end_ticks = frames_to_ticks(120, seq.fps).value();
+  clip.in_ticks = frames_to_ticks(24, seq.fps).value();
+  clip.out_ticks = frames_to_ticks(144, seq.fps).value();
   clip.color_preset_json =
       R"({"schema_version":1,"id":"clip_grade","effects":[{"id":"contrast","enabled":true,"params":{"amount":15}}]})";
   clip.effects.push_back(effect_ref{
@@ -68,14 +68,14 @@ TEST(InterchangeQdproj, RoundTripsFullProjectWithTimelineColorAndEffects) {
   v1.clips.push_back(std::move(clip));
   v1.transitions.push_back(transition_ref{
       .name = "Cross Dissolve",
-      .start_ticks = frames_to_ticks(108, seq.fps),
-      .duration_ticks = frames_to_ticks(12, seq.fps),
+      .start_ticks = frames_to_ticks(108, seq.fps).value(),
+      .duration_ticks = frames_to_ticks(12, seq.fps).value(),
   });
   seq.tracks.push_back(std::move(v1));
   seq.markers.push_back(marker{
       .name = "Color Lock",
-      .position_ticks = frames_to_ticks(48, seq.fps),
-      .duration_ticks = frames_to_ticks(24, seq.fps),
+      .position_ticks = frames_to_ticks(48, seq.fps).value(),
+      .duration_ticks = frames_to_ticks(24, seq.fps).value(),
       .comment = "Approved by DP",
   });
   src.sequences.push_back(std::move(seq));
