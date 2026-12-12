@@ -40,9 +40,21 @@ import sys
 PORTS = ["expat", "freetype", "harfbuzz", "icu", "libpng", "zlib"]
 
 # A plan line looks like "    harfbuzz[core,glib]:x64-windows@10.1.0".
+#
+# Two details of that format are load-bearing and must not be tightened away:
+#
+#   * vcpkg prefixes a port that it installs only as a dependency of another
+#     port with "* ", so the star is part of the line, not noise. A pattern
+#     that allowed only whitespace before the name silently dropped exactly
+#     those lines, which made a port that is transitive in the root manifest
+#     (expat, libpng) look absent from the root plan while it was present in
+#     the Skia plan - a false failure that blamed the manifests for a parser
+#     that was too strict.
+#   * anything may follow the version, so the version is matched as the first
+#     token after "@" and the rest of the line is left alone.
 PLAN_LINE = re.compile(
-    r"^\s*(?P<name>[A-Za-z0-9_.-]+)(?:\[(?P<features>[^\]]*)\])?"
-    r":(?P<triplet>[A-Za-z0-9_-]+)@(?P<version>\S+)\s*$"
+    r"^\s*\*?\s*(?P<name>[A-Za-z0-9_.-]+)(?:\[(?P<features>[^\]]*)\])?"
+    r":(?P<triplet>[A-Za-z0-9_-]+)@(?P<version>\S+)"
 )
 
 
@@ -54,8 +66,14 @@ def overrides_of(manifest: dict) -> list:
     return manifest.get("overrides", [])
 
 
-def plan(vcpkg: pathlib.Path, manifest_dir: pathlib.Path, install_root: pathlib.Path) -> dict:
-    """Run `vcpkg install --dry-run` and return {port: "name[features]:triplet@version"}."""
+def plan(vcpkg: pathlib.Path, manifest_dir: pathlib.Path, install_root: pathlib.Path) -> tuple:
+    """Run `vcpkg install --dry-run`.
+
+    Returns ({port: "name[features]:triplet@version"}, [raw plan lines mentioning
+    any of the six]). The raw lines are printed by main() so a disagreement can
+    be read against what vcpkg actually said, rather than against a table that
+    already lost the evidence.
+    """
     command = [
         str(vcpkg),
         "install",
@@ -79,7 +97,10 @@ def plan(vcpkg: pathlib.Path, manifest_dir: pathlib.Path, install_root: pathlib.
             f"{completed.returncode}; the plans cannot be compared"
         )
     resolved = {}
+    raw = []
     for line in output.splitlines():
+        if any(re.search(r"(^|[^A-Za-z0-9_.-])" + re.escape(port) + r"([^A-Za-z0-9_.-]|$)", line) for port in PORTS):
+            raw.append(line.rstrip())
         match = PLAN_LINE.match(line)
         if not match:
             continue
@@ -90,7 +111,7 @@ def plan(vcpkg: pathlib.Path, manifest_dir: pathlib.Path, install_root: pathlib.
         features = ",".join(sorted(part.strip() for part in features.split(",") if part.strip()))
         entry = f"{name}[{features}]:{match.group('triplet')}@{match.group('version')}"
         resolved[name] = entry
-    return resolved
+    return resolved, raw
 
 
 def main() -> int:
@@ -156,9 +177,16 @@ def main() -> int:
     if not vcpkg.exists():
         candidates = [submodule / "vcpkg.exe", submodule / "vcpkg"]
         vcpkg = next((candidate for candidate in candidates if candidate.exists()), vcpkg)
-    root_plan = plan(vcpkg, root_manifest_path.parent, install_root)
-    skia_plan = plan(vcpkg, skia_manifest_path.parent, install_root)
+    root_plan, root_raw = plan(vcpkg, root_manifest_path.parent, install_root)
+    skia_plan, skia_raw = plan(vcpkg, skia_manifest_path.parent, install_root)
 
+    print("engine manifest plan lines for the six ports:")
+    for line in root_raw:
+        print(f"  {line}")
+    print("skia manifest plan lines for the six ports:")
+    for line in skia_raw:
+        print(f"  {line}")
+    print()
     print("port       engine manifest                          skia manifest")
     for port in PORTS:
         engine_entry = root_plan.get(port, "<missing from the plan>")
