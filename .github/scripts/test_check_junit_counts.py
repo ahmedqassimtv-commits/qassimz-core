@@ -9,7 +9,10 @@ removal.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -265,3 +268,58 @@ class CompareAgainstBaseTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EchoMeasurementsTest(unittest.TestCase):
+    """A measurement a test prints must reach the job log, not just a page.
+
+    ctest --output-on-failure hides a passing test's stdout and the JUnit report
+    is not uploaded, so the echo is the only thing that carries a number like
+    nav_ms into the log. Planted here because the gate that would have hidden it
+    is the same gate.
+    """
+
+    def _echo(self, system_out: str) -> str:
+        report = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<testsuite name="s" tests="1" failures="0">\n'
+            '<testcase name="spike-dcomp-webview" classname="spike" time="4.9">\n'
+            f"<system-out>{system_out}</system-out>\n"
+            "</testcase>\n</testsuite>\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "junit.xml"
+            path.write_text(report, encoding="utf-8")
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                check_junit_counts.echo_measurements(path)
+            return buffer.getvalue()
+
+    def test_measurement_line_is_echoed_with_its_test_name(self) -> None:
+        out = self._echo(
+            "SPIKE-RESULT navigation=1 nav_ms=612.0 nav_budget_ms=30000 "
+            "frames=240\n"
+        )
+        self.assertIn("measurement spike-dcomp-webview: SPIKE-RESULT", out)
+        self.assertIn("nav_ms=612.0", out)
+
+    def test_failure_line_is_echoed_too(self) -> None:
+        out = self._echo("SPIKE-FAIL navigation did not complete within 30s\n")
+        self.assertIn("measurement spike-dcomp-webview: SPIKE-FAIL", out)
+
+    def test_ordinary_output_is_not_echoed(self) -> None:
+        out = self._echo("Running 41 tests\nall good\n")
+        self.assertEqual(out, "")
+
+    def test_missing_system_out_prints_nothing(self) -> None:
+        report = (
+            '<testsuite name="s" tests="1"><testcase name="t" classname="t"/>'
+            "</testsuite>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "junit.xml"
+            path.write_text(report, encoding="utf-8")
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                check_junit_counts.echo_measurements(path)
+            self.assertEqual(buffer.getvalue(), "")

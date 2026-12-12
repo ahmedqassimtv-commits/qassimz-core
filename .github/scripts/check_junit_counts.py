@@ -67,6 +67,32 @@ def parse_junit(path: Path) -> tuple[int, Counter[str], list[str], list[str]]:
     return total, suite_counts, empty_xml_suites, failed_tests
 
 
+# Lines a test prints that are meant to justify a decision later. ctest runs
+# with --output-on-failure, so a passing test's stdout is captured and dropped,
+# and the JUnit report is not uploaded as an artifact - which leaves a
+# measurement visible only in $GITHUB_STEP_SUMMARY, a page nobody reads when a
+# budget is being re-derived. The gate therefore echoes these lines into the job
+# log, passing or failing. Add a prefix here when a new instrument is added.
+MEASUREMENT_PREFIXES = ("SPIKE-RESULT", "SPIKE-FAIL", "MEASURE ")
+
+
+def echo_measurements(path: Path) -> None:
+    """Echo a report's measurement lines into the job log, tagged by test."""
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return
+    for case in root.iter("testcase"):
+        captured = case.find("system-out")
+        if captured is None or not captured.text:
+            continue
+        name = case.get("name") or "<unnamed>"
+        for line in captured.text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith(MEASUREMENT_PREFIXES):
+                print(f"measurement {name}: {stripped}")
+
+
 def check_ctest_binaries(
     build_dir: Path, executed_tests: set[str]
 ) -> list[tuple[str, str, str, str]]:
@@ -440,6 +466,10 @@ def main(argv: list[str]) -> int:
             print(f"::error::check_junit_counts: {msg}", file=sys.stderr)
             failures.append(("junit-parse", name, "valid XML", str(exc)))
             continue
+
+        # The measurement reaches the log before the count comparison, so a
+        # report whose counts fail still carries the numbers it measured.
+        echo_measurements(report)
 
         expected_total = manifest.get(name)
         if not isinstance(expected_total, int):
