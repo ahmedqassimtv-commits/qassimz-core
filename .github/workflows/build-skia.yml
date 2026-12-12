@@ -24,6 +24,24 @@
 # repeat run with an unchanged pin and unchanged arguments must be minutes, so
 # Skia's externals and its ninja output directory are both cached, keyed on the
 # commit, the configuration and the arguments.
+#
+# The six system libraries come from .github/skia/vcpkg.json, a subset manifest
+# that carries the root manifest's builtin-baseline and overrides verbatim and
+# declares only expat, freetype, harfbuzz, icu, libpng and zlib. It is a separate
+# manifest rather than classic mode because classic mode takes whatever ports
+# tree third_party/vcpkg happens to be checked out at: nothing would tie Skia's
+# libraries to the baseline the engine resolves, and an override added to the
+# root manifest would silently not apply to Skia. A Skia built against one
+# harfbuzz and an engine linked against another shows up as strange shaping or a
+# crash months later, never in CI, so the identity is proven rather than assumed:
+# .github/scripts/check_skia_vcpkg_identity.py compares both manifests' baselines
+# and overrides, checks the submodule is at that baseline, and diffs the six
+# ports' planned versions and features from two `vcpkg install --dry-run` runs.
+#
+# It also runs on pull requests that touch the files this workflow depends on,
+# so the link smoke gates a change before it lands rather than after. A PR run
+# builds the artifacts and hands them to the link smoke as this run's artifacts;
+# only a push to main publishes release assets.
 name: build-skia
 
 on:
@@ -32,9 +50,23 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/build-skia.yml'
+      - '.github/skia/vcpkg.json'
       - '.github/skia/args-release.gn'
       - '.github/skia/args-debug.gn'
       - 'cmake/SkiaImported.cmake'
+      - 'vcpkg.json'
+  # Only the files that can change what Skia is built against, or that consume
+  # its artifacts. A Skia build is 25-40 minutes, so this is deliberately not
+  # every pull request: the point is that a change to the pin, the import module
+  # or the library manifests is gated before it lands, and nothing else pays.
+  pull_request:
+    paths:
+      - '.github/workflows/build-skia.yml'
+      - '.github/skia/vcpkg.json'
+      - '.github/skia/args-release.gn'
+      - '.github/skia/args-debug.gn'
+      - 'cmake/SkiaImported.cmake'
+      - 'vcpkg.json'
 
 # A newer push supersedes the in-flight run, as ci.yml does.
 concurrency:
@@ -53,6 +85,9 @@ env:
 jobs:
   prepare-release:
     name: prepare release
+    # Runs on pull requests too, but only resolves the tag there: a PR has no
+    # release to publish to, and its artifacts travel through the run instead.
+    # The job itself must not be skipped, because skia-artifact needs it.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -64,6 +99,7 @@ jobs:
         id: tag
         run: echo "tag=skia-pin-${SKIA_COMMIT:0:12}" >> "$GITHUB_OUTPUT"
       - name: Create the release when it does not exist
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -122,14 +158,29 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.vcpkg-binary-cache
-          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json', '.github/skia/vcpkg.json') }}
           restore-keys: |
             vcpkg-${{ runner.os }}-ba33ef1a-
-      - name: Install the system libraries Skia links against
-        shell: pwsh
+      - name: Prove the Skia vcpkg set matches the engine's
+        # Fails on a baseline drift, a forgotten override, a feature-set
+        # difference, or a version constraint the full graph imposes on one of
+        # the six. It runs dry, so it costs seconds.
+        shell: bash
         run: |
-          & third_party/vcpkg/vcpkg.exe install freetype harfbuzz icu libpng zlib expat `
-            --triplet x64-windows --clean-after-build
+          python .github/scripts/check_skia_vcpkg_identity.py \
+            --vcpkg third_party/vcpkg/vcpkg.exe \
+            --install-root third_party/vcpkg/installed
+      - name: Install the system libraries Skia links against
+        # Manifest mode from .github/skia/vcpkg.json: the working directory is
+        # what selects the manifest. --x-install-root keeps the headers and the
+        # import libraries where "Write args.gn" already looks for them, so the
+        # GN plumbing below needs no change.
+        shell: pwsh
+        working-directory: .github/skia
+        run: |
+          & "${{ github.workspace }}/third_party/vcpkg/vcpkg.exe" install `
+            --triplet x64-windows --clean-after-build `
+            --x-install-root="${{ github.workspace }}/third_party/vcpkg/installed"
           if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed with exit code $LASTEXITCODE" }
 
       # --- Skia at the pin ----------------------------------------------------
@@ -241,8 +292,27 @@ jobs:
               if "=" in line:
                   key, value = line.split("=", 1)
                   args[key.strip()] = value.strip()
+          status_path = pathlib.Path("third_party/vcpkg/installed/vcpkg/status")
+          wanted = {"expat", "freetype", "harfbuzz", "icu", "libpng", "zlib"}
+          libraries = {}
+          current = {}
+          for line in status_path.read_text(encoding="utf-8").splitlines():
+              if not line.strip():
+                  if current.get("Package") in wanted:
+                      libraries[current["Package"]] = current.get("Version", "")
+                  current = {}
+                  continue
+              key, _, value = line.partition(": ")
+              current[key.strip()] = value.strip()
+          if current.get("Package") in wanted:
+              libraries[current["Package"]] = current.get("Version", "")
+          if set(libraries) != wanted:
+              raise SystemExit(
+                  f"expected {sorted(wanted)} in {status_path}, found {sorted(libraries)}")
           manifest = {
               "commit": os.environ["SKIA_COMMIT"],
+              "vcpkg_baseline": "ba33ef1a2fb3c6519e819cd767bb8fd1677f1323",
+              "vcpkg_libraries": dict(sorted(libraries.items())),
               "artifact": f"skia-win-x64-{config}",
               "configuration": config,
               "is_debug": args.get("is_debug"),
@@ -256,7 +326,7 @@ jobs:
           }
           (pathlib.Path(stage) / "skia-artifact.json").write_text(
               json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-          print(json.dumps({k: manifest[k] for k in ("commit", "artifact", "is_debug", "is_official_build", "skia_lib_bytes")}))
+          print(json.dumps({k: manifest[k] for k in ("commit", "artifact", "is_debug", "is_official_build", "skia_lib_bytes", "vcpkg_libraries")}))
           PY
       - name: Zip the artifact
         shell: bash
@@ -275,7 +345,18 @@ jobs:
                       archive.write(path, path.relative_to(src))
           print(f"{dest}: {dest.stat().st_size} bytes")
           PY
+      - name: Upload the artifact for this run
+        # A pull request publishes nothing; the link smoke reads the zip from
+        # this run's artifacts instead. if-no-files-found: error so a run that
+        # produced no zip fails here rather than handing the smoke an empty bag.
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: skia-win-x64-${{ matrix.config }}
+          path: dist/skia-win-x64-${{ matrix.config }}.zip
+          if-no-files-found: error
       - name: Publish the artifact
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -292,9 +373,17 @@ jobs:
     # wrong _ITERATOR_DEBUG_LEVEL or a CRT mismatch fails here, in CI, not on a
     # developer's machine.
     name: link smoke (${{ matrix.config }})
+    # always() so the four legs are created even when a Skia artifact job failed:
+    # a missing artifact then fails the download step by name, leg by leg,
+    # instead of the whole matrix collapsing into one skipped, unexpanded check
+    # that reads like a pass. The gate is four visible checks, not one.
+    if: always()
     needs: [prepare-release, skia-artifact]
     runs-on: windows-2025
     timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -335,14 +424,18 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.vcpkg-binary-cache
-          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json', '.github/skia/vcpkg.json') }}
           restore-keys: |
             vcpkg-${{ runner.os }}-ba33ef1a-
       - name: Install the system libraries the artifact needs
+        # Same subset manifest as the artifact build, so the smoke links against
+        # the same headers and import libraries the artifact was built with.
         shell: pwsh
+        working-directory: .github/skia
         run: |
-          & third_party/vcpkg/vcpkg.exe install freetype harfbuzz icu libpng zlib expat `
-            --triplet x64-windows --clean-after-build
+          & "${{ github.workspace }}/third_party/vcpkg/vcpkg.exe" install `
+            --triplet x64-windows --clean-after-build `
+            --x-install-root="${{ github.workspace }}/third_party/vcpkg/installed"
           if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed with exit code $LASTEXITCODE" }
       - name: Download the published artifact
         shell: bash
@@ -353,7 +446,16 @@ jobs:
           ARTIFACT: ${{ matrix.artifact }}
         run: |
           mkdir -p dist third_party/skia-artifacts
-          gh release download "$TAG" -p "${ARTIFACT}.zip" -D dist
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            gh run download "${GITHUB_RUN_ID}" -n "${ARTIFACT}" -D dist
+          else
+            gh release download "$TAG" -p "${ARTIFACT}.zip" -D dist
+          fi
+          if [ ! -f "dist/${ARTIFACT}.zip" ]; then
+            found=$(find dist -name "${ARTIFACT}.zip" -print -quit)
+            if [ -n "$found" ]; then mv "$found" "dist/${ARTIFACT}.zip"; fi
+          fi
+          test -f "dist/${ARTIFACT}.zip" || { echo "no ${ARTIFACT}.zip in this run"; exit 1; }
           python - "dist/${ARTIFACT}.zip" "third_party/skia-artifacts/${ARTIFACT}" <<'PY'
           import pathlib
           import sys
