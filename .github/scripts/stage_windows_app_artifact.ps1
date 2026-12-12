@@ -1,7 +1,8 @@
-# .github/scripts/stage_fontdraft_artifact.ps1
+# .github/scripts/stage_windows_app_artifact.ps1
 #
-# Stage the FontDraft Windows artifact and prove it can start on a clean
-# machine. The first artifact shipped only the exe, the WebView2 loader and
+# Stage a Windows app artifact and prove it can start on a clean machine.
+# Written for FontDraft, parameterised in E0.9 so the host uses the same
+# import-table walk instead of a second copy that drifts. The first artifact shipped only the exe, the WebView2 loader and
 # ui/, so the owner got "libsodium.dll was not found" and then "sqlite3.dll
 # was not found": the imports, not the file list, decide what travels.
 #
@@ -12,19 +13,23 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][string]$BuildDir,
-  [Parameter(Mandatory)][string]$StageDir
+  [Parameter(Mandatory)][string]$StageDir,
+  # Which app to stage, relative to the build directory. Defaults keep the
+  # original FontDraft call sites working unchanged.
+  [string]$AppDir = 'apps/fontdraft',
+  [string]$ExeName = 'fontdraft.exe'
 )
 
 $ErrorActionPreference = 'Stop'
 
-$appDir = Join-Path $BuildDir 'apps/fontdraft'
-$exe = Join-Path $appDir 'fontdraft.exe'
+$appDir = Join-Path $BuildDir $AppDir
+$exe = Join-Path $appDir $ExeName
 if (-not (Test-Path $exe)) { throw "missing $exe" }
 
 if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
 New-Item -ItemType Directory -Path $StageDir | Out-Null
 
-Copy-Item $exe (Join-Path $StageDir 'fontdraft.exe')
+Copy-Item $exe (Join-Path $StageDir $ExeName)
 Copy-Item (Join-Path $appDir 'WebView2Loader.dll') (Join-Path $StageDir 'WebView2Loader.dll')
 Copy-Item (Join-Path $appDir 'ui') (Join-Path $StageDir 'ui') -Recurse
 
@@ -70,10 +75,14 @@ $roots += $appDir
 # Windows system DLLs the exe may name without them travelling with it. The
 # list is the owner's, not a list of the non-system DLLs we happen to know
 # about: a dependency added later is then caught instead of forgotten.
+# dbghelp.dll is here because the host writes minidumps through it. It is a
+# System32 DLL: it travels with Windows, never with the app. A copy sitting
+# beside the exe would be a DLL-hijack target, which is the exact class of
+# mistake this script exists to catch.
 $system = @(
-  'advapi32.dll', 'bcrypt.dll', 'crypt32.dll', 'dwmapi.dll', 'gdi32.dll',
-  'kernel32.dll', 'ole32.dll', 'shell32.dll', 'user32.dll', 'winhttp.dll',
-  'wintrust.dll'
+  'advapi32.dll', 'bcrypt.dll', 'crypt32.dll', 'dbghelp.dll', 'dwmapi.dll',
+  'gdi32.dll', 'kernel32.dll', 'ole32.dll', 'shell32.dll', 'user32.dll',
+  'winhttp.dll', 'wintrust.dll'
 )
 
 $imports = (& dumpbin /dependents $exe) |
@@ -102,7 +111,7 @@ foreach ($name in $imports) {
 foreach ($name in $staged) { Write-Host "staged $name" }
 Write-Host "imports: $($imports -join ', ')"
 if ($missing.Count -gt 0) {
-  throw ("fontdraft.exe imports DLLs that are not in the artifact: " + ($missing -join ', '))
+  throw ("$ExeName imports DLLs that are not in the artifact: " + ($missing -join ', '))
 }
 
 Write-Host "artifact contents:"

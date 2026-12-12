@@ -10,6 +10,7 @@ add_executable(qassimz-host WIN32
   src/document_open.cpp
   src/document_router.cpp
   src/protocol_url.cpp
+  src/selftest.cpp
   src/single_instance_handoff.cpp
   qassimz-host.manifest
   qassimz-host.rc

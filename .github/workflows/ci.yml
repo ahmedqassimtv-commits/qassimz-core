@@ -207,7 +207,7 @@ jobs:
       - name: Stage and verify the FontDraft artifact
         if: matrix.preset == 'windows-msvc-release'
         run: |
-          & .github/scripts/stage_fontdraft_artifact.ps1 `
+          & .github/scripts/stage_windows_app_artifact.ps1 `
             -BuildDir out/build/windows-msvc-release `
             -StageDir out/build/windows-msvc-release/fontdraft-artifact
 
@@ -217,6 +217,34 @@ jobs:
         with:
           name: fontdraft-windows-x64
           path: out/build/windows-msvc-release/fontdraft-artifact/
+          if-no-files-found: error
+
+      # E0.9: the host, for the manual checks in docs/DEFENDER_SMOKE_PLAN.md.
+      # This leg already builds it, so this stages and uploads and does nothing
+      # else. The self-test must be run on the same binary whose CI run is
+      # being cited, so the artifact comes from the leg that runs the gates.
+      # Release only. A debug build links the debug CRT (/MDd is CMake's
+      # default for a Debug configuration and nothing here overrides it), so a
+      # debug artifact either needs the Visual Studio debug CRT installed on
+      # the owner's machine or has to ship `debug_nonredist` DLLs, which are
+      # not redistributable and this repository is public. Neither is a thing
+      # to put in an artifact the owner is asked to double-click. The manual
+      # check runs the shipped configuration anyway.
+      - name: Stage and verify the host artifact
+        if: matrix.preset == 'windows-msvc-release'
+        run: |
+          & .github/scripts/stage_windows_app_artifact.ps1 `
+            -BuildDir out/build/windows-msvc-release `
+            -AppDir 'apps/qassimz-host' `
+            -ExeName 'qassimz-host.exe' `
+            -StageDir out/build/windows-msvc-release/qassimz-host-artifact
+
+      - name: Upload host (windows-x64 release)
+        if: matrix.preset == 'windows-msvc-release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qassimz-host-release
+          path: out/build/windows-msvc-release/qassimz-host-artifact/
           if-no-files-found: error
 
   # D-04: build the configuration that ships, and prove it
