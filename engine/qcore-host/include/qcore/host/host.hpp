@@ -37,6 +37,17 @@
 #include "qcore/host/window.hpp"
 #include "qcore/result.hpp"
 
+// Forward declarations that have to sit at global scope. A nested-namespace
+// definition written inside namespace qcore::host, `namespace qcore::storage {
+// ... }`, does not mean qcore::storage: it declares qcore::host::qcore::storage
+// and introduces a namespace called qcore inside qcore::host, after which every
+// `qcore::result<...>` later in this header resolves to the nested one and finds
+// no result in it. So the storage connection database() lends the app layer is
+// declared here, and the header still stays free of the storage headers.
+namespace qcore::storage {
+class database;
+}  // namespace qcore::storage
+
 namespace qcore::host {
 
 // Process exit codes (§5.8, fixed at implementation; plan §10 Q6) — the
@@ -286,12 +297,10 @@ struct host_worker_status {
 // definition lives in storage_runtime.hpp and host.cpp owns the
 // unique_ptr<storage_runtime> (host's destructor is out-of-line).
 class storage_runtime;
-// The same treatment for the connection database() lends the app
-// layer: host.hpp stays free of the storage headers, and a caller that
-// uses the connection includes qcore/storage/database.hpp itself.
-namespace qcore::storage {
-class database;
-}  // namespace qcore::storage
+// The connection database() lends the app layer is forward-declared at global
+// scope above this namespace, for the reason stated there. host.hpp stays free
+// of the storage headers; a caller that uses the connection includes
+// qcore/storage/database.hpp itself.
 // Same pattern for the worker supervisor (worker_supervisor.hpp).
 class worker_supervisor;
 
