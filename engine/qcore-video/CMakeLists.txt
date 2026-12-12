@@ -24,7 +24,12 @@ target_include_directories(qcore-video PUBLIC
 
 qassimz_configure_target(qcore-video)
 
-target_link_libraries(qcore-video PUBLIC qcore-base qcore-media)
+find_package(Threads REQUIRED)
+
+# The pool's state is guarded by one lock (E0.6): the release path runs on
+# whichever thread drops the last holder, so the pool synchronises itself and
+# needs the platform thread library.
+target_link_libraries(qcore-video PUBLIC qcore-base qcore-media PRIVATE Threads::Threads)
 
 # --- Tests -------------------------------------------------------------------
 if(QASSIMZ_BUILD_TESTS)
@@ -35,10 +40,12 @@ if(QASSIMZ_BUILD_TESTS)
     tests/test_video_cache.cpp
     tests/test_video_frame.cpp
     tests/test_video_pool.cpp
+    tests/test_video_pool_threads.cpp
     tests/test_video_scheduler.cpp
   )
   target_link_libraries(qcore-video-tests PRIVATE
     qcore-video
+    Threads::Threads
     GTest::gtest
     GTest::gtest_main
   )

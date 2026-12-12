@@ -66,7 +66,8 @@ jobs:
   build-test:
     name: build+test (${{ matrix.preset }})
     runs-on: windows-2025
-    timeout-minutes: 30
+    # 30 -> 50: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -155,13 +156,33 @@ jobs:
         # without this every PR fails with "cannot compute a merge base
         # in a shallow clone". Do not remove it as redundant.
         run: |
+          # Both fetches below are network calls to origin. A hosted runner
+          # that misses DNS once ("Could not resolve host: github.com") must
+          # not fail this leg, so the transport is retried: three attempts,
+          # ten seconds apart. The retry covers the fetch only. After three
+          # attempts the step still exits non-zero and names the fetch as the
+          # cause, so an unreachable base is never reported as a counts
+          # problem - and the count gate itself is never retried.
+          fetch_with_retry() {
+            local what="$1"
+            shift
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                echo "::warning::${what} failed (attempt ${attempt} of 3); retrying in 10s"
+                sleep 10
+              fi
+            done
+            echo "::error::${what} failed after 3 attempts; this is the git fetch to origin, not the test counts - the base comparison cannot run without history"
+            return 1
+          }
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            git fetch --no-tags --unshallow origin || {
-              echo "::error::unshallow failed; the base comparison cannot run without history"
-              exit 1
-            }
+            fetch_with_retry "unshallow of origin" git fetch --no-tags --unshallow origin || exit 1
           fi
-          git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
+          fetch_with_retry "fetch of PR base ${{ github.event.pull_request.base.sha }}" git fetch --no-tags origin ${{ github.event.pull_request.base.sha }} || exit 1
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         if: matrix.run-tests
         env:
@@ -298,13 +319,15 @@ jobs:
   build-test-linux:
     name: build+test-linux (${{ matrix.preset }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 20 -> 35: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
           - preset: linux-gcc-debug
           - preset: linux-gcc-asan
+          - preset: linux-gcc-tsan
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -386,13 +409,33 @@ jobs:
         # without this every PR fails with "cannot compute a merge base
         # in a shallow clone". Do not remove it as redundant.
         run: |
+          # Both fetches below are network calls to origin. A hosted runner
+          # that misses DNS once ("Could not resolve host: github.com") must
+          # not fail this leg, so the transport is retried: three attempts,
+          # ten seconds apart. The retry covers the fetch only. After three
+          # attempts the step still exits non-zero and names the fetch as the
+          # cause, so an unreachable base is never reported as a counts
+          # problem - and the count gate itself is never retried.
+          fetch_with_retry() {
+            local what="$1"
+            shift
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                echo "::warning::${what} failed (attempt ${attempt} of 3); retrying in 10s"
+                sleep 10
+              fi
+            done
+            echo "::error::${what} failed after 3 attempts; this is the git fetch to origin, not the test counts - the base comparison cannot run without history"
+            return 1
+          }
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            git fetch --no-tags --unshallow origin || {
-              echo "::error::unshallow failed; the base comparison cannot run without history"
-              exit 1
-            }
+            fetch_with_retry "unshallow of origin" git fetch --no-tags --unshallow origin || exit 1
           fi
-          git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
+          fetch_with_retry "fetch of PR base ${{ github.event.pull_request.base.sha }}" git fetch --no-tags origin ${{ github.event.pull_request.base.sha }} || exit 1
       - name: GTEST_SKIP gate (${{ matrix.preset }})
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
@@ -414,7 +457,8 @@ jobs:
   static-analysis-tidy:
     name: static-analysis (clang-tidy shard ${{ matrix.shard }})
     runs-on: windows-2025
-    timeout-minutes: 25
+    # 25 -> 40: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -554,7 +598,8 @@ jobs:
   static-analysis-analyze:
     name: static-analysis (MSVC /analyze)
     runs-on: windows-2025
-    timeout-minutes: 25
+    # 25 -> 40: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 40
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -647,13 +692,33 @@ jobs:
         # without this every PR fails with "cannot compute a merge base
         # in a shallow clone". Do not remove it as redundant.
         run: |
+          # Both fetches below are network calls to origin. A hosted runner
+          # that misses DNS once ("Could not resolve host: github.com") must
+          # not fail this leg, so the transport is retried: three attempts,
+          # ten seconds apart. The retry covers the fetch only. After three
+          # attempts the step still exits non-zero and names the fetch as the
+          # cause, so an unreachable base is never reported as a counts
+          # problem - and the count gate itself is never retried.
+          fetch_with_retry() {
+            local what="$1"
+            shift
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                echo "::warning::${what} failed (attempt ${attempt} of 3); retrying in 10s"
+                sleep 10
+              fi
+            done
+            echo "::error::${what} failed after 3 attempts; this is the git fetch to origin, not the test counts - the base comparison cannot run without history"
+            return 1
+          }
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            git fetch --no-tags --unshallow origin || {
-              echo "::error::unshallow failed; the base comparison cannot run without history"
-              exit 1
-            }
+            fetch_with_retry "unshallow of origin" git fetch --no-tags --unshallow origin || exit 1
           fi
-          git fetch --no-tags origin ${{ github.event.pull_request.base.sha }}
+          fetch_with_retry "fetch of PR base ${{ github.event.pull_request.base.sha }}" git fetch --no-tags origin ${{ github.event.pull_request.base.sha }} || exit 1
       - name: GTEST_SKIP gate (analyzed build)
         env:
           EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
@@ -671,7 +736,8 @@ jobs:
     # The dump, report, PDB and manifest are uploaded as an artifact.
     name: crash-test (release, no ASan)
     runs-on: windows-2025
-    timeout-minutes: 20
+    # 20 -> 30: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 30
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -766,7 +832,8 @@ jobs:
   unsigned-worker-debug:
     name: unsigned-worker override (windows-msvc-debug)
     runs-on: windows-2025
-    timeout-minutes: 25
+    # 25 -> 40: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 40
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

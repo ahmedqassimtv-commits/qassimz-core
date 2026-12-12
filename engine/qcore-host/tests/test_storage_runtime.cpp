@@ -45,6 +45,7 @@
 namespace {
 
 using qcore::host::host_migrations;
+using qcore::host::kHostSchemaVersion;
 using qcore::host::storage_runtime;
 using qcore::host::storage_runtime_options;
 namespace errors = qcore::storage::errors;
@@ -105,7 +106,7 @@ class StorageRuntimeTest : public ::testing::Test {
   }
 
   std::unique_ptr<storage_runtime> open_default() {
-    auto opened = open_runtime(host_migrations(), 1);
+    auto opened = open_runtime(host_migrations(), kHostSchemaVersion);
     EXPECT_TRUE(opened.has_value()) << opened.error().to_string();
     return std::move(opened).take_value();
   }
@@ -121,7 +122,7 @@ TEST_F(StorageRuntimeTest, CorruptDatabaseFailsClosedAndWritesNothing) {
   const std::string garbage = "this is not a sqlite database";
   write_file(root_ / "qassimz.db", garbage);
 
-  auto opened = open_runtime(host_migrations(), 1);
+  auto opened = open_runtime(host_migrations(), kHostSchemaVersion);
   ASSERT_FALSE(opened.has_value());
   EXPECT_TRUE(opened.error().code == errors::kStorageCorruptionDetected ||
               opened.error().code == errors::kStorageDatabaseError)
@@ -145,7 +146,7 @@ TEST_F(StorageRuntimeTest, UnusableRootFailsWithPath) {
   storage_runtime_options options;
   options.root = blocker / "data";
   options.migrations = host_migrations();
-  options.max_schema_version = 1;
+  options.max_schema_version = kHostSchemaVersion;
 
   auto opened = storage_runtime::open(options);
   ASSERT_FALSE(opened.has_value());
@@ -166,7 +167,7 @@ TEST_F(StorageRuntimeTest, LockedByAnotherProcessFails) {
   auto held = qcore::storage::instance_lock::acquire(root_ / "instance.lock");
   ASSERT_TRUE(held.has_value()) << held.error().to_string();
 
-  auto opened = open_runtime(host_migrations(), 1);
+  auto opened = open_runtime(host_migrations(), kHostSchemaVersion);
   ASSERT_FALSE(opened.has_value());
   EXPECT_EQ(opened.error().code, errors::kStorageAlreadyRunning);
   EXPECT_TRUE(opened.error().category == "qcore.host.storage" ||
@@ -192,17 +193,17 @@ TEST_F(StorageRuntimeTest, MigrationFailureRollsBackAndRefuses) {
     ASSERT_TRUE(runtime->shutdown().has_value());
   }
 
-  std::vector<qcore::storage::migration> with_bad_v2 = host_migrations();
-  with_bad_v2.push_back(
-      qcore::storage::migration{2, {"THIS IS NOT VALID SQL"}});
-  auto refused = open_runtime(with_bad_v2, 2);
+  std::vector<qcore::storage::migration> with_bad_next = host_migrations();
+  with_bad_next.push_back(qcore::storage::migration{
+      kHostSchemaVersion + 1, {"THIS IS NOT VALID SQL"}});
+  auto refused = open_runtime(with_bad_next, kHostSchemaVersion + 1);
   ASSERT_FALSE(refused.has_value());
   EXPECT_EQ(refused.error().code, errors::kStorageMigrationFailed);
 
-  auto runtime = open_runtime(host_migrations(), 2);
+  auto runtime = open_runtime(host_migrations(), kHostSchemaVersion);
   ASSERT_TRUE(runtime.has_value()) << runtime.error().to_string();
   auto reopened = std::move(runtime).take_value();
-  EXPECT_EQ(reopened->database().schema_version(), 1u);
+  EXPECT_EQ(reopened->database().schema_version(), kHostSchemaVersion);
   auto query = reopened->database().prepare(
       "SELECT value FROM host_meta WHERE key = ?");
   ASSERT_TRUE(query.has_value()) << query.error().to_string();
@@ -216,6 +217,56 @@ TEST_F(StorageRuntimeTest, MigrationFailureRollsBackAndRefuses) {
   EXPECT_TRUE(notes_contain(reopened->state().degraded_notes, "migration"));
 }
 
+// Catches: the v1 -> v2 upgrade being a reset, losing the start
+// bookkeeping a v1 install already has, or re-running on every start.
+// A v1 database opens at v1, the next start migrates it in place, and a
+// third start is a no-op at v2.
+TEST_F(StorageRuntimeTest, MigrationFromVersionOneUpgradesInPlace) {
+  // Build a database exactly as a v1 install left it: the v1 step alone.
+  {
+    const std::vector<qcore::storage::migration> all = host_migrations();
+    ASSERT_FALSE(all.empty());
+    const std::vector<qcore::storage::migration> v1_only{all.front()};
+    auto opened = open_runtime(v1_only, 1);
+    ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+    auto runtime = std::move(opened).take_value();
+    EXPECT_EQ(runtime->database().schema_version(), 1u);
+    ASSERT_TRUE(runtime->record_start().has_value());
+    ASSERT_TRUE(runtime->shutdown().has_value());
+  }
+  // The next start migrates it forward, and host_meta keeps its data.
+  {
+    auto opened = open_runtime(host_migrations(), kHostSchemaVersion);
+    ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+    auto runtime = std::move(opened).take_value();
+    EXPECT_EQ(runtime->database().schema_version(), kHostSchemaVersion);
+    auto query = runtime->database().prepare(
+        "SELECT value FROM host_meta WHERE key = ?");
+    ASSERT_TRUE(query.has_value()) << query.error().to_string();
+    auto stmt = std::move(query).take_value();
+    ASSERT_TRUE(stmt.bind_text(1, "start_count").has_value());
+    const auto row = stmt.step();
+    ASSERT_TRUE(row.has_value() && row.value());
+    EXPECT_EQ(stmt.column_text(0), "1");
+    auto table =
+        runtime->database().prepare("SELECT COUNT(*) FROM recent_projects");
+    ASSERT_TRUE(table.has_value()) << table.error().to_string();
+    auto count = std::move(table).take_value();
+    const auto counted = count.step();
+    ASSERT_TRUE(counted.has_value() && counted.value());
+    EXPECT_EQ(count.column_int64(0), 0);
+    ASSERT_TRUE(runtime->shutdown().has_value());
+  }
+  // A third start is a no-op: still v2, and no migration was reported.
+  {
+    auto opened = open_runtime(host_migrations(), kHostSchemaVersion);
+    ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+    auto runtime = std::move(opened).take_value();
+    EXPECT_EQ(runtime->database().schema_version(), kHostSchemaVersion);
+    EXPECT_FALSE(notes_contain(runtime->state().degraded_notes, "migration"));
+  }
+}
+
 // Catches: a second instance double-opening live state. The
 // second open refuses; the first runtime is undisturbed and still
 // records its clean shutdown.
@@ -223,7 +274,7 @@ TEST_F(StorageRuntimeTest, SecondInstanceNoDoubleOpen) {
   auto first = open_default();
   ASSERT_TRUE(first != nullptr);
 
-  auto second = open_runtime(host_migrations(), 1);
+  auto second = open_runtime(host_migrations(), kHostSchemaVersion);
   ASSERT_FALSE(second.has_value());
   EXPECT_EQ(second.error().code, errors::kStorageAlreadyRunning);
 

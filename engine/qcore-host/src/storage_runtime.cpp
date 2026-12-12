@@ -183,12 +183,10 @@ class guard_revocation_store final
 
 }  // namespace
 
-std::vector<qcore::storage::migration> host_migrations() {
-  return {qcore::storage::migration{
-      1,
-      {"CREATE TABLE host_meta (key TEXT PRIMARY KEY, value TEXT NOT "
-       "NULL)"}}};
-}
+// host_migrations() is defined in host_schema.cpp: the schema SQL lives
+// in a portable translation unit so the same statements that ship can
+// build a database in a test on any platform (this file is Windows-only
+// through its security and Win32 dependencies).
 
 storage_runtime::storage_runtime(
     qcore::storage::instance_lock lock,

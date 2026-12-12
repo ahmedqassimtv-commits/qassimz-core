@@ -5,6 +5,7 @@
 add_library(qcore-host STATIC
   src/activation.cpp
   src/host.cpp
+  src/host_schema.cpp
   src/storage_runtime.cpp
   src/worker_supervisor.cpp
   src/window.cpp
