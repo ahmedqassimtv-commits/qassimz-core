@@ -136,7 +136,9 @@ void scan_strings(std::span<const std::uint8_t> image,
     }
     const std::string text(image.begin() + static_cast<std::ptrdiff_t>(start),
                            image.begin() + static_cast<std::ptrdiff_t>(cursor));
-    if (text.size() > 5U && text.compare(text.size() - 5U, 5U, " Suite") == 0 &&
+    // " Suite" is six characters, so the suffix starts at size() - 6 and the
+    // text has to be longer than the suffix for the name before it to exist.
+    if (text.size() > 6U && text.compare(text.size() - 6U, 6U, " Suite") == 0 &&
         suites.size() < kMaxNamedSuites) {
       suites.insert(text);
     }

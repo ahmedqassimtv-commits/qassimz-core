@@ -155,6 +155,7 @@
 | REG-222 | 2026-12-12 | PR (pending, `fix/long-timeline-and-byte-order`) | interchange | `frames_to_ticks` returns `result<int64_t>` and delegates to qcore-media instead of overflowing silently; 10 call sites in the xmeml reader and 6 in the OTIO/EDL reader updated; 1 portable test, counts +1. |
 | REG-223 | 2026-12-12 | PR (pending, `fix/long-timeline-and-byte-order`) | image | tiff16 samples follow the file's declared little-endian order: the writer swaps them out and the reader back, so a conforming reader sees 32,108 rather than 27,773; 1 portable test, counts +1. |
 | REG-224 | 2026-12-12 | PR (pending, `fix/long-timeline-and-byte-order`) | fonts | `is_safe_relative` treats the backslash as a separator, so a Windows traversal is refused before the filesystem is touched; 1 portable test, counts +1. |
+| REG-225 | 2026-12-12 | PR (pending, `fix/long-timeline-and-byte-order`) | plugin | the " Suite" suffix comparison is six characters, so suite names are recorded again, and a version node cut off by the end of the blob no longer takes a subspan past it; 2 portable tests, counts +2. |
 | REG-227 | 2026-12-12 | PR (`fix/ci-vcpkg-cache`) | ci | `prod-worker` restores the vcpkg binary cache: it was the only job that builds through vcpkg without the restore step, so every matrix rebuilt FFmpeg and the other ports from source in that job. Counts unchanged. |
 | REG-229 | 2026-12-12 | PR (`feat/e0.9-manual-checks`) | host | E0.9: the host can perform the GAP-02 settings save headlessly (`--selftest-settings-saves[=N]`, default 20, no window, no host, no bridge) inside a throwaway directory it creates and deletes, never the real settings file, and CI publishes the host it built (`qassimz-host-release`) through the import-table staging script the FontDraft artifact already used, release only because a debug artifact would need the non-redistributable debug CRT; 7 portable tests; counts 1188/1650/1648 to 1195/1657/1655. **A diagnostic, not a feature: to be removed or gated before shipping.** |
 ---
@@ -2122,6 +2123,18 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Constants**: none; the separator set is the platform's, not a tunable.
 - **Verification**: local GCC build; the new test and the 23 other fonts tests pass. CI has not run on this change.
 - **Revert**: revert the commit range; the check goes back to `/` only.
+
+### REG-225 · plugin: the suite-name suffix, and a version node cut off by the blob
+
+- **Date**: 2026-12-12.
+- **PR/commit**: PR (pending, branch `fix/long-timeline-and-byte-order`), based on `main` at `fe88cb2`.
+- **What changed**: `engine/qcore-plugin/src/aex/module.cpp`: the suffix comparison is `text.compare(text.size() - 6U, 6U, " Suite")` behind `text.size() > 6U`, so a name that ends in the six-character literal is recorded. `engine/qcore-plugin/src/aex/pe_image.cpp`: after `cursor = align4(cursor + 2U)` the cursor is clamped to `blob.size()`, so the value `subspan` can never start past the buffer. Tests: `AexDescribe.RecordsASuiteNameThatEndsInTheSixCharacterSuffix`, `AexPe.AVersionNodeCutOffByTheEndOfTheBlobReadsNoValue`.
+- **Why**: the comparison asked for 5 characters against a 6-character literal, so `compare` returned 51, the condition was never true and `named_suites` was always empty - measured. In the version reader, `end` is clamped to the node's limit but the cursor is not: on a 100-byte blob whose node sits at offset 92 with a declared length of 200, the cursor reaches 104, `subspan(104)` wraps to a size of 18446744073709551612 and the following `read_u16` reads past the buffer. Measured under AddressSanitizer without the clamp: "heap-buffer-overflow ... in read_u16". The value read itself was already bounded by `read_u16`, so the overrun came from the offset, not from `value_length`.
+- **Files**: `engine/qcore-plugin/src/aex/module.cpp`, `engine/qcore-plugin/src/aex/pe_image.cpp`, `engine/qcore-plugin/tests/test_aex_describe.cpp`, `engine/qcore-plugin/tests/test_aex_pe.cpp`, `.github/scripts/expected_counts.json`, this register.
+- **Constants**: the suffix is six characters; the clamp is to `blob.size()`. A truncated node now parses with an empty value rather than no entry.
+- **Verification**: local GCC build with `-fsanitize=address`; the 21 aex tests pass, and the new version-node test fails with an ASan heap-buffer-overflow when the clamp is removed. CI has not run on this change.
+- **Not in this patch**: the `frame_pool` release/acquire data race in `engine/qcore-video/src/pool.cpp` and `qcore::json::value::as_integer` accepting values above 2^53 in `engine/qcore-json/src/json.cpp`. Both were confirmed in the same audit and both need their own decision - the pool needs a synchronisation design (mutex, atomics or a lock-free free list) and `as_integer` needs a contract decision that reaches every caller - so neither is touched here and nothing in this patch should be read as fixing them.
+- **Revert**: revert the commit range; the comparison returns to five characters and the clamp goes away.
 
 
 ### REG-227 · ci: prod-worker restores the vcpkg binary cache
