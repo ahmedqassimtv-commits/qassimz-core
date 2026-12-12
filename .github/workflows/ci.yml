@@ -854,8 +854,13 @@ jobs:
   unsigned-worker-debug:
     name: unsigned-worker override (windows-msvc-debug)
     runs-on: windows-2025
-    # 25 -> 40: the vcpkg install for the post-#188 dependency set is why this budget moved
-    timeout-minutes: 40
+    # 25 -> 40 -> 45: the vcpkg install for the post-#188 dependency set moved this
+    # budget the first time, and a manifest change is why it moved again. It pays the
+    # same cold Configure as build-test and the tidy shards: 26m58s on the E0.8 head
+    # against a 40-minute budget, which is 1.48x and just under the 1.5x line the
+    # other four sit on, so the next dependency change takes it out rather than up.
+    # 45 keeps it on the same footing without over-provisioning a 27-minute job.
+    timeout-minutes: 45
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
