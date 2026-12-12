@@ -147,6 +147,14 @@ parse_iso8601_utc(std::string_view text) noexcept;
 // and the validation error is returned. Returns std::nullopt when no
 // record file is present; files that do not match the record pattern
 // are ignored and left in place.
+//
+// A record that cannot be READ is the exception: it is left in place, the
+// reading code's message is logged beside the error code, and the read error
+// is returned, so the next poll tick tries again. Deleting it would turn a
+// transient failure - another process holding the file open for a moment -
+// into a lost request. sweep_activation_dir still deletes anything older than
+// kActivationMaxAge, so a permanently unreadable record is swept rather than
+// retried forever.
 [[nodiscard]] result<std::optional<activation_request>> take_record(
     const std::filesystem::path& root,
     std::chrono::system_clock::time_point now);
