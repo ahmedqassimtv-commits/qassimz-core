@@ -150,7 +150,47 @@
 | REG-217 | 2026-12-11 | PR (`feat/timeline-evaluation`) | interchange | pure deterministic `evaluate_timeline()` in `engine/qcore-interchange` (O(T+C) time, O(A) space, single vector allocation, half-open boundaries, skips zero/negative-length clips, stable overlapping track order); added optional `track::id` (`std::string`, default empty) at end of `struct track` without changing tick representation or serialization; model carries no clip speed/retime field so none was invented; 12 portable unit/boundary/property tests in `InterchangeEvaluator`; counts 1172/1631/1629 to 1184/1643/1641. |
 | REG-218 | 2026-12-11 | PR (`feat/ffmpeg-dependency`) | codec | ORDER: FFmpeg as a pinned vcpkg dependency with the GPL feature the owner chose, and `qcore-codec`, the Windows codec module that links it; no manual download step. Counts: Windows +3, Linux unchanged. |
 | REG-219 | 2026-12-12 | PR (`fix/startup-degradation`) | host | A WebView2 startup failure degrades instead of exiting: `lifecycle_state::degraded`, `on_startup_failed` records the verdict and keeps the loop running, a native start screen in the host window, `host::startup_status_snapshot()`; the startup deadline becomes one constant (`kDefaultStartupDeadline`, 120 s) shared by host and adapter options, sized from the measured 4 s-26.4 s cold-start spread; tests require running-or-degraded and the degradation path is proven deliberately. Counts unchanged. |
+| REG-227 | 2026-12-12 | PR (`fix/ci-vcpkg-cache`) | ci | `prod-worker` restores the vcpkg binary cache: it was the only job that builds through vcpkg without the restore step, so every matrix rebuilt FFmpeg and the other ports from source in that job. Counts unchanged. |
 ---
+
+## 1.5 Phase map: E0-E5, then M1-M6, and the E0 queue
+
+**Two tracks, in order, and nothing mixes them** (owner directive, 2026-12-12 03:44):
+
+- Track 1, E0 through E5: closing the engine.
+- Track 2, M1 through M6: building Movie Draft.
+
+Track 2 does not start until track 1 closes, and no phase carries work from both.
+
+**macOS is deferred out of v1** (owner decision, 2026-12-12 04:10). Windows only until the engine and Movie Draft actually work, produce and export; the macOS question reopens after that. In the plan above that means:
+
+- Metal is out of E3. The RHI is D3D12 only.
+- CoreAudio is out of E2. E2 closes on 4K at 60 with synchronised audio on Windows.
+- VideoToolbox is out of the E5 export path.
+- M6 final tuning is Windows only.
+- Module boundaries stay platform-neutral: no platform code inside the engine or the UI, and the header-hygiene gate stays. The door stays open at no cost now, which is the point of doing it this way.
+- The two Linux CI legs stay. They are not a target and nothing ships from them; they exist to catch platform code leaking into the engine before it reaches Windows. Linux in the matrix is not a shipping target and must not be read as one.
+
+
+**E0 queue, in order, with the register id each step lands under:**
+
+| Step | Work | Register |
+|---|---|---|
+| E0.1 | prod-worker restores the vcpkg binary cache (this PR) | REG-227 |
+| E0.2 | PR #189: a WebView2 startup failure degrades instead of closing the app | REG-219 |
+| E0.3 | PR #187: I420, NV12 and UYVY pixel formats | REG-220 |
+| E0.4 | the five-commit correctness series | REG-221 to REG-225 |
+| E0.5 | PR #188: the Phase 1.5 build foundation | REG-228 |
+| E0.6 | the frame_pool race | assigned at its PR |
+| E0.7 | home.list_recent | REG-226 |
+| E0.8 | build FFmpeg statically for the worker (it is a shared build today: vcpkg x64-windows with --disable-static --enable-shared), and record the decision | assigned at its PR |
+
+E0.6 is the frame_pool race and nothing else: it was written as two pieces of work in an earlier draft and the owner corrected it. E0.6 and E0.8 carry no id yet; each takes one at its own PR.
+
+PR #187 and PR #188 still carry REG-219 on their branches from before this map. #187 becomes REG-220 and #188 becomes REG-228 when each rebases onto `main`; until then the numbers in the table are the ones the register will hold, not the ones those branches show.
+
+---
+
 
 ## 2. القيود
 
@@ -2016,3 +2056,14 @@
 - **Constants**: `kDefaultStartupDeadline` 120000 ms (was 20000, declared twice); zero still disables; teardown watchdog unchanged at 15 s. `kExitStartupFailure` and `kExitRuntimeMissing` now cover only `host::create()` failures; an async startup failure, including a missing Runtime, degrades instead of exiting.
 - **Verification**: `StalledStartupDegradesInsteadOfExiting` drives `stall_environment_for_test` at a 2 s deadline and asserts the degraded state, `elapsed_ms >= 1985`, the hop-naming message, a still-running host and a clean shutdown; the lifecycle table test covers every state pair including `degraded`; the nine startup waits accept running-or-degraded and still fail with the hop report when the host dies. Counts unchanged because no test is added - one is rewritten. The cost, stated rather than hidden: the Windows suites no longer prove the web surface actually came up, so a genuine "web never loads" regression reads as a degraded pass instead of a red. What keeps it honest is the 120 s deadline at 4.5x the worst measured start and the deliberate stall test above.
 - **Revert**: revert the merge commit; the deadline returns to 20 s in both headers, startup failure returns to `kExitStartupFailure`, and the test returns to asserting the exit code.
+
+### REG-227 · ci: prod-worker restores the vcpkg binary cache
+
+- **Date**: 2026-12-12.
+- **PR/commit**: PR (`fix/ci-vcpkg-cache`), branched from `main` at `a49ab8c`.
+- **What changed**: `.github/workflows/ci.yml`: the `prod-worker` job gains the `Restore vcpkg binary cache` step, identical to the one the other five vcpkg-building jobs carry (`actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9`, key `vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}`, same restore prefix), placed between `Bootstrap vcpkg` and `Configure (windows-msvc-release-prod)`. No other job, key, path or limit changes.
+- **Why**: `prod-worker` was the only job that configures and builds through vcpkg without restoring the binary cache, so its configure step rebuilt every port from source, FFmpeg included, on every matrix run. That is minutes of pure waste per run and part of why the job limit had to be raised to 45.
+- **Files**: `.github/workflows/ci.yml`, this register.
+- **Constants**: the cache key is the existing `vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}` with the existing restore prefix; no new secret, variable or timeout change.
+- **Verification**: the next `prod-worker` run is the proof: with a warm cache the restore replaces the source build, and the configure step no longer rebuilds FFmpeg. No source or test file changes, so the count gates are untouched at linux 1188, windows 1650, asan 1648.
+- **Revert**: revert the merge commit; the job goes back to building ports from source, which is slower but not incorrect.
