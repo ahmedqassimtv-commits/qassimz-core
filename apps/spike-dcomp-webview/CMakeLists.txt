@@ -32,6 +32,10 @@ add_custom_command(TARGET spike-dcomp-webview POST_BUILD
 )
 
 add_test(NAME spike-dcomp-webview COMMAND spike-dcomp-webview)
+# 120 s covers the spike's own bounds with room to spare: a 30 s navigation
+# budget, then the 4 s frame-measurement window, then teardown. The spike's
+# budget, not this timeout, is what reports a slow navigation, so a red run
+# says which of the two questions failed.
 set_tests_properties(spike-dcomp-webview PROPERTIES
   TIMEOUT 120
   RUN_SERIAL TRUE
