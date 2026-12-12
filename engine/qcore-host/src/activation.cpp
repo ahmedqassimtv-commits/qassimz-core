@@ -170,16 +170,28 @@ struct digit_field {
 #endif
 }
 
-void log_rejected_record(std::string_view file_name, int error_code) {
+void log_rejected_record(std::string_view file_name, int error_code,
+                         std::string_view detail) {
   // File name only: the claimed path inside a rejected record is never
   // logged, so a hostile record cannot write attacker-chosen text (or a
-  // misleading path) into the host log.
+  // misleading path) into the host log. `detail` is the reading code's own
+  // message ("cannot open activation record (sharing violation)"), never text
+  // taken from the record, which is why the read path may pass it and the
+  // validation paths do not.
   std::string message = "activation record rejected: ";
   message.append(file_name);
   message += " (error ";
   message += std::to_string(error_code);
+  if (!detail.empty()) {
+    message += ", ";
+    message.append(detail);
+  }
   message += ')';
   logging::logger::instance().warning(message, kLogSource);
+}
+
+void log_rejected_record(std::string_view file_name, int error_code) {
+  log_rejected_record(file_name, error_code, std::string_view{});
 }
 
 }  // namespace
@@ -642,8 +654,24 @@ result<std::optional<activation_request>> take_record(
   const std::filesystem::path path = candidates.value().front();
   const std::string name = file_name_utf8(path);
   auto bytes = read_record_file(path);
-  // The record is deleted before anything is returned, valid or not, so
-  // it can never be consumed twice.
+  if (!bytes.has_value()) {
+    // A record that could not be READ is left where it is, and the reading
+    // code's message goes into the log beside the code so the next occurrence
+    // names its site instead of saying "error 3". The failure is usually
+    // transient: another process holding the file open for a moment, a virus
+    // scanner reading a file it has just seen created, a backup agent. It used
+    // to be deleted here before the read was checked, which turned a moment of
+    // contention into a lost open request with nothing but a warning to show
+    // for it - the run that produced this comment lost a document.open that
+    // way. Leaving the file means the next poll tick (200 ms) tries again;
+    // sweep_activation_dir still deletes anything older than
+    // kActivationMaxAge, so a permanently unreadable record is swept rather
+    // than retried forever.
+    log_rejected_record(name, bytes.error().code, bytes.error().message);
+    return err(bytes.error());
+  }
+  // A record that WAS read is deleted before anything is returned, valid or
+  // not, so it can never be consumed twice.
   std::error_code ec;
   const bool removed = std::filesystem::remove(path, ec);
   if (!removed) {
@@ -654,10 +682,6 @@ result<std::optional<activation_request>> take_record(
     }
     // Another consumer took it first; there is nothing for us to open.
     return result<std::optional<activation_request>>::ok(std::nullopt);
-  }
-  if (!bytes.has_value()) {
-    log_rejected_record(name, bytes.error().code);
-    return err(bytes.error());
   }
   auto request = parse_activation_record(bytes.value(), now);
   if (!request.has_value()) {

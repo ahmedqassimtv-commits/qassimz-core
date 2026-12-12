@@ -1615,6 +1615,46 @@ TEST(ActivationHostWin32, PendingDocumentSurvivesReloadUntilAck) {
       << reply_after_ack;
 }
 
+// A record that cannot be read is left in place. Another process holding the
+// record open for a moment - a virus scanner reading a file it has just seen
+// created is the usual one - makes the read fail with a sharing violation, and
+// deleting the record on that failure turns a moment of contention into a lost
+// open request: the user double-clicks a document and nothing happens. The
+// record has to survive the failed poll and open on the next one.
+TEST(ActivationHostWin32, ARecordThatCannotBeReadSurvivesTheNextPoll) {
+  temp_root root;
+  const activation_request request = deliverable_request();
+  const auto written =
+      qcore::host::write_activation_record(root.path(), request);
+  ASSERT_TRUE(written.has_value()) << written.error().to_string();
+  const std::filesystem::path record = written.value();
+
+  // No sharing at all, which is what a scanner holds a new file with. The
+  // record read fails the same way it did in the run this test exists for.
+  const HANDLE holder =
+      ::CreateFileW(record.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, nullptr);
+  ASSERT_NE(holder, INVALID_HANDLE_VALUE)
+      << "could not hold the record open: " << GetLastError();
+
+  const auto blocked = qcore::host::take_record(root.path());
+  ASSERT_FALSE(blocked.has_value())
+      << "the read was expected to fail while the record is held open";
+  EXPECT_EQ(blocked.error().code, qcore::errors::kIoError)
+      << blocked.error().to_string();
+  ::CloseHandle(holder);
+  ASSERT_TRUE(std::filesystem::exists(record))
+      << "a record that could not be read was deleted, so the open request was "
+         "lost instead of retried";
+
+  const auto taken = qcore::host::take_record(root.path());
+  ASSERT_TRUE(taken.has_value()) << taken.error().to_string();
+  ASSERT_TRUE(taken.value().has_value())
+      << "the record was not consumed on the next poll";
+  EXPECT_EQ(taken.value()->path, request.path);
+  EXPECT_FALSE(std::filesystem::exists(record));
+}
+
 #endif  // defined(_WIN32)
 
 }  // namespace
