@@ -11,7 +11,14 @@
       "name": "webview2",
       "platform": "windows"
     },
-    "zlib"
+    "zlib",
+    {
+      "name": "ffmpeg",
+      "platform": "windows",
+      "features": [
+        "gpl"
+      ]
+    }
   ],
   "overrides": [
     {
