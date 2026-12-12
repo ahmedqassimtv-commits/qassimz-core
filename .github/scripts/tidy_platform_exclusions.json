@@ -1,5 +1,5 @@
 {
-  "description": "Explicit, documented platform-exclusion list for Windows clang-tidy (GATE-4). Every path listed here is gated behind CMake's NOT-WIN32 generator expression and cannot appear in the Windows compile_commands.json; each file is analyzed instead by .github/scripts/tidy_nonwindows.py on Linux.",
+  "description": "Explicit, documented exclusion list for Windows clang-tidy (GATE-4). Every path listed here is absent from the Windows compile_commands.json for one of two reasons, and each entry must say which. (1) The path is gated behind CMake's NOT-WIN32 generator expression; it is analyzed instead by .github/scripts/tidy_nonwindows.py on Linux. (2) The entry names in `option` an optional CMake feature that defaults to OFF, and the path is built only when that feature is turned on. tidy_shard.ps1 checks both kinds: a NOT-WIN32 entry must match a NOT-WIN32 genex in an engine/ or apps/ CMakeLists.txt, an option entry must name an option(... OFF) declared in the root CMakeLists.txt, and no entry may appear in the Windows compile_commands.json.",
   "exclusions": [
     {
       "path": "engine/qcore-security/src/authenticode_stub.cpp",
@@ -28,6 +28,11 @@
     {
       "path": "engine/qcore-storage/src/io_backend_posix.cpp",
       "reason": "POSIX I/O backend gated by NOT-WIN32 CMake genex; analyzed on Linux by tidy_nonwindows.py."
+    },
+    {
+      "path": "tests/skia_link_smoke.cpp",
+      "option": "QASSIMZ_WITH_SKIA",
+      "reason": "Skia link smoke. Compiled only when QASSIMZ_WITH_SKIA=ON: the root CMakeLists.txt adds tests/skia under that option, which defaults to OFF, so the Windows tidy configure never sees this TU. It is not a NOT-WIN32 genex source, so tidy_nonwindows.py does not analyze it either. It cannot be tidied in this gate because clang-tidy would need the pinned Skia artifacts imported into the tidy build. Its compile coverage comes from .github/workflows/build-skia.yml, which builds this TU standalone in every configuration."
     }
   ]
 }
