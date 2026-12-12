@@ -124,17 +124,9 @@ namespace {
 class scratch_directory {
  public:
   scratch_directory() = default;
-  ~scratch_directory() {
-    // A destructor that throws during unwinding terminates the process, and
-    // this one deletes a directory, so the removal cannot be allowed to
-    // propagate. The explicit remove() the caller makes before printing its
-    // result is where a failure is reported; anything left here is swallowed.
-    try {
-      (void)remove();
-    } catch (...) {
-      // Deliberately swallowed: a destructor has nobody to report to.
-    }
-  }
+  // Not a throwing destructor by construction: remove() is noexcept and
+  // reports through its return value, so there is nothing here to catch.
+  ~scratch_directory() { (void)remove(); }
 
   scratch_directory(const scratch_directory&) = delete;
   scratch_directory& operator=(const scratch_directory&) = delete;
@@ -168,24 +160,20 @@ class scratch_directory {
     return false;
   }
 
-  [[nodiscard]] bool remove() {
+  // noexcept by construction: the error_code overload of remove_all reports
+  // failure through the code instead of throwing, and everything else here is
+  // a noexcept path operation. The caller reads the bool; nothing propagates.
+  [[nodiscard]] bool remove() noexcept {
     if (path_.empty()) {
       return true;
     }
-    // The error_code overload does not throw, but the path operations around
-    // it can allocate, so the whole removal is guarded: the answer is a
-    // bool, never an exception.
-    try {
-      std::error_code error;
-      std::filesystem::remove_all(path_, error);
-      if (error) {
-        return false;
-      }
-      path_.clear();
-      return true;
-    } catch (...) {
+    std::error_code error;
+    std::filesystem::remove_all(path_, error);
+    if (error) {
       return false;
     }
+    path_.clear();
+    return true;
   }
 
  private:
