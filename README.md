@@ -125,7 +125,7 @@ Additional repository directories: `packages/qassimz_qdt` (Python QDT container 
 ## What Exists Today vs. Active Engineering Gaps
 
 - **Implemented & Tested:** Hardened Win32/WebView2 host, isolated IPC worker, durable SQLite/atomic storage, security primitives, 10 image/document readers, ICC v2/v4 color parsing (CPU float32), `qcore-doc` Undo/Redo, `fontdraft` foundation, and 18-check cross-platform CI.
-- **Not Yet Implemented (Next Milestones):** Real media codec decoders (the recommended pick is a dynamically linked LGPL FFmpeg behind `qcore-codec`, ORDER 65 §5.5; the owner decision is still pending, see [`docs/adr/ADR-001-codec-boundary.md`](docs/adr/ADR-001-codec-boundary.md); nothing is linked yet), playback clock/loop, WASAPI audio output, executable timeline & GPU execution (`qcore-gpu`), video muxing/export, native document save, updater service, and CMake `install()`/`export()` packaging.
+- **Not Yet Implemented (Next Milestones):** Real media codec decoders (an LGPL-only, dynamically linked FFmpeg behind `qcore-codec`, owner decision 2026-12-12 in [`docs/adr/ADR-001-codec-boundary.md`](docs/adr/ADR-001-codec-boundary.md); the dependency links today and the decode surface is the next item), playback clock/loop, WASAPI audio output, executable timeline & GPU execution (`qcore-gpu`), video muxing/export, native document save, updater service, and CMake `install()`/`export()` packaging.
 
 ---
 
@@ -163,3 +163,13 @@ Test counts are pinned in `.github/scripts/expected_counts.json` — that file, 
 5. **No suppressions:** `/wd`, `#pragma warning(disable)`, `NOLINT`, `GTEST_SKIP`, `DISABLED_`, and `#if 0` are forbidden and fail CI if increased above baseline.
 6. **Push once:** Newer pushes cancel in-flight CI runs; always report the run tied to the final branch head.
 7. **Update `docs/ENGINE_CHANGE_REGISTER.md`** whenever any path under `engine/` is modified.
+
+---
+
+## Licence
+
+`qassimz-core` is proprietary. `LICENSE` at the repository root is the
+authority: **all rights reserved**, and no licence is granted for use, copying
+or distribution of this code. The repository is public while the engine is
+being built, which grants nothing beyond reading it. Third-party components
+keep their own licences, recorded in [`docs/LICENCE-NOTES.md`](docs/LICENCE-NOTES.md).
