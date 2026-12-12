@@ -60,7 +60,7 @@ before work starts, and several explicitly reject the thing they studied.
 
 | Document | Covers |
 |---|---|
-| [`QCORE_BULK_TRANSFER_DESIGN.md`](QCORE_BULK_TRANSFER_DESIGN.md) | BULK-01: how to move large payloads across the IPC boundary (chunked streaming, shared memory, handle duplication), with the security decision that must not be taken silently. |
+| [`QCORE_BULK_TRANSFER_DESIGN.md`](QCORE_BULK_TRANSFER_DESIGN.md) | BULK-01: how to move large payloads across the IPC boundary (chunked streaming, shared memory, handle duplication), with the security decision that must not be taken silently. Section 6, the `/results/<transfer_id>` return path to the page, is a frozen contract as of E0 (2026-12-12); its implementation is E1 work (REG-235, two days). |
 | [`QCORE_PERFORMANCE_ARCHITECTURE.md`](QCORE_PERFORMANCE_ARCHITECTURE.md) | Where to add instrumentation and what not to architect before measuring. |
 | [`QCORE_PERFORMANCE_BENCHMARK_PLAN.md`](QCORE_PERFORMANCE_BENCHMARK_PLAN.md) | The B1–B6 benchmark suite and its methodology rules. |
 | [`QCORE_MEMORY_ARCHITECTURE.md`](QCORE_MEMORY_ARCHITECTURE.md) | Per-subsystem memory attribution first; an allocator only against a measured baseline. |
