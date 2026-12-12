@@ -86,6 +86,17 @@ TEST(HostSelftestRun, SavesEveryRoundAndLeavesAReadableFile) {
   EXPECT_NE(contents.find("schema_version"), std::string::npos) << contents;
   EXPECT_NE(contents.find("selftest.save_index"), std::string::npos) << contents;
 
+  // The transcript is the evidence the manual check produces: a printed
+  // result alone is lost when the exe is launched without a console.
+  const std::filesystem::path log = dir / "settings-selftest.log";
+  ASSERT_TRUE(std::filesystem::exists(log));
+  std::ifstream log_in(log);
+  const std::string transcript((std::istreambuf_iterator<char>(log_in)),
+                               std::istreambuf_iterator<char>());
+  EXPECT_NE(transcript.find("RESULT: PASS - 3/3 saves succeeded"),
+            std::string::npos) << transcript;
+  EXPECT_NE(transcript.find("save 3/3: PASS"), std::string::npos) << transcript;
+
   std::filesystem::remove_all(dir, ignored);
 }
 

@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -117,15 +118,34 @@ bool run_settings_save_selftest(const std::filesystem::path& settings_path,
 #ifdef _WIN32
   attach_parent_console();
 #endif
-  std::printf("QASSIMZ settings-save self-test\n");
-  std::printf("  file : %s\n", settings_path.string().c_str());
-  std::printf("  saves: %d\n\n", saves);
+  // The transcript goes to a file as well as the console. A WIN32-subsystem
+  // exe launched from Explorer has no console to write to, and cmd does not
+  // wait for one, so a printed result alone can vanish before anyone reads
+  // it. The log is the evidence the manual check is meant to produce.
+  const std::filesystem::path log_path =
+      settings_path.parent_path() / "settings-selftest.log";
+  std::ofstream log(log_path, std::ios::out | std::ios::trunc);
+
+  const auto emit = [&log](const std::string& line) {
+    std::printf("%s\n", line.c_str());
+    std::fflush(stdout);
+    if (log.is_open()) {
+      log << line << '\n';
+      log.flush();
+    }
+  };
+
+  emit("QASSIMZ settings-save self-test");
+  emit("  file : " + settings_path.string());
+  emit("  log  : " + log_path.string());
+  emit("  saves: " + std::to_string(saves));
+  emit("");
 
   qcore::result<qcore::storage::settings_store> loaded =
       qcore::storage::settings_store::load(settings_path);
   if (!loaded.has_value()) {
-    std::printf("FAIL: could not open the settings file: %s\n",
-                loaded.error().to_string().c_str());
+    emit("RESULT: FAIL - could not open the settings file: " +
+         loaded.error().to_string());
     return false;
   }
   qcore::storage::settings_store store = std::move(loaded).take_value();
@@ -140,8 +160,9 @@ bool run_settings_save_selftest(const std::filesystem::path& settings_path,
         store.set_integer("selftest.save_index", i);
     if (!written.has_value()) {
       ++failures;
-      std::printf("save %d/%d: FAIL (0 ms) set refused: %s\n", i, saves,
-                  written.error().to_string().c_str());
+      emit("save " + std::to_string(i) + "/" + std::to_string(saves) +
+           ": FAIL (0 ms) the store refused the value: " +
+           written.error().to_string());
       continue;
     }
     const qcore::result<void> saved = store.save();
@@ -149,23 +170,25 @@ bool run_settings_save_selftest(const std::filesystem::path& settings_path,
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - started)
             .count();
+    const std::string head = "save " + std::to_string(i) + "/" +
+                             std::to_string(saves) + ": ";
     if (saved.has_value()) {
-      std::printf("save %d/%d: PASS (%lld ms)\n", i, saves,
-                  static_cast<long long>(elapsed_ms));
+      emit(head + "PASS (" + std::to_string(elapsed_ms) + " ms)");
       continue;
     }
     ++failures;
-    std::printf("save %d/%d: FAIL (%lld ms) %s\n", i, saves,
-                static_cast<long long>(elapsed_ms),
-                saved.error().to_string().c_str());
+    emit(head + "FAIL (" + std::to_string(elapsed_ms) +
+         " ms) " + saved.error().to_string());
   }
 
-  std::printf("\n");
+  emit("");
   if (failures == 0) {
-    std::printf("RESULT: PASS - %d/%d saves succeeded\n", saves, saves);
+    emit("RESULT: PASS - " + std::to_string(saves) + "/" +
+         std::to_string(saves) + " saves succeeded");
     return true;
   }
-  std::printf("RESULT: FAIL - %d of %d saves failed\n", failures, saves);
+  emit("RESULT: FAIL - " + std::to_string(failures) + " of " +
+       std::to_string(saves) + " saves failed");
   return false;
 }
 
