@@ -50,6 +50,14 @@
     (.github/scripts/tidy_nonwindows.py) tidy-analyzes that
     non-Windows set, so the two gates together cover every
     tracked source (102 + 7 = 109 at the time of writing).
+
+    A source that is built only when an optional CMake feature that
+    defaults to OFF is enabled never reaches the Windows database
+    either, without any NOT-WIN32 genex gating it. Those are listed
+    in the same JSON with an `option` field; the tracked-union guard
+    accepts such an entry only when the root CMakeLists.txt declares
+    that option with a default of OFF, and it still fails when an
+    excluded path shows up in the Windows database.
 #>
 param(
     [Parameter(Mandatory = $true)][ValidateSet('full', 'changed', 'skip')][string]$Mode,
@@ -275,14 +283,46 @@ function Get-DocumentedPlatformExclusions {
     return $set
 }
 
+function Get-OptionGatedExclusions {
+    <#
+    .SYNOPSIS
+        Entries in tidy_platform_exclusions.json that name an optional
+        CMake feature instead of the NOT-WIN32 genex.
+    .DESCRIPTION
+        A translation unit behind `if(<option>)` is compiled only when
+        that option is ON, so it is absent from the Windows database
+        even though no NOT-WIN32 genex gates it. Such an exclusion is
+        accepted only when the entry declares `option` and the root
+        CMakeLists.txt declares that option with a default of OFF;
+        anything else is a stale exclusion that would hide a TU.
+    #>
+    $path = Join-Path $workspace '.github/scripts/tidy_platform_exclusions.json'
+    $doc = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    $rootList = [System.IO.File]::ReadAllText((Join-Path $workspace 'CMakeLists.txt'))
+    $map = @{}
+    foreach ($item in $doc.exclusions) {
+        if (-not $item.option) { continue }
+        $rel = ($item.path -replace '\\', '/')
+        $opt = [string]$item.option
+        $pattern = '(?m)^\s*option\(\s*' + [regex]::Escape($opt) + '\s+[^)]*\bOFF\s*\)'
+        if ($rootList -notmatch $pattern) {
+            Write-Output "::error file=.github/scripts/tidy_platform_exclusions.json::tidy_shard: exclusion '$rel' names option '$opt', which the root CMakeLists.txt does not declare with a default of OFF."
+            throw "tidy_shard: option-gated exclusion '$rel' names option '$opt', which the root CMakeLists.txt does not declare with a default of OFF."
+        }
+        $map[$rel] = $opt
+    }
+    return $map
+}
+
 function Invoke-TrackedUnionGuard {
     <#
     .SYNOPSIS
         Proves no tracked C++ source escapes tidy analysis: the
         Windows database set and the documented platform-exclusion
-        set (which must match the NOT-WIN32 CMake genex set) must
-        be disjoint and their union must equal the tracked C++
-        source set (git ls-files).
+        set (which must match the NOT-WIN32 CMake genex set, plus
+        any entry that names an optional CMake option defaulting to
+        OFF) must be disjoint and their union must equal the tracked
+        C++ source set (git ls-files).
     #>
     param([string[]]$WindowsRelative)
 
@@ -298,6 +338,7 @@ function Invoke-TrackedUnionGuard {
 
     $nonWindows = Get-NonWindowsTuSet
     $documented = Get-DocumentedPlatformExclusions
+    $optionGated = Get-OptionGatedExclusions
 
     $undocumented = @($nonWindows | Where-Object { -not $documented.Contains($_) })
     if ($undocumented.Count -gt 0) {
@@ -306,10 +347,10 @@ function Invoke-TrackedUnionGuard {
         }
         throw "tidy_shard: undocumented non-Windows exclusion(s): $($undocumented -join ', ')"
     }
-    $stale = @($documented | Where-Object { -not $nonWindows.Contains($_) })
+    $stale = @($documented | Where-Object { -not $nonWindows.Contains($_) -and -not $optionGated.ContainsKey($_) })
     if ($stale.Count -gt 0) {
         foreach ($s in $stale) {
-            Write-Output "::error file=.github/scripts/tidy_platform_exclusions.json::tidy_shard: stale platform exclusion '$s' is not gated by NOT-WIN32 in CMakeLists.txt."
+            Write-Output "::error file=.github/scripts/tidy_platform_exclusions.json::tidy_shard: stale platform exclusion '$s' is not gated by NOT-WIN32 in CMakeLists.txt and names no optional CMake option that defaults to OFF."
         }
         throw "tidy_shard: stale platform exclusion(s) in tidy_platform_exclusions.json: $($stale -join ', ')"
     }
@@ -331,7 +372,7 @@ function Invoke-TrackedUnionGuard {
         Write-Output "::error::tidy_shard: Windows database holds untracked C++ TUs: $($extra -join ', ')"
         throw "tidy_shard: Windows database holds C++ TUs git does not track: $($extra -join ', ')"
     }
-    Write-Output "tidy_shard: tracked-union guard OK (tracked=$($tracked.Count), windows-db=$($windows.Count), documented-exclusions=$($documented.Count), union=$($windows.Count + $documented.Count))."
+    Write-Output "tidy_shard: tracked-union guard OK (tracked=$($tracked.Count), windows-db=$($windows.Count), documented-exclusions=$($documented.Count), option-gated=$($optionGated.Count), union=$($windows.Count + $documented.Count))."
 }
 
 function Invoke-ChangedTuGuard {
