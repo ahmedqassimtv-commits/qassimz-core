@@ -75,10 +75,14 @@ $roots += $appDir
 # Windows system DLLs the exe may name without them travelling with it. The
 # list is the owner's, not a list of the non-system DLLs we happen to know
 # about: a dependency added later is then caught instead of forgotten.
+# dbghelp.dll is here because the host writes minidumps through it. It is a
+# System32 DLL: it travels with Windows, never with the app. A copy sitting
+# beside the exe would be a DLL-hijack target, which is the exact class of
+# mistake this script exists to catch.
 $system = @(
-  'advapi32.dll', 'bcrypt.dll', 'crypt32.dll', 'dwmapi.dll', 'gdi32.dll',
-  'kernel32.dll', 'ole32.dll', 'shell32.dll', 'user32.dll', 'winhttp.dll',
-  'wintrust.dll'
+  'advapi32.dll', 'bcrypt.dll', 'crypt32.dll', 'dbghelp.dll', 'dwmapi.dll',
+  'gdi32.dll', 'kernel32.dll', 'ole32.dll', 'shell32.dll', 'user32.dll',
+  'winhttp.dll', 'wintrust.dll'
 )
 
 $imports = (& dumpbin /dependents $exe) |
