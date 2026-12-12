@@ -611,8 +611,14 @@ jobs:
   static-analysis-analyze:
     name: static-analysis (MSVC /analyze)
     runs-on: windows-2025
-    # 25 -> 40: the vcpkg install for the post-#188 dependency set is why this budget moved
-    timeout-minutes: 40
+    # 25 -> 40 -> 60: the vcpkg install for the post-#188 dependency set moved this
+    # budget the first time, and a manifest change is why it moved again. This job
+    # pays the same cold Configure as build-test and the tidy shards. On the E0.8
+    # head it finished at 39m38s of its 40: twenty-two seconds of headroom is not
+    # evidence that a budget is adequate, it is the next manifest change taking it
+    # out. All four job families that configure the project move together, because
+    # the cost is shared and leaving one behind only moves the failure.
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
