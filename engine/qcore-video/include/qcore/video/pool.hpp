@@ -40,7 +40,11 @@
 //      pool's byte budget or buffer count would be exceeded. When the byte
 //      budget is the obstacle, free buffers are dropped oldest first until the
 //      new one fits; if it still does not fit, acquire() refuses with
-//      kVideoPoolBudgetExhausted and the pool is unchanged.
+//      kVideoPoolBudgetExhausted and the pool is unchanged. Creating the
+//      buffer happens with no lock held, so the commit re-checks the budget
+//      afterwards: if another thread filled the pool in the meantime, the new
+//      buffer is dropped and the call refuses with the same code. The budget
+//      is a promise, so it is never exceeded to make one acquire succeed.
 //   4. A buffer returns to the pool when its last holder releases it, and not
 //      before: the pool hands out a std::shared_ptr<frame> whose deleter is the
 //      pool's, so "released" means "no holder left", which is the only
@@ -50,8 +54,18 @@
 //      than its budget, and a shrink of the budget takes effect as buffers come
 //      back rather than as a copy.
 //
-// The pool holds no lock and has no thread of its own: a caller that acquires
-// from two threads owns the synchronisation, as it does for the scheduler.
+// The pool is safe to use from any thread, and it has to be. Its state is
+// guarded by one internal lock, and the reason it is the pool's lock rather
+// than the caller's is rule 4: the last holder of a frame decides which thread
+// releases it, and the caller of acquire() does not choose that thread. A
+// contract that asked the caller to synchronise could not cover the release
+// path at all.
+//
+// The lock is not held across creating or destroying a buffer, which are the
+// same order of operation as a mapping. Everything else, the free-list search,
+// the budget arithmetic and the counters, happens under it, so the pool's
+// guarantees hold under any interleaving rather than under the one a test
+// happened to produce.
 #pragma once
 
 #include <cstddef>
@@ -100,21 +114,25 @@ class frame_pool {
                                                        frame_shape shape,
                                                        std::uint32_t stride = 0);
 
-  // Buffers the pool is holding for reuse, and their bytes.
-  [[nodiscard]] std::size_t free_count() const noexcept;
-  [[nodiscard]] std::size_t free_bytes() const noexcept;
+  // Buffers the pool is holding for reuse, and their bytes. These reads take
+  // the pool's lock: they are exact rather than approximate, and they can wait
+  // for the length of one acquire's bookkeeping. They are not noexcept because
+  // locking is not, and a noexcept declaration that can terminate is worse
+  // than a signature that admits what it does.
+  [[nodiscard]] std::size_t free_count() const;
+  [[nodiscard]] std::size_t free_bytes() const;
   // Buffers currently held by a caller.
-  [[nodiscard]] std::size_t live_count() const noexcept;
+  [[nodiscard]] std::size_t live_count() const;
   // Buffers created because no free one matched, and buffers handed out from
   // the free list. The ratio is what the pool is for.
-  [[nodiscard]] std::size_t created() const noexcept;
-  [[nodiscard]] std::size_t reuses() const noexcept;
+  [[nodiscard]] std::size_t created() const;
+  [[nodiscard]] std::size_t reuses() const;
   [[nodiscard]] std::size_t max_bytes() const noexcept;
   [[nodiscard]] std::size_t max_buffers() const noexcept;
 
   // Drops every free buffer. Live buffers are unaffected and still return to
   // the pool when released, which then keeps them if they fit.
-  void clear() noexcept;
+  void clear();
 
  private:
   struct state;
