@@ -150,7 +150,17 @@ _qassimz_skia_import_target(Skia::win-x64-debug skia-win-x64-debug)
 # other half of that decision.
 find_package(Freetype CONFIG REQUIRED)
 find_package(harfbuzz CONFIG REQUIRED)
-find_package(ICU CONFIG REQUIRED COMPONENTS uc)
+# ICU is the one port here that ships no CMake config package: vcpkg builds it with
+# autotools and installs only share/icu/vcpkg-cmake-wrapper.cmake. That wrapper
+# applies its library-finding fixups only when the caller's arguments carry none of
+# CONFIGS/HINTS/NAMES/NO_MODULE/PATH_SUFFIXES/PATHS (it filters "${ARGS}" on exactly
+# that regex at vcpkg-cmake-wrapper.cmake:3 and tests for an empty result at :4), so
+# with CONFIG present it skips them and asks for a config package the port does not
+# ship. This call therefore omits CONFIG on purpose and takes the module-mode path,
+# where CMake's own FindICU plus the wrapper produce ICU::uc. Do not add CONFIG back
+# for consistency with its neighbours: freetype, harfbuzz, png, zlib and expat are
+# CMake-built ports with real config packages, ICU is not.
+find_package(ICU REQUIRED COMPONENTS uc)
 find_package(PNG CONFIG REQUIRED)
 find_package(ZLIB CONFIG REQUIRED)
 # Expat backs Skia's SVG decoding (skia_use_expat). Optional here: nothing in
