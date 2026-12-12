@@ -125,9 +125,23 @@ struct host_options {
   // has not finished within this deadline, the host logs the stuck
   // step, flushes the log, and terminates the process with
   // kExitTeardownFailure. Zero disables the watchdog (teardown is
-  // then unbounded, as before). The default is generous: a healthy
-  // teardown finishes in well under a second.
-  std::chrono::milliseconds teardown_watchdog_deadline{15000};
+  // then unbounded, as before). This is a backstop against a wedged
+  // process, not an exit budget for a healthy one.
+  //
+  // REG-230 sizing (15000 -> 30000): the number is allocated, not measured.
+  // The bounded parts of the ordered teardown are the window-state save (2 s,
+  // window_state_write_deadline) and the worker stop (6 s, kStopDeadline), so
+  // everything left over belongs to WebView2 Close: 7 s at the old deadline,
+  // 22 s here. The first CI evidence on the close landed at 15 s or more on a
+  // Windows asan leg (webview_close started, killed 15 s later, no completion
+  // record), so the old budget classified a slow close as a hang. In CI that
+  // is a red build with no measurement; in production it is TerminateProcess
+  // with kExitTeardownFailure, which the next start reports as a teardown
+  // failure. The apps do not override this: a backstop each app can silently
+  // tighten is not a backstop. If a kill ever happens at this deadline, close
+  // can wedge and the answer is to take the close off the critical path, not
+  // to raise this number again. See REG-230.
+  std::chrono::milliseconds teardown_watchdog_deadline{30000};
   // ORDER D: bound on the WebView2 startup chain. Teardown has its
   // watchdog; startup had none, so a stalled environment or controller
   // creation waited until the caller's own budget expired and reported
