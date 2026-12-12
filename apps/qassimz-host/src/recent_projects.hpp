@@ -93,6 +93,13 @@ class recent_projects {
   // error: the caller asked for the same end state either way.
   qcore::result<bool> remove(const std::string& project_id);
 
+  // A cursor split into the two columns it carries. One value rather than two
+  // same-typed out-parameters, so a call site cannot swap them by accident.
+  struct cursor_parts {
+    std::string last_opened_utc;
+    std::string project_id;
+  };
+
   // True when `cursor` is empty or has the shape make_cursor produces.
   // The bridge's payload validator calls this, so a malformed cursor is
   // a bad_payload before any SQL runs.
@@ -101,11 +108,10 @@ class recent_projects {
   [[nodiscard]] static std::string make_cursor(
       const std::string& last_opened_utc, const std::string& project_id);
 
-  // Splits a cursor. False when it is malformed, and the outputs are
-  // then untouched.
-  [[nodiscard]] static bool parse_cursor(const std::string& cursor,
-                                         std::string& last_opened_utc,
-                                         std::string& project_id);
+  // Splits a cursor, or returns the malformed-cursor error the list path
+  // reports. A result rather than a bool plus two out-parameters.
+  [[nodiscard]] static qcore::result<cursor_parts> parse_cursor(
+      const std::string& cursor);
 
  private:
   qcore::storage::database* database_;

@@ -82,7 +82,7 @@ qcore::result<void> bind_row(qcore::storage::statement& stmt,
                                      file_name,         entry.format,
                                      path_text,         entry.last_opened_utc};
   for (std::size_t index = 0; index < std::size(values); ++index) {
-    const qcore::result<void> bound =
+    qcore::result<void> bound =
         stmt.bind_text(static_cast<int>(index) + 1, values[index]);
     if (!bound.has_value()) {
       return bound;
@@ -97,9 +97,7 @@ recent_projects::recent_projects(qcore::storage::database* database) noexcept
     : database_(database) {}
 
 bool recent_projects::is_valid_cursor(const std::string& cursor) {
-  std::string last_opened_utc;
-  std::string project_id;
-  return cursor.empty() || parse_cursor(cursor, last_opened_utc, project_id);
+  return cursor.empty() || parse_cursor(cursor).has_value();
 }
 
 std::string recent_projects::make_cursor(const std::string& last_opened_utc,
@@ -112,22 +110,20 @@ std::string recent_projects::make_cursor(const std::string& last_opened_utc,
   return cursor;
 }
 
-bool recent_projects::parse_cursor(const std::string& cursor,
-                                   std::string& last_opened_utc,
-                                   std::string& project_id) {
+qcore::result<recent_projects::cursor_parts> recent_projects::parse_cursor(
+    const std::string& cursor) {
+  using parts_result = qcore::result<cursor_parts>;
   const std::size_t separator = cursor.find('|');
   if (separator == std::string::npos) {
-    return false;
+    return parts_result::err(invalid_argument("cursor is malformed"));
   }
   std::string stamp = cursor.substr(0, separator);
   std::string id = cursor.substr(separator + 1);
   if (!is_canonical_utc(stamp) || id.empty() ||
       id.find('|') != std::string::npos) {
-    return false;
+    return parts_result::err(invalid_argument("cursor is malformed"));
   }
-  last_opened_utc = std::move(stamp);
-  project_id = std::move(id);
-  return true;
+  return parts_result::ok(cursor_parts{std::move(stamp), std::move(id)});
 }
 
 qcore::result<void> recent_projects::record(const recent_project_entry& entry) {
@@ -163,7 +159,7 @@ qcore::result<void> recent_projects::record(const recent_project_entry& entry) {
   }
   qcore::storage::statement stmt = std::move(prepared).take_value();
   const std::string path_text = qcore::path_to_utf8(entry.path);
-  const qcore::result<void> bound = bind_row(stmt, entry, file_name, path_text);
+  qcore::result<void> bound = bind_row(stmt, entry, file_name, path_text);
   if (!bound.has_value()) {
     return bound;
   }
@@ -184,8 +180,13 @@ qcore::result<recent_project_page> recent_projects::list(
       std::min(std::max<std::size_t>(limit, 1), kMaxListLimit);
   std::string cursor_stamp;
   std::string cursor_id;
-  if (!cursor.empty() && !parse_cursor(cursor, cursor_stamp, cursor_id)) {
-    return page_result::err(invalid_argument("cursor is malformed"));
+  if (!cursor.empty()) {
+    const qcore::result<cursor_parts> parts = parse_cursor(cursor);
+    if (!parts.has_value()) {
+      return page_result::err(parts.error());
+    }
+    cursor_stamp = parts.value().last_opened_utc;
+    cursor_id = parts.value().project_id;
   }
   // One row beyond the page says whether another page exists, without a
   // second COUNT query.
