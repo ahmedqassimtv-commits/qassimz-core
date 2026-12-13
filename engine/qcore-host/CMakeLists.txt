@@ -222,6 +222,14 @@ if(QASSIMZ_BUILD_TESTS)
   )
   target_compile_definitions(qcore-host-tests PRIVATE
     QCORE_ACTIVATION_HOLDER_PATH="$<TARGET_FILE:qcore-host-activation-holder>"
+    # Where the teardown tests record the measured webview close duration. The
+    # gate reads it from the directory of the JUnit report, which is the build
+    # root, so the path is baked in here rather than passed through the
+    # environment (std::getenv is C4996 under this tree's warnings-as-errors).
+    # A gtest property would have been the natural place for it, but ctest's
+    # --output-junit drops gtest properties: measured on a two-test binary, the
+    # gtest XML carries <properties> and the junit ctest writes has none.
+    QCORE_TEARDOWN_CLOSE_OUTPUT="${CMAKE_BINARY_DIR}/teardown-close.txt"
   )
   add_dependencies(qcore-host-tests qcore-host-activation-holder)
 

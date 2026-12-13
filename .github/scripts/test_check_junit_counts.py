@@ -304,6 +304,44 @@ class HopReportEchoTest(unittest.TestCase):
 
 
 
+class TeardownCloseReportEchoTest(unittest.TestCase):
+    """The webview close's own duration reaches the log.
+
+    ctest's --output-junit drops gtest properties, so the number cannot travel
+    as a RecordProperty: measured on a two-test binary, the gtest XML carries
+    <properties> and the junit ctest writes has none. The test writes a file
+    beside the JUnit instead, and this echo is what puts it in the job log.
+    Planted so the echo cannot silently stop working.
+    """
+
+    def _run(self, files: dict[str, str]) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            junit = Path(tmp) / "junit-x.xml"
+            junit.write_text(
+                '<testsuite name="s" tests="1"><testcase name="t" classname="t"/>'
+                "</testsuite>",
+                encoding="utf-8",
+            )
+            for name, text in files.items():
+                (Path(tmp) / name).write_text(text, encoding="utf-8")
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                check_junit_counts.echo_teardown_close_report(junit)
+            return buffer.getvalue()
+
+    def test_close_report_beside_the_junit_is_echoed(self) -> None:
+        out = self._run({
+            "teardown-close.txt": "MEASURE teardown-close step=webview_close "
+            "elapsed_ms=1234\n",
+        })
+        self.assertIn("measurement teardown-close: MEASURE teardown-close", out)
+        self.assertIn("elapsed_ms=1234", out)
+        self.assertIn("step=webview_close", out)
+
+    def test_missing_close_report_prints_nothing(self) -> None:
+        self.assertEqual(self._run({}), "")
+
+
 class EchoMeasurementsTest(unittest.TestCase):
     """A measurement a test prints must reach the job log, not just a page.
 

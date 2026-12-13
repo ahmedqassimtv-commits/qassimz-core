@@ -38,6 +38,7 @@
 #include "qcore/host/storage_runtime.hpp"
 #include "qcore/host/webview.hpp"
 #include "qcore/host/window.hpp"
+#include "teardown_close_report.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -491,6 +492,11 @@ TEST(HostLifecycleWin32, TeardownStepRecordsNameEveryCoveredStep) {
   // compared, never prefixes: webview_close_destructor contains
   // "webview_close", so a substring search here would fail on a record this
   // test expects.
+  // The measured close, carried out to CI in a file the gate echoes: a gtest
+  // property would be dropped by ctest's --output-junit, so the number would be
+  // recorded and lost. This fails the test when no completed close record
+  // exists, because an absent number must not read as a fast one.
+  qcore::host::test::record_teardown_close_report();
   for (const std::string ordered_step :
        {"save_state", "webview_close", "window_reset"}) {
     for (const auto& step : observed_steps) {

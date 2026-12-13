@@ -20,6 +20,7 @@
 
 #include "host_test_wait.hpp"
 #include "scoped_temp_tree.hpp"
+#include "teardown_close_report.hpp"
 
 #include "qcore/host/activation.hpp"
 #include "qcore/logging.hpp"
@@ -1206,6 +1207,9 @@ TEST(ActivationHostWin32, TimerCreatedAndKilledWithNoTickAfterTeardown) {
   shared->retired->poll_activation_for_test();
   EXPECT_EQ(shared->retired->activation_timer_ticks_for_test(),
             ticks_after_shutdown);
+  // The ordered shutdown ran, so the webview close this records is a close of a
+  // live webview - the number the watchdog's 30 s censor has been hiding.
+  qcore::host::test::record_teardown_close_report();
 }
 
 TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
@@ -1326,6 +1330,7 @@ TEST(ActivationHostWin32, BridgeEmitsDocumentOpenWithExactFiveFlatFields) {
   EXPECT_EQ(payload.find("origin")->as_string(), deliverable_request().origin);
   EXPECT_EQ(payload.find("reason")->as_string(), "");
   EXPECT_EQ(emitted_event.find('['), std::string::npos);
+  qcore::host::test::record_teardown_close_report();
 }
 
 TEST(ActivationHostWin32, TwoProcessHandoffEndsInEmittedEvent) {
