@@ -119,8 +119,6 @@ std::string test_envelope_id(const std::string& json) {
 }
 
 // Intentionally leaked: host::~host() erases its own entry from this map,
-
-host::~host() erases its own entry from this map,
 // so the map and its mutex must outlive every static destructor. As
 // function-local objects they were destroyed at exit while a host
 // destructor could still re-enter them (ASan: heap-use-after-free in the

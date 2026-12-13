@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <utility>
@@ -30,6 +31,15 @@ namespace {
 
 qcore::error ipc_error(int code, const std::string& message) {
   return qcore::make_error(code, message, "qcore.ipc");
+}
+
+// A grant carries handle values as integers so they can travel in the IPC
+// payload; this is the one place they become HANDLEs again.
+HANDLE handle_from_value(std::uint64_t value) noexcept {
+  HANDLE handle = INVALID_HANDLE_VALUE;
+  static_assert(sizeof(handle) == sizeof(value), "handle and grant widths differ");
+  std::memcpy(&handle, &value, sizeof handle);
+  return handle;
 }
 
 qcore::error transport_error(const std::string& what, DWORD code) {
@@ -418,8 +428,7 @@ void child_process::reclaim_unsent_first_frame(first_frame_grant grant) noexcept
       continue;
     }
     HANDLE local = nullptr;
-    if (::DuplicateHandle(impl_->process,
-                          reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(value)),
+    if (::DuplicateHandle(impl_->process, handle_from_value(value),
                           ::GetCurrentProcess(), &local, 0, FALSE,
                           DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE) != FALSE) {
       // The duplicate exists only so the source copy in the child is

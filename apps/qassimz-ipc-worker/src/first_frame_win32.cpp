@@ -53,25 +53,36 @@ int read_source(void* context, std::uint8_t* buffer, int requested) noexcept {
   return count == 0U ? AVERROR_EOF : static_cast<int>(count);
 }
 
-std::int64_t seek_source(void* context, std::int64_t offset, int whence) noexcept {
+// avio_seek passes the origin as a bare int. A scoped enum keeps the offset
+// and the origin from being interchangeable here; the FFmpeg callback type is
+// restored once, at the ABI boundary where the pointer is installed. The
+// fixed underlying type matters: it makes every int value avio_seek can pass
+// - an origin, AVSEEK_SIZE, either of them with AVSEEK_FORCE - a valid value
+// of the enum rather than an out-of-range conversion.
+enum class seek_origin : int { set = 0, current = 1, end = 2 };
+
+using avio_seek_callback = std::int64_t (*)(void*, std::int64_t, int);
+
+std::int64_t seek_source(void* context, std::int64_t offset, seek_origin origin) noexcept {
   auto& input = *static_cast<input_reader*>(context);
-  if ((whence & ~AVSEEK_FORCE) == AVSEEK_SIZE) {
+  const int raw = static_cast<int>(origin) & ~AVSEEK_FORCE;
+  if (raw == AVSEEK_SIZE) {
     return input.size;
   }
   if (should_interrupt(context) != 0) {
     return AVERROR(EIO);
   }
-  DWORD origin = FILE_BEGIN;
-  switch (whence & ~AVSEEK_FORCE) {
+  DWORD where = FILE_BEGIN;
+  switch (raw) {
     case SEEK_SET: break;
-    case SEEK_CUR: origin = FILE_CURRENT; break;
-    case SEEK_END: origin = FILE_END; break;
+    case SEEK_CUR: where = FILE_CURRENT; break;
+    case SEEK_END: where = FILE_END; break;
     default: return AVERROR(EINVAL);
   }
   LARGE_INTEGER distance{};
   LARGE_INTEGER result{};
   distance.QuadPart = offset;
-  if (::SetFilePointerEx(input.file, distance, &result, origin) == FALSE) {
+  if (::SetFilePointerEx(input.file, distance, &result, where) == FALSE) {
     return AVERROR(EIO);
   }
   return result.QuadPart;
@@ -80,6 +91,15 @@ std::int64_t seek_source(void* context, std::int64_t offset, int whence) noexcep
 int refuse_secondary_input(AVFormatContext*, AVIOContext**, const char*, int,
                            AVDictionary**) noexcept {
   return AVERROR(EPERM);
+}
+
+// A grant carries handle values as integers so they can travel in the IPC
+// payload; this is the one place they become HANDLEs again.
+HANDLE handle_from_grant(std::uint64_t value) noexcept {
+  HANDLE handle = INVALID_HANDLE_VALUE;
+  static_assert(sizeof(handle) == sizeof(value), "handle and grant widths differ");
+  std::memcpy(&handle, &value, sizeof handle);
+  return handle;
 }
 
 template <typename Function>
@@ -137,7 +157,8 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
   if (!buffer) {
     return result_type::err(frame_error("could not allocate file input buffer"));
   }
-  auto* io = new_io(buffer, buffer_size, 0, &input, read_source, nullptr, seek_source);
+  auto* io = new_io(buffer, buffer_size, 0, &input, read_source, nullptr,
+                    reinterpret_cast<avio_seek_callback>(&seek_source));
   if (!io) {
     free(buffer);
     return result_type::err(frame_error("could not create file input"));
@@ -164,7 +185,7 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
   format->interrupt_callback = {should_interrupt, &input};
   format->io_open = refuse_secondary_input;
   format->max_streams = 16;
-  format->probesize = 1024 * 1024;
+  format->probesize = 1024LL * 1024LL;
   const auto* mp4 = find_format("mov");
   if (!mp4 || open_format(&format, nullptr, mp4, nullptr) < 0) {
     return result_type::err(frame_error("selected file is not a supported MP4"));
@@ -289,8 +310,8 @@ qcore::result<std::vector<std::uint8_t>> decode_first_frame_request(
   if (!grant) {
     return result_type::err(frame_error("invalid first-frame capability descriptor"));
   }
-  const qcore::unique_handle file(reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(grant->input_handle)));
-  const qcore::unique_handle section(reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(grant->output_section)));
+  const qcore::unique_handle file(handle_from_grant(grant->input_handle));
+  const qcore::unique_handle section(handle_from_grant(grant->output_section));
   LARGE_INTEGER size{};
   if (::GetFileType(file.get()) != FILE_TYPE_DISK || ::GetFileSizeEx(file.get(), &size) == FALSE ||
       size.QuadPart <= 0 || static_cast<std::uint64_t>(size.QuadPart) > qcore::ipc::kFirstFrameMaxInput) {
