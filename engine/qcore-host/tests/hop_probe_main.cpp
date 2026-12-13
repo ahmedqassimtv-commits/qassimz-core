@@ -21,8 +21,13 @@
 // hop line printed after it was gone. The hop numbers come first so they cannot
 // be what gets cut.
 //
-// It starts twelve real hosts in a row, with the same options shape the host
-// tests use, waits for each to settle, prints, and shuts down between starts.
+// It starts forty real hosts in a row, alternating two arms: an odd index
+// measures a start with nothing else running, an even index measures a start
+// taken while a second host is inside its own create call. Alternating rather
+// than running one arm then the other keeps the position in the loop from
+// standing in for the arm, and it puts the control in every job where the
+// contended arm runs. Each start uses the same options shape the host tests
+// use, waits to settle, prints, and shuts down between starts.
 // One start per CI run gives one number; the question the numbers ask is
 // whether a step is ever slow, so the probe runs a loop and prints every value
 // rather than an average of them:
@@ -47,6 +52,9 @@
 #include <atomic>
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <ctime>
 #include <cmath>
 #include <cstdint>
 #include <cstddef>
@@ -54,7 +62,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -63,6 +73,13 @@
 
 #ifndef QCORE_HOP_PROBE_OUTPUT
 #define QCORE_HOP_PROBE_OUTPUT "hop-probe.txt"
+#endif
+
+#ifdef _WIN32
+// NOMINMAX and WIN32_LEAN_AND_MEAN are defined by the build for this target
+// (see the compiler line in the job log); defining them here as well is a
+// C4005 macro redefinition, which this tree builds as an error.
+#include <windows.h>
 #endif
 
 #include "qcore/host/host.hpp"
@@ -87,6 +104,13 @@ constexpr int kPublishSeconds = 60;
 // worst measured cold path (26,448 ms cumulative on run 48863195940).
 constexpr int kOutcomeCeilingSeconds = 60;
 constexpr int kTotalBudgetSeconds = 150;
+
+// Two arms, alternating: an odd index measures a start with nothing else
+// running, an even index measures a start taken while a second host is being
+// created alongside it. Alternating rather than running one arm then the other
+// keeps the position in the loop from standing in for the arm, and it puts a
+// control in every job where the contended arm runs.
+enum class arm : std::uint8_t { serial, contended };
 
 // How many host starts one run of the probe performs, from the budget rather
 // than from a round number. A healthy start costs about 2 s including shutdown,
@@ -203,6 +227,204 @@ void run_host_on_thread(const std::shared_ptr<probe_state>& shared,
 
 }  // namespace
 
+// The wall clock at the moment a start began, to the millisecond, in UTC. A
+// slow start that lands at a particular time of day is a different defect from
+// one that lands at a particular position in the loop, and the line cannot tell
+// them apart without this.
+std::string utc_now() {
+  const auto now = std::chrono::system_clock::now();
+  const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+  const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          now.time_since_epoch())
+                          .count() %
+                      1000;
+  std::tm utc{};
+#ifdef _WIN32
+  ::gmtime_s(&utc, &seconds);
+#else
+  ::gmtime_r(&seconds, &utc);
+#endif
+  std::ostringstream text;
+  text << std::put_time(&utc, "%Y-%m-%dT%H:%M:%S") << '.'
+       << std::setw(3) << std::setfill('0') << millis << 'Z';
+  return text.str();
+}
+
+#ifdef _WIN32
+// One registry value, read from the key path given. The path is not asserted
+// from memory: both the 64-bit and the WOW6432Node view are read and both are
+// printed, so a disagreement is visible rather than resolved by a guess.
+std::string read_pv_value(const wchar_t* subkey) {
+  // One call rather than open-then-query: RegGetValueW takes the value name
+  // directly, and its parameters are all pointers or strings, so it does not
+  // trip the /analyze annotation check (C6553) that RegOpenKeyExW's reserved
+  // DWORD parameter does in this SDK.
+  wchar_t buffer[128] = {};
+  DWORD bytes = static_cast<DWORD>(sizeof(buffer));
+  DWORD type = 0;
+  const LONG status = ::RegGetValueW(HKEY_LOCAL_MACHINE, subkey, L"pv",
+                                     RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+                                     &type, buffer, &bytes);
+  std::string value;
+  if (status != ERROR_SUCCESS) {
+    return value;
+  }
+  for (const wchar_t* cursor = buffer; *cursor != L'\0'; ++cursor) {
+    if (*cursor < 128) {
+      value.push_back(static_cast<char>(*cursor));
+    }
+  }
+  return value;
+}
+#endif
+
+// The Evergreen Runtime's version, from wherever it can actually be read, with
+// the source named. A blank field that means "unreadable" and a blank field
+// that means "absent" are different facts, so the source is printed beside the
+// value.
+struct runtime_probe {
+  std::string version;
+  std::string source;
+  std::string detail;
+};
+
+bool looks_like_version(const std::string& text) {
+  if (text.empty()) {
+    return false;
+  }
+  for (const char character : text) {
+    if (character != '.' && (character < '0' || character > '9')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A dotted numeric version as its components. Parsed with strtoll and checked
+// rather than atoll, which cannot report a value it could not convert; an
+// unparseable piece yields an empty vector, which compares as older than
+// anything.
+std::vector<long long> version_parts(const std::string& text) {
+  std::vector<long long> parts;
+  std::size_t start = 0;
+  while (start <= text.size()) {
+    const std::size_t dot = text.find('.', start);
+    const std::string piece =
+        text.substr(start, dot == std::string::npos ? std::string::npos
+                                                    : dot - start);
+    char* end = nullptr;
+    const long long value = std::strtoll(piece.c_str(), &end, 10);
+    if (end == piece.c_str() || *end != '\0') {
+      return std::vector<long long>();
+    }
+    parts.push_back(value);
+    if (dot == std::string::npos) {
+      break;
+    }
+    start = dot + 1;
+  }
+  return parts;
+}
+
+// One environment variable, through Win32 rather than std::getenv: getenv is
+// C4996 under this tree's warnings-as-errors, the same reason the report path is
+// a compile definition rather than an environment read.
+std::string environment_variable(const wchar_t* name) {
+  wchar_t buffer[MAX_PATH] = {};
+  const DWORD written =
+      ::GetEnvironmentVariableW(name, buffer, static_cast<DWORD>(MAX_PATH));
+  std::string value;
+  if (written == 0 || written >= static_cast<DWORD>(MAX_PATH)) {
+    return value;
+  }
+  for (DWORD index = 0; index < written; ++index) {
+    if (buffer[index] < 128) {
+      value.push_back(static_cast<char>(buffer[index]));
+    }
+  }
+  return value;
+}
+
+// The installed runtimes, from the directories the Evergreen installer creates:
+// one subdirectory per version under the EdgeWebView Application folder. Both
+// the 32-bit and the 64-bit Program Files locations are tried, because which one
+// holds the runtime depends on how it was installed.
+std::vector<std::string> runtime_directories() {
+  std::vector<std::string> found;
+  const wchar_t* const bases[] = {L"ProgramFiles(x86)", L"ProgramFiles"};
+  for (const wchar_t* const variable : bases) {
+    const std::string base = environment_variable(variable);
+    if (base.empty()) {
+      continue;
+    }
+    const std::filesystem::path application =
+        std::filesystem::path(base) / "Microsoft" / "EdgeWebView" /
+        "Application";
+    std::error_code ec;
+    if (!std::filesystem::is_directory(application, ec)) {
+      continue;
+    }
+    for (const std::filesystem::directory_entry& entry :
+         std::filesystem::directory_iterator(application, ec)) {
+      if (!entry.is_directory(ec)) {
+        continue;
+      }
+      const std::string name = entry.path().filename().string();
+      if (looks_like_version(name)) {
+        found.push_back(name);
+      }
+    }
+  }
+  return found;
+}
+
+runtime_probe probe_runtime_version() {
+  runtime_probe probe;
+  std::string view_64;
+  std::string view_32;
+#ifdef _WIN32
+  view_64 = read_pv_value(
+      L"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\"
+      L"{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}");
+  view_32 = read_pv_value(
+      L"SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\"
+      L"{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}");
+#endif
+  probe.detail = "hklm64=" + (view_64.empty() ? "none" : view_64) +
+                 " hklm32=" + (view_32.empty() ? "none" : view_32);
+  if (!view_64.empty() && !view_32.empty() && view_64 != view_32) {
+    probe.detail += " views_differ=yes";
+  }
+  if (!view_64.empty()) {
+    probe.version = view_64;
+    probe.source = "registry";
+  } else if (!view_32.empty()) {
+    probe.version = view_32;
+    probe.source = "registry";
+  }
+  const std::vector<std::string> directories = runtime_directories();
+  probe.detail += " dirs=" + std::to_string(directories.size());
+  std::string highest;
+  for (const std::string& candidate : directories) {
+    // std::vector's own comparison, so no helper takes two versions side by
+    // side where they could be swapped.
+    if (highest.empty() || version_parts(candidate) > version_parts(highest)) {
+      highest = candidate;
+    }
+  }
+  if (probe.version.empty() && !highest.empty()) {
+    probe.version = highest;
+    probe.source = "dir";
+  }
+  if (!highest.empty()) {
+    probe.detail += " dir_highest=" + highest;
+  }
+  if (probe.version.empty()) {
+    probe.source = "unknown";
+  }
+  return probe;
+}
+
 // One start's numbers, taken from the hop timings the host recorded.
 struct run_result {
   bool published = false;
@@ -247,8 +469,9 @@ long long span(const startup_progress& progress, const hop_pair& hops) {
   return to - from;
 }
 
-run_result run_once(int index) {
+run_result run_once(int index, arm which) {
   const auto started_at = std::chrono::steady_clock::now();
+  const std::string began_utc = utc_now();
   const auto root =
       std::filesystem::temp_directory_path() /
       ("qcore-hop-probe-" + std::to_string(index) + "-" +
@@ -258,6 +481,21 @@ run_result run_once(int index) {
                .count())));
   std::error_code ec;
   std::filesystem::create_directories(root, ec);
+
+  // The contended arm: a second host starts alongside the measured one, so the
+  // two are inside CreateCoreWebView2EnvironmentWithOptions at the same time.
+  // It is started first and given a moment to reach its create call, so the
+  // measured start lands inside the load rather than after it.
+  std::shared_ptr<probe_state> load_state;
+  std::thread load_runner;
+  std::filesystem::path load_root;
+  if (which == arm::contended) {
+    load_root = root.parent_path() / (root.filename().string() + "-load");
+    std::filesystem::create_directories(load_root, ec);
+    load_state = std::make_shared<probe_state>();
+    load_runner = std::thread(run_host_on_thread, load_state, load_root);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
 
   run_result result;
   auto shared = std::make_shared<probe_state>();
@@ -346,6 +584,8 @@ run_result run_once(int index) {
     requests += "navigation requested";
   }
   print_line("MEASURE run index=" + std::to_string(index) +
+             " arm=" + (which == arm::serial ? "serial" : "contended") +
+             " began_utc=" + began_utc +
              " env_ms=" + std::to_string(result.environment_ms) +
              " ctrl_ms=" + std::to_string(result.controller_ms) +
              " nav_ms=" + std::to_string(result.navigation_ms) +
@@ -385,6 +625,27 @@ run_result run_once(int index) {
   } else {
     runner.detach();
   }
+
+  if (load_state != nullptr) {
+    qcore::host::host* const load_host =
+        load_state->published.load(std::memory_order_acquire);
+    if (load_host != nullptr) {
+      static_cast<void>(load_host->request_shutdown());
+    }
+    const auto load_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (std::chrono::steady_clock::now() < load_deadline &&
+           !load_state->finished.load(std::memory_order_acquire)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (load_state->finished.load(std::memory_order_acquire)) {
+      load_runner.join();
+    } else {
+      load_runner.detach();
+    }
+    std::filesystem::remove_all(load_root, ec);
+  }
+
   std::filesystem::remove_all(root, ec);
   return result;
 }
@@ -463,78 +724,107 @@ struct tally {
   }
 };
 
-int run_probe() {
-  const auto loop_started_at = std::chrono::steady_clock::now();
+// One arm's totals: the three hop tallies plus what happened to the starts.
+struct arm_totals {
   tally environment;
   tally controller;
   tally navigation;
+  int planned = 0;
   int completed = 0;
   int settled = 0;
   int request_only = 0;
   long long min_total = -1;
   long long max_total = -1;
+  long long wall_ms = 0;
+};
+
+void print_arm_distribution(const arm_totals& totals, const std::string& name) {
+  std::string slow_bound = "not_applicable";
+  if (totals.completed > 0 &&
+      totals.environment.slow + totals.controller.slow +
+              totals.navigation.slow ==
+          0) {
+    // No slow value in N runs is not "the slow mode is gone": it bounds the
+    // rate. The 95% upper bound for zero events in N independent trials is
+    // 1 - 0.05^(1/N), so the line states what the run can and cannot say.
+    const double bound =
+        (1.0 - std::pow(0.05, 1.0 / static_cast<double>(totals.completed))) *
+        100.0;
+    slow_bound = std::to_string(bound);
+    slow_bound = slow_bound.substr(0, slow_bound.find('.') + 2);
+  }
+  print_line("MEASURE hop-distribution arm=" + name +
+             " planned=" + std::to_string(totals.planned) +
+             " completed=" + std::to_string(totals.completed) +
+             " settled=" + std::to_string(totals.settled) +
+             " env[" + totals.environment.render() + "]" +
+             " ctrl[" + totals.controller.render() + "]" +
+             " nav[" + totals.navigation.render() + "]" +
+             " total_min_ms=" + std::to_string(totals.min_total) +
+             " total_max_ms=" + std::to_string(totals.max_total) +
+             " request_without_completion_runs=" +
+             std::to_string(totals.request_only) +
+             " loop_wall_ms=" + std::to_string(totals.wall_ms) +
+             " no_slow_95pct_upper_bound_pct=" + slow_bound +
+             " fast_below_ms=" + std::to_string(kFastMs) +
+             " slow_from_ms=" + std::to_string(kSlowMs));
+}
+
+int run_probe() {
+  const runtime_probe runtime = probe_runtime_version();
+  print_line("MEASURE probe-environment webview_runtime=" +
+             (runtime.version.empty() ? "unknown" : runtime.version) +
+             " source=" + runtime.source + " detail=" + runtime.detail +
+             " started_utc=" + utc_now());
+
+  const auto loop_started_at = std::chrono::steady_clock::now();
+  arm_totals serial;
+  arm_totals contended;
+  serial.planned = (kRuns + 1) / 2;
+  contended.planned = kRuns / 2;
   for (int index = 1; index <= kRuns; ++index) {
     const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
                              std::chrono::steady_clock::now() - loop_started_at)
                              .count();
     if (elapsed >= kTotalBudgetSeconds) {
       print_line("MEASURE hop-distribution stopped_early after " +
-                 std::to_string(completed) + " of " + std::to_string(kRuns) +
+                 std::to_string(serial.completed + contended.completed) +
+                 " of " + std::to_string(kRuns) +
                  " runs: the loop budget is spent");
       break;
     }
-    const run_result result = run_once(index);
+    const arm which = (index % 2 == 1) ? arm::serial : arm::contended;
+    const auto run_started_at = std::chrono::steady_clock::now();
+    const run_result result = run_once(index, which);
+    arm_totals& totals = (which == arm::serial) ? serial : contended;
+    totals.wall_ms += std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - run_started_at)
+                          .count();
     if (!result.published) {
       break;
     }
-    ++completed;
+    ++totals.completed;
     if (result.settled) {
-      ++settled;
+      ++totals.settled;
     }
     if (result.controller_requested_only || result.navigation_requested_only) {
-      ++request_only;
+      ++totals.request_only;
     }
-    environment.add(result.environment_ms);
-    controller.add(result.controller_ms);
-    navigation.add(result.navigation_ms);
+    totals.environment.add(result.environment_ms);
+    totals.controller.add(result.controller_ms);
+    totals.navigation.add(result.navigation_ms);
     if (result.total_ms >= 0) {
-      if (min_total < 0 || result.total_ms < min_total) {
-        min_total = result.total_ms;
+      if (totals.min_total < 0 || result.total_ms < totals.min_total) {
+        totals.min_total = result.total_ms;
       }
-      if (result.total_ms > max_total) {
-        max_total = result.total_ms;
+      if (result.total_ms > totals.max_total) {
+        totals.max_total = result.total_ms;
       }
     }
   }
 
-  const auto loop_wall_ms =
-      std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::steady_clock::now() - loop_started_at)
-          .count();
-  std::string slow_bound = "not_applicable";
-  if (completed > 0 &&
-      environment.slow + controller.slow + navigation.slow == 0) {
-    // No slow value in N runs is not "the slow mode is gone": it bounds the
-    // rate. The 95% upper bound for zero events in N independent trials is
-    // 1 - 0.05^(1/N), so the line states what the run can and cannot say.
-    const double bound =
-        (1.0 - std::pow(0.05, 1.0 / static_cast<double>(completed))) * 100.0;
-    slow_bound = std::to_string(bound);
-    slow_bound = slow_bound.substr(0, slow_bound.find('.') + 2);
-  }
-  print_line("MEASURE hop-distribution planned=" + std::to_string(kRuns) +
-             " completed=" + std::to_string(completed) +
-             " settled=" + std::to_string(settled) +
-             " env[" + environment.render() + "]" +
-             " ctrl[" + controller.render() + "]" +
-             " nav[" + navigation.render() + "]" +
-             " total_min_ms=" + std::to_string(min_total) +
-             " total_max_ms=" + std::to_string(max_total) +
-             " request_without_completion_runs=" + std::to_string(request_only) +
-             " loop_wall_ms=" + std::to_string(loop_wall_ms) +
-             " no_slow_95pct_upper_bound_pct=" + slow_bound +
-             " fast_below_ms=" + std::to_string(kFastMs) +
-             " slow_from_ms=" + std::to_string(kSlowMs));
+  print_arm_distribution(serial, "serial");
+  print_arm_distribution(contended, "contended");
 
   // Last, and deliberately: the JUnit capture holds one budget of characters
   // per testcase, not one line, so a long line printed first consumes the space
@@ -544,7 +834,12 @@ int run_probe() {
   print_line("MEASURE probe-line chars=" + std::to_string(kProbeLineChars) +
              " " + std::string(kProbeLineChars, 'x'));
   write_report();
-  return settled == completed && completed == kRuns ? 0 : 1;
+  const bool complete = serial.completed == serial.planned &&
+                        contended.completed == contended.planned;
+  return complete && serial.settled == serial.completed &&
+                 contended.settled == contended.completed
+             ? 0
+             : 1;
 }
 
 // clang-tidy's bugprone-exception-escape is right about this file: path
