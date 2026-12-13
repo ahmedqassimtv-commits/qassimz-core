@@ -21,13 +21,34 @@
 // hop line printed after it was gone. The hop numbers come first so they cannot
 // be what gets cut.
 //
-// It starts one real host with the same options shape the host tests use, waits
-// for startup to settle, prints, and shuts down. A slow machine is not a
-// failure: reaching `running` or `degraded` is success, and a start that never
-// settles is the only failure - with the hop lines already printed above it, so
-// the log says where it stopped.
+// It starts twelve real hosts in a row, with the same options shape the host
+// tests use, waits for each to settle, prints, and shuts down between starts.
+// One start per CI run gives one number; the question the numbers ask is
+// whether a step is ever slow, so the probe runs a loop and prints every value
+// rather than an average of them:
+//   - one `MEASURE run index=<n>` line per start, with the distance from each
+//     request hop to its completion hop (environment, controller, navigation),
+//     the total, the state and the hop count;
+//   - the six raw hop lines for the first start, in the shape earlier runs were
+//     read in;
+//   - one `MEASURE hop-distribution` line counting how many values fell in each
+//     mode, naming every value that landed between them, and counting the runs
+//     where a request hop printed without its completion hop.
+// A slow machine is not a failure: reaching `running` or `degraded` is success,
+// and the only failure is a start that never settles or a loop that could not
+// finish - with the hop lines already printed above it, so the log says where
+// it stopped.
+//
+// Each start gets a fresh WebView2 user-data folder, so every run is a first
+// start for its folder rather than a warm reuse of the previous one's cache.
+// That is the case a user meets when the app opens, and it is why a run's
+// position in the loop is printed: if position correlates with a slow run it is
+// the process warming up, not the folder.
 #include <atomic>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstddef>
 #include <exception>
 #include <cstdio>
@@ -59,7 +80,32 @@ using qcore::host::startup_progress;
 // asan runs, a cold controller of 26,448 ms cumulative), and the outcome
 // ceiling exists only so a stuck host ends the run instead of the job.
 constexpr int kPublishSeconds = 60;
-constexpr int kOutcomeCeilingSeconds = 180;
+
+// One start is capped at 60 s so a stuck host ends that run rather than the
+// job, and the whole loop is capped at 150 s, which is inside the 180 s ctest
+// timeout this test carries (QASSIMZ_TEST_TIMEOUT). Both ceilings sit above the
+// worst measured cold path (26,448 ms cumulative on run 48863195940).
+constexpr int kOutcomeCeilingSeconds = 60;
+constexpr int kTotalBudgetSeconds = 150;
+
+// How many host starts one run of the probe performs, from the budget rather
+// than from a round number. A healthy start costs about 2 s including shutdown,
+// so forty starts are about 80 s of the 150 s loop budget, which leaves about
+// 70 s for slow ones - two at 10 s each, or one that runs into its 60 s ceiling
+// - without the loop stopping early. Twelve would have been enough to
+// characterise the fast path and far too few for the slow one: at the observed
+// rate a dozen starts would usually report zero slow runs, and a line of twelve
+// fast runs reads like evidence that the slow mode is gone when it is really a
+// measurement that could not have found it.
+constexpr int kRuns = 40;
+
+// The two modes the measurements have shown, and the gap between them: a hop
+// step is either single-digit milliseconds or about ten seconds, with nothing
+// observed in between. The thresholds are the boundary of "in between" rather
+// than a definition of either mode, and every value that lands there is
+// printed by name.
+constexpr long long kFastMs = 1000;
+constexpr long long kSlowMs = 5000;
 
 // Longer than any per-testcase capture limit observed so far, so the answer is
 // visible in the log rather than inferred.
@@ -157,11 +203,55 @@ void run_host_on_thread(const std::shared_ptr<probe_state>& shared,
 
 }  // namespace
 
-int run_probe() {
+// One start's numbers, taken from the hop timings the host recorded.
+struct run_result {
+  bool published = false;
+  bool settled = false;
+  bool shutdown = false;
+  int state = -1;
+  int hops = 0;
+  long long environment_ms = -1;
+  long long controller_ms = -1;
+  long long navigation_ms = -1;
+  long long total_ms = 0;
+  bool controller_requested_only = false;
+  bool navigation_requested_only = false;
+};
+
+long long reached(const startup_progress& progress, startup_hop hop) {
+  for (const qcore::host::startup_hop_timing& timing : progress.hops) {
+    if (timing.hop == hop) {
+      return static_cast<long long>(timing.reached_after_ms);
+    }
+  }
+  return -1;
+}
+
+// A request hop and the completion hop it belongs to, in one value: two
+// startup_hop parameters side by side are the kind of pair that gets swapped by
+// accident, and clang-tidy's bugprone-easily-swappable-parameters is right to
+// refuse them.
+struct hop_pair {
+  startup_hop requested;
+  startup_hop completed;
+};
+
+// The distance from a request hop to its completion hop: the number that says
+// how long the call itself took, as opposed to when in the chain it finished.
+long long span(const startup_progress& progress, const hop_pair& hops) {
+  const long long from = reached(progress, hops.requested);
+  const long long to = reached(progress, hops.completed);
+  if (from < 0 || to < 0) {
+    return -1;
+  }
+  return to - from;
+}
+
+run_result run_once(int index) {
   const auto started_at = std::chrono::steady_clock::now();
   const auto root =
       std::filesystem::temp_directory_path() /
-      ("qcore-hop-probe-" +
+      ("qcore-hop-probe-" + std::to_string(index) + "-" +
        std::to_string(static_cast<long long>(
            std::chrono::duration_cast<std::chrono::microseconds>(
                started_at.time_since_epoch())
@@ -169,6 +259,7 @@ int run_probe() {
   std::error_code ec;
   std::filesystem::create_directories(root, ec);
 
+  run_result result;
   auto shared = std::make_shared<probe_state>();
   std::thread runner(run_host_on_thread, shared, root);
 
@@ -184,63 +275,109 @@ int run_probe() {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
 
-  int exit_status = 0;
   if (host_instance == nullptr) {
-    print_line(
-        "MEASURE hop-probe failure host::create did not publish within the "
-        "wait");
-    exit_status = 1;
-  } else {
-    lifecycle_state state = host_instance->current_state();
-    const auto ceiling = std::chrono::steady_clock::now() +
-                         std::chrono::seconds(kOutcomeCeilingSeconds);
-    while (std::chrono::steady_clock::now() < ceiling) {
-      state = host_instance->current_state();
-      if (state == lifecycle_state::running ||
-          state == lifecycle_state::degraded ||
-          shared->exit_code.load(std::memory_order_acquire) != -1) {
-        break;
-      }
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    print_line("MEASURE run index=" + std::to_string(index) +
+               " failure host::create did not publish within the wait");
+    if (shared->finished.load(std::memory_order_acquire)) {
+      runner.join();
+    } else {
+      runner.detach();
     }
+    std::filesystem::remove_all(root, ec);
+    return result;
+  }
+  result.published = true;
 
-    const qcore::host::host::startup_status status =
-        host_instance->startup_status_snapshot();
-    const startup_progress progress = status.progress;
+  lifecycle_state state = host_instance->current_state();
+  const auto ceiling =
+      std::chrono::steady_clock::now() + std::chrono::seconds(kOutcomeCeilingSeconds);
+  while (std::chrono::steady_clock::now() < ceiling) {
+    state = host_instance->current_state();
+    if (state == lifecycle_state::running ||
+        state == lifecycle_state::degraded ||
+        shared->exit_code.load(std::memory_order_acquire) != -1) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+
+  const qcore::host::host::startup_status status =
+      host_instance->startup_status_snapshot();
+  const startup_progress progress = status.progress;
+  result.state = static_cast<int>(state);
+  result.hops = static_cast<int>(progress.hops.size());
+  result.total_ms = static_cast<long long>(progress.elapsed_ms);
+  result.environment_ms =
+      span(progress, hop_pair{startup_hop::environment_requested,
+                              startup_hop::environment_created});
+  result.controller_ms =
+      span(progress, hop_pair{startup_hop::controller_requested,
+                              startup_hop::controller_created});
+  result.navigation_ms =
+      span(progress, hop_pair{startup_hop::navigation_requested,
+                              startup_hop::navigation_completed});
+  // A request hop with no completion hop is the only visible difference
+  // between "the call is still running" and "the callback never arrived".
+  result.controller_requested_only =
+      reached(progress, startup_hop::controller_requested) >= 0 &&
+      reached(progress, startup_hop::controller_created) < 0;
+  result.navigation_requested_only =
+      reached(progress, startup_hop::navigation_requested) >= 0 &&
+      reached(progress, startup_hop::navigation_completed) < 0;
+
+  // The raw hop lines for the first start only: they carry the same numbers as
+  // the compact line below in the shape the earlier runs were read in, and one
+  // start's worth of them is enough to read the chain.
+  if (index == 1) {
     for (const qcore::host::startup_hop_timing& timing : progress.hops) {
       if (timing.hop == startup_hop::none) {
         continue;
       }
       print_line(hop_line(timing));
     }
-    print_line(std::string("MEASURE hop-summary last=") +
-               startup_hop_name(progress.last_hop) +
-               " elapsed_ms=" + std::to_string(progress.elapsed_ms) +
-               " state=" + std::to_string(static_cast<int>(state)) +
-               " hops=" + std::to_string(progress.hops.size()));
+  }
 
-    if (state != lifecycle_state::running &&
-        state != lifecycle_state::degraded) {
-      print_line(
-          "MEASURE hop-probe failure startup did not settle in running or "
-          "degraded");
-      if (!status.failure_message.empty()) {
-        print_line("MEASURE hop-probe recorded: " + status.failure_message);
-      }
-      exit_status = 1;
-    }
+  std::string requests = "none";
+  if (result.controller_requested_only) {
+    requests = "controller requested";
+  }
+  if (result.navigation_requested_only) {
+    requests += (requests == "none" ? "" : ",");
+    requests += "navigation requested";
+  }
+  print_line("MEASURE run index=" + std::to_string(index) +
+             " env_ms=" + std::to_string(result.environment_ms) +
+             " ctrl_ms=" + std::to_string(result.controller_ms) +
+             " nav_ms=" + std::to_string(result.navigation_ms) +
+             " total_ms=" + std::to_string(result.total_ms) +
+             " state=" + std::to_string(result.state) +
+             " hops=" + std::to_string(result.hops) +
+             " request_without_completion=" + requests);
 
-    static_cast<void>(host_instance->request_shutdown());
-    const auto shutdown_deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (std::chrono::steady_clock::now() < shutdown_deadline &&
-           shared->exit_code.load(std::memory_order_acquire) == -1) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  if (state == lifecycle_state::running ||
+      state == lifecycle_state::degraded) {
+    result.settled = true;
+  } else {
+    print_line("MEASURE run index=" + std::to_string(index) +
+               " failure startup did not settle in running or degraded");
+    if (!status.failure_message.empty()) {
+      print_line("MEASURE run index=" + std::to_string(index) +
+                 " recorded: " + status.failure_message);
     }
-    if (shared->exit_code.load(std::memory_order_acquire) == -1) {
-      print_line("MEASURE hop-probe failure run() did not return after shutdown");
-      exit_status = 1;
-    }
+  }
+
+  static_cast<void>(host_instance->request_shutdown());
+  const auto shutdown_deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (std::chrono::steady_clock::now() < shutdown_deadline &&
+         shared->exit_code.load(std::memory_order_acquire) == -1) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  if (shared->exit_code.load(std::memory_order_acquire) == -1) {
+    print_line("MEASURE run index=" + std::to_string(index) +
+               " failure run() did not return after shutdown");
+  } else {
+    result.shutdown = true;
   }
 
   if (shared->finished.load(std::memory_order_acquire)) {
@@ -249,6 +386,156 @@ int run_probe() {
     runner.detach();
   }
   std::filesystem::remove_all(root, ec);
+  return result;
+}
+
+// Where one value sits: fast, slow, or in the gap nobody has observed yet.
+enum class mode : std::uint8_t { missing, fast, slow, between };
+
+mode classify(long long value_ms) {
+  if (value_ms < 0) {
+    return mode::missing;
+  }
+  if (value_ms < kFastMs) {
+    return mode::fast;
+  }
+  if (value_ms >= kSlowMs) {
+    return mode::slow;
+  }
+  return mode::between;
+}
+
+struct tally {
+  int fast = 0;
+  int slow = 0;
+  int between = 0;
+  int missing = 0;
+  std::vector<long long> between_values;
+  // Every value, because a hop whose values form a continuum rather than two
+  // modes needs min, median and max to show that - the navigation hop turned
+  // out to be one, and a count of "fast" would have hidden it.
+  std::vector<long long> values;
+
+  void add(long long value_ms) {
+    if (value_ms >= 0) {
+      values.push_back(value_ms);
+    }
+    switch (classify(value_ms)) {
+      case mode::fast:
+        ++fast;
+        break;
+      case mode::slow:
+        ++slow;
+        break;
+      case mode::between:
+        ++between;
+        between_values.push_back(value_ms);
+        break;
+      case mode::missing:
+      default:
+        ++missing;
+        break;
+    }
+  }
+
+  std::string render() const {
+    std::string out = "fast=" + std::to_string(fast) +
+                      " slow=" + std::to_string(slow) +
+                      " between=" + std::to_string(between) +
+                      " missing=" + std::to_string(missing);
+    if (!values.empty()) {
+      std::vector<long long> sorted = values;
+      std::sort(sorted.begin(), sorted.end());
+      out += " min_ms=" + std::to_string(sorted.front()) +
+             " med_ms=" + std::to_string(sorted[sorted.size() / 2]) +
+             " max_ms=" + std::to_string(sorted.back());
+    }
+    if (!between_values.empty()) {
+      out += " between_ms=";
+      for (std::size_t index = 0; index < between_values.size(); ++index) {
+        if (index != 0) {
+          out += ",";
+        }
+        out += std::to_string(between_values[index]);
+      }
+    }
+    return out;
+  }
+};
+
+int run_probe() {
+  const auto loop_started_at = std::chrono::steady_clock::now();
+  tally environment;
+  tally controller;
+  tally navigation;
+  int completed = 0;
+  int settled = 0;
+  int request_only = 0;
+  long long min_total = -1;
+  long long max_total = -1;
+  for (int index = 1; index <= kRuns; ++index) {
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+                             std::chrono::steady_clock::now() - loop_started_at)
+                             .count();
+    if (elapsed >= kTotalBudgetSeconds) {
+      print_line("MEASURE hop-distribution stopped_early after " +
+                 std::to_string(completed) + " of " + std::to_string(kRuns) +
+                 " runs: the loop budget is spent");
+      break;
+    }
+    const run_result result = run_once(index);
+    if (!result.published) {
+      break;
+    }
+    ++completed;
+    if (result.settled) {
+      ++settled;
+    }
+    if (result.controller_requested_only || result.navigation_requested_only) {
+      ++request_only;
+    }
+    environment.add(result.environment_ms);
+    controller.add(result.controller_ms);
+    navigation.add(result.navigation_ms);
+    if (result.total_ms >= 0) {
+      if (min_total < 0 || result.total_ms < min_total) {
+        min_total = result.total_ms;
+      }
+      if (result.total_ms > max_total) {
+        max_total = result.total_ms;
+      }
+    }
+  }
+
+  const auto loop_wall_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - loop_started_at)
+          .count();
+  std::string slow_bound = "not_applicable";
+  if (completed > 0 &&
+      environment.slow + controller.slow + navigation.slow == 0) {
+    // No slow value in N runs is not "the slow mode is gone": it bounds the
+    // rate. The 95% upper bound for zero events in N independent trials is
+    // 1 - 0.05^(1/N), so the line states what the run can and cannot say.
+    const double bound =
+        (1.0 - std::pow(0.05, 1.0 / static_cast<double>(completed))) * 100.0;
+    slow_bound = std::to_string(bound);
+    slow_bound = slow_bound.substr(0, slow_bound.find('.') + 2);
+  }
+  print_line("MEASURE hop-distribution planned=" + std::to_string(kRuns) +
+             " completed=" + std::to_string(completed) +
+             " settled=" + std::to_string(settled) +
+             " env[" + environment.render() + "]" +
+             " ctrl[" + controller.render() + "]" +
+             " nav[" + navigation.render() + "]" +
+             " total_min_ms=" + std::to_string(min_total) +
+             " total_max_ms=" + std::to_string(max_total) +
+             " request_without_completion_runs=" + std::to_string(request_only) +
+             " loop_wall_ms=" + std::to_string(loop_wall_ms) +
+             " no_slow_95pct_upper_bound_pct=" + slow_bound +
+             " fast_below_ms=" + std::to_string(kFastMs) +
+             " slow_from_ms=" + std::to_string(kSlowMs));
+
   // Last, and deliberately: the JUnit capture holds one budget of characters
   // per testcase, not one line, so a long line printed first consumes the space
   // the hop numbers need (run 49080062962: the 300-character line arrived whole
@@ -257,7 +544,7 @@ int run_probe() {
   print_line("MEASURE probe-line chars=" + std::to_string(kProbeLineChars) +
              " " + std::string(kProbeLineChars, 'x'));
   write_report();
-  return exit_status;
+  return settled == completed && completed == kRuns ? 0 : 1;
 }
 
 // clang-tidy's bugprone-exception-escape is right about this file: path

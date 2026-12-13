@@ -229,7 +229,10 @@ if(QASSIMZ_BUILD_TESTS)
   # standalone test's stdout intact in the JUnit report while the same lines
   # printed from the shared gtest binary arrive truncated around a hundred
   # characters - which cuts off the elapsed_ms and step_ms the lines exist to
-  # carry (run 49039843047). The probe starts one host and prints the six hops.
+  # carry (run 49039843047). The probe starts twelve hosts in a row and prints
+  # each start's request-to-completion numbers, the six raw hops of the first
+  # start, and a distribution line - one number per CI run cannot say whether a
+  # step is ever slow, which is the question.
   add_executable(qcore-host-hop-probe tests/hop_probe_main.cpp)
   set_target_properties(qcore-host-hop-probe PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
