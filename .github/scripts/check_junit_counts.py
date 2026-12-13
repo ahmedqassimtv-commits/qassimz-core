@@ -116,6 +116,30 @@ def echo_hop_report(junit_path: Path) -> None:
             print(f"measurement hop-probe: {stripped}")
 
 
+TEARDOWN_CLOSE_REPORT_NAME = "teardown-close.txt"
+
+
+def echo_teardown_close_report(junit_path: Path) -> None:
+    """Echo a teardown-close report that sits beside the JUnit report, if any.
+
+    The webview close's own duration, written by the teardown test. A gtest
+    property would be the natural carrier and ctest's --output-junit drops
+    properties, so the test writes a file here instead - the same route as the
+    hop probe's report. An absent file is not an error: the test only runs on
+    the Windows legs, and a Linux leg has nothing to say.
+    """
+    try:
+        text = (junit_path.parent / TEARDOWN_CLOSE_REPORT_NAME).read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        return
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped:
+            print(f"measurement teardown-close: {stripped}")
+
+
 def check_ctest_binaries(
     build_dir: Path, executed_tests: set[str]
 ) -> list[tuple[str, str, str, str]]:
@@ -494,6 +518,7 @@ def main(argv: list[str]) -> int:
         # report whose counts fail still carries the numbers it measured.
         echo_measurements(report)
         echo_hop_report(report)
+        echo_teardown_close_report(report)
 
         expected_total = manifest.get(name)
         if not isinstance(expected_total, int):
