@@ -12,7 +12,23 @@
 #    tests only.
 # Behaviour never switches on the QASSIMZ_BUILD_TESTS option; the
 # define lives on the test target alone.
-add_executable(qassimz-ipc-worker src/main.cpp)
+# The runtime probe uses explicit first-use loading, not regular imports.
+# Keep SYSTEM32_ONLY for the worker's ordinary import table.
+find_package(FFMPEG REQUIRED)
+set(_worker_codec_dlls "")
+foreach(_component IN ITEMS avutil swresample avcodec avformat swscale)
+  string(REGEX MATCH "^[0-9]+" _major "${FFMPEG_lib${_component}_VERSION}")
+  if(_major STREQUAL "")
+    message(FATAL_ERROR "No FFmpeg ABI version found for ${_component}")
+  endif()
+  string(APPEND _worker_codec_dlls "L\"${_component}-${_major}.dll\", ")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/qassimz_worker_codec_names.hpp"
+  CONTENT "#pragma once\nnamespace qassimz::worker::detail {\ninline constexpr const wchar_t* kWorkerCodecDlls[] = {${_worker_codec_dlls}};\n}\n")
+
+add_executable(qassimz-ipc-worker src/main.cpp src/codec_runtime_win32.cpp)
+target_compile_definitions(qassimz-ipc-worker PRIVATE QASSIMZ_PACKAGED_CODEC_PROBE)
+target_include_directories(qassimz-ipc-worker PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_executable(qassimz-ipc-worker-test
   src/main.cpp
   src/document_payload.cpp
@@ -39,7 +55,7 @@ foreach(worker_target qassimz-ipc-worker qassimz-ipc-worker-test)
   set_target_properties(${worker_target} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
   qassimz_configure_target(${worker_target})
-  # No side-by-side DLLs ship beside either worker exe
+  # No codec DLLs use the ordinary startup import search
   # (Instinct amendment 2).
   qassimz_harden_executable(${worker_target} SYSTEM32_ONLY)
 endforeach()
