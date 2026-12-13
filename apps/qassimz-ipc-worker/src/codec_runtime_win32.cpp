@@ -1,6 +1,5 @@
 #include "codec_runtime.hpp"
 
-#include <bit>
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>
@@ -98,7 +97,9 @@ qcore::result<void> check_packaged_codec_runtime() {
   if (symbol == nullptr) {
     return load_error("packaged avutil lacks its license export", ::GetLastError());
   }
-  const auto* license = std::bit_cast<string_function>(symbol)();
+  // GetProcAddress returns a function pointer; use the export ABI directly.
+  const auto license_fn = reinterpret_cast<string_function>(symbol);
+  const auto* license = license_fn();
   if (license == nullptr || !std::string_view(license).starts_with("LGPL")) {
     return qcore::result<void>::err(qcore::make_error(
         qcore::errors::kUnsupported, "packaged FFmpeg did not report LGPL",
