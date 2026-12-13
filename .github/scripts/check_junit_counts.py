@@ -93,6 +93,29 @@ def echo_measurements(path: Path) -> None:
                 print(f"measurement {name}: {stripped}")
 
 
+# The startup-hop probe writes its numbers to this file beside the JUnit report.
+# It cannot rely on the report's own capture: the same lines printed from the
+# shared gtest binary arrive cut at a per-testcase character budget, and from the
+# standalone probe binary the JUnit carried one of them on one run and none on
+# the next, with the test passing both times. A number that arrives sometimes is
+# not an instrument, so the probe writes a file and the gate echoes it.
+HOP_REPORT_NAME = "hop-probe.txt"
+
+
+def echo_hop_report(junit_path: Path) -> None:
+    """Echo a hop-probe report that sits beside the JUnit report, if any."""
+    try:
+        text = (junit_path.parent / HOP_REPORT_NAME).read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        return
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped:
+            print(f"measurement hop-probe: {stripped}")
+
+
 def check_ctest_binaries(
     build_dir: Path, executed_tests: set[str]
 ) -> list[tuple[str, str, str, str]]:
@@ -470,6 +493,7 @@ def main(argv: list[str]) -> int:
         # The measurement reaches the log before the count comparison, so a
         # report whose counts fail still carries the numbers it measured.
         echo_measurements(report)
+        echo_hop_report(report)
 
         expected_total = manifest.get(name)
         if not isinstance(expected_total, int):
