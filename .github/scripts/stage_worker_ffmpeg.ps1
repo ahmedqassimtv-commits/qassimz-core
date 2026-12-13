@@ -167,7 +167,7 @@ function Test-StagedFirstFrame {
         Get-ChildItem -LiteralPath $stateDir -Recurse -ErrorAction SilentlyContinue |
           ForEach-Object { Write-Host "  $($_.FullName)" }
       } else {
-        Write-Host "--- no $stateDir: the smoke flag did not take effect"
+        Write-Host "--- no ${stateDir}: the smoke flag did not take effect"
       }
       Get-ChildItem -LiteralPath $StageDir -Recurse -Filter *.log -ErrorAction SilentlyContinue |
         ForEach-Object {
