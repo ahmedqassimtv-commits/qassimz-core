@@ -2,13 +2,17 @@
 //
 // Every payload is re-parsed with the strict qcore::json parser, which
 // refuses JSON arrays: a passing test proves the payload the host sends is
-// one the panel can actually receive. Lists travel as objects keyed "0",
-// "1", ... with a count beside them (docs/ENGINE_API.md, bridge section).
+// one the panel can actually receive. A list travels as one object keyed "0",
+// "1", ... with the count inside that same object (docs/ENGINE_API.md, bridge
+// section), which is what a reader walks: 0..count-1 of the object it holds.
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "fonts_bridge.hpp"
 #include "gtest/gtest.h"
@@ -41,6 +45,25 @@ const qcore::json::value& field(const qcore::json::value& object, const char* ke
   return *found;
 }
 
+// A list object holds its count key beside its entries, so a loop over the
+// object has to skip it: the count is a number, not an item.
+bool is_index_key(const std::string& key) {
+  return !key.empty() &&
+         std::all_of(key.begin(), key.end(),
+                     [](unsigned char c) { return std::isdigit(c) != 0; });
+}
+
+const qcore::json::value& first_item(const qcore::json::value& list) {
+  for (const auto& [key, entry] : list.as_object()) {
+    if (is_index_key(key)) {
+      return entry;
+    }
+  }
+  static const qcore::json::value empty{};
+  ADD_FAILURE() << "list carries no items";
+  return empty;
+}
+
 }  // namespace
 
 TEST(FontsBridge, FirstPageParsesAndCarriesNumberedFamilies) {
@@ -49,12 +72,16 @@ TEST(FontsBridge, FirstPageParsesAndCarriesNumberedFamilies) {
   ASSERT_TRUE(payload.has_value());
   const auto value = parse_strict(payload.value());
 
-  EXPECT_EQ(field(value, "family_count").as_integer().value(), 1);
   const auto& families = field(value, "families").as_object();
-  ASSERT_EQ(families.size(), 1u);
-  ASSERT_EQ(families.front().first, std::string("0"));
+  // The count is a member of the list object, not a sibling of it, and it comes
+  // first so a reader that walks the object sees the length before the entries.
+  EXPECT_EQ(field(value, "families").as_object().front().first,
+            std::string("family_count"));
+  ASSERT_EQ(families.size(), 2u);
+  ASSERT_EQ(families.front().first, std::string("family_count"));
+  ASSERT_EQ(families[1].first, std::string("0"));
 
-  const auto& entry = families.front().second;
+  const auto& entry = families[1].second;
   EXPECT_FALSE(field(entry, "id").as_string().empty());
   EXPECT_FALSE(field(entry, "name").as_string().empty());
   EXPECT_NE(entry.find("name_ar"), nullptr);
@@ -84,8 +111,8 @@ TEST(FontsBridge, CursorIsEchoedAndPagesDoNotRepeatFamilies) {
   const auto second_value = parse_strict(second.value());
   EXPECT_EQ(field(second_value, "cursor").as_string(), cursor);
 
-  const auto& first_family = field(first_value, "families").as_object().front().second;
-  const auto& second_family = field(second_value, "families").as_object().front().second;
+  const auto& first_family = first_item(field(first_value, "families"));
+  const auto& second_family = first_item(field(second_value, "families"));
   EXPECT_NE(field(first_family, "id").as_string(),
             field(second_family, "id").as_string());
 }
@@ -99,7 +126,8 @@ TEST(FontsBridge, PagingThroughTheWholeLibraryEndsWithoutCursor) {
     auto payload = qassimz::fontdraft::families_payload(snapshot, cursor, 1);
     ASSERT_TRUE(payload.has_value());
     const auto value = parse_strict(payload.value());
-    seen += static_cast<std::size_t>(field(value, "family_count").as_integer().value());
+    seen += static_cast<std::size_t>(
+        field(field(value, "families"), "family_count").as_integer().value());
     if (!field(value, "has_more").as_boolean()) {
       EXPECT_TRUE(field(value, "next_cursor").as_string().empty());
       ended = true;
@@ -110,6 +138,50 @@ TEST(FontsBridge, PagingThroughTheWholeLibraryEndsWithoutCursor) {
   EXPECT_TRUE(ended);
   EXPECT_EQ(seen, snapshot.families().size());
   EXPECT_GT(seen, 0u);
+}
+
+// The panel's own reader, reproduced here: listOf(object, countKey) reads the
+// count from the object it is handed and walks "0".."count-1" of that same
+// object. Emitting the count as a SIBLING of the list made this return nothing,
+// so the panel rendered no families at all - and no test caught it, because
+// every other test read the payload the way the payload was written. This one
+// reads it the way the panel does.
+TEST(FontsBridge, ThePanelReaderFindsFamiliesAndTheirWeights) {
+  const auto snapshot = load();
+  auto payload = qassimz::fontdraft::families_payload(snapshot, "", 32);
+  ASSERT_TRUE(payload.has_value());
+  const auto value = parse_strict(payload.value());
+
+  const auto list_of = [](const qcore::json::value& object,
+                          const char* count_key) {
+    std::vector<const qcore::json::value*> items;
+    const qcore::json::value* count_value = object.find(count_key);
+    if (count_value == nullptr || !count_value->as_integer().has_value()) {
+      return items;
+    }
+    const std::int64_t count = count_value->as_integer().value();
+    for (std::int64_t i = 0; i < count; ++i) {
+      const qcore::json::value* item = object.find(std::to_string(i).c_str());
+      if (item != nullptr) {
+        items.push_back(item);
+      }
+    }
+    return items;
+  };
+
+  const auto families = list_of(field(value, "families"), "family_count");
+  ASSERT_FALSE(families.empty());
+  EXPECT_EQ(families.size(), snapshot.families().size());
+
+  for (const qcore::json::value* family : families) {
+    EXPECT_FALSE(field(*family, "id").as_string().empty());
+    EXPECT_FALSE(field(*family, "name").as_string().empty());
+    const auto weights = list_of(field(*family, "weights"), "weight_count");
+    EXPECT_FALSE(weights.empty()) << field(*family, "id").as_string();
+    for (const qcore::json::value* slot : weights) {
+      EXPECT_FALSE(field(*slot, "font_id").as_string().empty());
+    }
+  }
 }
 
 TEST(FontsBridge, UnknownCursorIsRefused) {
@@ -128,12 +200,18 @@ TEST(FontsBridge, EveryAdvertisedWeightNamesAKnownFont) {
 
   std::size_t checked = 0;
   for (const auto& [key, family] : families) {
+    if (!is_index_key(key)) {
+      continue;
+    }
     const auto& weights = field(family, "weights").as_object();
-    EXPECT_EQ(static_cast<std::size_t>(field(family, "weight_count").as_integer().value()),
-              weights.size());
-    for (std::size_t i = 0; i < weights.size(); ++i) {
-      EXPECT_EQ(weights[i].first, std::to_string(i));
-      const auto& slot = weights[i].second;
+    EXPECT_EQ(weights.front().first, std::string("weight_count"));
+    EXPECT_EQ(static_cast<std::size_t>(field(family, "weights").as_object().front().second
+                                           .as_integer()
+                                           .value()),
+              weights.size() - 1);
+    for (std::size_t i = 0; i + 1 < weights.size(); ++i) {
+      EXPECT_EQ(weights[i + 1].first, std::to_string(i));
+      const auto& slot = weights[i + 1].second;
       const std::string font_id = field(slot, "font_id").as_string();
       EXPECT_TRUE(snapshot.fonts().find(font_id) != snapshot.fonts().end());
       EXPECT_GT(field(slot, "weight").as_integer().value(), 0);
@@ -153,7 +231,13 @@ TEST(FontsBridge, DeprecatedWeightIsShownMarkedAndRefused) {
 
   std::size_t deprecated_seen = 0;
   for (const auto& [key, family] : families) {
+    if (!is_index_key(key)) {
+      continue;
+    }
     for (const auto& [slot_key, slot] : field(family, "weights").as_object()) {
+      if (!is_index_key(slot_key)) {
+        continue;
+      }
       const std::string font_id = field(slot, "font_id").as_string();
       const auto font = snapshot.fonts().find(font_id);
       ASSERT_TRUE(font != snapshot.fonts().end());
@@ -180,13 +264,13 @@ TEST(FontsBridge, StatusPayloadCountsMatchTheSnapshot) {
             snapshot.families().size());
   EXPECT_EQ(static_cast<std::size_t>(field(value, "font_count").as_integer().value()),
             snapshot.fonts().size());
-  EXPECT_EQ(static_cast<std::size_t>(field(value, "excluded_count").as_integer().value()),
-            snapshot.excluded().size());
-
   const auto& excluded = field(value, "excluded").as_object();
-  ASSERT_EQ(excluded.size(), snapshot.excluded().size());
-  for (std::size_t i = 0; i < excluded.size(); ++i) {
-    EXPECT_EQ(excluded[i].first, std::to_string(i));
+  ASSERT_EQ(excluded.size(), snapshot.excluded().size() + 1);
+  EXPECT_EQ(excluded.front().first, std::string("excluded_count"));
+  EXPECT_EQ(static_cast<std::size_t>(excluded.front().second.as_integer().value()),
+            snapshot.excluded().size());
+  for (std::size_t i = 1; i < excluded.size(); ++i) {
+    EXPECT_EQ(excluded[i].first, std::to_string(i - 1));
     EXPECT_FALSE(field(excluded[i].second, "id").as_string().empty());
     EXPECT_FALSE(field(excluded[i].second, "reason").as_string().empty());
   }
