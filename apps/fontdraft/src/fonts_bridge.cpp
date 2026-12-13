@@ -23,7 +23,16 @@ json::value::object_type licence_object(const qcore::fonts::licence& lic) {
 
 json::value family_value(const qcore::fonts::index_snapshot& snapshot,
                          const qcore::fonts::family_entry& family) {
+  // The count belongs INSIDE the list object, not beside it: ENGINE_API.md
+  // ("Lists in a bridge payload") says a list is an object with contiguous
+  // numeric keys plus a count field named for the collection, so a reader walks
+  // `0..count-1` of the object it is holding. Emitted as a sibling, the count is
+  // invisible to every reader written to that rule - which is how the panel
+  // showed no families and no weights at all.
   json::value::object_type weights;
+  weights.emplace_back(
+      "weight_count",
+      json::value::integer(static_cast<std::int64_t>(family.weights.size())));
   std::int64_t index = 0;
   for (const auto& slot : family.weights) {
     json::value::object_type entry;
@@ -50,8 +59,6 @@ json::value family_value(const qcore::fonts::index_snapshot& snapshot,
   out.emplace_back("designer", json::value::string(family.designer));
   out.emplace_back("languages", json::value::string(family.languages));
   out.emplace_back("licence", json::value::object(licence_object(family.lic)));
-  out.emplace_back("weight_count",
-                   json::value::integer(static_cast<std::int64_t>(family.weights.size())));
   out.emplace_back("weights", json::value::object(std::move(weights)));
   return json::value::object(std::move(out));
 }
@@ -67,7 +74,11 @@ qcore::result<std::string> families_payload(
   }
   const qcore::fonts::family_page& value = page.value();
 
+  // Count first, then the entries: same rule as the weights list below.
   json::value::object_type families;
+  families.emplace_back(
+      "family_count",
+      json::value::integer(static_cast<std::int64_t>(value.families.size())));
   std::int64_t index = 0;
   for (const auto& family : value.families) {
     families.emplace_back(std::to_string(index), family_value(snapshot, family));
@@ -78,8 +89,6 @@ qcore::result<std::string> families_payload(
   out.emplace_back("library", json::value::string(snapshot.library()));
   out.emplace_back("library_version", json::value::string(snapshot.library_version()));
   out.emplace_back("cursor", json::value::string(std::string(cursor)));
-  out.emplace_back("family_count",
-                   json::value::integer(static_cast<std::int64_t>(value.families.size())));
   out.emplace_back("next_cursor", json::value::string(value.next_cursor));
   out.emplace_back("has_more", json::value::boolean(value.has_more));
   out.emplace_back("families", json::value::object(std::move(families)));
@@ -89,6 +98,9 @@ qcore::result<std::string> families_payload(
 qcore::result<std::string> status_payload(
     const qcore::fonts::index_snapshot& snapshot) {
   json::value::object_type excluded;
+  excluded.emplace_back(
+      "excluded_count",
+      json::value::integer(static_cast<std::int64_t>(snapshot.excluded().size())));
   std::int64_t index = 0;
   for (const auto& [id, entry] : snapshot.excluded()) {
     json::value::object_type item;
@@ -109,8 +121,6 @@ qcore::result<std::string> status_payload(
                    json::value::integer(static_cast<std::int64_t>(snapshot.families().size())));
   out.emplace_back("font_count",
                    json::value::integer(static_cast<std::int64_t>(snapshot.fonts().size())));
-  out.emplace_back("excluded_count",
-                   json::value::integer(static_cast<std::int64_t>(snapshot.excluded().size())));
   out.emplace_back("excluded", json::value::object(std::move(excluded)));
   return qcore::result<std::string>::ok(json::value::object(std::move(out)).to_string());
 }

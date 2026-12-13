@@ -198,8 +198,14 @@
       name.textContent = label;
       var meta = document.createElement("span");
       meta.className = "card-meta";
+      // The count lives inside the list object, per the payload contract:
+      // {count, "<n>": item}. Reading it as a sibling of the list is what left
+      // the panel empty.
+      var weightCount = family.weights && typeof family.weights.weight_count === "number"
+        ? family.weights.weight_count
+        : 0;
       meta.textContent = (family.designer || "") + " · " +
-        (family.weight_count || 0) + " " + t("weights");
+        weightCount + " " + t("weights");
       button.appendChild(name);
       button.appendChild(meta);
       button.addEventListener("click", function () {
