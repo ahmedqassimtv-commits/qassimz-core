@@ -118,24 +118,7 @@ std::string test_envelope_id(const std::string& json) {
   return json.substr(begin, end - begin);
 }
 
-// Intentionally leaked: namespace detail {
-struct first_frame_work {
-  std::mutex mutex;
-  std::shared_ptr<qcore::security::unique_file_handle> output;
-  std::optional<qcore::result<std::vector<std::uint8_t>>> reply;
-  HWND window = nullptr;  // guarded; reset before window destruction
-  bool cancelled = false;
-};
-struct first_frame_host_state {
-  first_frame_result_store store;
-  std::shared_ptr<first_frame_work> active;
-  std::function<qcore::result<bool>()> picker;
-  std::uint64_t page_epoch = 0;
-  bool picker_open = false;
-  bool shutdown_deferred = false;
-  std::uint64_t picker_epoch = 0;
-};
-}  // namespace detail
+// Intentionally leaked: host::~host() erases its own entry from this map,
 
 host::~host() erases its own entry from this map,
 // so the map and its mutex must outlive every static destructor. As
@@ -572,6 +555,25 @@ void run_teardown_step(detail::teardown_watchdog& watchdog, const char* step,
 // destroyed without run() (create() failure paths after the worker
 // started) must not leave a worker behind — stop() is idempotent
 // and joins the pump thread before the supervisor destructs.
+namespace detail {
+struct first_frame_work {
+  std::mutex mutex;
+  std::shared_ptr<qcore::security::unique_file_handle> output;
+  std::optional<qcore::result<std::vector<std::uint8_t>>> reply;
+  HWND window = nullptr;  // guarded; reset before window destruction
+  bool cancelled = false;
+};
+struct first_frame_host_state {
+  first_frame_result_store store;
+  std::shared_ptr<first_frame_work> active;
+  std::function<qcore::result<bool>()> picker;
+  std::uint64_t page_epoch = 0;
+  bool picker_open = false;
+  bool shutdown_deferred = false;
+  std::uint64_t picker_epoch = 0;
+};
+}  // namespace detail
+
 host::~host() {
   reset_first_frame();
   // Teardown order is explicit and load-bearing (D-01): member

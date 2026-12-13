@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -106,6 +107,8 @@ qcore::result<void> with_packaged_codec_runtime(
         qcore::errors::kUnsupported, "packaged FFmpeg did not report LGPL",
         "worker-codecs"));
   }
+  // kWorkerCodecDlls is exactly avutil, swresample, avcodec, avformat,
+  // swscale, and every entry above was loaded and path-checked.
   return callable({modules[0], modules[1], modules[2], modules[3], modules[4]});
 }
 

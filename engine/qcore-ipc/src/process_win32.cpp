@@ -23,7 +23,6 @@
 #include "qcore/error.hpp"
 #include "qcore/ipc/protocol.hpp"
 #include "qcore/resource.hpp"
-#include "qcore/win32_handle.hpp"
 #include "qcore/security/secret_buffer.hpp"
 
 namespace qcore::ipc {
@@ -423,7 +422,9 @@ void child_process::reclaim_unsent_first_frame(first_frame_grant grant) noexcept
                           reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(value)),
                           ::GetCurrentProcess(), &local, 0, FALSE,
                           DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE) != FALSE) {
-      const qcore::unique_handle reclaimed(local);
+      // The duplicate exists only so the source copy in the child is
+      // closed; the local one is closed immediately.
+      ::CloseHandle(local);
     }
   }
 }

@@ -27,7 +27,10 @@ TEST(FirstFrameResult, ServesOnlyTheRegisteredExactPath) {
   EXPECT_FALSE(store.find(kResultPath, kNow).has_value());
   ASSERT_TRUE(store.publish(make_frame(), kExpires));
   const auto frame = store.find(kResultPath, kNow);
-  ASSERT_TRUE(frame.has_value());
+  if (!frame.has_value()) {
+    ADD_FAILURE() << "the registered path did not resolve";
+    return;
+  }
   EXPECT_EQ(frame->width, 64U);
   EXPECT_EQ(frame->height, 48U);
   EXPECT_EQ(*frame->png, std::vector<std::uint8_t>(3U, 42U));
@@ -39,7 +42,10 @@ TEST(FirstFrameResult, ExpiryDoesNotInvalidateAnInFlightResponse) {
   first_frame_result_store store;
   ASSERT_TRUE(store.publish(make_frame(), kExpires));
   const auto held = store.find(kResultPath, kNow);
-  ASSERT_TRUE(held.has_value());
+  if (!held.has_value()) {
+    ADD_FAILURE() << "the response was dropped when it expired mid-flight";
+    return;
+  }
   EXPECT_FALSE(store.find(kResultPath, kExpires).has_value());
   EXPECT_EQ(*held->png, std::vector<std::uint8_t>(3U, 42U));
 }

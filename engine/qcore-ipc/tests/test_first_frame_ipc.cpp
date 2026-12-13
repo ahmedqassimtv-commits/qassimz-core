@@ -15,7 +15,10 @@ TEST(FirstFrameIpc, GrantRoundTripsAndHasNoFilePath) {
       0x34, 0x12, 0, 0, 0, 0, 0, 0, 0xef, 0xcd, 0xab, 0, 0, 0, 0, 0};
   EXPECT_EQ(bytes, expected);
   const auto restored = parse_first_frame_grant(bytes);
-  ASSERT_TRUE(restored.has_value());
+  if (!restored.has_value()) {
+    ADD_FAILURE() << "the grant did not parse back";
+    return;
+  }
   EXPECT_EQ(restored->input_handle, granted.input_handle);
   EXPECT_EQ(restored->output_section, granted.output_section);
 }
@@ -29,7 +32,10 @@ TEST(FirstFrameIpc, RefusesPseudoHandlesAliasesAndWrongSizes) {
 
 TEST(FirstFrameIpc, ReplyIsBoundedBeforeMapping) {
   const auto r = parse_first_frame_reply(encode_first_frame_reply({64U, 48U, 1234U}));
-  ASSERT_TRUE(r.has_value());
+  if (!r.has_value()) {
+    ADD_FAILURE() << "the reply did not parse";
+    return;
+  }
   EXPECT_EQ(r->width, 64U);
   EXPECT_EQ(r->height, 48U);
   EXPECT_EQ(r->png_size, 1234U);
