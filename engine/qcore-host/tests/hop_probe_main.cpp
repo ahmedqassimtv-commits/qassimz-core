@@ -21,13 +21,14 @@
 // hop line printed after it was gone. The hop numbers come first so they cannot
 // be what gets cut.
 //
-// It starts forty real hosts in a row, alternating two arms: an odd index
-// measures a start with nothing else running, an even index measures a start
-// taken while a second host is inside its own create call. Alternating rather
-// than running one arm then the other keeps the position in the loop from
-// standing in for the arm, and it puts the control in every job where the
-// contended arm runs. Each start uses the same options shape the host tests
-// use, waits to settle, prints, and shuts down between starts.
+// It starts forty-eight real hosts in a row, cycling four conditions: serial
+// (nothing else running), host_before (a second host's create is already in
+// flight when the measured start begins), host_after (the second host starts
+// just after the measured one does), and burner (a thread spinning on one core
+// instead of a second host). Cycling rather than blocking keeps the position in
+// the loop from standing in for the condition, and every condition runs in every
+// job. Each start uses the same options shape the host tests use, waits to
+// settle, prints, and shuts down between starts.
 // One start per CI run gives one number; the question the numbers ask is
 // whether a step is ever slow, so the probe runs a loop and prints every value
 // rather than an average of them:
@@ -62,6 +63,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <memory>
 #include <sstream>
@@ -105,23 +107,29 @@ constexpr int kPublishSeconds = 60;
 constexpr int kOutcomeCeilingSeconds = 60;
 constexpr int kTotalBudgetSeconds = 150;
 
-// Two arms, alternating: an odd index measures a start with nothing else
-// running, an even index measures a start taken while a second host is being
-// created alongside it. Alternating rather than running one arm then the other
-// keeps the position in the loop from standing in for the arm, and it puts a
-// control in every job where the contended arm runs.
-enum class arm : std::uint8_t { serial, contended };
+// Four conditions, cycling: serial (nothing else running), host_before (a
+// second host's create is already in flight when the measured start begins),
+// host_after (the second host starts just after the measured one does), and
+// burner (a thread spinning on one core instead of a second host). Cycling
+// rather than running one condition and then the next keeps the position in the
+// loop from standing in for the condition.
+//
+// The burner is the control that says what kind of contention matters: if plain
+// CPU load slows navigation the same way a second host does, the effect is
+// machine scheduling; if only a second host does it, the serialisation is
+// inside WebView2 - a shared browser process, a shared user-data lock - which is
+// a different fix. host_before against host_after separates "two environments
+// starting together" from "a second host existing at all".
+enum class arm : std::uint8_t { serial, host_before, host_after, burner };
 
 // How many host starts one run of the probe performs, from the budget rather
-// than from a round number. A healthy start costs about 2 s including shutdown,
-// so forty starts are about 80 s of the 150 s loop budget, which leaves about
-// 70 s for slow ones - two at 10 s each, or one that runs into its 60 s ceiling
-// - without the loop stopping early. Twelve would have been enough to
-// characterise the fast path and far too few for the slow one: at the observed
-// rate a dozen starts would usually report zero slow runs, and a line of twelve
-// fast runs reads like evidence that the slow mode is gone when it is really a
-// measurement that could not have found it.
-constexpr int kRuns = 40;
+// than from a round number, and divided evenly across the four conditions. A
+// serial start costs about 1.4 s including shutdown and a loaded one about 2.5 s,
+// so forty-eight starts are about 105 s of the 150 s loop budget and leave room
+// for a slow one. Twelve per condition is enough to compare medians between
+// conditions, which is the question that survives; it is not enough to
+// characterise a once-in-sixty tail, and the line says so with the bound.
+constexpr int kRuns = 48;
 
 // The two modes the measurements have shown, and the gap between them: a hop
 // step is either single-digit milliseconds or about ten seconds, with nothing
@@ -469,6 +477,37 @@ long long span(const startup_progress& progress, const hop_pair& hops) {
   return to - from;
 }
 
+const char* arm_label(arm which) {
+  switch (which) {
+    case arm::host_before:
+      return "host_before";
+    case arm::host_after:
+      return "host_after";
+    case arm::burner:
+      return "burner";
+    case arm::serial:
+    default:
+      return "serial";
+  }
+}
+
+// One core's worth of load, for the burner condition: arithmetic on a value the
+// compiler cannot fold away, stopped by the flag. Not a benchmark - it exists to
+// put a busy core next to the measured start without a second WebView2 host.
+void run_burner(const std::atomic<bool>& stop) {
+  double accumulator = 1.0;
+  std::uint64_t counter = 1;
+  while (!stop.load(std::memory_order_relaxed)) {
+    for (int step = 0; step < 20000; ++step) {
+      accumulator = accumulator * 1.000001 + 0.000001;
+      counter = counter * 6364136223846793005ULL + 1442695040888963407ULL;
+    }
+    if (accumulator > 1e12 || counter == 0) {
+      accumulator = 1.0;
+    }
+  }
+}
+
 run_result run_once(int index, arm which) {
   const auto started_at = std::chrono::steady_clock::now();
   const std::string began_utc = utc_now();
@@ -482,24 +521,39 @@ run_result run_once(int index, arm which) {
   std::error_code ec;
   std::filesystem::create_directories(root, ec);
 
-  // The contended arm: a second host starts alongside the measured one, so the
-  // two are inside CreateCoreWebView2EnvironmentWithOptions at the same time.
-  // It is started first and given a moment to reach its create call, so the
-  // measured start lands inside the load rather than after it.
+  // host_before: a second host starts first and is given a moment to reach its
+  // create call, so the measured start lands inside it. host_after: the measured
+  // start goes first and the second host joins it a moment later, which
+  // separates "two environments starting together" from "a second host existing
+  // at all". burner: one thread spinning on a core instead of a second host, so
+  // plain CPU load can be compared with WebView2 contention.
   std::shared_ptr<probe_state> load_state;
   std::thread load_runner;
   std::filesystem::path load_root;
-  if (which == arm::contended) {
+  std::atomic<bool> burner_stop{false};
+  std::thread burner_runner;
+  const auto start_load_host = [&]() {
     load_root = root.parent_path() / (root.filename().string() + "-load");
     std::filesystem::create_directories(load_root, ec);
     load_state = std::make_shared<probe_state>();
     load_runner = std::thread(run_host_on_thread, load_state, load_root);
+  };
+  if (which == arm::host_before) {
+    start_load_host();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  if (which == arm::burner) {
+    burner_runner = std::thread(run_burner, std::ref(burner_stop));
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
 
   run_result result;
   auto shared = std::make_shared<probe_state>();
   std::thread runner(run_host_on_thread, shared, root);
+  if (which == arm::host_after) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    start_load_host();
+  }
 
   qcore::host::host* host_instance = nullptr;
   const auto publish_deadline =
@@ -584,7 +638,7 @@ run_result run_once(int index, arm which) {
     requests += "navigation requested";
   }
   print_line("MEASURE run index=" + std::to_string(index) +
-             " arm=" + (which == arm::serial ? "serial" : "contended") +
+             " arm=" + arm_label(which) +
              " began_utc=" + began_utc +
              " env_ms=" + std::to_string(result.environment_ms) +
              " ctrl_ms=" + std::to_string(result.controller_ms) +
@@ -624,6 +678,11 @@ run_result run_once(int index, arm which) {
     runner.join();
   } else {
     runner.detach();
+  }
+
+  if (burner_runner.joinable()) {
+    burner_stop.store(true, std::memory_order_relaxed);
+    burner_runner.join();
   }
 
   if (load_state != nullptr) {
@@ -777,54 +836,63 @@ int run_probe() {
              " source=" + runtime.source + " detail=" + runtime.detail +
              " started_utc=" + utc_now());
 
+  constexpr int kArmCount = 4;
+  const arm arms[kArmCount] = {arm::serial, arm::host_before, arm::host_after,
+                               arm::burner};
   const auto loop_started_at = std::chrono::steady_clock::now();
-  arm_totals serial;
-  arm_totals contended;
-  serial.planned = (kRuns + 1) / 2;
-  contended.planned = kRuns / 2;
+  arm_totals totals[kArmCount];
+  for (int slot = 0; slot < kArmCount; ++slot) {
+    totals[slot].planned = kRuns / kArmCount + (slot < kRuns % kArmCount ? 1 : 0);
+  }
+  int started = 0;
   for (int index = 1; index <= kRuns; ++index) {
     const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
                              std::chrono::steady_clock::now() - loop_started_at)
                              .count();
     if (elapsed >= kTotalBudgetSeconds) {
       print_line("MEASURE hop-distribution stopped_early after " +
-                 std::to_string(serial.completed + contended.completed) +
-                 " of " + std::to_string(kRuns) +
+                 std::to_string(started) + " of " + std::to_string(kRuns) +
                  " runs: the loop budget is spent");
       break;
     }
-    const arm which = (index % 2 == 1) ? arm::serial : arm::contended;
+    const int slot = (index - 1) % kArmCount;
+    const arm which = arms[slot];
     const auto run_started_at = std::chrono::steady_clock::now();
     const run_result result = run_once(index, which);
-    arm_totals& totals = (which == arm::serial) ? serial : contended;
-    totals.wall_ms += std::chrono::duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now() - run_started_at)
-                          .count();
+    arm_totals& arm_total = totals[slot];
+    arm_total.wall_ms += std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - run_started_at)
+                             .count();
     if (!result.published) {
       break;
     }
-    ++totals.completed;
+    ++started;
+    ++arm_total.completed;
     if (result.settled) {
-      ++totals.settled;
+      ++arm_total.settled;
     }
     if (result.controller_requested_only || result.navigation_requested_only) {
-      ++totals.request_only;
+      ++arm_total.request_only;
     }
-    totals.environment.add(result.environment_ms);
-    totals.controller.add(result.controller_ms);
-    totals.navigation.add(result.navigation_ms);
+    arm_total.environment.add(result.environment_ms);
+    arm_total.controller.add(result.controller_ms);
+    arm_total.navigation.add(result.navigation_ms);
     if (result.total_ms >= 0) {
-      if (totals.min_total < 0 || result.total_ms < totals.min_total) {
-        totals.min_total = result.total_ms;
+      if (arm_total.min_total < 0 || result.total_ms < arm_total.min_total) {
+        arm_total.min_total = result.total_ms;
       }
-      if (result.total_ms > totals.max_total) {
-        totals.max_total = result.total_ms;
+      if (result.total_ms > arm_total.max_total) {
+        arm_total.max_total = result.total_ms;
       }
     }
   }
 
-  print_arm_distribution(serial, "serial");
-  print_arm_distribution(contended, "contended");
+  bool complete = true;
+  for (int slot = 0; slot < kArmCount; ++slot) {
+    print_arm_distribution(totals[slot], arm_label(arms[slot]));
+    complete = complete && totals[slot].completed == totals[slot].planned &&
+               totals[slot].settled == totals[slot].completed;
+  }
 
   // Last, and deliberately: the JUnit capture holds one budget of characters
   // per testcase, not one line, so a long line printed first consumes the space
@@ -834,12 +902,7 @@ int run_probe() {
   print_line("MEASURE probe-line chars=" + std::to_string(kProbeLineChars) +
              " " + std::string(kProbeLineChars, 'x'));
   write_report();
-  const bool complete = serial.completed == serial.planned &&
-                        contended.completed == contended.planned;
-  return complete && serial.settled == serial.completed &&
-                 contended.settled == contended.completed
-             ? 0
-             : 1;
+  return complete ? 0 : 1;
 }
 
 // clang-tidy's bugprone-exception-escape is right about this file: path
