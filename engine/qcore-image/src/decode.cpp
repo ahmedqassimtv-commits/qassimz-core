@@ -701,9 +701,18 @@ result<pixel_buffer> float_document_to_straight(const image_document& doc, sourc
     sample_source samples;
     samples.depth = doc.depth;
     samples.mode = doc.mode;
+    // PSD and PSB are NOT big-endian here: decode_psd already converts every
+    // 4-byte-sample plane to host order as it decodes it
+    // (convert_plane_be32_to_host_float, psd.cpp:357/1128/1164), because this
+    // function only ever sees a 32-bit document. Marking them big-endian
+    // swapped the samples a second time and turned the floats into subnormals
+    // and NaNs, which the conversion below then clamped to zero.
+    //
+    // The 16-bit path is the opposite and stays as it is: flatten_document
+    // reads 16-bit PSD planes that psd.cpp never converts, so for those the
+    // big-endian flag is correct.
     samples.big_endian_samples =
-        source == source_format::psd || source == source_format::psb ||
-        (source == source_format::tiff && tiff_big_endian);
+        source == source_format::tiff && tiff_big_endian;
     const layer* chosen = &doc.layers.front();
     if (source == source_format::psd || source == source_format::psb) {
         for (auto it = doc.layers.rbegin(); it != doc.layers.rend(); ++it) {
