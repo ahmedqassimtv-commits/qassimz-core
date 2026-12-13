@@ -229,17 +229,20 @@ TEST_F(RecentProjectsTest, ListWithZeroRowsReturnsAnEmptyPage) {
 
   const json::value reply =
       qassimz::host_app::make_list_recent_reply(page.value());
-  const json::value* const count = reply.find("recent_count");
+  const json::value* const recent = reply.find("recent");
+  ASSERT_NE(recent, nullptr);
+  ASSERT_TRUE(recent->is_object());
+  EXPECT_FALSE(recent->is_array());
+  // The count is a member of the list object, not a sibling of it, and it
+  // is the only key on an empty page.
+  EXPECT_EQ(reply.find("recent_count"), nullptr);
+  const json::value* const count = recent->find("recent_count");
   ASSERT_NE(count, nullptr);
   ASSERT_TRUE(count->is_integer());
   const auto count_value = count->as_integer();
   ASSERT_TRUE(count_value.has_value());
   EXPECT_EQ(count_value.value(), 0);
-  const json::value* const recent = reply.find("recent");
-  ASSERT_NE(recent, nullptr);
-  ASSERT_TRUE(recent->is_object());
-  EXPECT_TRUE(recent->as_object().empty());
-  EXPECT_FALSE(recent->is_array());
+  EXPECT_EQ(recent->as_object().size(), 1u);
   const json::value* const next_cursor = reply.find("next_cursor");
   ASSERT_NE(next_cursor, nullptr);
   ASSERT_TRUE(next_cursor->is_string());
@@ -545,15 +548,18 @@ TEST_F(RecentProjectsTest, ListReplyCarriesTheContractShapeAndNoPath) {
   const json::value reply =
       qassimz::host_app::make_list_recent_reply(page.value());
 
-  EXPECT_EQ(reply.as_object().size(), 4u);
-  const json::value* const count = reply.find("recent_count");
-  ASSERT_NE(count, nullptr);
-  ASSERT_TRUE(count->is_integer());
-  EXPECT_EQ(count->as_integer().value(), 2);
+  // Three keys at the top: the list, the cursor and the flag. The count is
+  // inside the list object.
+  EXPECT_EQ(reply.as_object().size(), 3u);
+  EXPECT_EQ(reply.find("recent_count"), nullptr);
   const json::value* const recent = reply.find("recent");
   ASSERT_NE(recent, nullptr);
   ASSERT_TRUE(recent->is_object());
   EXPECT_FALSE(recent->is_array());
+  const json::value* const count = recent->find("recent_count");
+  ASSERT_NE(count, nullptr);
+  ASSERT_TRUE(count->is_integer());
+  EXPECT_EQ(count->as_integer().value(), 2);
   const json::value* const has_more = reply.find("has_more");
   ASSERT_NE(has_more, nullptr);
   ASSERT_TRUE(has_more->is_boolean());
@@ -565,9 +571,10 @@ TEST_F(RecentProjectsTest, ListReplyCarriesTheContractShapeAndNoPath) {
   // Contiguous "0".."N-1" keys, in page order, each entry exactly the
   // six contract fields.
   const json::value::object_type& entries = recent->as_object();
-  ASSERT_EQ(entries.size(), 2u);
-  for (std::size_t index = 0; index < entries.size(); ++index) {
-    EXPECT_EQ(entries[index].first, std::to_string(index));
+  ASSERT_EQ(entries.size(), 3u);
+  EXPECT_EQ(entries[0].first, std::string("recent_count"));
+  for (std::size_t index = 1; index < entries.size(); ++index) {
+    EXPECT_EQ(entries[index].first, std::to_string(index - 1));
     const json::value& item = entries[index].second;
     ASSERT_TRUE(item.is_object());
     EXPECT_EQ(item.as_object().size(), 6u);
@@ -579,15 +586,76 @@ TEST_F(RecentProjectsTest, ListReplyCarriesTheContractShapeAndNoPath) {
     EXPECT_NE(item.find("last_opened_utc"), nullptr);
     EXPECT_NE(item.find("missing"), nullptr);
   }
-  EXPECT_EQ(entries[0].second.find("project_id")->as_string(), "p2");
-  EXPECT_EQ(entries[0].second.find("file_name")->as_string(), "card.qdt");
+  EXPECT_EQ(entries[1].second.find("project_id")->as_string(), "p2");
+  EXPECT_EQ(entries[1].second.find("file_name")->as_string(), "card.qdt");
   // The nested path of the first entry is recorded but never sent: only
   // its last component is.
-  EXPECT_EQ(entries[1].second.find("file_name")->as_string(), "poster.qdt");
-  EXPECT_EQ(entries[1].second.find("format")->as_string(), "qdt");
-  EXPECT_EQ(entries[1].second.find("last_opened_utc")->as_string(),
+  EXPECT_EQ(entries[2].second.find("file_name")->as_string(), "poster.qdt");
+  EXPECT_EQ(entries[2].second.find("format")->as_string(), "qdt");
+  EXPECT_EQ(entries[2].second.find("last_opened_utc")->as_string(),
             "2026-12-11T09:00:00Z");
-  EXPECT_TRUE(entries[1].second.find("missing")->as_boolean());
+  EXPECT_TRUE(entries[2].second.find("missing")->as_boolean());
+}
+
+// Catches: a count emitted beside the list instead of inside it. The reader
+// here is the one docs/ENGINE_API.md describes - hold the list object, read
+// its count, walk 0..count-1 - so it finds nothing the moment the count moves
+// out to a sibling, which is exactly how the font panel came up empty.
+TEST_F(RecentProjectsTest, TheDocumentedReaderFindsEveryRecentEntry) {
+  auto db = open_current();
+  ASSERT_NE(db, nullptr);
+  recent_projects store(db.get());
+  ASSERT_TRUE(store
+                  .record(make_entry("p1", "2026-12-11T09:00:00Z",
+                                     root_ / "p1.qdt"))
+                  .has_value());
+  ASSERT_TRUE(store
+                  .record(make_entry("p2", "2026-12-11T10:00:00Z",
+                                     root_ / "p2.qdt"))
+                  .has_value());
+
+  const qcore::result<recent_project_page> page = store.list("", 20);
+  ASSERT_TRUE(page.has_value()) << page.error().to_string();
+  const json::value reply =
+      qassimz::host_app::make_list_recent_reply(page.value());
+
+  // The reader, written to the rule rather than to the payload.
+  const auto list_of = [](const json::value& object,
+                          const char* count_key) {
+    std::vector<const json::value*> items;
+    if (!object.is_object()) {
+      return items;
+    }
+    const json::value* const count = object.find(count_key);
+    if (count == nullptr || !count->is_integer()) {
+      return items;
+    }
+    const auto total = count->as_integer();
+    if (!total.has_value()) {
+      return items;
+    }
+    for (std::int64_t index = 0; index < total.value(); ++index) {
+      const json::value* const item =
+          object.find(std::to_string(index).c_str());
+      if (item != nullptr) {
+        items.push_back(item);
+      }
+    }
+    return items;
+  };
+
+  const json::value* const recent = reply.find("recent");
+  ASSERT_NE(recent, nullptr);
+  const std::vector<const json::value*> found =
+      list_of(*recent, "recent_count");
+  EXPECT_EQ(found.size(), page.value().rows.size());
+  ASSERT_EQ(found.size(), 2u);
+  for (const json::value* entry : found) {
+    EXPECT_FALSE(entry->find("project_id")->as_string().empty());
+    EXPECT_FALSE(entry->find("file_name")->as_string().empty());
+  }
+  EXPECT_EQ(found[0]->find("project_id")->as_string(), "p2");
+  EXPECT_EQ(found[1]->find("project_id")->as_string(), "p1");
 }
 
 }  // namespace

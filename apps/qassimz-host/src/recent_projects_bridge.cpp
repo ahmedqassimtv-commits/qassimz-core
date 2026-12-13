@@ -9,13 +9,19 @@
 namespace qassimz::host_app {
 namespace {
 
-// The object a reply builds its list into: contiguous "0".."N-1" keys,
-// in page order. A reader walks 0..recent_count-1 and never guesses
-// where the list ends (protocol v1 carries no arrays).
+// The object a reply builds its list into: its own count first, then
+// contiguous "0".."N-1" keys in page order. The count is a member of the
+// list object, not a sibling of it (docs/ENGINE_API.md, "Lists in a bridge
+// payload"), so a reader walks 0..recent_count-1 of the object it holds and
+// never guesses where the list ends. Protocol v1 carries no arrays.
 qcore::json::value::object_type make_entry_object(
     const recent_project_page& page) {
   qcore::json::value::object_type entries;
-  entries.reserve(page.rows.size());
+  entries.reserve(page.rows.size() + 1);
+  entries.emplace_back(
+      "recent_count",
+      qcore::json::value::integer(
+          static_cast<std::int64_t>(page.rows.size())));
   for (std::size_t index = 0; index < page.rows.size(); ++index) {
     const recent_project_row& row = page.rows[index];
     entries.emplace_back(
@@ -104,10 +110,7 @@ bool validate_remove_recent_request(const qcore::json::value& payload) {
 
 qcore::json::value make_list_recent_reply(const recent_project_page& page) {
   return qcore::json::value::object(
-      {{"recent_count",
-        qcore::json::value::integer(
-            static_cast<std::int64_t>(page.rows.size()))},
-       {"recent", qcore::json::value::object(make_entry_object(page))},
+      {{"recent", qcore::json::value::object(make_entry_object(page))},
        {"next_cursor", qcore::json::value::string(page.next_cursor)},
        {"has_more", qcore::json::value::boolean(page.has_more)}});
 }

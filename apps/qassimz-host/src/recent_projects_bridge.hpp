@@ -7,15 +7,17 @@
 //
 //   home.list_recent request:   {"cursor": "", "limit": 20}
 //                               ("cursor" may be omitted: first page)
-//   home.list_recent reply:     {"recent_count": N,
-//                                "recent": {"0": {...}, "1": {...}},
+//   home.list_recent reply:     {"recent": {"recent_count": N,
+//                                          "0": {...}, "1": {...}},
 //                                "next_cursor": "", "has_more": false}
 //   home.remove_recent request: {"project_id": "..."}
 //   home.remove_recent reply:   {"removed": true|false}
 //
-// "recent" is an object with contiguous "0".."N-1" keys and never an
-// array: protocol v1 carries no arrays (docs/ENGINE_API.md, "Lists in a
-// bridge payload"), and every list a payload carries uses this shape.
+// "recent" is one object holding its own count and contiguous "0".."N-1"
+// keys, never an array: protocol v1 carries no arrays (docs/ENGINE_API.md,
+// "Lists in a bridge payload"), and every list a payload carries uses this
+// shape - the count is a member of the list object, so a reader walks
+// 0..recent_count-1 of the object it holds.
 // Each entry carries project_id, name, file_name, format,
 // last_opened_utc and missing — no path, ever.
 #pragma once
