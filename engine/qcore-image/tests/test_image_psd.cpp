@@ -11,6 +11,7 @@
 
 #include "qcore/image/document.hpp"
 #include "qcore/image/format_errors.hpp"
+#include "qcore/image/decode.hpp"
 #include "qcore/image/psd.hpp"
 
 namespace {
@@ -405,3 +406,42 @@ TEST(ImagePsd, FlattenedPsdReadsSection5AndExportWritesRealComposite) {
 }
 
 }  // namespace
+
+// Catches: 32-bit float PSD samples being byte-swapped twice. decode_psd
+// already converts a 32f plane from big-endian to host order
+// (convert_plane_be32_to_host_float, psd.cpp:357/1128/1164), and
+// float_document_to_straight then marks the document's samples big-endian
+// because the source is PSD (decode.cpp:704) and swaps them again - so the
+// floats that reach the pixel buffer are not the ones the file holds.
+//
+// The assertion is on the values, not on the call returning: the layer-level
+// test above already establishes that this fixture's first Background pixel is
+// r=1.0, g=0.0, b=0.0 in the decoded document, so the same pixel must survive
+// the straightening path as (65535, 0, 0) in rgba16.
+TEST(ImagePsd, Float32SamplesSurviveTheStraighteningPath) {
+  const auto bytes = load_fixture("psd_float32.psd");
+  std::vector<std::byte> data(bytes.size());
+  for (std::size_t i = 0; i < bytes.size(); ++i) {
+    data[i] = static_cast<std::byte>(bytes[i]);
+  }
+  const auto decoded = qcore::image::decode_bytes(data);
+  ASSERT_TRUE(decoded.has_value()) << decoded.error().to_string();
+  EXPECT_EQ(decoded.value().width(), 96U);
+  EXPECT_EQ(decoded.value().height(), 96U);
+
+  const qcore::image::pixel_buffer& pixels = decoded.value().pixels();
+  ASSERT_GE(pixels.size_bytes(), std::size_t{4} * 2U);
+  const std::span<const std::byte> raw = pixels.bytes();
+  std::uint16_t channel[4] = {0, 0, 0, 0};
+  for (std::size_t i = 0; i < 4; ++i) {
+    std::memcpy(&channel[i], raw.data() + i * sizeof(std::uint16_t),
+                sizeof(std::uint16_t));
+  }
+  // The values, not the shape: a double swap turns 1.0f into a subnormal or a
+  // NaN and the conversion clamps it, so the red channel collapses to 0 and
+  // the green or blue channel picks up something that was never in the file.
+  EXPECT_EQ(channel[0], 65535);
+  EXPECT_EQ(channel[1], 0);
+  EXPECT_EQ(channel[2], 0);
+  EXPECT_EQ(channel[3], 65535);
+}
