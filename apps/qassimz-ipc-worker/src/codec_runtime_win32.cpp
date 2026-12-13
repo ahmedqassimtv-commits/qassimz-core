@@ -1,0 +1,113 @@
+#include "codec_runtime.hpp"
+
+#include <cstddef>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <windows.h>
+
+#include "qassimz_worker_codec_names.hpp"
+#include "qcore/error.hpp"
+#include "qcore/resource.hpp"
+#include "qcore/security/process_hardening.hpp"
+
+namespace qassimz::worker {
+namespace {
+
+qcore::result<void> load_error(const char* message, DWORD error) {
+  return qcore::result<void>::err(qcore::make_error(
+      qcore::errors::kIoError, std::string(message) + " (Win32 " +
+                                 std::to_string(error) + ")",
+      "worker-codecs"));
+}
+
+}  // namespace
+
+qcore::result<void> check_packaged_codec_runtime() {
+  constexpr DWORD path_capacity = 32768U;
+  std::vector<wchar_t> path(path_capacity);
+  const DWORD length = ::GetModuleFileNameW(nullptr, path.data(), path_capacity);
+  if (length == 0 || length >= path_capacity) {
+    return load_error("cannot locate the worker executable", ::GetLastError());
+  }
+  const auto directory =
+      std::filesystem::path(std::wstring_view(path.data(), static_cast<std::size_t>(length))).parent_path() /
+      L"worker-codecs";
+
+  // Open before loading so an expected file cannot be replaced or renamed
+  // during the check. Only the installed codec directory and System32 are
+  // searched for this closure, not the general process DLL search path.
+  std::vector<qcore::security::unique_file_handle> pins;
+  std::vector<std::filesystem::path> files;
+  for (const auto* name : detail::kWorkerCodecDlls) {
+    auto pinned = qcore::security::open_file_no_reparse(directory / name);
+    if (!pinned.has_value()) {
+      return qcore::result<void>::err(pinned.error());
+    }
+    auto actual = qcore::security::final_path_of_handle(pinned.value());
+    if (!actual.has_value()) {
+      return qcore::result<void>::err(actual.error());
+    }
+    files.push_back(std::move(actual).take_value());
+    pins.push_back(std::move(pinned).take_value());
+  }
+
+  std::vector<HMODULE> modules;
+  modules.reserve(files.size());
+  const qcore::scope_exit unload([&modules]() noexcept {
+    for (auto it = modules.rbegin(); it != modules.rend(); ++it) {
+      ::FreeLibrary(*it);
+    }
+  });
+  for (const auto& file : files) {
+    HMODULE module = ::LoadLibraryExW(
+        file.c_str(), nullptr,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (module == nullptr) {
+      return load_error("cannot load a packaged codec DLL", ::GetLastError());
+    }
+    modules.push_back(module);
+    const DWORD mapped_length =
+        ::GetModuleFileNameW(module, path.data(), path_capacity);
+    if (mapped_length == 0 || mapped_length >= path_capacity) {
+      return load_error("cannot locate a loaded codec module", ::GetLastError());
+    }
+    auto mapped = qcore::security::open_file_no_reparse(std::filesystem::path(
+        std::wstring_view(path.data(), static_cast<std::size_t>(mapped_length))));
+    if (!mapped.has_value()) {
+      return qcore::result<void>::err(mapped.error());
+    }
+    auto mapped_path = qcore::security::final_path_of_handle(mapped.value());
+    if (!mapped_path.has_value()) {
+      return qcore::result<void>::err(mapped_path.error());
+    }
+    if (mapped_path.value() != file) {
+      return qcore::result<void>::err(qcore::make_error(
+          qcore::errors::kIoError, "codec module loaded from outside the expected path",
+          "worker-codecs"));
+    }
+  }
+
+  using string_function = const char* (*)();
+  const auto symbol = ::GetProcAddress(modules.front(), "avutil_license");
+  if (symbol == nullptr) {
+    return load_error("packaged avutil lacks its license export", ::GetLastError());
+  }
+  // GetProcAddress returns a function pointer; use the export ABI directly.
+  const auto license_fn = reinterpret_cast<string_function>(symbol);
+  const auto* license = license_fn();
+  if (license == nullptr || !std::string_view(license).starts_with("LGPL")) {
+    return qcore::result<void>::err(qcore::make_error(
+        qcore::errors::kUnsupported, "packaged FFmpeg did not report LGPL",
+        "worker-codecs"));
+  }
+  std::printf("worker codec runtime: loaded %zu packaged DLLs (%s)\n",
+              modules.size(), license);
+  return qcore::result<void>::ok();
+}
+
+}  // namespace qassimz::worker

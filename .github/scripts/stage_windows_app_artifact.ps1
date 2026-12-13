@@ -154,6 +154,7 @@ foreach ($required in @('ui/index.html', 'ui/fallback.html')) {
 # assumed), then the MSVC redistributable CRT folder for the app-local
 # MSVC/VCRUNTIME deployment Microsoft permits.
 $roots = @()
+$redistRoots = @()
 $installed = Join-Path $BuildDir 'vcpkg_installed'
 if (Test-Path $installed) {
   $roots += Get-ChildItem $installed -Directory |
@@ -166,11 +167,12 @@ if (Test-Path $vswhere) {
   if ($vs) {
     $redist = Join-Path $vs 'VC\Redist\MSVC'
     if (Test-Path $redist) {
-      $roots += Get-ChildItem $redist -Directory |
+      $redistRoots = @(Get-ChildItem $redist -Directory |
         Sort-Object Name -Descending |
         ForEach-Object { Join-Path $_.FullName 'x64' } |
         Where-Object { Test-Path $_ } |
-        ForEach-Object { Get-ChildItem $_ -Directory | ForEach-Object { $_.FullName } }
+        ForEach-Object { Get-ChildItem $_ -Directory | ForEach-Object { $_.FullName } })
+      $roots += $redistRoots
     }
   }
 }
@@ -219,30 +221,57 @@ if ($missing.Count -gt 0) {
 }
 
 # --- FFmpeg: the licence property, on the artifact we just built -----------
+. (Join-Path $PSScriptRoot 'stage_worker_ffmpeg.ps1')
 $licenceTargets = @([pscustomobject]@{ Path = $exe; Name = $ExeName })
-$workerCandidate = Join-Path $BuildDir 'bin/qassimz-ipc-worker.exe'
-if (Test-Path $workerCandidate) {
-  # The worker is a shipped binary too, and it is where decoding will live.
-  $licenceTargets += [pscustomobject]@{ Path = $workerCandidate; Name = 'qassimz-ipc-worker.exe' }
-}
 $stagedNames = @(Get-ChildItem $StageDir -File | ForEach-Object { $_.Name.ToLowerInvariant() })
+if ($ExeName -ieq 'qassimz-host.exe') {
+  & (Join-Path $PSScriptRoot 'test_stage_worker_ffmpeg.ps1')
+  $workerName = 'qassimz-ipc-worker.exe'
+  $workerCandidate = Join-Path $BuildDir "bin/$workerName"
+  $vcpkgBin = Join-Path $installed 'x64-windows/bin'
+  # Prove the full package on the runner, outside the upload root. Do not
+  # distribute these LGPL DLLs until the corresponding-source and notice
+  # work in docs/LICENCE-NOTES.md section 4 is complete.
+  $proofDir = Join-Path ([System.IO.Path]::GetTempPath()) ("qassimz-host-codec-proof-" + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $proofDir | Out-Null
+  try {
+    Get-ChildItem -LiteralPath $StageDir | Copy-Item -Destination $proofDir -Recurse
+    Stage-WorkerFfmpeg $workerCandidate $vcpkgBin $proofDir $redistRoots
+    $proofWorker = Join-Path $proofDir $workerName
+    if (-not (Test-Path -LiteralPath $proofWorker -PathType Leaf)) {
+      throw "host package inventory lacks its production worker: $proofWorker"
+    }
+    Test-StagedWorkerCodecRuntime $proofDir
+    $null = Copy-VerifiedRuntimeFile $proofWorker (Join-Path $StageDir $workerName)
+    Write-Host 'worker package: complete codec runtime tested on this runner only; no codec DLLs in uploaded host artifact'
+  } finally {
+    Remove-Item -LiteralPath $proofDir -Recurse -Force
+  }
+  $stagedWorker = Join-Path $StageDir $workerName
+  if (-not (Test-Path -LiteralPath $stagedWorker -PathType Leaf)) {
+    throw "host artifact inventory lacks its production worker: $stagedWorker"
+  }
+  $licenceTargets += [pscustomobject]@{ Path = $stagedWorker; Name = $workerName }
+}
 $ffmpegDlls = @()
 foreach ($target in $licenceTargets) {
-  $targetImports = (& dumpbin /dependents $target.Path) |
-    Select-String -Pattern '^\s+([A-Za-z0-9_.\-]+\.dll)\s*$' |
-    ForEach-Object { $_.Matches[0].Groups[1].Value.ToLowerInvariant() } |
-    Sort-Object -Unique
+  $targetImports = @(Get-BinaryDependencies $target.Path)
   $result = Test-FfmpegLicence -Name $target.Name -Imports @($targetImports) -Text (Read-ExecutableText -Path $target.Path) -Staged $stagedNames
   if ($result.Status -ne 'ok') { throw $result.Detail }
   $ffmpegDlls += $result.AvDlls
   Write-Host ("ffmpeg check: " + $result.Detail)
 }
 if ($ffmpegDlls.Count -eq 0) {
-  Write-Host "ffmpeg check: no shipped executable links FFmpeg yet, so no FFmpeg DLL travels with this artifact; the marker check above fails if one ever contains it instead"
+  Write-Host "ffmpeg check: no executable has direct or delay-load FFmpeg imports; the worker package inventory, when present, is checked separately"
 } else {
   Write-Host ("ffmpeg check: replaceable DLLs in the artifact: " + (($ffmpegDlls | Sort-Object -Unique) -join ', '))
 }
 
+# Last check on the exact directory the existing upload step receives.
+$packagedCodecDlls = @(Get-ChildItem -LiteralPath $StageDir -File -Recurse | Where-Object { $_.Name -match '^(av(codec|format|util|filter|device)|sw(scale|resample))-[0-9]+\.dll$' })
+if ($packagedCodecDlls.Count -ne 0) {
+  throw 'FFmpeg DLL unexpectedly reached the upload root; see docs/LICENCE-NOTES.md section 4'
+}
 Write-Host "artifact contents:"
 Get-ChildItem $StageDir -Recurse -File |
   Sort-Object FullName |

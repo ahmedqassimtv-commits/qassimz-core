@@ -50,6 +50,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -59,6 +60,9 @@
 #include <cstdio>
 #include <exception>
 
+#ifdef QASSIMZ_PACKAGED_CODEC_PROBE
+#include "codec_runtime.hpp"
+#endif
 #include "detail/win32_util.hpp"
 #include "registration.hpp"
 #include "qcore/error.hpp"
@@ -273,7 +277,7 @@ int run_raw_test_mode(const std::string& pipe_name, raw_test_mode mode) {
 static int run_worker(int argc, wchar_t* argv[]) {
   // First statement of run_worker: harden subsequent dynamic LoadLibrary calls
   // (pre-entry import-table loads are restricted by /DEPENDENTLOADFLAG:0x800;
-  // no side-by-side DLLs ship beside qassimz-ipc-worker.exe).
+  // optional codec loading below does not change the default search path).
   const qcore::result<void> dll_hardened =
       qcore::security::harden_dll_loading(
           qcore::security::dll_search_scope::system32_only);
@@ -283,6 +287,17 @@ static int run_worker(int argc, wchar_t* argv[]) {
     return 1;
   }
 
+#ifdef QASSIMZ_PACKAGED_CODEC_PROBE
+  if (argc == 2 && std::wstring_view(argv[1]) == L"--check-codec-runtime") {
+    const auto checked = qassimz::worker::check_packaged_codec_runtime();
+    if (!checked.has_value()) {
+      std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
+                   checked.error().to_string().c_str());
+      return 1;
+    }
+    return 0;
+  }
+#endif
   if (argc != 2) {
     std::fprintf(stderr, "usage: qassimz-ipc-worker <pipe-name>\n");
     return 1;
