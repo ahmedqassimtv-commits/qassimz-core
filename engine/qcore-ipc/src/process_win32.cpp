@@ -23,6 +23,7 @@
 #include "qcore/error.hpp"
 #include "qcore/ipc/protocol.hpp"
 #include "qcore/resource.hpp"
+#include "qcore/win32_handle.hpp"
 #include "qcore/security/secret_buffer.hpp"
 
 namespace qcore::ipc {
@@ -383,6 +384,49 @@ qcore::result<std::unique_ptr<child_process>> child_process::launch(
 child_process::~child_process() { close(); }
 
 std::uint32_t child_process::pid() const noexcept { return impl_->pid; }
+
+qcore::result<first_frame_grant> child_process::grant_first_frame(
+    first_frame_handles handles) {
+  if (!is_running() || handles.read_only_input == nullptr ||
+      handles.writable_output == nullptr ||
+      ::GetFileType(handles.read_only_input) != FILE_TYPE_DISK) {
+    return qcore::result<first_frame_grant>::err(ipc_error(
+        qcore::errors::kInvalidArgument, "first-frame grant needs a disk input and live worker"));
+  }
+  HANDLE input = nullptr;
+  if (::DuplicateHandle(::GetCurrentProcess(), handles.read_only_input, impl_->process,
+                        &input, FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                        FALSE, 0) == FALSE) {
+    return qcore::result<first_frame_grant>::err(
+        transport_error("could not grant read-only frame input", ::GetLastError()));
+  }
+  first_frame_grant grant{reinterpret_cast<std::uintptr_t>(input), 0};
+  HANDLE output = nullptr;
+  if (::DuplicateHandle(::GetCurrentProcess(), handles.writable_output, impl_->process,
+                        &output, SECTION_MAP_WRITE, FALSE, 0) == FALSE) {
+    const DWORD error = ::GetLastError();
+    reclaim_unsent_first_frame(grant);
+    return qcore::result<first_frame_grant>::err(
+        transport_error("could not grant frame output section", error));
+  }
+  grant.output_section = reinterpret_cast<std::uintptr_t>(output);
+  return qcore::result<first_frame_grant>::ok(grant);
+}
+
+void child_process::reclaim_unsent_first_frame(first_frame_grant grant) noexcept {
+  for (const auto value : {grant.input_handle, grant.output_section}) {
+    if (value == 0U) {
+      continue;
+    }
+    HANDLE local = nullptr;
+    if (::DuplicateHandle(impl_->process,
+                          reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(value)),
+                          ::GetCurrentProcess(), &local, 0, FALSE,
+                          DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE) != FALSE) {
+      const qcore::unique_handle reclaimed(local);
+    }
+  }
+}
 
 qcore::result<std::uint32_t> child_process::wait_for_exit(
     std::chrono::milliseconds timeout) {

@@ -44,6 +44,7 @@ if(QASSIMZ_BUILD_TESTS)
 
   add_executable(qcore-ipc-tests
     tests/test_ipc_protocol.cpp
+    tests/test_first_frame_ipc.cpp
     tests/test_ipc_framing.cpp
     tests/test_ipc_channel.cpp
     tests/test_ipc_auth.cpp

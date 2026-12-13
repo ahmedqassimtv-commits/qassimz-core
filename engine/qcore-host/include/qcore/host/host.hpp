@@ -198,6 +198,8 @@ struct host_options {
   // not opt in run without a worker, unchanged. The shipped app
   // sets it true.
   bool enable_worker = false;
+  // Enables the E1 first-frame result route for an app that owns the picker.
+  bool enable_first_frame = false;
   // Worker executable path. Empty = qassimz-ipc-worker.exe beside
   // the host executable (the shipped layout).
   std::filesystem::path worker_exe_path;
@@ -303,6 +305,7 @@ class storage_runtime;
 // qcore/storage/database.hpp itself.
 // Same pattern for the worker supervisor (worker_supervisor.hpp).
 class worker_supervisor;
+namespace detail { struct first_frame_host_state; }
 
 // REG-197: the record a teardown-watchdog termination leaves behind. The
 // watchdog terminates the process without unwinding anything, so nothing in
@@ -442,6 +445,13 @@ class host {
       std::string type, std::vector<std::uint8_t> payload,
       std::chrono::milliseconds timeout);
 
+  // UI-thread only. Starts one asynchronous preview from a path selected
+  // by native host UI. Never call with a renderer-supplied path.
+  qcore::result<void> request_first_frame(const std::filesystem::path& selected);
+  // Queues the modal picker out of the WebView callback. Its return value
+  // means queued, not selected. A canceled selection emits no ready event.
+  qcore::result<void> queue_first_frame_picker(std::function<qcore::result<bool>()> picker);
+
   // App-layer extensibility (Wave 2, item 4) — the two methods through
   // which a future app customizes the host WITHOUT modifying qcore-host.
   // Both are UI-thread-only (the bridge registry and the WebView2
@@ -501,6 +511,9 @@ class host {
   // Posts the "host.worker_status" bridge event (Phase 06 Step 2)
   // and records the emitted snapshot as the change baseline for
   // the memory-timer poll. A post failure is logged, never fatal.
+  void deliver_first_frame();
+  void show_first_frame_picker();
+  void reset_first_frame();
   void emit_worker_status();
 
   // Memory-timer poll (UI thread): emits host.worker_status when
@@ -629,6 +642,7 @@ class host {
   // run() post-loop) and the destructor stops it defensively.
   // Null when the worker is disabled or failed to create.
   std::unique_ptr<worker_supervisor> worker_;
+  std::unique_ptr<detail::first_frame_host_state> first_frame_;
   std::unique_ptr<window> window_;
   std::unique_ptr<webview> webview_;
   // ORDER D: the startup progress captured when startup settled (ready or

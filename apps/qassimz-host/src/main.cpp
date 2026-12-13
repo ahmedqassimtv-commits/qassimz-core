@@ -15,12 +15,17 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <shobjidl.h>
+#include <wrl/client.h>
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -31,6 +36,7 @@
 #include "qcore/json/json.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/path_text.hpp"
+#include "qcore/resource.hpp"
 #include "qcore/security/process_hardening.hpp"
 #include "qcore/storage/errors.hpp"
 
@@ -74,6 +80,72 @@ void report_startup_failure(const std::string& message) {
   report_message(message, MB_ICONERROR);
 }
 
+struct frame_smoke_paths {
+  std::filesystem::path clip;
+  std::filesystem::path state;
+  std::filesystem::path result;
+};
+
+std::optional<frame_smoke_paths> frame_smoke_mode(const wchar_t* command_line) {
+  if (command_line == nullptr || std::wstring_view(command_line) != L"--selftest-first-frame") {
+    return std::nullopt;
+  }
+  wchar_t executable[32768]{};
+  const DWORD length = ::GetModuleFileNameW(nullptr, executable, 32768U);
+  if (length == 0U || length >= 32768U) {
+    return frame_smoke_paths{};
+  }
+  const auto root = std::filesystem::path(executable).parent_path();
+  return frame_smoke_paths{root / "first-frame-colors.mp4", root / "first-frame-state",
+                           root / "first-frame-result.txt"};
+}
+
+// The bridge can request a picker, never name a file. Selection is local to
+// this native dialog and the selected path does not go back to the renderer.
+qcore::result<bool> choose_preview_file(qcore::host::host& app) {
+  using result_type = qcore::result<bool>;
+  const auto error = [](const char* message) {
+    return result_type::err(qcore::make_error(qcore::errors::kIoError, message,
+                                              "first-frame-picker"));
+  };
+  Microsoft::WRL::ComPtr<IFileOpenDialog> picker;
+  if (FAILED(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(picker.GetAddressOf())))) {
+    return error("could not create the native file picker");
+  }
+  FILEOPENDIALOGOPTIONS options{};
+  const COMDLG_FILTERSPEC filters[] = {{L"MP4 video", L"*.mp4"}};
+  if (FAILED(picker->GetOptions(&options)) ||
+      FAILED(picker->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST |
+                               FOS_PATHMUSTEXIST | FOS_NODEREFERENCELINKS)) ||
+      FAILED(picker->SetFileTypes(1U, filters))) {
+    return error("could not configure the native file picker");
+  }
+  const HRESULT shown = picker->Show(static_cast<HWND>(app.window_handle()));
+  if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+    return result_type::ok(false);
+  }
+  if (FAILED(shown)) {
+    return error("could not complete native file selection");
+  }
+  Microsoft::WRL::ComPtr<IShellItem> item;
+  if (FAILED(picker->GetResult(item.GetAddressOf()))) {
+    return error("no native file selection was returned");
+  }
+  PWSTR path = nullptr;
+  const HRESULT path_status = item->GetDisplayName(SIGDN_FILESYSPATH, &path);
+  const auto free_path = [](wchar_t* value) noexcept { ::CoTaskMemFree(value); };
+  const std::unique_ptr<wchar_t, decltype(free_path)> owned_path(path, free_path);
+  if (FAILED(path_status) || !owned_path) {
+    return error("selection has no local filesystem path");
+  }
+  const auto started = app.request_first_frame(std::filesystem::path(owned_path.get()));
+  if (!started.has_value()) {
+    return result_type::err(started.error());
+  }
+  return result_type::ok(true);
+}
+
 }  // namespace
 
 // SAL annotations match the wWinMain declaration in winbase.h — without
@@ -90,6 +162,11 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
       qcore::security::harden_dll_loading(
           qcore::security::dll_search_scope::system32_and_application_dir);
   if (!dll_hardened.has_value()) {
+    return qcore::host::kExitStartupFailure;
+  }
+
+  const auto frame_smoke = frame_smoke_mode(command_line);
+  if (frame_smoke && frame_smoke->clip.empty()) {
     return qcore::host::kExitStartupFailure;
   }
 
@@ -125,8 +202,9 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   }
   // APP-04: no executable-directory fallback — an unresolvable
   // root or an over-long path fails startup explicitly.
-  const auto data_directory =
-      qassimz::host_app::resolve_data_directory(local_app_data.value());
+  const auto data_directory = frame_smoke
+      ? qcore::result<std::filesystem::path>::ok(frame_smoke->state)
+      : qassimz::host_app::resolve_data_directory(local_app_data.value());
   if (!data_directory.has_value()) {
     report_startup_failure(data_directory.error().to_string());
     return qcore::host::kExitStartupFailure;
@@ -147,8 +225,9 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
                   : qcore::host::kExitStartupFailure;
   }
 
-  const auto dump_directory =
-      qassimz::host_app::resolve_dump_directory(local_app_data.value());
+  const auto dump_directory = frame_smoke
+      ? qcore::result<std::filesystem::path>::ok(frame_smoke->state / "crashes")
+      : qassimz::host_app::resolve_dump_directory(local_app_data.value());
   if (!dump_directory.has_value()) {
     report_startup_failure(dump_directory.error().to_string());
     return qcore::host::kExitStartupFailure;
@@ -192,6 +271,7 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // worker failure degrades visibly (below) instead of failing
   // startup.
   options.enable_worker = true;
+  options.enable_first_frame = true;
   // Degradation after startup is visible (Phase 06): the host
   // delivers each episode once through the message loop (never
   // inside its timer poll); the app shows one warning box owned
@@ -243,7 +323,17 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     }
     box_state->showing = false;
   };
-  options.on_degraded = show_degradation_box;
+  // A modal box would block the headless frame smoke with no diagnostic;
+  // in smoke mode a degradation is logged and the frame verdict decides.
+  const bool headless_smoke = frame_smoke.has_value();
+  options.on_degraded =
+      headless_smoke
+          ? std::function<void(const std::string&)>([](const std::string& reason) {
+              qcore::logging::logger::instance().warning(
+                  "degraded during the first-frame smoke: " + reason,
+                  "qassimz.host.first_frame");
+            })
+          : std::function<void(const std::string&)>(show_degradation_box);
   // Activation records (ORDER 54 Stage 1 PR 3 & PR 4): poll the secured data
   // directory for handoff records from second instances and notify the UI.
   // Protocol-originated opens outside known roots ask the user once per path
@@ -370,7 +460,7 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
   // associations ONLY after host::create() succeeds and the activation root
   // is live. Best-effort: never steals an existing default handler and never
   // blocks host startup.
-  {
+  if (!frame_smoke) {
     std::wstring exe_buf(32768, L'\0');
     const DWORD exe_len =
         ::GetModuleFileNameW(nullptr, exe_buf.data(),
@@ -533,6 +623,62 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
       qcore::logging::logger::instance().warning(
           "crash notice handlers could not be registered",
           "qassimz.host.crash_notice");
+    }
+  }
+  // This request is empty and never forwards renderer text as a path.
+  const auto preview_registered = app_host->register_handler(
+      "host.select_first_frame",
+      [host_cell](const qcore::host::json_value&) {
+        using result_type = qcore::result<qcore::host::json_value>;
+        if (*host_cell == nullptr) {
+          return result_type::err(qcore::make_error(qcore::errors::kInternal,
+              "host is not ready", "first-frame-picker"));
+        }
+        const auto started = (*host_cell)->queue_first_frame_picker([host_cell] {
+          return choose_preview_file(**host_cell);
+        });
+        if (!started.has_value()) {
+          return result_type::err(started.error());
+        }
+        return result_type::ok(qcore::host::json_value::object(
+            {{"queued", qcore::host::json_value::boolean(true)}}));
+      }, qcore::host::validate_empty_payload);
+  if (!preview_registered.has_value()) {
+    qcore::logging::logger::instance().warning("first-frame picker could not be registered",
+                                               "qassimz.host.first_frame");
+  }
+  if (frame_smoke) {
+    const auto start_smoke = app_host->register_handler(
+        "host.selftest_first_frame",
+        [host_cell, clip = frame_smoke->clip](const qcore::host::json_value&) {
+          using result_type = qcore::result<qcore::host::json_value>;
+          if (*host_cell == nullptr) {
+            return result_type::ok(qcore::host::json_value::object(
+                {{"queued", qcore::host::json_value::boolean(false)}}));
+          }
+          const auto started = (*host_cell)->request_first_frame(clip);
+          return result_type::ok(qcore::host::json_value::object(
+              {{"queued", qcore::host::json_value::boolean(started.has_value())}}));
+        }, qcore::host::validate_empty_payload);
+    const auto finish_smoke = app_host->register_handler(
+        "host.selftest_first_frame_verdict",
+        [host_cell, marker = frame_smoke->result](const qcore::host::json_value& payload) {
+          using result_type = qcore::result<qcore::host::json_value>;
+          const auto& fields = payload.as_object();
+          if (fields.size() != 1U || fields.front().first != "passed" ||
+              !fields.front().second.is_boolean() || *host_cell == nullptr) {
+            return result_type::err(qcore::make_error(qcore::errors::kInvalidArgument,
+                "invalid first-frame smoke verdict", "first-frame-smoke"));
+          }
+          {
+            std::ofstream result(marker, std::ios::binary | std::ios::trunc);
+            result << (fields.front().second.as_boolean() ? "PASS" : "FAIL") << '\n';
+          }
+          (void)(*host_cell)->request_shutdown();
+          return result_type::ok(qcore::host::json_value::object({}));
+        });
+    if (!start_smoke.has_value() || !finish_smoke.has_value()) {
+      return qcore::host::kExitStartupFailure;
     }
   }
   // Pending-activation bridge handlers (ORDER 54 Stage 1 PR 3): mirror the
@@ -772,8 +918,10 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
         previous->step + "\" and the process was ended (exit code " +
         std::to_string(previous->exit_code) +
         ").\n\nThe window's last position may not have been saved.";
-    report_message(message, MB_ICONWARNING,
-                   static_cast<HWND>(app_host->window_handle()));
+    if (!headless_smoke) {
+      report_message(message, MB_ICONWARNING,
+                     static_cast<HWND>(app_host->window_handle()));
+    }
   }
 
   // Degraded features are visible at startup (Phase 06 Steps 1
@@ -808,8 +956,14 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
     // loop can deliver a running degradation, which must queue
     // behind this box instead of raising a second one.
     box_state->showing = true;
-    report_message(message, MB_ICONWARNING,
-                   static_cast<HWND>(app_host->window_handle()));
+    if (headless_smoke) {
+      qcore::logging::logger::instance().warning(
+          "startup degradation during the first-frame smoke: " + message,
+          "qassimz.host.first_frame");
+    } else {
+      report_message(message, MB_ICONWARNING,
+                     static_cast<HWND>(app_host->window_handle()));
+    }
     box_state->showing = false;
     if (!box_state->queued.empty()) {
       const std::string queued = box_state->queued;

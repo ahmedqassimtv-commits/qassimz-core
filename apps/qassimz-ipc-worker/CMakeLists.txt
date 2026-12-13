@@ -26,7 +26,8 @@ endforeach()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/qassimz_worker_codec_names.hpp"
   CONTENT "#pragma once\nnamespace qassimz::worker::detail {\ninline constexpr const wchar_t* kWorkerCodecDlls[] = {${_worker_codec_dlls}};\n}\n")
 
-add_executable(qassimz-ipc-worker src/main.cpp src/codec_runtime_win32.cpp)
+add_executable(qassimz-ipc-worker src/main.cpp src/codec_runtime_win32.cpp src/first_frame_win32.cpp)
+target_include_directories(qassimz-ipc-worker SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
 target_compile_definitions(qassimz-ipc-worker PRIVATE QASSIMZ_PACKAGED_CODEC_PROBE)
 target_include_directories(qassimz-ipc-worker PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_executable(qassimz-ipc-worker-test

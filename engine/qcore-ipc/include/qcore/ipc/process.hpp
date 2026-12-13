@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "qcore/error.hpp"
+#include "qcore/ipc/first_frame.hpp"
 #include "qcore/result.hpp"
 
 namespace qcore::ipc {
@@ -126,6 +127,11 @@ struct child_process_options {
   std::vector<std::pair<std::string, std::string>> env_extra;
 };
 
+struct first_frame_handles {
+  void* read_only_input = nullptr;   // borrowed Win32 file handle
+  void* writable_output = nullptr;   // borrowed Win32 mapping handle
+};
+
 class child_process {
  public:
   // Launches the process. When `job` is non-null the child is created
@@ -144,6 +150,12 @@ class child_process {
   child_process& operator=(child_process&&) = delete;
 
   std::uint32_t pid() const noexcept;
+
+  // Runs on the supervisor pump against this process object, never a PID
+  // lookup. Ownership of the granted handles transfers when the request is
+  // sent. On an unsent request only, reclaim them before the child sees them.
+  qcore::result<first_frame_grant> grant_first_frame(first_frame_handles handles);
+  void reclaim_unsent_first_frame(first_frame_grant grant) noexcept;
 
   // Waits up to `timeout` for the process to exit. Returns ok() with
   // the exit code on exit, err() (kIpcTimeout) on timeout, err()

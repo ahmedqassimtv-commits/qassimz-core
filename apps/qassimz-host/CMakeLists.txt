@@ -25,6 +25,7 @@ target_link_libraries(qassimz-host PRIVATE
   # D-15: SHGetKnownFolderPath for the one data root (host_paths).
   # ORDER 54 PR 4: advapi32 for per-user HKCU registry association.
   advapi32
+  ole32
   shell32
 )
 

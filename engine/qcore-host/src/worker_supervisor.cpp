@@ -25,6 +25,7 @@
 #error "QASSIMZ_ALLOW_UNSIGNED_WORKER must never be defined in Release (NDEBUG) builds"
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -359,6 +360,7 @@ struct worker_supervisor::impl {
     std::string type;
     std::vector<std::uint8_t> payload;
     call_callback callback;
+    std::optional<frame_io> frame;
   };
   struct pending_call {
     enum class kind : std::uint8_t { user, ping, shutdown };
@@ -491,7 +493,7 @@ struct worker_supervisor::impl {
     fail_queued_calls_with("worker is not running");
   }
 
-  void drain_mailbox_send(qcore::ipc::channel& chan) {
+  void drain_mailbox_send(qcore::ipc::channel& chan, qcore::ipc::child_process& child) {
     std::deque<call_command> queued = take_mailbox();
     for (call_command& command : queued) {
       if (stop_seen()) {
@@ -501,9 +503,29 @@ struct worker_supervisor::impl {
                         "worker supervisor is shutting down")));
         continue;
       }
+      std::optional<qcore::ipc::first_frame_grant> grant;
+      if (command.frame.has_value()) {
+        auto& io = *command.frame;
+        // Allocate the payload before granting handles, so a local
+        // allocation failure cannot leave a remote grant behind.
+        command.payload.resize(16U);
+        auto result = child.grant_first_frame(
+            {io.input->native_handle(), io.output->native_handle()});
+        if (!result.has_value()) {
+          safe_invoke(command.callback,
+                      qcore::result<std::vector<std::uint8_t>>::err(result.error()));
+          continue;
+        }
+        grant = result.value();
+        const auto bytes = qcore::ipc::encode_first_frame_grant(*grant);
+        std::ranges::copy(bytes, command.payload.begin());
+      }
       auto sent = chan.send_request(std::move(command.type),
                                     std::move(command.payload));
       if (!sent.has_value()) {
+        if (grant.has_value()) {
+          child.reclaim_unsent_first_frame(*grant);
+        }
         safe_invoke(command.callback,
                     qcore::result<std::vector<std::uint8_t>>::err(
                         sent.error()));
@@ -1192,7 +1214,7 @@ struct worker_supervisor::impl {
                 std::chrono::steady_clock::now() - running_since);
         return {true, false, connected_for};
       }
-      drain_mailbox_send(*chan);
+      drain_mailbox_send(*chan, *child);
       pending_requests.store(chan->pending_count(),
                              std::memory_order_release);
       const auto pumped = transport->pump();
@@ -1657,7 +1679,7 @@ void worker_supervisor::call(std::string type,
     if (im.started_once && !im.thread_done && !im.closing) {
       im.mailbox.push_back(impl::call_command{std::move(type),
                                               std::move(payload),
-                                              std::move(callback)});
+                                              std::move(callback), std::nullopt});
       im.wake.notify_all();
       return;
     }
@@ -1669,6 +1691,28 @@ void worker_supervisor::call(std::string type,
                      qcore::ipc::errors::kIpcNotConnected,
                      is_closing ? "worker supervisor is shutting down"
                                 : "worker supervisor is not running")));
+}
+
+void worker_supervisor::call_first_frame(frame_io io, call_callback callback) {
+  impl& im = *impl_;
+  if (!io.input || !*io.input || !io.output || !*io.output) {
+    im.safe_invoke(callback, qcore::result<std::vector<std::uint8_t>>::err(
+        ipc_error(qcore::errors::kInvalidArgument, "invalid first-frame handles")));
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(im.mutex);
+    if (im.started_once && !im.thread_done && !im.closing &&
+        im.snapshot.state == worker_state::running) {
+      im.mailbox.push_back(impl::call_command{
+          std::string(qcore::ipc::kFirstFrameRequestType), {},
+          std::move(callback), std::move(io)});
+      im.wake.notify_all();
+      return;
+    }
+  }
+  im.safe_invoke(callback, qcore::result<std::vector<std::uint8_t>>::err(ipc_error(
+      qcore::ipc::errors::kIpcNotConnected, "worker is not ready for a frame request")));
 }
 
 qcore::result<void> worker_supervisor::stop() {

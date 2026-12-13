@@ -38,6 +38,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <new>
 #include <optional>
@@ -1224,7 +1225,88 @@ class webview_adapter : public webview {
         !step.has_value()) {
       return step;
     }
+    if (options_.lookup_frame_result) {
+      result_origin_ = "https://" + options_.security.allowed_host;
+      const auto filter = detail::utf8_to_wide(result_origin_ + "/results/*");
+      if (!filter.has_value()) {
+        return qcore::result<void>::err(filter.error());
+      }
+      if (const auto step = checked(core_->AddWebResourceRequestedFilter(
+              filter.value().c_str(), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL),
+              "AddWebResourceRequestedFilter"); !step.has_value()) {
+        return step;
+      }
+      if (const auto step = checked(core_->add_WebResourceRequested(
+              Microsoft::WRL::Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+                  [this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) {
+                    return on_frame_resource(args);
+                  }).Get(), &resource_requested_token_),
+              "add_WebResourceRequested"); !step.has_value()) {
+        return step;
+      }
+    }
     return qcore::result<void>::ok();
+  }
+
+  HRESULT on_frame_resource(ICoreWebView2WebResourceRequestedEventArgs* args) noexcept {
+    try {
+      if (closed_ || args == nullptr) {
+        return S_OK;
+      }
+      wil::com_ptr<ICoreWebView2WebResourceRequest> request;
+      const HRESULT request_hr = args->get_Request(&request);
+      if (FAILED(request_hr) || !request) {
+        return FAILED(request_hr) ? request_hr : E_UNEXPECTED;
+      }
+      wil::unique_cotaskmem_string uri;
+      wil::unique_cotaskmem_string method;
+      const HRESULT uri_hr = request->get_Uri(&uri);
+      if (FAILED(uri_hr)) {
+        return uri_hr;
+      }
+      const HRESULT method_hr = request->get_Method(&method);
+      if (FAILED(method_hr)) {
+        return method_hr;
+      }
+      const std::string url = cotaskmem_to_utf8(uri);
+      const std::string prefix = result_origin_ + "/results/";
+      if (!url.starts_with(prefix)) {
+        return S_OK;
+      }
+      const auto bytes = cotaskmem_to_utf8(method) == "GET"
+          ? options_.lookup_frame_result(std::string_view(url).substr(result_origin_.size()))
+          : nullptr;
+      wil::com_ptr<IStream> stream;
+      if (const HRESULT hr = ::CreateStreamOnHGlobal(nullptr, TRUE, &stream); FAILED(hr)) {
+        return hr;
+      }
+      if (bytes) {
+        if (bytes->size() > std::numeric_limits<ULONG>::max()) {
+          return E_INVALIDARG;
+        }
+        ULONG written = 0;
+        const auto count = static_cast<ULONG>(bytes->size());
+        if (const HRESULT hr = stream->Write(bytes->data(), count, &written);
+            FAILED(hr) || written != count) {
+          return FAILED(hr) ? hr : STG_E_WRITEFAULT;
+        }
+        if (const HRESULT hr = stream->Seek(LARGE_INTEGER{}, STREAM_SEEK_SET, nullptr);
+            FAILED(hr)) {
+          return hr;
+        }
+      }
+      wil::com_ptr<ICoreWebView2WebResourceResponse> response;
+      const HRESULT hr = environment_->CreateWebResourceResponse(stream.get(),
+          bytes ? 200 : 404, bytes ? L"OK" : L"Not Found",
+          bytes ? L"Content-Type: image/png\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff"
+                : L"Cache-Control: no-store", &response);
+      if (FAILED(hr)) {
+        return hr;
+      }
+      return args->put_Response(response.get());
+    } catch (...) {
+      return E_FAIL;
+    }
   }
 
   // §7 rule 2: NavigationStarting — the host's callback is
@@ -1264,6 +1346,8 @@ class webview_adapter : public webview {
         // HOST-05: log the origin only — never path/query/fragment.
         log_msg(qcore::logging::level::warning,
                 "navigation cancelled: " + url_origin_for_log(url));
+      } else if (options_.on_top_level_navigation) {
+        options_.on_top_level_navigation();
       }
       return S_OK;
     } catch (...) {
@@ -1737,6 +1821,9 @@ class webview_adapter : public webview {
       // calling into freed memory (run #178 asan).
       *alive_ = false;
       if (core_ != nullptr) {
+        if (resource_requested_token_.value != 0) {
+          core_->remove_WebResourceRequested(resource_requested_token_);
+        }
         if (navigation_starting_token_.value != 0) {
           core_->remove_NavigationStarting(navigation_starting_token_);
         }
@@ -1808,6 +1895,8 @@ class webview_adapter : public webview {
   std::function<void(process_failure_kind)> process_failed_callback_;
   std::function<bool(const std::string&)> navigation_callback_;
 
+  std::string result_origin_;
+  EventRegistrationToken resource_requested_token_{};
   EventRegistrationToken navigation_starting_token_{};
   EventRegistrationToken frame_navigation_starting_token_{};
   EventRegistrationToken new_window_token_{};

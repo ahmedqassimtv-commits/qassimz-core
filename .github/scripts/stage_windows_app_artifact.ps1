@@ -242,6 +242,7 @@ if ($ExeName -ieq 'qassimz-host.exe') {
       throw "host package inventory lacks its production worker: $proofWorker"
     }
     Test-StagedWorkerCodecRuntime $proofDir
+    Test-StagedFirstFrame $proofDir
     $null = Copy-VerifiedRuntimeFile $proofWorker (Join-Path $StageDir $workerName)
     Write-Host 'worker package: complete codec runtime tested on this runner only; no codec DLLs in uploaded host artifact'
   } finally {

@@ -37,6 +37,7 @@
 //     1 startup failure · 2 teardown failure · 3 WebView2 Runtime
 //     missing · 4 browser-process failure). No raw exit-code literal
 //     appears in this file.
+#include "detail/first_frame_result.hpp"
 #include "detail/log_best_effort.hpp"
 #include "detail/state_directory.hpp"
 #include "detail/utf8.hpp"
@@ -49,7 +50,11 @@
 #include "qcore/host/security.hpp"
 #include "qcore/host/storage_runtime.hpp"
 #include "qcore/host/worker_supervisor.hpp"
+#include "qcore/ipc/auth.hpp"
+#include "qcore/ipc/first_frame.hpp"
 #include "qcore/ipc/protocol.hpp"
+#include "qcore/ipc/transport.hpp"
+#include "qcore/resource.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/security/process_hardening.hpp"
 #include "qcore/verify.hpp"
@@ -113,7 +118,26 @@ std::string test_envelope_id(const std::string& json) {
   return json.substr(begin, end - begin);
 }
 
-// Intentionally leaked: host::~host() erases its own entry from this map,
+// Intentionally leaked: namespace detail {
+struct first_frame_work {
+  std::mutex mutex;
+  std::shared_ptr<qcore::security::unique_file_handle> output;
+  std::optional<qcore::result<std::vector<std::uint8_t>>> reply;
+  HWND window = nullptr;  // guarded; reset before window destruction
+  bool cancelled = false;
+};
+struct first_frame_host_state {
+  first_frame_result_store store;
+  std::shared_ptr<first_frame_work> active;
+  std::function<qcore::result<bool>()> picker;
+  std::uint64_t page_epoch = 0;
+  bool picker_open = false;
+  bool shutdown_deferred = false;
+  std::uint64_t picker_epoch = 0;
+};
+}  // namespace detail
+
+host::~host() erases its own entry from this map,
 // so the map and its mutex must outlive every static destructor. As
 // function-local objects they were destroyed at exit while a host
 // destructor could still re-enter them (ASan: heap-use-after-free in the
@@ -190,6 +214,8 @@ inline constexpr std::uint32_t kDegradationAppMessage = 1;
 // teardown never runs on a stack that contains an object it
 // destroys.
 inline constexpr std::uint32_t kShutdownAppMessage = 2;
+inline constexpr std::uint32_t kFirstFrameAppMessage = 5;
+inline constexpr std::uint32_t kFirstFramePickerAppMessage = 6;
 #ifdef QASSIMZ_TESTING
 // Test seam (D-08): carries a simulated web message into the
 // loop so tests can drive the bridge on a real host.
@@ -547,6 +573,7 @@ void run_teardown_step(detail::teardown_watchdog& watchdog, const char* step,
 // started) must not leave a worker behind — stop() is idempotent
 // and joins the pump thread before the supervisor destructs.
 host::~host() {
+  reset_first_frame();
   // Teardown order is explicit and load-bearing (D-01): member
   // declaration order (tidy padding order) destroys bridge_,
   // recovery_, options_ and lifecycle_ BEFORE window_ and
@@ -1184,7 +1211,22 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
       [self](std::uint32_t id) {
         if (id == kDegradationAppMessage) {
           self->deliver_degradations();
+        } else if (id == kFirstFrameAppMessage) {
+          try {
+            self->deliver_first_frame();
+          } catch (...) {
+            self->reset_first_frame();
+            detail::log_best_effort_noexcept([] {
+              log_host(qcore::logging::level::warning, "first-frame publication failed");
+            });
+          }
+        } else if (id == kFirstFramePickerAppMessage) {
+          self->show_first_frame_picker();
         } else if (id == kShutdownAppMessage) {
+          if (self->first_frame_ && self->first_frame_->picker_open) {
+            self->first_frame_->shutdown_deferred = true;
+            return;
+          }
           if (self->degradation_delivery_active_) {
             // N-01: this dispatch came from the modal box's
             // nested loop inside on_degraded. Running the
@@ -1258,6 +1300,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
     // unconditionally: a memory-sampling failure below must not
     // skip a worker state change.
     self->poll_worker_status();
+    self->deliver_first_frame();
     self->poll_storage_status();
     const qcore::result<diagnostics_snapshot> sampled =
         sample_diagnostics(self->recovery_);
@@ -1420,6 +1463,15 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   instance->options_.webview.user_data_folder = user_data_folder;
 
   webview_options adapter_options = instance->options_.webview;
+  if (instance->options_.enable_first_frame) {
+    instance->first_frame_ = std::make_unique<detail::first_frame_host_state>();
+    adapter_options.lookup_frame_result = [self](std::string_view url_path) {
+      const auto found = self->first_frame_->store.find(
+          url_path, detail::first_frame_result_store::clock::now());
+      return found ? found->png : nullptr;
+    };
+    adapter_options.on_top_level_navigation = [self] { self->reset_first_frame(); };
+  }
   adapter_options.startup_deadline = instance->options_.startup_deadline;
   adapter_options.stall_environment_for_test =
       instance->options_.stall_environment_for_test;
@@ -1589,6 +1641,7 @@ qcore::result<std::unique_ptr<host>> host::create(const host_options& options) {
   });
   instance->webview_->set_process_failed_callback(
       [self](process_failure_kind kind) {
+        self->reset_first_frame();
         const recovery_action action =
             self->recovery_.on_process_failed(kind);
         const std::string kind_name = process_failure_kind_name(kind);
@@ -2265,6 +2318,8 @@ qcore::result<void> host::perform_shutdown() {
     return qcore::result<void>::err(shutting_down.error());
   }
 
+  reset_first_frame();
+
   // Bounded teardown (Issue #28): the steps below are synchronous and
   // the WebView2 close can block on a loaded machine. A watchdog
   // thread bounds the whole sequence: on expiry it logs the stuck
@@ -2883,6 +2938,203 @@ qcore::result<std::vector<std::uint8_t>> host::call_worker_sync(
                    "worker call timed out"));
   }
   return std::move(state->outcome);
+}
+
+qcore::result<void> host::queue_first_frame_picker(
+    std::function<qcore::result<bool>()> picker) {
+  if (!first_frame_ || !window_ || !picker || first_frame_->picker ||
+      first_frame_->picker_open || first_frame_->active ||
+      lifecycle_.state() != lifecycle_state::running ||
+      shutdown_requested_.load(std::memory_order_acquire)) {
+    return qcore::result<void>::err(host_error(qcore::errors::kInvalidArgument,
+                                               "preview picker is unavailable"));
+  }
+  first_frame_->picker = std::move(picker);
+  if (::PostMessageW(static_cast<HWND>(window_handle()), WM_APP + kFirstFramePickerAppMessage,
+                      0, 0) == FALSE) {
+    first_frame_->picker = {};
+    return qcore::result<void>::err(host_error(qcore::errors::kIoError,
+                                               "could not queue the preview picker"));
+  }
+  return qcore::result<void>::ok();
+}
+
+void host::show_first_frame_picker() {
+  if (!first_frame_ || !first_frame_->picker ||
+      shutdown_requested_.load(std::memory_order_acquire)) {
+    return;
+  }
+  auto picker = std::move(first_frame_->picker);
+  first_frame_->picker = {};
+  first_frame_->picker_open = true;
+  const auto epoch = first_frame_->page_epoch;
+  first_frame_->picker_epoch = epoch;
+  const auto native = static_cast<HWND>(window_handle());
+  const qcore::scope_exit close_picker([this, native]() noexcept {
+    first_frame_->picker_open = false;
+    if (first_frame_->shutdown_deferred) {
+      first_frame_->shutdown_deferred = false;
+      ::PostMessageW(native, WM_APP + kShutdownAppMessage, 0, 0);
+    }
+  });
+  try {
+    const auto selected = picker();
+    if (epoch != first_frame_->page_epoch || shutdown_requested_.load(std::memory_order_acquire)) {
+      return;
+    }
+    if (!selected.has_value() || !selected.value()) {
+      const auto type = selected.has_value() ? "host.first_frame_cancelled" : "host.first_frame_failed";
+      (void)emit_event(type, json_value::object({}));
+    }
+  } catch (...) {
+    detail::log_best_effort_noexcept([] {
+      log_host(qcore::logging::level::warning, "first-frame picker failed");
+    });
+  }
+}
+
+qcore::result<void> host::request_first_frame(const std::filesystem::path& selected) {
+  if (!first_frame_ || !worker_ || lifecycle_.state() != lifecycle_state::running ||
+      shutdown_requested_.load(std::memory_order_acquire) ||
+      (first_frame_->picker_open && first_frame_->picker_epoch != first_frame_->page_epoch)) {
+    return qcore::result<void>::err(host_error(qcore::errors::kInvalidArgument,
+                                               "first-frame preview is unavailable"));
+  }
+  if (first_frame_->active) {
+    return qcore::result<void>::err(host_error(qcore::ipc::errors::kIpcTooManyPending,
+                                               "a frame preview is already pending"));
+  }
+  const auto root = selected.root_name().native();
+  if (!selected.is_absolute() || root.size() != 2U || root[1] != L':' ||
+      ::GetDriveTypeW(selected.root_path().c_str()) != DRIVE_FIXED) {
+    return qcore::result<void>::err(host_error(qcore::errors::kInvalidArgument,
+                                               "select a local file on a fixed drive"));
+  }
+  auto selected_file = qcore::security::open_file_no_reparse(selected);
+  if (!selected_file.has_value()) {
+    return qcore::result<void>::err(selected_file.error());
+  }
+  auto input = std::make_shared<qcore::security::unique_file_handle>(
+      std::move(selected_file).take_value());
+  LARGE_INTEGER size{};
+  if (::GetFileType(input->native_handle()) != FILE_TYPE_DISK ||
+      ::GetFileSizeEx(input->native_handle(), &size) == FALSE || size.QuadPart <= 0 ||
+      static_cast<std::uint64_t>(size.QuadPart) > qcore::ipc::kFirstFrameMaxInput) {
+    return qcore::result<void>::err(host_error(qcore::errors::kInvalidArgument,
+                                               "selected file is empty, inaccessible or too large"));
+  }
+  auto output = std::make_shared<qcore::security::unique_file_handle>(
+      ::CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                           qcore::ipc::kFirstFrameOutputCapacity, nullptr));
+  if (!*output) {
+    return qcore::result<void>::err(host_error(qcore::errors::kIoError,
+                                               "could not allocate preview output"));
+  }
+  auto work = std::make_shared<detail::first_frame_work>();
+  work->output = output;
+  work->window = static_cast<HWND>(window_handle());
+  first_frame_->store.clear();
+  first_frame_->active = work;
+  worker_->call_first_frame({std::move(input), std::move(output)},
+      [work](qcore::result<std::vector<std::uint8_t>> reply) {
+        const std::lock_guard<std::mutex> lock(work->mutex);
+        work->reply.emplace(std::move(reply));
+        if (work->window) {
+          ::PostMessageW(work->window, WM_APP + kFirstFrameAppMessage, 0, 0);
+        }
+      });
+  return qcore::result<void>::ok();
+}
+
+void host::reset_first_frame() {
+  if (!first_frame_) {
+    return;
+  }
+  first_frame_->store.clear();
+  ++first_frame_->page_epoch;
+  first_frame_->picker = {};
+  if (const auto work = first_frame_->active) {
+    const std::lock_guard<std::mutex> lock(work->mutex);
+    work->cancelled = true;
+    work->window = nullptr;
+    if (work->reply) {
+      first_frame_->active.reset();
+    }
+  }
+}
+
+void host::deliver_first_frame() {
+  if (!first_frame_ || !first_frame_->active ||
+      shutdown_requested_.load(std::memory_order_acquire)) {
+    return;
+  }
+  const auto work = first_frame_->active;
+  std::optional<qcore::result<std::vector<std::uint8_t>>> reply;
+  {
+    const std::lock_guard<std::mutex> lock(work->mutex);
+    if (!work->reply) {
+      return;
+    }
+    if (work->cancelled) {
+      first_frame_->active.reset();
+      return;
+    }
+    reply = std::move(work->reply);
+    work->window = nullptr;
+  }
+  first_frame_->active.reset();
+  const auto failed = [this] {
+    (void)emit_event("host.first_frame_failed", json_value::object({}));
+  };
+  if (!reply->has_value()) {
+    failed();
+    return;
+  }
+  const auto decoded = qcore::ipc::parse_first_frame_reply(reply->value());
+  if (!decoded) {
+    failed();
+    return;
+  }
+  const auto* bytes = static_cast<const std::uint8_t*>(::MapViewOfFile(
+      work->output->native_handle(), FILE_MAP_READ, 0, 0, decoded->png_size));
+  if (bytes == nullptr) {
+    failed();
+    return;
+  }
+  const qcore::scope_exit unmap([bytes]() noexcept { ::UnmapViewOfFile(bytes); });
+  const auto png = std::make_shared<const std::vector<std::uint8_t>>(
+      bytes, bytes + decoded->png_size);
+  qcore::ipc::cng_token_source random;
+  auto token = random.next_token();
+  if (!token.has_value()) {
+    failed();
+    return;
+  }
+  constexpr std::string_view hex = "0123456789abcdef";
+  std::string id;
+  id.reserve(32);
+  auto random_bytes = std::move(token).take_value();
+  for (const auto byte : std::span(random_bytes).first<16>()) {
+    id.push_back(hex[byte >> 4U]);
+    id.push_back(hex[byte & 0x0fU]);
+  }
+  qcore::ipc::wipe_session_token(random_bytes);
+  if (!first_frame_->store.publish({id, decoded->width, decoded->height, png},
+          detail::first_frame_result_store::clock::now() + std::chrono::seconds{30})) {
+    failed();
+    return;
+  }
+  const std::string url = "https://" + options_.webview.security.allowed_host + "/results/" + id;
+  const auto delivered = emit_event("host.result_ready", json_value::object({
+      {"transfer_id", json_value::string(id)}, {"url", json_value::string(url)},
+      {"mime", json_value::string("image/png")},
+      {"byte_size", json_value::unsigned_integer(decoded->png_size)},
+      {"width", json_value::unsigned_integer(decoded->width)},
+      {"height", json_value::unsigned_integer(decoded->height)},
+      {"frame_number", json_value::integer(0)}}));
+  if (!delivered.has_value()) {
+    first_frame_->store.clear();
+  }
 }
 
 void* host::window_handle() const noexcept {

@@ -13,6 +13,9 @@
   var documentEl = document.getElementById("document-open");
   var layersEl = document.getElementById("document-layers");
   var readonlyEl = document.getElementById("document-readonly");
+  var frameButton = document.getElementById("first-frame-open");
+  var frameStatus = document.getElementById("first-frame-status");
+  var frameImage = document.getElementById("first-frame-image");
   var pending = new Map();
   var nextId = 1;
 
@@ -179,11 +182,50 @@
     }
   }
 
+  function finishPreview(message) {
+    if (frameStatus) frameStatus.textContent = message;
+    if (frameButton) frameButton.disabled = false;
+  }
+
+  if (frameButton) frameButton.addEventListener("click", function () {
+    frameButton.disabled = true;
+    if (frameImage) {
+      frameImage.hidden = true;
+      frameImage.removeAttribute("src");
+    }
+    if (frameStatus) frameStatus.textContent = "جارٍ إعداد المعاينة…";
+    call("host.select_first_frame", {}).then(function (reply) {
+      if (!reply.queued) finishPreview("لم يتم اختيار ملف.");
+    }).catch(function () { finishPreview("تعذّرت معاينة الملف."); });
+  });
+
   function handleEvent(msg) {
     if (!msg || typeof msg.type !== "string") {
       return false;
     }
     try {
+      if (msg.type === "host.result_ready") {
+        var frame = msg.payload;
+        if (frameImage && frame && frame.mime === "image/png" &&
+            /^[0-9a-f]{32}$/.test(frame.transfer_id) &&
+            frame.url === window.location.origin + "/results/" + frame.transfer_id) {
+          frameImage.onload = function () {
+            frameImage.hidden = false;
+            finishPreview("أول إطار من الفيديو.");
+          };
+          frameImage.onerror = function () { finishPreview("تعذّر عرض المعاينة."); };
+          frameImage.src = frame.url;
+        }
+        return true;
+      }
+      if (msg.type === "host.first_frame_cancelled") {
+        finishPreview("لم يتم اختيار ملف.");
+        return true;
+      }
+      if (msg.type === "host.first_frame_failed") {
+        finishPreview("تعذّرت معاينة الملف.");
+        return true;
+      }
       if (msg.type === "host.storage_status") {
         renderStorageStatus(msg.payload);
         return true;

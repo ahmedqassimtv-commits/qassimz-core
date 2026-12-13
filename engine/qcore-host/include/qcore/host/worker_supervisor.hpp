@@ -73,6 +73,7 @@ namespace qcore::security {
 class rollback_guard;
 class revocation_timestamp_store;
 struct signed_payload_request;
+class unique_file_handle;
 }  // namespace qcore::security
 
 namespace qcore::logging {
@@ -247,6 +248,15 @@ class worker_supervisor {
   // fire-and-forget (the outcome is dropped).
   void call(std::string type, std::vector<std::uint8_t> payload,
             call_callback callback);
+
+  // Queues the first-frame request with scoped capabilities. Both handles
+  // are held until the pump grants them to the same authenticated launch
+  // that receives the request. The renderer never supplies either handle.
+  struct frame_io {
+    std::shared_ptr<qcore::security::unique_file_handle> input;
+    std::shared_ptr<qcore::security::unique_file_handle> output;
+  };
+  void call_first_frame(frame_io io, call_callback callback);
 
   // Ordered shutdown, bounded: state -> stopping; when connected,
   // a worker.shutdown request with a 2 s grace for the worker to

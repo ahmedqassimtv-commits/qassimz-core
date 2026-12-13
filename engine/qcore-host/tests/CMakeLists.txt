@@ -10,6 +10,8 @@
 find_package(GTest CONFIG REQUIRED)
 add_executable(qcore-host-activation-tests
   test_host_activation.cpp
+  test_first_frame_result.cpp
+  ../src/first_frame_result.cpp
   ../src/activation.cpp
 )
 target_include_directories(qcore-host-activation-tests PRIVATE

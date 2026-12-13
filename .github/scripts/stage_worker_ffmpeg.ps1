@@ -118,3 +118,40 @@ function Test-StagedWorkerCodecRuntime {
     Pop-Location
   }
 }
+
+# Run the real staged host and worker with a runner-only test page. The page
+# receives the production bridge event and fetches the real intercepted URL.
+function Test-StagedFirstFrame {
+  param([string]$StageDir)
+  $fixtureDir = Join-Path $PSScriptRoot '../../apps/qassimz-host/tests/first_frame'
+  $clip = Join-Path $fixtureDir 'first-frame-colors.mp4'
+  $expected = 'c13b6c2421017911a1eb45687f088ec5c6d8aac4aeb16125f94b20ea799f3730'
+  if ((Get-FileHash -LiteralPath $clip -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) {
+    throw 'first-frame fixture hash differs from the color oracle'
+  }
+  & node (Join-Path $fixtureDir 'test_consumer.cjs')
+  if ($LASTEXITCODE -ne 0) { throw 'first-frame consumer self-test failed' }
+  $null = Copy-VerifiedRuntimeFile $clip (Join-Path $StageDir 'first-frame-colors.mp4')
+  foreach ($file in @('index.html', 'consumer.js', 'smoke.js')) {
+    Copy-Item -LiteralPath (Join-Path $fixtureDir $file) -Destination (Join-Path $StageDir "ui/$file") -Force
+  }
+  $process = Start-Process -FilePath (Join-Path $StageDir 'qassimz-host.exe') `
+    -ArgumentList '--selftest-first-frame' -WorkingDirectory ([System.IO.Path]::GetTempPath()) -PassThru
+  try {
+    if (-not $process.WaitForExit(135000)) {
+      throw 'staged first-frame host did not exit within its smoke budget'
+    }
+    $marker = Join-Path $StageDir 'first-frame-result.txt'
+    if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker -PathType Leaf) -or
+        (Get-Content -LiteralPath $marker -Raw).Trim() -cne 'PASS') {
+      throw "staged first-frame host failed to prove its result (exit $($process.ExitCode))"
+    }
+    Write-Host 'first-frame smoke: packaged host and worker, seven event fields, real WebView2 result fetch, four RGB pixels and empty 404 passed'
+  } finally {
+    if (-not $process.HasExited) {
+      $process.Kill()
+      $null = $process.WaitForExit(10000)
+    }
+    $process.Dispose()
+  }
+}
