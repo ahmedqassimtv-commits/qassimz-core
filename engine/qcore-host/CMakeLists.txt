@@ -229,11 +229,13 @@ if(QASSIMZ_BUILD_TESTS)
   # standalone test's stdout intact in the JUnit report while the same lines
   # printed from the shared gtest binary arrive truncated around a hundred
   # characters - which cuts off the elapsed_ms and step_ms the lines exist to
-  # carry (run 49039843047). The probe starts forty hosts in a row, alternating
-  # a serial arm and an arm measured while a second host is starting alongside,
+  # carry (run 49039843047). The probe starts forty-eight hosts in a row,
+  # cycling four conditions - serial, a second host starting before the measured
+  # one, a second host starting after it, and a CPU burner instead of a host -
   # and prints each start's request-to-completion numbers, the six raw hops of
-  # the first start, and a distribution line per arm - one number per CI run
-  # cannot say whether a step is ever slow, which is the question.
+  # the first start, and a distribution line per condition. One number per CI run
+  # cannot say whether a step is ever slow, and one contended arm cannot say
+  # whether the cause is a second host or plain load.
   add_executable(qcore-host-hop-probe tests/hop_probe_main.cpp)
   set_target_properties(qcore-host-hop-probe PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
