@@ -246,7 +246,20 @@ if ($ExeName -ieq 'qassimz-host.exe') {
     $null = Copy-VerifiedRuntimeFile $proofWorker (Join-Path $StageDir $workerName)
     Write-Host 'worker package: complete codec runtime tested on this runner only; no codec DLLs in uploaded host artifact'
   } finally {
-    Remove-Item -LiteralPath $proofDir -Recurse -Force
+    # A runner-local proof tree must not mask the failure that brought us
+    # here: retry, then warn instead of throwing a cleanup error over it.
+    $removed = $false
+    for ($attempt = 0; $attempt -lt 4 -and -not $removed; $attempt++) {
+      try {
+        Remove-Item -LiteralPath $proofDir -Recurse -Force -ErrorAction Stop
+        $removed = $true
+      } catch {
+        Start-Sleep -Seconds 1
+      }
+    }
+    if (-not $removed) {
+      Write-Warning "could not remove the runner-local proof tree: $proofDir"
+    }
   }
   $stagedWorker = Join-Path $StageDir $workerName
   if (-not (Test-Path -LiteralPath $stagedWorker -PathType Leaf)) {

@@ -668,14 +668,20 @@ int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*prev_insta
         [host_cell, marker = frame_smoke->result](const qcore::host::json_value& payload) {
           using result_type = qcore::result<qcore::host::json_value>;
           const auto& fields = payload.as_object();
-          if (fields.size() != 1U || fields.front().first != "passed" ||
-              !fields.front().second.is_boolean() || *host_cell == nullptr) {
+          if (fields.size() != 2U || fields[0].first != "passed" ||
+              !fields[0].second.is_boolean() || fields[1].first != "reason" ||
+              !fields[1].second.is_string() || fields[1].second.as_string().size() > 200U ||
+              *host_cell == nullptr) {
             return result_type::err(qcore::make_error(qcore::errors::kInvalidArgument,
                 "invalid first-frame smoke verdict", "first-frame-smoke"));
           }
           {
             std::ofstream result(marker, std::ios::binary | std::ios::trunc);
-            result << (fields.front().second.as_boolean() ? "PASS" : "FAIL") << '\n';
+            if (fields[0].second.as_boolean()) {
+              result << "PASS\n";
+            } else {
+              result << "FAIL " << fields[1].second.as_string() << '\n';
+            }
           }
           (void)(*host_cell)->request_shutdown();
           return result_type::ok(qcore::host::json_value::object({}));

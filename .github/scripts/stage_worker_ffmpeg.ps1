@@ -135,23 +135,58 @@ function Test-StagedFirstFrame {
   foreach ($file in @('index.html', 'consumer.js', 'smoke.js')) {
     Copy-Item -LiteralPath (Join-Path $fixtureDir $file) -Destination (Join-Path $StageDir "ui/$file") -Force
   }
+  $stdout = Join-Path $StageDir 'first-frame-stdout.txt'
+  $stderr = Join-Path $StageDir 'first-frame-stderr.txt'
   $process = Start-Process -FilePath (Join-Path $StageDir 'qassimz-host.exe') `
-    -ArgumentList '--selftest-first-frame' -WorkingDirectory ([System.IO.Path]::GetTempPath()) -PassThru
+    -ArgumentList '--selftest-first-frame' -WorkingDirectory ([System.IO.Path]::GetTempPath()) `
+    -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
   try {
     if (-not $process.WaitForExit(135000)) {
       throw 'staged first-frame host did not exit within its smoke budget'
     }
+    $code = $process.ExitCode
     $marker = Join-Path $StageDir 'first-frame-result.txt'
-    if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker -PathType Leaf) -or
-        (Get-Content -LiteralPath $marker -Raw).Trim() -cne 'PASS') {
-      throw "staged first-frame host failed to prove its result (exit $($process.ExitCode))"
+    $verdict = if (Test-Path -LiteralPath $marker -PathType Leaf) {
+      (Get-Content -LiteralPath $marker -Raw).Trim()
+    } else { '<no marker>' }
+    if ($code -ne 0 -or $verdict -cne 'PASS') {
+      # Diagnostics first: the host is a GUI binary, so what it wrote down is
+      # the only account of a failure. Print it before failing the step.
+      Write-Host "first-frame smoke: exit $code, verdict '$verdict'"
+      foreach ($stream in @($stdout, $stderr)) {
+        if (Test-Path -LiteralPath $stream -PathType Leaf) {
+          Write-Host "--- $stream"
+          Get-Content -LiteralPath $stream -Tail 40 | ForEach-Object { Write-Host $_ }
+        }
+      }
+      # The smoke flag makes the host build its own data directory here; its
+      # absence means the flag was not honoured at all.
+      $stateDir = Join-Path $StageDir 'first-frame-state'
+      if (Test-Path -LiteralPath $stateDir -PathType Container) {
+        Write-Host "--- $stateDir"
+        Get-ChildItem -LiteralPath $stateDir -Recurse -ErrorAction SilentlyContinue |
+          ForEach-Object { Write-Host "  $($_.FullName)" }
+      } else {
+        Write-Host "--- no $stateDir: the smoke flag did not take effect"
+      }
+      Get-ChildItem -LiteralPath $StageDir -Recurse -Filter *.log -ErrorAction SilentlyContinue |
+        ForEach-Object {
+          Write-Host "--- $($_.FullName)"
+          Get-Content -LiteralPath $_.FullName -Tail 60 | ForEach-Object { Write-Host $_ }
+        }
+      throw "staged first-frame host failed to prove its result (exit $code, verdict '$verdict')"
     }
     Write-Host 'first-frame smoke: packaged host and worker, seven event fields, real WebView2 result fetch, four RGB pixels and empty 404 passed'
   } finally {
+    # The renderer children outlive the host briefly and hold the profile
+    # directory; kill the tree so the caller's cleanup can delete it.
     if (-not $process.HasExited) {
-      $process.Kill()
+      & taskkill /PID $process.Id /T /F 2>&1 | Out-Null
       $null = $process.WaitForExit(10000)
+    } else {
+      & taskkill /IM msedgewebview2.exe /T /F 2>&1 | Out-Null
     }
     $process.Dispose()
+    Start-Sleep -Milliseconds 500
   }
 }
