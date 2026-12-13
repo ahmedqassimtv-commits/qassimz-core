@@ -445,3 +445,65 @@ TEST(ImagePsd, Float32SamplesSurviveTheStraighteningPath) {
   EXPECT_EQ(channel[2], 0);
   EXPECT_EQ(channel[3], 65535);
 }
+
+// The 16-bit sibling of the case above, and it exists because the two paths
+// hold opposite byte-order facts. psd.cpp hands over 16-bit planes in file byte
+// order and never converts them - only `sample_bytes == 4U` is converted
+// (psd.cpp:356/1127/1163) - so flatten_document's big-endian flag
+// (decode.cpp:643) is correct for a 16-bit PSD and has to stay set. Nothing
+// asserted the values coming out of that path, so the flag could have been
+// dropped on the way past the 32-bit fix and every existing test would still
+// have passed.
+//
+// The fixture is a real 96x96 16-bit RGB PSD written by Photoshop with no
+// layer records, only the merged image, so decode_bytes returns that merged
+// data through the synthetic Background layer (psd.cpp:1170-1190). The samples
+// asserted below are the ones the file holds, read with a parser written from
+// the PSD specification rather than from this decoder: the image data is
+// uncompressed, three planes of big-endian uint16, and the file is exactly
+// 26 + color mode data + image resources + layer and mask info + 2 + 3*96*96*2
+// bytes, which is 80540.
+TEST(ImagePsd, Bits16SamplesSurviveTheStraighteningPath) {
+  const auto bytes = load_fixture("psd_rgb16_baseline.psd");
+  std::vector<std::byte> data(bytes.size());
+  for (std::size_t i = 0; i < bytes.size(); ++i) {
+    data[i] = static_cast<std::byte>(bytes[i]);
+  }
+  const auto decoded = qcore::image::decode_bytes(data);
+  ASSERT_TRUE(decoded.has_value()) << decoded.error().to_string();
+  EXPECT_EQ(decoded.value().width(), 96U);
+  EXPECT_EQ(decoded.value().height(), 96U);
+
+  const qcore::image::pixel_buffer& pixels = decoded.value().pixels();
+  ASSERT_EQ(pixels.size_bytes(), std::size_t{96} * 96U * 4U * 2U);
+  const std::span<const std::byte> raw = pixels.bytes();
+
+  // A pixel index and the four 16-bit channels the file holds there. The top
+  // rows are a hue sweep and the bottom a grey ramp; 4607 is mid-ramp grey and
+  // 9215 is the last pixel. A byte swap would leave 65535 and 0 alone and move
+  // every other value, so the mixed pixels are the ones that decide this.
+  struct expected_pixel {
+    std::size_t index;
+    std::uint16_t r;
+    std::uint16_t g;
+    std::uint16_t b;
+    std::uint16_t a;
+  };
+  const expected_pixel expected[] = {
+      {0U, 65535U, 0U, 0U, 65535U},
+      {1U, 65535U, 2314U, 0U, 65535U},
+      {2U, 65535U, 5398U, 0U, 65535U},
+      {95U, 65535U, 0U, 2314U, 65535U},
+      {4607U, 65277U, 65277U, 65277U, 65535U},
+      {9215U, 65535U, 65535U, 65535U, 65535U},
+  };
+  for (const expected_pixel& want : expected) {
+    const std::size_t at = want.index * 4U * sizeof(std::uint16_t);
+    std::uint16_t got[4] = {0, 0, 0, 0};
+    std::memcpy(got, raw.data() + at, sizeof(got));
+    EXPECT_EQ(got[0], want.r) << "pixel " << want.index << " red";
+    EXPECT_EQ(got[1], want.g) << "pixel " << want.index << " green";
+    EXPECT_EQ(got[2], want.b) << "pixel " << want.index << " blue";
+    EXPECT_EQ(got[3], want.a) << "pixel " << want.index << " alpha";
+  }
+}
