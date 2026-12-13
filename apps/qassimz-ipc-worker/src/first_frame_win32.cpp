@@ -59,7 +59,13 @@ int read_source(void* context, std::uint8_t* buffer, int requested) noexcept {
 // fixed underlying type matters: it makes every int value avio_seek can pass
 // - an origin, AVSEEK_SIZE, either of them with AVSEEK_FORCE - a valid value
 // of the enum rather than an out-of-range conversion.
-enum class seek_origin : int { set = 0, current = 1, end = 2 };
+enum class seek_origin : std::uint32_t {
+  set = 0,
+  current = 1,
+  end = 2,
+  size = AVSEEK_SIZE,
+  forced_size = AVSEEK_SIZE | AVSEEK_FORCE,
+};
 
 using avio_seek_callback = std::int64_t (*)(void*, std::int64_t, int);
 
@@ -98,7 +104,8 @@ int refuse_secondary_input(AVFormatContext*, AVIOContext**, const char*, int,
 HANDLE handle_from_grant(std::uint64_t value) noexcept {
   HANDLE handle = INVALID_HANDLE_VALUE;
   static_assert(sizeof(handle) == sizeof(value), "handle and grant widths differ");
-  std::memcpy(&handle, &value, sizeof handle);
+  std::memcpy(static_cast<void*>(&handle), static_cast<const void*>(&value),
+              sizeof handle);
   return handle;
 }
 

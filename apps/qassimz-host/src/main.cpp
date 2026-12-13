@@ -90,11 +90,14 @@ std::optional<frame_smoke_paths> frame_smoke_mode(const wchar_t* command_line) {
   if (command_line == nullptr || std::wstring_view(command_line) != L"--selftest-first-frame") {
     return std::nullopt;
   }
-  wchar_t executable[32768]{};
-  const DWORD length = ::GetModuleFileNameW(nullptr, executable, 32768U);
-  if (length == 0U || length >= 32768U) {
+  // Heap, not a 64 KiB stack buffer: /analyze reports C6262 above 16 KiB.
+  std::wstring executable(32768U, L'\0');
+  const DWORD length = ::GetModuleFileNameW(
+      nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+  if (length == 0U || length >= executable.size()) {
     return frame_smoke_paths{};
   }
+  executable.resize(static_cast<std::size_t>(length));
   const auto root = std::filesystem::path(executable).parent_path();
   return frame_smoke_paths{root / "first-frame-colors.mp4", root / "first-frame-state",
                            root / "first-frame-result.txt"};

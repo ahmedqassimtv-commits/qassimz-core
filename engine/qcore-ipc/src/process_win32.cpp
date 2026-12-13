@@ -38,7 +38,8 @@ qcore::error ipc_error(int code, const std::string& message) {
 HANDLE handle_from_value(std::uint64_t value) noexcept {
   HANDLE handle = INVALID_HANDLE_VALUE;
   static_assert(sizeof(handle) == sizeof(value), "handle and grant widths differ");
-  std::memcpy(&handle, &value, sizeof handle);
+  std::memcpy(static_cast<void*>(&handle), static_cast<const void*>(&value),
+              sizeof handle);
   return handle;
 }
 
