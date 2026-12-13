@@ -225,6 +225,32 @@ if(QASSIMZ_BUILD_TESTS)
   )
   add_dependencies(qcore-host-tests qcore-host-activation-holder)
 
+  # Startup-hop probe (REG-249): a standalone binary, because ctest captures a
+  # standalone test's stdout intact in the JUnit report while the same lines
+  # printed from the shared gtest binary arrive truncated around a hundred
+  # characters - which cuts off the elapsed_ms and step_ms the lines exist to
+  # carry (run 49039843047). The probe starts one host and prints the six hops.
+  add_executable(qcore-host-hop-probe tests/hop_probe_main.cpp)
+  set_target_properties(qcore-host-hop-probe PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+  qassimz_configure_test_target(qcore-host-hop-probe)
+  target_link_libraries(qcore-host-hop-probe PRIVATE
+    qcore-host
+    qcore-security
+  )
+  # Where the probe writes its report. The gate reads hop-probe.txt from the
+  # directory of the JUnit report, which is the build root, so the path is
+  # baked in here rather than passed through the environment.
+  target_compile_definitions(qcore-host-hop-probe PRIVATE
+    QCORE_HOP_PROBE_OUTPUT="${CMAKE_BINARY_DIR}/hop-probe.txt")
+  add_test(NAME qcore-host-hop-probe COMMAND qcore-host-hop-probe)
+  # Serial: a host start next to another WebView2 process is the contention
+  # this probe is meant to report, not to suffer.
+  set_tests_properties(qcore-host-hop-probe PROPERTIES
+    TIMEOUT ${QASSIMZ_TEST_TIMEOUT}
+    RUN_SERIAL TRUE
+  )
+
   if(MSVC)
     # PDBs must exist next to the test binary (Debug produces them by
     # default; Release via /Zi + /DEBUG in QassimzCompiler.cmake).

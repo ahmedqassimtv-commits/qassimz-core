@@ -266,8 +266,42 @@ class CompareAgainstBaseTest(unittest.TestCase):
         self.assertIn("no common ancestor", failures[0][3])
 
 
-if __name__ == "__main__":
-    unittest.main()
+class HopReportEchoTest(unittest.TestCase):
+    """The probe's report file beside the JUnit is echoed into the log.
+
+    The probe writes its hop numbers to a file because neither capture path is
+    dependable: cut at a per-testcase budget inside the shared gtest binary, and
+    present or absent run to run from the standalone binary. Planted here so the
+    echo cannot silently stop working - which is what the first version of the
+    stdout echo did.
+    """
+
+    def _run(self, files: dict[str, str]) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            junit = Path(tmp) / "junit-x.xml"
+            junit.write_text(
+                '<testsuite name="s" tests="1"><testcase name="t" classname="t"/>'
+                "</testsuite>",
+                encoding="utf-8",
+            )
+            for name, text in files.items():
+                (Path(tmp) / name).write_text(text, encoding="utf-8")
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                check_junit_counts.echo_hop_report(junit)
+            return buffer.getvalue()
+
+    def test_report_beside_the_junit_is_echoed(self) -> None:
+        out = self._run({
+            "hop-probe.txt": "MEASURE hop environment created elapsed_ms=0 step_ms=0\n"
+            "MEASURE hop-summary last=navigation completed elapsed_ms=812 state=2 hops=6\n",
+        })
+        self.assertIn("measurement hop-probe: MEASURE hop environment created", out)
+        self.assertIn("elapsed_ms=812", out)
+
+    def test_missing_report_prints_nothing(self) -> None:
+        self.assertEqual(self._run({}), "")
+
 
 
 class EchoMeasurementsTest(unittest.TestCase):
@@ -323,3 +357,7 @@ class EchoMeasurementsTest(unittest.TestCase):
             with contextlib.redirect_stdout(buffer):
                 check_junit_counts.echo_measurements(path)
             self.assertEqual(buffer.getvalue(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()
