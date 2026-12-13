@@ -1,56 +1,34 @@
-# engine/qcore-codec — the media codec layer: MP4 container, H.264 video and AAC
-# audio, decoding inside the worker process (never the UI thread).
-#
-# Item 1 of the codec plan is the dependency: FFmpeg comes from vcpkg at the
-# pinned baseline in vcpkg.json with the LGPL-only feature list the owner chose
-# on 2026-12-12, so there is no manual download step and no unpinned source.
-# This module is added only on Windows, beside qcore-host, because the worker
-# that will host decoding is Windows-only and the vcpkg dependency is declared
-# for Windows.
-#
-# The decode surface arrives in item 2; what is here now proves the link.
-find_package(FFMPEG REQUIRED)
-
-add_library(qcore-codec STATIC
-  src/ffmpeg.cpp
-)
+# qcore-codec: portable metadata validation; Windows-only FFmpeg build probe.
+add_library(qcore-codec STATIC src/stream.cpp)
 
 target_include_directories(qcore-codec PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
 
-# FFmpeg's own headers do not compile clean at /W4: libavutil/common.h warns
-# C4244 on a narrowing return in its bit-packing helpers, and the project builds
-# with /WX, so the module failed to compile on every Windows leg (run
-# 48868176189). They are not ours to fix and not ours to silence globally, so
-# they go in as SYSTEM headers: MSVC receives them as /external:I and reports
-# their warnings at /external:W0 instead of failing the build. PUBLIC, because
-# the test target includes libav* through this module.
-target_include_directories(qcore-codec SYSTEM PUBLIC ${FFMPEG_INCLUDE_DIRS})
-
 qassimz_configure_target(qcore-codec)
+target_link_libraries(qcore-codec PUBLIC qcore-base)
 
-# PRIVATE: libav* types never reach a public header (same rule qcore-storage
-# follows for sqlite3).
-target_link_libraries(qcore-codec PRIVATE
-  qcore-base
-  ${FFMPEG_LIBRARIES}
-)
+if(WIN32)
+  find_package(FFMPEG REQUIRED)
+  target_sources(qcore-codec PRIVATE src/ffmpeg.cpp)
+  # Treat FFmpeg as a system dependency; no vendor type enters our public headers.
+  target_include_directories(qcore-codec SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
+  target_link_libraries(qcore-codec PRIVATE ${FFMPEG_LIBRARIES})
+endif()
 
 # --- Tests -------------------------------------------------------------------
 if(QASSIMZ_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
 
-  add_executable(qcore-codec-tests
-    tests/test_ffmpeg.cpp
-  )
+  add_executable(qcore-codec-tests tests/test_codec_stream.cpp)
   target_link_libraries(qcore-codec-tests PRIVATE
     qcore-codec
     GTest::gtest
     GTest::gtest_main
   )
   if(WIN32)
+    target_sources(qcore-codec-tests PRIVATE tests/test_ffmpeg.cpp)
     # EnumProcessModules: the test proves FFmpeg is a loaded module and not
     # code inside the executable, which is the half of the LGPL position that
     # can be checked at run time.
