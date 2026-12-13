@@ -18,7 +18,7 @@ All headers are included as `#include "qcore/..."`. Namespaces follow the header
 | `qcore-storage` | `qcore/storage/` `atomic_file.hpp`, `cache.hpp`, `database.hpp`, `errors.hpp`, `instance_lock.hpp`, `recovery_journal.hpp`, `rollback_store.hpp`, `settings_store.hpp` | `qcore::storage` |
 | `qcore-ipc` | `qcore/ipc/` `auth.hpp`, `channel.hpp`, `framing.hpp`, `process.hpp`, `protocol.hpp`, `router.hpp`, `transport.hpp` | `qcore::ipc` |
 | `qcore-host` | `qcore/host/` `activation.hpp`, `bridge.hpp`, `diagnostics.hpp`, `host.hpp`, `lifecycle.hpp`, `recovery.hpp`, `security.hpp`, `storage_runtime.hpp`, `webview.hpp`, `window.hpp`, `worker_supervisor.hpp` | `qcore::host` |
-| `qcore-codec` | `qcore/codec/` `ffmpeg.hpp` | `qcore::codec` |
+| `qcore-codec` | `qcore/codec/` `stream.hpp`, `ffmpeg.hpp` (Windows build probe) | `qcore::codec` |
 | `qcore-image` | `qcore/image/` `colour.hpp`, `decode.hpp`, `document.hpp`, `errors.hpp`, `format_errors.hpp`, `identify.hpp`, `jpeg.hpp`, `kra_xcf.hpp`, `ora_pdn.hpp`, `pdf.hpp`, `pixel.hpp`, `png.hpp`, `psd.hpp`, `svg.hpp`, `tiff.hpp` | `qcore::image` |
 | `qcore-doc` | `qcore/doc/` `command.hpp`, `commands.hpp`, `document.hpp`, `errors.hpp`, `stack.hpp` | `qcore::doc` |
 | `qcore-media` | `qcore/media/` `errors.hpp`, `frame.hpp`, `time.hpp` | `qcore::media` |
@@ -45,6 +45,7 @@ Dependency direction, read from the `#include` lines (`A` <- `B` means B include
 - `qcore-base` <- `qcore-media` <- `qcore-project` <- `qcore-doc`
 - `qcore-base` <- `qcore-audio`
 - `qcore-base`/`qcore-media` <- `qcore-video`
+- `qcore-base` <- `qcore-codec` (FFmpeg is private and Windows-only)
 - `qcore-base`/`qcore-json` <- `qcore-app`
 - `qcore-base` <- `qcore-render`
 - `qcore-base` <- `qcore-gpu`
@@ -55,6 +56,17 @@ Dependency direction, read from the `#include` lines (`A` <- `B` means B include
 - `qcore-base` <- `qcore-image`; `qcore-base`/`qcore-image`/`qcore-json` <- `qcore-color`
 - `qcore-base`/`qcore-json`/`qcore-media` <- `qcore-interchange`
 - `qcore-base`/`qcore-color`/`qcore-image`/`qcore-logging`/`qcore-media`/`qcore-security` <- `qcore-plugin`
+
+### Codec stream metadata
+
+`qcore::codec::media_descriptor` holds the container name, optional duration in
+project ticks, and streams. Each stream has a unique index, codec name, positive
+rational time base, and optional duration in that stream's time-base units.
+Those units are not project ticks. `validate()` rejects invalid descriptors and
+checks that the variant matches the stream kind: video and audio carry their own
+metadata, while subtitle and data streams carry neither. Format and channel-layout
+names pass through unchanged. This is a portable metadata boundary, not a file
+probe or decoder. The Windows FFmpeg build probe stays separate.
 
 ### What is internal
 
