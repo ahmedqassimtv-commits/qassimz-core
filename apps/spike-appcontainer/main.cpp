@@ -78,6 +78,12 @@ struct identity {
   std::wstring container_sid;
 };
 
+// A result file is a path like any other, but keeping the two types apart is
+// what stops a swapped argument; this is the one place they meet.
+file_path path_of(const result_file& file) {
+  return file_path{file.value};
+}
+
 void say(const std::string& line) {
   std::fputs(line.c_str(), stdout);
   std::fputc('\n', stdout);
@@ -457,7 +463,7 @@ int run_child(const pipe_name& pipe, const result_file& result) {
     }
     ::CloseHandle(handle);
   }
-  if (!write_text_file(result, lines)) {
+  if (!write_text_file(path_of(result), lines)) {
     lines += "child_result_file " +
              win32_error("failed", ::GetLastError()) + "\n";
   }
@@ -527,7 +533,7 @@ void measure_shape(const pipe_shape& shape, const container_sid& container,
       " timed_out=" + (waited == WAIT_TIMEOUT ? "true" : "false") +
       " child_exit=" + std::to_string(exit_code));
   if (!state.connected) {
-    const std::string child_lines = read_text_file(result);
+    const std::string child_lines = read_text_file(path_of(result));
     if (!child_lines.empty()) {
       say("SPIKE-RESULT transport shape=" + std::string(shape.label) +
           " child_report=" + child_lines);
