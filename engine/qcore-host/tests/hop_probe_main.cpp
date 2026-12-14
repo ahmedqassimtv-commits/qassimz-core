@@ -41,9 +41,14 @@
 //     mode, naming every value that landed between them, and counting the runs
 //     where a request hop printed without its completion hop.
 // A slow machine is not a failure: reaching `running` or `degraded` is success,
-// and the only failure is a start that never settles or a loop that could not
-// finish - with the hop lines already printed above it, so the log says where
-// it stopped.
+// and the only failure is a start that never publishes or one that publishes
+// and never settles - with the hop lines already printed above it, so the log
+// says where it stopped. A loop whose budget runs out before the last start is
+// not a failure either: the per-start cap is what bounds a hung start, and how
+// many starts a runner fits in 150 s is a property of the runner rather than of
+// the thing being measured. The partial distributions are printed with planned
+// and completed on every arm, so a short sample reads as a short sample instead
+// of as a pass.
 //
 // Each start gets a fresh WebView2 user-data folder, so every run is a first
 // start for its folder rather than a warm reuse of the previous one's cache.
@@ -845,14 +850,19 @@ int run_probe() {
     totals[slot].planned = kRuns / kArmCount + (slot < kRuns % kArmCount ? 1 : 0);
   }
   int started = 0;
+  bool budget_spent = false;
+  bool publish_failed = false;
   for (int index = 1; index <= kRuns; ++index) {
     const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
                              std::chrono::steady_clock::now() - loop_started_at)
                              .count();
     if (elapsed >= kTotalBudgetSeconds) {
-      print_line("MEASURE hop-distribution stopped_early after " +
-                 std::to_string(started) + " of " + std::to_string(kRuns) +
-                 " runs: the loop budget is spent");
+      budget_spent = true;
+      print_line("MEASURE hop-distribution stopped_early planned=" +
+                 std::to_string(kRuns) +
+                 " completed=" + std::to_string(started) + " loop_budget_s=" +
+                 std::to_string(kTotalBudgetSeconds) +
+                 ": partial sample of a slow runner, not a failure");
       break;
     }
     const int slot = (index - 1) % kArmCount;
@@ -864,6 +874,7 @@ int run_probe() {
                              std::chrono::steady_clock::now() - run_started_at)
                              .count();
     if (!result.published) {
+      publish_failed = true;
       break;
     }
     ++started;
@@ -887,11 +898,23 @@ int run_probe() {
     }
   }
 
-  bool complete = true;
+  // The exit code answers one question: did a start fail? A start that never
+  // published, or one that published and never settled, is a failure of the
+  // thing under measurement and fails the process. An arm that is short of its
+  // planned count only because the loop budget ran out is not - that is the
+  // runner's speed, and the partial line above plus planned/completed on every
+  // arm already say so in the log. Failing on it made a slow runner look like a
+  // product defect and cost a PR a night (run 49202060173, 47 of 48 starts).
+  bool failed = publish_failed;
   for (int slot = 0; slot < kArmCount; ++slot) {
     print_arm_distribution(totals[slot], arm_label(arms[slot]));
-    complete = complete && totals[slot].completed == totals[slot].planned &&
-               totals[slot].settled == totals[slot].completed;
+    failed = failed || totals[slot].settled != totals[slot].completed;
+  }
+  if (budget_spent) {
+    print_line("MEASURE hop-distribution partial_sample planned=" +
+               std::to_string(kRuns) +
+               " completed=" + std::to_string(started) +
+               " verdict=" + (failed ? "failed" : "not_a_failure"));
   }
 
   // Last, and deliberately: the JUnit capture holds one budget of characters
@@ -902,7 +925,7 @@ int run_probe() {
   print_line("MEASURE probe-line chars=" + std::to_string(kProbeLineChars) +
              " " + std::string(kProbeLineChars, 'x'));
   write_report();
-  return complete ? 0 : 1;
+  return failed ? 1 : 0;
 }
 
 // clang-tidy's bugprone-exception-escape is right about this file: path
