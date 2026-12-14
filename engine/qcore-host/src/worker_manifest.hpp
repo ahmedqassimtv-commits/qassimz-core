@@ -270,8 +270,14 @@ inline qcore::result<parsed_manifest> parse_manifest(
   const std::string text(
       reinterpret_cast<const char*>(manifest_bytes.data()),
       manifest_bytes.size());
+  // REG-268: the manifest is a format that requires an array (its codec
+  // list), which is exactly the case parse_options::allow_arrays exists for.
+  // The strict default - arrays rejected - stays for the bridge and settings
+  // formats that rely on it.
+  qcore::json::parse_options parse_options{};
+  parse_options.allow_arrays = true;
   const qcore::result<qcore::json::value> parsed =
-      qcore::json::parse(text);
+      qcore::json::parse(text, parse_options);
   if (!parsed.has_value()) {
     return qcore::result<parsed_manifest>::err(
         malformed(parsed.error().message));
