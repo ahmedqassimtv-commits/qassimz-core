@@ -458,7 +458,7 @@ io_result overlapped_io(HANDLE pipe, OVERLAPPED* overlapped, DWORD timeout,
   return out;
 }
 
-void run_exchange(HANDLE pipe, exchange* state) {
+void run_exchange(HANDLE pipe, DWORD timeout, exchange* state) {
   OVERLAPPED overlapped{};
   overlapped.hEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (overlapped.hEvent == nullptr) {
@@ -471,8 +471,7 @@ void run_exchange(HANDLE pipe, exchange* state) {
     if (code == ERROR_PIPE_CONNECTED) {
       state->connected = true;
     } else if (code == ERROR_IO_PENDING) {
-      const DWORD waited = ::WaitForSingleObject(overlapped.hEvent,
-                                                 kConnectTimeoutMs);
+      const DWORD waited = ::WaitForSingleObject(overlapped.hEvent, timeout);
       if (waited == WAIT_OBJECT_0) {
         DWORD count = 0;
         if (::GetOverlappedResult(pipe, &overlapped, &count, FALSE) == FALSE) {
@@ -497,9 +496,8 @@ void run_exchange(HANDLE pipe, exchange* state) {
     return;
   }
   char buffer[128] = {};
-  const io_result greeting =
-      overlapped_io(pipe, &overlapped, kConnectTimeoutMs, true, buffer,
-                    sizeof(buffer) - 1);
+  const io_result greeting = overlapped_io(pipe, &overlapped, timeout, true,
+                                           buffer, sizeof(buffer) - 1);
   if (!greeting.ok) {
     state->read_error = greeting.error;
     state->timed_out = greeting.error == ERROR_TIMEOUT;
@@ -510,8 +508,8 @@ void run_exchange(HANDLE pipe, exchange* state) {
   state->bytes_read = greeting.transferred;
   char acknowledgement[] = "ack\n";
   const io_result written =
-      overlapped_io(pipe, &overlapped, kConnectTimeoutMs, false,
-                    acknowledgement, sizeof(acknowledgement) - 1);
+      overlapped_io(pipe, &overlapped, timeout, false, acknowledgement,
+                    sizeof(acknowledgement) - 1);
   if (!written.ok) {
     state->write_error = written.error;
     state->timed_out = written.error == ERROR_TIMEOUT;
@@ -589,7 +587,7 @@ void measure_shape(const pipe_shape& shape, const container_sid& container,
     return;
   }
   exchange state{};
-  run_exchange(handle, &state);
+  run_exchange(handle, kConnectTimeoutMs, &state);
   ::CloseHandle(handle);
   DWORD exit_code = 0;
   if (::WaitForSingleObject(child.hProcess, kChildExitTimeoutMs) ==
@@ -675,7 +673,7 @@ void measure_worker(const container_sid& container, const identity& ids) {
     return;
   }
   exchange state{};
-  run_exchange(handle, &state);
+  run_exchange(handle, kWorkerFrameTimeoutMs, &state);
   ::CloseHandle(handle);
   DWORD exit_code = 0;
   if (::WaitForSingleObject(child.hProcess, kChildExitTimeoutMs) ==
