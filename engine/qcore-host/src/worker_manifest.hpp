@@ -53,10 +53,12 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "qcore/error.hpp"
 #include "qcore/json/json.hpp"
 #include "qcore/result.hpp"
+#include "qcore/security/codec_pin.hpp"
 #include "qcore/security/crypto.hpp"
 #include "qcore/security/errors.hpp"
 #include "qcore/security/signature.hpp"
@@ -140,6 +142,10 @@ inline qcore::error malformed(const std::string& reason) {
       "worker manifest is malformed: " + reason);
 }
 
+inline char lower_ascii(char c) noexcept {
+  return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
 inline bool hex_digit_value(char c, std::uint8_t& out) noexcept {
   if (c >= '0' && c <= '9') {
     out = static_cast<std::uint8_t>(c - '0');
@@ -181,9 +187,82 @@ inline qcore::result<qcore::security::sha256_digest> parse_sha256_hex(
   return qcore::result<qcore::security::sha256_digest>::ok(digest);
 }
 
+// A codec name is a file name inside worker-codecs: no separators, no drive
+// letters, nothing a path could be smuggled through.
+inline bool is_plain_file_name(const std::string& name) noexcept {
+  if (name.empty() || name.size() > 128U) {
+    return false;
+  }
+  for (const char c : name) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-';
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+inline qcore::result<std::vector<qcore::security::codec_pin_entry>>
+parse_codec_entries(const qcore::json::value& value) {
+  constexpr std::size_t kMaxCodecEntries = 64U;
+  if (!value.is_array()) {
+    return qcore::result<std::vector<qcore::security::codec_pin_entry>>::err(
+        malformed("codecs must be an array"));
+  }
+  const auto& array = value.as_array();
+  if (array.size() > kMaxCodecEntries) {
+    return qcore::result<std::vector<qcore::security::codec_pin_entry>>::err(
+        malformed("codecs holds more entries than a package can have"));
+  }
+  std::vector<qcore::security::codec_pin_entry> entries;
+  entries.reserve(array.size());
+  for (const auto& item : array) {
+    if (!item.is_object() || item.as_object().size() != 2U) {
+      return qcore::result<std::vector<qcore::security::codec_pin_entry>>::err(
+          malformed("each codecs entry is an object with \"name\" and \"sha256\""));
+    }
+    const qcore::json::value* name_value = item.find("name");
+    const qcore::json::value* digest_value = item.find("sha256");
+    if (name_value == nullptr || digest_value == nullptr ||
+        !name_value->is_string() || !digest_value->is_string()) {
+      return qcore::result<std::vector<qcore::security::codec_pin_entry>>::err(
+          malformed("each codecs entry is an object with \"name\" and \"sha256\""));
+    }
+    const std::string& name = name_value->as_string();
+    if (!is_plain_file_name(name)) {
+      return qcore::result<std::vector<qcore::security::codec_pin_entry>>::err(
+          malformed("codecs entry name is not a plain file name: " + name));
+    }
+    const auto digest = parse_sha256_hex(digest_value->as_string());
+    if (!digest.has_value()) {
+      return qcore::result<std::vector<qcore::security::codec_pin_entry>>::err(
+          digest.error());
+    }
+    for (const auto& existing : entries) {
+      if (existing.name.size() == name.size() &&
+          std::equal(existing.name.begin(), existing.name.end(), name.begin(),
+                     [](char a, char b) {
+                       return lower_ascii(a) == lower_ascii(b);
+                     })) {
+        return qcore::result<std::vector<qcore::security::codec_pin_entry>>::err(
+            malformed("codecs names " + name + " more than once"));
+      }
+    }
+    entries.push_back(qcore::security::codec_pin_entry{name, digest.value()});
+  }
+  return qcore::result<std::vector<qcore::security::codec_pin_entry>>::ok(
+      std::move(entries));
+}
+
 struct parsed_manifest {
   std::uint64_t version = 0;
   qcore::security::sha256_digest sha256{};
+  // REG-268: the codec closure the manifest claims for this release. Empty
+  // when the manifest predates the key; a build that carries a pin refuses
+  // that (see verify_worker_manifest), because a manifest that does not
+  // describe the closure cannot be checked against it.
+  std::vector<qcore::security::codec_pin_entry> codecs;
 };
 
 inline qcore::result<parsed_manifest> parse_manifest(
@@ -203,15 +282,19 @@ inline qcore::result<parsed_manifest> parse_manifest(
         malformed("root must be a JSON object"));
   }
   const qcore::json::value::object_type& object = root.as_object();
-  if (object.size() != 2U) {
+  // REG-268: "codecs" is optional, so an older manifest still parses; any
+  // other key is still refused, and the message names what is allowed.
+  const qcore::json::value* codecs_value = root.find("codecs");
+  const std::size_t expected_size = codecs_value == nullptr ? 2U : 3U;
+  if (object.size() != expected_size) {
     return qcore::result<parsed_manifest>::err(malformed(
-        "exactly the keys \"version\" and \"sha256\" are allowed"));
+        "only the keys \"version\", \"sha256\" and \"codecs\" are allowed"));
   }
   const qcore::json::value* version_value = root.find("version");
   const qcore::json::value* sha_value = root.find("sha256");
   if (version_value == nullptr || sha_value == nullptr) {
     return qcore::result<parsed_manifest>::err(malformed(
-        "exactly the keys \"version\" and \"sha256\" are allowed"));
+        "only the keys \"version\", \"sha256\" and \"codecs\" are allowed"));
   }
   if (!version_value->is_number()) {
     return qcore::result<parsed_manifest>::err(
@@ -239,6 +322,13 @@ inline qcore::result<parsed_manifest> parse_manifest(
   parsed_manifest out;
   out.version = static_cast<std::uint64_t>(version_number);
   out.sha256 = digest.value();
+  if (codecs_value != nullptr) {
+    const auto codecs = parse_codec_entries(*codecs_value);
+    if (!codecs.has_value()) {
+      return qcore::result<parsed_manifest>::err(codecs.error());
+    }
+    out.codecs = codecs.value();
+  }
   return qcore::result<parsed_manifest>::ok(out);
 }
 
@@ -251,6 +341,10 @@ struct worker_manifest_inputs {
   std::span<const std::uint8_t> manifest_bytes;
   std::span<const std::uint8_t> signature_bytes;
   std::span<const std::uint8_t> exe_bytes;
+  // REG-268: the codec pin this build compiled in. Empty in a build that
+  // carries none (development builds), where the manifest's list cannot be
+  // checked and is therefore not trusted for anything.
+  std::span<const qcore::security::codec_pin_entry> expected_codecs{};
 };
 
 // Verifies a worker manifest + signature against the worker
@@ -295,6 +389,21 @@ inline qcore::result<void> verify_worker_manifest(
         qcore::security::errors::kSecuritySignatureInvalid,
         "worker manifest sha256 does not match the worker "
         "executable"));
+  }
+  if (!inputs.expected_codecs.empty()) {
+    // REG-268: the signed manifest has to describe the same codec closure the
+    // worker enforces. A manifest that omits the list, names a file the pin
+    // does not have, or carries a different digest is refused here, before any
+    // process starts, and never commits its version.
+    const auto codecs_ok = qcore::security::verify_codec_pin_set(
+        qcore::security::codec_pin_sets{inputs.expected_codecs,
+                                        manifest.value().codecs});
+    if (!codecs_ok.has_value()) {
+      return qcore::result<void>::err(manifest_detail::manifest_error(
+          qcore::security::errors::kSecuritySignatureInvalid,
+          "worker manifest does not match the codec pin: " +
+              codecs_ok.error().message));
+    }
   }
   const qcore::security::signed_payload_request request{
       kWorkerManifestPayloadType, manifest_bytes, signature_bytes,
