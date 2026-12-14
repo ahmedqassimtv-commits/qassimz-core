@@ -1,5 +1,18 @@
 # Stage the worker's packaged FFmpeg runtime, never a system- or PATH-sourced
 # FFmpeg. The host artifact's existing entry point calls this once per package.
+#
+# REG-267: this file also owns the codec pin. Run with -EmitPinList it prints
+# one "<name> <sha256>" line per DLL the package stages, and the build compiles
+# that list into the worker; Stage-WorkerFfmpeg resolves the same closure and
+# then proves the staged worker's pin against what it staged. One rule, so the
+# pin and the shipped set cannot drift.
+param(
+  [switch]$EmitPinList,
+  [string]$VcpkgBin,
+  [string]$Output,
+  [string[]]$RedistRoots
+)
+
 function Get-BinaryDependencies {
   param([Parameter(Mandatory)][string]$Path)
   $output = & dumpbin /dependents $Path
@@ -19,8 +32,101 @@ function Copy-VerifiedRuntimeFile {
   return $digest.ToLowerInvariant()
 }
 
+# The redistributable roots a codec dependency may legitimately come from. The
+# packaging step passes its own list; the build's -EmitPinList call gets these.
+function Get-DefaultRedistRoots {
+  $roots = @()
+  if ($env:VCToolsRedistDir) {
+    $roots += (Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC143.CRT')
+    $roots += $env:VCToolsRedistDir
+  }
+  return @($roots | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) })
+}
+
+# The closure rule: the five FFmpeg components from the vcpkg tree, then their
+# imports, resolved from the same tree, the redistributable roots or System32.
+# Returns an ordered map of staged file name -> source path.
+function Resolve-WorkerCodecClosure {
+  param([string]$VcpkgBin, [string[]]$RedistRoots, [string]$SystemDir)
+  if (-not (Test-Path -LiteralPath $VcpkgBin -PathType Container)) {
+    throw "FFmpeg dependency directory missing: $VcpkgBin"
+  }
+  $pending = [System.Collections.Generic.Queue[string]]::new()
+  foreach ($component in @('avutil', 'swresample', 'avcodec', 'avformat', 'swscale')) {
+    $matches = @(Get-ChildItem -LiteralPath $VcpkgBin -File |
+      Where-Object { $_.Name -match ('^' + $component + '-[0-9]+\.dll$') })
+    if ($matches.Count -ne 1) {
+      throw "expected one pinned vcpkg DLL for $component, found $($matches.Count) in $VcpkgBin"
+    }
+    $pending.Enqueue($matches[0].Name.ToLowerInvariant())
+  }
+  $closure = [ordered]@{}
+  while ($pending.Count -ne 0) {
+    $name = $pending.Dequeue()
+    if ($closure.Contains($name)) { continue }
+    if ($name -match '^(api-ms-win-|ext-ms-)') { continue }
+    $source = Join-Path $VcpkgBin $name
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+      $source = $null
+      # The redistributable is staged explicitly if a codec dependency needs it.
+      if ($name -match '^(vcruntime|msvcp|concrt)\d+[a-z0-9_]*\.dll$') {
+        foreach ($root in $RedistRoots) {
+          $candidate = Join-Path $root $name
+          if (Test-Path -LiteralPath $candidate -PathType Leaf) { $source = $candidate; break }
+        }
+      }
+      if (-not $source) {
+        if ($SystemDir -and
+            $name -notmatch '^(av(codec|format|util|filter|device)|sw(scale|resample))-' -and
+            (Test-Path -LiteralPath (Join-Path $SystemDir $name) -PathType Leaf)) { continue }
+        throw "worker FFmpeg dependency missing from permitted runtime roots: $name"
+      }
+    }
+    $closure[$name] = $source
+    foreach ($dependency in (Get-BinaryDependencies $source)) { $pending.Enqueue($dependency) }
+  }
+  return $closure
+}
+
+# REG-267: the staged worker has to carry a pin, and that pin has to be exactly
+# the set this step staged. An artifact that ships an unpinned or a disagreeing
+# codec runtime is refused here rather than at the user's first decode.
+function Test-StagedWorkerCodecPin {
+  param([string]$StageDir, $Inventory)
+  $worker = Join-Path $StageDir 'qassimz-ipc-worker.exe'
+  $lines = @()
+  try {
+    $lines = @(& $worker '--print-codec-pin' 2>&1)
+  } catch {
+    throw "staged worker could not print its codec pin: $($_.Exception.Message)"
+  }
+  if ($LASTEXITCODE -ne 0) {
+    throw "staged worker could not print its codec pin (exit $LASTEXITCODE): $($lines -join ' ')"
+  }
+  $pinned = @{}
+  foreach ($line in $lines) {
+    if ($line -match '^([a-z0-9_.-]+) ([0-9a-f]{64})$') {
+      $pinned[$Matches[1]] = $Matches[2]
+    } else {
+      throw "unexpected codec pin line from the staged worker: $line"
+    }
+  }
+  if ($pinned.Count -eq 0) {
+    throw 'staged worker carries no codec pin: the artifact would ship an unverified codec runtime'
+  }
+  foreach ($name in $Inventory.Keys) {
+    if (-not $pinned.ContainsKey($name)) { throw "staged codec file is not in the worker's pin: $name" }
+    if ($pinned[$name] -cne $Inventory[$name]) { throw "staged codec file does not match the worker's pin: $name" }
+  }
+  foreach ($name in $pinned.Keys) {
+    if (-not $Inventory.ContainsKey($name)) { throw "worker pins a codec file the package does not stage: $name" }
+  }
+  Write-Host "worker codec pin: $($pinned.Count) staged DLLs match the compiled pin"
+}
+
 function Stage-WorkerFfmpeg {
-  param([string]$Worker, [string]$VcpkgBin, [string]$StageDir, [string[]]$RedistRoots)
+  param([string]$Worker, [string]$VcpkgBin, [string]$StageDir, [string[]]$RedistRoots,
+    [switch]$SkipPinCheck)
 
   if (-not (Test-Path -LiteralPath $Worker -PathType Leaf)) {
     throw "host artifact requires the production worker: $Worker"
@@ -34,40 +140,10 @@ function Stage-WorkerFfmpeg {
   }
   $targetDir = Join-Path $StageDir 'worker-codecs'
   New-Item -ItemType Directory -Path $targetDir | Out-Null
-  $pending = [System.Collections.Generic.Queue[string]]::new()
-  foreach ($component in @('avutil', 'swresample', 'avcodec', 'avformat', 'swscale')) {
-    $matches = @(Get-ChildItem -LiteralPath $VcpkgBin -File |
-      Where-Object { $_.Name -match ('^' + $component + '-[0-9]+\.dll$') })
-    if ($matches.Count -ne 1) {
-      throw "expected one pinned vcpkg DLL for $component, found $($matches.Count) in $VcpkgBin"
-    }
-    $pending.Enqueue($matches[0].Name.ToLowerInvariant())
-  }
+  $closure = Resolve-WorkerCodecClosure -VcpkgBin $VcpkgBin -RedistRoots $RedistRoots -SystemDir ([Environment]::SystemDirectory)
   $inventory = @{}
-  $systemDir = [Environment]::SystemDirectory
-  while ($pending.Count -ne 0) {
-    $name = $pending.Dequeue()
-    if ($inventory.ContainsKey($name)) { continue }
-    if ($name -match '^(api-ms-win-|ext-ms-)') { continue }
-    $source = Join-Path $VcpkgBin $name
-    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
-      $source = $null
-      # The redistributable is staged explicitly if a codec dependency needs it.
-      if ($name -match '^(vcruntime|msvcp|concrt)\d+[a-z0-9_]*\.dll$') {
-        foreach ($root in $RedistRoots) {
-          $candidate = Join-Path $root $name
-          if (Test-Path -LiteralPath $candidate -PathType Leaf) { $source = $candidate; break }
-        }
-      }
-      if (-not $source) {
-        if ($systemDir -and
-            $name -notmatch '^(av(codec|format|util|filter|device)|sw(scale|resample))-' -and
-            (Test-Path -LiteralPath (Join-Path $systemDir $name) -PathType Leaf)) { continue }
-        throw "worker FFmpeg dependency missing from permitted runtime roots: $name"
-      }
-    }
-    $inventory[$name] = Copy-VerifiedRuntimeFile $source (Join-Path $targetDir $name)
-    foreach ($dependency in (Get-BinaryDependencies $source)) { $pending.Enqueue($dependency) }
+  foreach ($name in $closure.Keys) {
+    $inventory[$name] = Copy-VerifiedRuntimeFile $closure[$name] (Join-Path $targetDir $name)
   }
   $workerName = 'qassimz-ipc-worker.exe'
   $stagedWorker = Join-Path $StageDir $workerName
@@ -80,6 +156,9 @@ function Stage-WorkerFfmpeg {
   }
   $entries | Set-Content -LiteralPath (Join-Path $StageDir 'worker-codecs.sha256') -Encoding ascii
   Write-Host "worker package: verified byte-for-byte worker and $($inventory.Count) separate codec runtime DLLs"
+  if (-not $SkipPinCheck) {
+    Test-StagedWorkerCodecPin -StageDir $StageDir -Inventory $inventory
+  }
 }
 
 function Test-StagedWorkerCodecRuntime {
@@ -199,4 +278,19 @@ function Test-StagedFirstFrame {
     $process.Dispose()
     Start-Sleep -Milliseconds 500
   }
+}
+
+if ($EmitPinList) {
+  if (-not $VcpkgBin) { throw '-EmitPinList needs -VcpkgBin' }
+  if (-not $Output) { throw '-EmitPinList needs -Output' }
+  $roots = @()
+  if ($RedistRoots) { $roots = $RedistRoots } else { $roots = @(Get-DefaultRedistRoots) }
+  $closure = Resolve-WorkerCodecClosure -VcpkgBin $VcpkgBin -RedistRoots $roots -SystemDir ([Environment]::SystemDirectory)
+  $lines = @()
+  foreach ($name in ($closure.Keys | Sort-Object)) {
+    $digest = (Get-FileHash -LiteralPath $closure[$name] -Algorithm SHA256).Hash.ToLowerInvariant()
+    $lines += "$name $digest"
+  }
+  $lines | Set-Content -LiteralPath $Output -Encoding ascii
+  Write-Host "codec pin list: $($lines.Count) files -> $Output"
 }

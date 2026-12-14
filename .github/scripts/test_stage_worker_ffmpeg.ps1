@@ -31,7 +31,11 @@ try {
   }
   Assert-Refuses { Stage-WorkerFfmpeg $worker $bin $stage @() } 'requires the production worker'
   'worker contents' | Set-Content -LiteralPath $worker -Encoding ascii
-  Stage-WorkerFfmpeg $worker $bin $stage @()
+  # REG-267: a staged worker that cannot print its codec pin is refused, and a
+  # pin that disagrees with the staged set is refused. This worker is a text
+  # file, so the first case proves the guard fires before any packaging.
+  Assert-Refuses { Stage-WorkerFfmpeg $worker $bin $stage @() } 'could not print its codec pin'
+  Stage-WorkerFfmpeg $worker $bin $stage @() -SkipPinCheck
   $inventory = @(Get-Content -LiteralPath (Join-Path $stage 'worker-codecs.sha256'))
   if ($inventory.Count -ne 7) { throw "expected 7 inventory entries, got $($inventory.Count)" }
   foreach ($name in (@('qassimz-ipc-worker.exe') + @($runtimeNames | ForEach-Object { "worker-codecs/$_" }))) {
@@ -40,11 +44,11 @@ try {
   }
   Remove-Item -LiteralPath (Join-Path $bin 'permissive-dependency.dll')
   Remove-Item -LiteralPath (Join-Path $stage 'worker-codecs') -Recurse
-  Assert-Refuses { Stage-WorkerFfmpeg $worker $bin $stage @() } 'worker FFmpeg dependency missing'
+  Assert-Refuses { Stage-WorkerFfmpeg $worker $bin $stage @() -SkipPinCheck } 'worker FFmpeg dependency missing'
   Remove-Item -LiteralPath (Join-Path $stage 'worker-codecs') -Recurse
   Remove-Item -LiteralPath (Join-Path $bin 'avutil-60.dll')
-  Assert-Refuses { Stage-WorkerFfmpeg $worker $bin $stage @() } 'expected one pinned vcpkg DLL for avutil'
-  Write-Host 'worker package self-test: complete inventory, missing worker, missing root, missing transitive dependency passed'
+  Assert-Refuses { Stage-WorkerFfmpeg $worker $bin $stage @() -SkipPinCheck } 'expected one pinned vcpkg DLL for avutil'
+  Write-Host 'worker package self-test: complete inventory, unpinnable worker, missing worker, missing root, missing transitive dependency passed'
 } finally {
   if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }

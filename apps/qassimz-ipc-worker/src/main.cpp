@@ -290,6 +290,15 @@ static int run_worker(int argc, wchar_t* argv[]) {
   }
 
 #ifdef QASSIMZ_PACKAGED_CODEC_PROBE
+  if (argc == 2 && std::wstring_view(argv[1]) == L"--print-codec-pin") {
+    const auto printed = qassimz::worker::print_codec_pin(stdout);
+    if (!printed.has_value()) {
+      std::fprintf(stderr, "qassimz-ipc-worker: %s\n",
+                   printed.error().to_string().c_str());
+      return 1;
+    }
+    return 0;
+  }
   if (argc == 2 && std::wstring_view(argv[1]) == L"--check-codec-runtime") {
     const auto checked = qassimz::worker::check_packaged_codec_runtime();
     if (!checked.has_value()) {
