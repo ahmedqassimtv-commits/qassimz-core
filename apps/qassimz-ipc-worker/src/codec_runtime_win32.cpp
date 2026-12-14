@@ -45,8 +45,17 @@ qcore::result<void> with_packaged_codec_runtime(
   // searched for this closure, not the general process DLL search path.
   std::vector<qcore::security::unique_file_handle> pins;
   std::vector<std::filesystem::path> files;
+  // REG-264: inside the AppContainer the worker can read its own directory but
+  // not the chain above it, so the ancestor walk answers ERROR_ACCESS_DENIED on
+  // %TEMP%, AppData\Local and the rest (run 49279193488: "failed to open
+  // ancestor directory (win32=5)"). The option below skips the walk; the
+  // final-path comparison against the expected file - done twice, before the
+  // load and on the loaded module - is what keeps the redirection property.
+  qcore::security::open_file_options codec_open{};
+  codec_open.allow_unverifiable_ancestors = true;
   for (const auto* name : detail::kWorkerCodecDlls) {
-    auto pinned = qcore::security::open_file_no_reparse(directory / name);
+    auto pinned =
+        qcore::security::open_file_no_reparse(directory / name, codec_open);
     if (!pinned.has_value()) {
       return qcore::result<void>::err(pinned.error());
     }
@@ -78,8 +87,10 @@ qcore::result<void> with_packaged_codec_runtime(
     if (mapped_length == 0 || mapped_length >= path_capacity) {
       return load_error("cannot locate a loaded codec module", ::GetLastError());
     }
-    auto mapped = qcore::security::open_file_no_reparse(std::filesystem::path(
-        std::wstring_view(path.data(), static_cast<std::size_t>(mapped_length))));
+    auto mapped = qcore::security::open_file_no_reparse(
+        std::filesystem::path(
+            std::wstring_view(path.data(), static_cast<std::size_t>(mapped_length))),
+        codec_open);
     if (!mapped.has_value()) {
       return qcore::result<void>::err(mapped.error());
     }

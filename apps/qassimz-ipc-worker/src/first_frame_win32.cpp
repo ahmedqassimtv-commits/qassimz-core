@@ -319,6 +319,21 @@ qcore::result<std::vector<std::uint8_t>> decode_first_frame_request_impl(
   }
   const qcore::unique_handle file(handle_from_grant(grant->input_handle));
   const qcore::unique_handle section(handle_from_grant(grant->output_section));
+  // REG-264: the worker cannot walk the path's ancestors inside the container,
+  // so what it proves is what it was actually handed: a regular file, not a
+  // directory and not a reparse point. The host proved the path; the worker
+  // refuses a handle that is not what it was promised.
+  FILE_ATTRIBUTE_TAG_INFO attributes{};
+  if (::GetFileInformationByHandleEx(file.get(), FileAttributeTagInfo,
+                                     &attributes, sizeof(attributes)) == FALSE) {
+    return result_type::err(frame_error("first-frame input handle is not inspectable"));
+  }
+  if ((attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    return result_type::err(frame_error("first-frame input handle is a reparse point"));
+  }
+  if ((attributes.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    return result_type::err(frame_error("first-frame input handle is a directory"));
+  }
   LARGE_INTEGER size{};
   if (::GetFileType(file.get()) != FILE_TYPE_DISK || ::GetFileSizeEx(file.get(), &size) == FALSE ||
       size.QuadPart <= 0 || static_cast<std::uint64_t>(size.QuadPart) > qcore::ipc::kFirstFrameMaxInput) {
