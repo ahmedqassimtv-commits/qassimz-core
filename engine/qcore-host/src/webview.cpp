@@ -1271,13 +1271,13 @@ class webview_adapter : public webview {
   // The path is normalised and refused by default (detail::ui_asset), and the
   // file is opened through the same no-reparse helper the rest of the host
   // uses, so a junction cannot redirect it.
-  HRESULT serve_ui_asset(const std::string& url, const std::string& method,
+  HRESULT serve_ui_asset(const std::string& url, std::string_view method,
                          ICoreWebView2WebResourceRequestedEventArgs* args) noexcept {
     try {
-      constexpr std::uint64_t kMaxAssetBytes = 8U * 1024U * 1024U;
+      constexpr std::uint64_t kMaxAssetBytes = 8ULL * 1024ULL * 1024ULL;
       const auto respond = [this, args](const std::vector<std::uint8_t>* body,
                                         int status, const wchar_t* reason,
-                                        std::wstring headers) -> HRESULT {
+                                        const std::wstring& headers) -> HRESULT {
         wil::com_ptr<IStream> stream;
         if (const HRESULT hr = ::CreateStreamOnHGlobal(nullptr, TRUE, &stream); FAILED(hr)) {
           return hr;
@@ -1302,8 +1302,9 @@ class webview_adapter : public webview {
         }
         return args->put_Response(response.get());
       };
+      static const std::wstring kNotFoundHeaders = L"Cache-Control: no-store";
       const auto not_found = [&respond]() -> HRESULT {
-        return respond(nullptr, 404, L"Not Found", L"Cache-Control: no-store");
+        return respond(nullptr, 404, L"Not Found", kNotFoundHeaders);
       };
       if (method != "GET") {
         return not_found();
@@ -1348,7 +1349,7 @@ class webview_adapter : public webview {
       if (detail::ui_asset_is_opaque(relative.value())) {
         headers += L"\r\nContent-Disposition: attachment";
       }
-      return respond(&bytes, 200, L"OK", std::move(headers));
+      return respond(&bytes, 200, L"OK", headers);
     } catch (...) {
       return E_FAIL;
     }
