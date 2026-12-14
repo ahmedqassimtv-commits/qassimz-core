@@ -164,6 +164,8 @@ if(WIN32)
   # Registered as a CTest test so the Windows legs run it.
   add_subdirectory(apps/webview-smoke)
   add_subdirectory(apps/spike-dcomp-webview)
+  # SPIKE: host and worker across an AppContainer boundary (named-pipe transport).
+  add_subdirectory(apps/spike-appcontainer)
   # GAP-02 manual smoke binary (Issue #26): real-Defender / non-admin
   # DPAPI proof on the owner's machine. Not a shipped product.
   add_subdirectory(apps/qassimz-smoke)
