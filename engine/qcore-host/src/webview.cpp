@@ -50,6 +50,7 @@
 
 #include "detail/com_helpers.hpp"
 #include "detail/log_best_effort.hpp"
+#include "detail/ui_asset.hpp"
 #include "detail/utf8.hpp"
 #include "detail/webview2_include.hpp"
 #include "qcore/error.hpp"
@@ -57,6 +58,7 @@
 #include "qcore/host/security.hpp"
 #include "qcore/logging.hpp"
 #include "qcore/result.hpp"
+#include "qcore/security/process_hardening.hpp"
 
 namespace qcore::host {
 namespace {
@@ -1007,23 +1009,18 @@ class webview_adapter : public webview {
       return void_error("allowed_host is not valid UTF-8",
                         qcore::errors::kInvalidArgument);
     }
-    const std::wstring& host_name = host_name_result.value();
-    const std::wstring folder = options_.ui_folder.wstring();
-    // SetVirtualHostNameToFolderMapping lives on ICoreWebView2_3, not the
-    // base interface (SDK 1.0.4370.26) — calling it on `core_` is C2039
-    // (run #29).
+    // The UI host is answered by the resource-requested handler, not by a
+    // folder mapping. A mapping takes the request before the handler sees it,
+    // which made the /results/ route unreachable: the page's fetch was
+    // answered as a missing file (ERR_FILE_NOT_FOUND) instead of by the host.
+    // One handler answers every URL under this origin, so the frozen
+    // same-origin contract holds and no second mechanism can disagree.
+    ui_root_ = options_.ui_folder;
+    ui_origin_ = "https://" + options_.security.allowed_host;
     auto core3 = detail::query_interface<ICoreWebView2_3>(
         core_.get(), "query ICoreWebView2_3");
     if (!core3.has_value()) {
       return qcore::result<void>::err(core3.error());
-    }
-    if (const qcore::result<void> step = checked(
-            core3.value()->SetVirtualHostNameToFolderMapping(
-                host_name.c_str(), folder.c_str(),
-                COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS),
-            "SetVirtualHostNameToFolderMapping");
-        !step.has_value()) {
-      return step;
     }
 
     // ORDER 66 Stage C: the asset hosts. Same mapping call, different access
@@ -1270,6 +1267,93 @@ class webview_adapter : public webview {
     return qcore::result<void>::ok();
   }
 
+  // Answers one request for the UI itself, out of the folder the app shipped.
+  // The path is normalised and refused by default (detail::ui_asset), and the
+  // file is opened through the same no-reparse helper the rest of the host
+  // uses, so a junction cannot redirect it.
+  HRESULT serve_ui_asset(const std::string& url, const std::string& method,
+                         ICoreWebView2WebResourceRequestedEventArgs* args) noexcept {
+    try {
+      constexpr std::uint64_t kMaxAssetBytes = 8U * 1024U * 1024U;
+      const auto respond = [this, args](const std::vector<std::uint8_t>* body,
+                                        int status, const wchar_t* reason,
+                                        std::wstring headers) -> HRESULT {
+        wil::com_ptr<IStream> stream;
+        if (const HRESULT hr = ::CreateStreamOnHGlobal(nullptr, TRUE, &stream); FAILED(hr)) {
+          return hr;
+        }
+        if (body != nullptr && !body->empty()) {
+          ULONG written = 0;
+          const auto count = static_cast<ULONG>(body->size());
+          if (const HRESULT hr = stream->Write(body->data(), count, &written);
+              FAILED(hr) || written != count) {
+            return FAILED(hr) ? hr : STG_E_WRITEFAULT;
+          }
+          if (const HRESULT hr = stream->Seek(LARGE_INTEGER{}, STREAM_SEEK_SET, nullptr);
+              FAILED(hr)) {
+            return hr;
+          }
+        }
+        wil::com_ptr<ICoreWebView2WebResourceResponse> response;
+        const HRESULT hr = environment_->CreateWebResourceResponse(
+            stream.get(), status, reason, headers.c_str(), &response);
+        if (FAILED(hr)) {
+          return hr;
+        }
+        return args->put_Response(response.get());
+      };
+      const auto not_found = [&respond]() -> HRESULT {
+        return respond(nullptr, 404, L"Not Found", L"Cache-Control: no-store");
+      };
+      if (method != "GET") {
+        return not_found();
+      }
+      const auto relative = detail::normalize_ui_asset_path(
+          std::string_view(url).substr(ui_origin_.size()));
+      if (!relative.has_value()) {
+        log_msg(qcore::logging::level::warning, "ui asset refused: " + url);
+        return not_found();
+      }
+      const auto wide = detail::utf8_to_path(relative.value());
+      if (!wide.has_value()) {
+        return not_found();
+      }
+      auto opened = qcore::security::open_file_no_reparse(ui_root_ / wide.value());
+      if (!opened.has_value()) {
+        log_msg(qcore::logging::level::warning,
+                "ui asset missing: " + relative.value());
+        return not_found();
+      }
+      LARGE_INTEGER size{};
+      if (::GetFileSizeEx(opened.value().native_handle(), &size) == FALSE ||
+          size.QuadPart <= 0 ||
+          static_cast<std::uint64_t>(size.QuadPart) > kMaxAssetBytes) {
+        return not_found();
+      }
+      std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size.QuadPart));
+      DWORD read = 0;
+      if (::ReadFile(opened.value().native_handle(), bytes.data(),
+                     static_cast<DWORD>(bytes.size()), &read, nullptr) == FALSE ||
+          read != static_cast<DWORD>(bytes.size())) {
+        return not_found();
+      }
+      const auto mime = detail::ui_asset_mime_type(relative.value());
+      const auto wide_mime = detail::utf8_to_wide(mime);
+      if (!wide_mime.has_value()) {
+        return not_found();
+      }
+      std::wstring headers = L"Content-Type: " + wide_mime.value() +
+                             L"\r\nCache-Control: no-store"
+                             L"\r\nX-Content-Type-Options: nosniff";
+      if (detail::ui_asset_is_opaque(relative.value())) {
+        headers += L"\r\nContent-Disposition: attachment";
+      }
+      return respond(&bytes, 200, L"OK", std::move(headers));
+    } catch (...) {
+      return E_FAIL;
+    }
+  }
+
   HRESULT on_frame_resource(ICoreWebView2WebResourceRequestedEventArgs* args) noexcept {
     try {
       if (closed_ || args == nullptr) {
@@ -1298,6 +1382,9 @@ class webview_adapter : public webview {
       const std::string url = cotaskmem_to_utf8(uri);
       const std::string prefix = result_origin_ + "/results/";
       if (!url.starts_with(prefix)) {
+        if (url.starts_with(ui_origin_)) {
+          return serve_ui_asset(url, cotaskmem_to_utf8(method), args);
+        }
         // A results request that arrives under another spelling is the one
         // case that must not pass silently.
         if (url.find("/results/") != std::string::npos) {
@@ -1938,6 +2025,8 @@ class webview_adapter : public webview {
   std::function<bool(const std::string&)> navigation_callback_;
 
   std::string result_origin_;
+  std::string ui_origin_;
+  std::filesystem::path ui_root_;
   EventRegistrationToken resource_requested_token_{};
   EventRegistrationToken navigation_starting_token_{};
   EventRegistrationToken frame_navigation_starting_token_{};

@@ -11,6 +11,7 @@ add_library(qcore-host STATIC
   src/window.cpp
   src/webview.cpp
   src/first_frame_result.cpp
+  src/detail/ui_asset.cpp
   src/webview_options.cpp
   src/lifecycle.cpp
   src/security.cpp
@@ -123,6 +124,7 @@ if(QASSIMZ_BUILD_TESTS)
   add_executable(qcore-host-tests
   tests/test_host_activation.cpp
     tests/test_first_frame_result.cpp
+    tests/test_ui_assets.cpp
     tests/test_host_bridge.cpp
     tests/test_host_security.cpp
     tests/test_host_lifecycle.cpp
