@@ -746,7 +746,12 @@ void measure_worker(const container_sid& container, const identity& ids) {
     say("SPIKE-RESULT worker staged=true pipe_created=false " + detail);
     return;
   }
-  const command_line command{L"\"" + worker + L"\" \"" + pipe.value + L"\""};
+  // The worker takes the full pipe path, not the bare name: with the bare name
+  // it exits 1 with "pipe_name must be a local \\\\.\\pipe\\<name> path", which is
+  // what run 49237564889's stderr capture showed.
+  const std::wstring full_pipe_name = L"\\\\.\\pipe\\" + pipe.value;
+  const command_line command{L"\"" + worker + L"\" \"" + full_pipe_name +
+                             L"\""};
   PROCESS_INFORMATION child{};
   const file_path worker_log{worker_dir.value + L"\\worker-stderr.txt"};
   if (!launch_in_container(container.value, command, worker_dir, worker_log,
