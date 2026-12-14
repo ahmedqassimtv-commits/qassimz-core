@@ -310,7 +310,7 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
 
 }  // namespace
 
-qcore::result<std::vector<std::uint8_t>> decode_first_frame_request(
+qcore::result<std::vector<std::uint8_t>> decode_first_frame_request_impl(
     const std::vector<std::uint8_t>& payload) {
   using result_type = qcore::result<std::vector<std::uint8_t>>;
   const auto grant = qcore::ipc::parse_first_frame_grant(payload);
@@ -348,6 +348,24 @@ qcore::result<std::vector<std::uint8_t>> decode_first_frame_request(
   std::memcpy(view, decoded->bytes.data(), decoded->bytes.size());
   const auto reply = qcore::ipc::encode_first_frame_reply(decoded->header);
   return result_type::ok(std::vector<std::uint8_t>(reply.begin(), reply.end()));
+}
+
+qcore::result<std::vector<std::uint8_t>> decode_first_frame_request(
+    const std::vector<std::uint8_t>& payload) {
+  // The router answers the host with the fixed string "handler_failed", by
+  // design, so a handler's own reason never crosses the wire. This line is
+  // therefore the only account of why a decode failed; the host captures the
+  // worker's stderr to a file (REG-264) and the staged smoke prints it on
+  // failure. Run 49273908444 showed the cost of not having it: the host logged
+  // "peer_code=1008 peer_message=handler_failed" and nothing else, which names
+  // no cause at all.
+  auto outcome = decode_first_frame_request_impl(payload);
+  if (!outcome.has_value()) {
+    std::fprintf(stderr, "qassimz-ipc-worker: first frame: %s\n",
+                 outcome.error().message.c_str());
+    std::fflush(stderr);
+  }
+  return outcome;
 }
 
 }  // namespace qassimz::worker
