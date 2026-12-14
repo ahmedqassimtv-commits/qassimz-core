@@ -46,6 +46,10 @@
 
 #include <windows.h>
 
+#include <aclapi.h>
+#include <sddl.h>
+#include <userenv.h>
+
 #include "detail/utf8.hpp"
 #include "qcore/error.hpp"
 #include "qcore/ipc/auth.hpp"
@@ -158,6 +162,146 @@ class fixed_token_source final : public qcore::ipc::token_source {
  private:
   qcore::ipc::session_token token_;
 };
+
+// REG-264: the AppContainer the worker runs inside. The name is a constant and
+// the SID is derived from it on every start (the profile is created if it does
+// not exist), so a stale or wrong SID cannot be configured in. A profile that
+// cannot be created or resolved is a launch failure: the caller must not fall
+// back to an unrestricted worker, because that would ship the unsandboxed path
+// exactly when the sandbox broke.
+constexpr wchar_t kAppContainerName[] = L"qassimz.worker";
+constexpr wchar_t kAppContainerDisplay[] = L"Qassimz worker";
+constexpr wchar_t kAppContainerDescription[] =
+    L"Runs the Qassimz decode worker. Created by the host at startup.";
+
+std::string sid_to_utf8(PSID sid) {
+  LPWSTR text = nullptr;
+  if (::ConvertSidToStringSidW(sid, &text) == FALSE || text == nullptr) {
+    return std::string();
+  }
+  const int length = ::WideCharToMultiByte(
+      CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+  std::string out;
+  if (length > 1) {
+    out.resize(static_cast<std::size_t>(length - 1));
+    ::WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), length, nullptr,
+                          nullptr);
+  }
+  ::LocalFree(text);
+  return out;
+}
+
+qcore::result<std::string> derive_app_container_sid_text() {
+  PSID sid = nullptr;
+  const HRESULT created = ::CreateAppContainerProfile(
+      kAppContainerName, kAppContainerDisplay, kAppContainerDescription,
+      nullptr, 0, &sid);
+  if (FAILED(created) || sid == nullptr) {
+    // An existing profile answers an error from Create; deriving the SID from
+    // the name is the supported way to get it in that case.
+    const HRESULT derived =
+        ::DeriveAppContainerSidFromAppContainerName(kAppContainerName, &sid);
+    if (FAILED(derived) || sid == nullptr) {
+      return qcore::result<std::string>::err(supervisor_error(
+          qcore::errors::kIoError,
+          "AppContainer profile unavailable (create hr=" +
+              std::to_string(static_cast<long long>(created)) + ", derive hr=" +
+              std::to_string(static_cast<long long>(derived)) + ")"));
+    }
+  }
+  std::string text = sid_to_utf8(sid);
+  ::FreeSid(sid);
+  if (text.empty()) {
+    return qcore::result<std::string>::err(supervisor_error(
+        qcore::errors::kIoError, "AppContainer SID could not be rendered"));
+  }
+  return qcore::result<std::string>::ok(std::move(text));
+}
+
+// REG-264: read+execute for the container on a directory, merged into the
+// existing DACL so inherited entries (SYSTEM, Administrators, the tree's own
+// grants) survive. Inheritance is set so the files that ship beside the worker
+// are covered without walking the tree.
+qcore::result<void> grant_container_read(
+    const std::filesystem::path& directory, const std::string& sid_text) {
+  PSID container_sid = nullptr;
+  const std::wstring sid_wide(sid_text.begin(), sid_text.end());
+  if (::ConvertStringSidToSidW(sid_wide.c_str(), &container_sid) == FALSE) {
+    return qcore::result<void>::err(supervisor_error(
+        qcore::errors::kInvalidArgument,
+        "AppContainer SID could not be parsed for the directory grant"));
+  }
+  EXPLICIT_ACCESSW access{};
+  access.grfAccessPermissions = GENERIC_READ | GENERIC_EXECUTE;
+  access.grfAccessMode = SET_ACCESS;
+  access.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+  access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+  access.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+  access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(container_sid);
+  PACL existing = nullptr;
+  PSECURITY_DESCRIPTOR previous = nullptr;
+  const std::wstring wide_path = directory.wstring();
+  const DWORD read_result = ::GetNamedSecurityInfoW(
+      const_cast<LPWSTR>(wide_path.c_str()), SE_FILE_OBJECT,
+      DACL_SECURITY_INFORMATION, nullptr, nullptr, &existing, nullptr,
+      &previous);
+  if (read_result != ERROR_SUCCESS) {
+    ::LocalFree(container_sid);
+    return qcore::result<void>::err(supervisor_error(
+        qcore::errors::kIoError,
+        "reading the worker directory DACL failed (win32=" +
+            std::to_string(read_result) + ")"));
+  }
+  PACL merged = nullptr;
+  const DWORD merge_result =
+      ::SetEntriesInAclW(1, &access, existing, &merged);
+  ::LocalFree(container_sid);
+  if (previous != nullptr) {
+    ::LocalFree(previous);
+  }
+  if (merge_result != ERROR_SUCCESS) {
+    return qcore::result<void>::err(supervisor_error(
+        qcore::errors::kIoError,
+        "merging the container trustee into the worker directory DACL failed "
+        "(win32=" +
+            std::to_string(merge_result) + ")"));
+  }
+  const DWORD set_result = ::SetNamedSecurityInfoW(
+      const_cast<LPWSTR>(wide_path.c_str()), SE_FILE_OBJECT,
+      DACL_SECURITY_INFORMATION, nullptr, nullptr, merged, nullptr);
+  ::LocalFree(merged);
+  if (set_result != ERROR_SUCCESS) {
+    return qcore::result<void>::err(supervisor_error(
+        qcore::errors::kIoError,
+        "applying the container trustee to the worker directory failed "
+        "(win32=" +
+            std::to_string(set_result) + ")"));
+  }
+  return qcore::result<void>::ok();
+}
+
+// REG-264: where the worker's stderr goes. A worker that fails closed and says
+// why is the difference between a diagnosis and a blind round; the file lives
+// in the temp directory so it is writable whatever the install location is.
+qcore::result<std::string> worker_stderr_path() {
+  std::vector<wchar_t> buffer(MAX_PATH);
+  for (;;) {
+    const DWORD length =
+        ::GetTempPathW(static_cast<DWORD>(buffer.size()), buffer.data());
+    if (length == 0) {
+      return qcore::result<std::string>::err(supervisor_error(
+          qcore::errors::kIoError, "GetTempPath failed"));
+    }
+    if (length < buffer.size()) {
+      break;
+    }
+    buffer.resize(static_cast<std::size_t>(length) + 1);
+  }
+  const std::filesystem::path path =
+      std::filesystem::path(std::wstring(buffer.data())) /
+      L"qassimz-worker-stderr.log";
+  return path_to_utf8(path);
+}
 
 qcore::result<std::filesystem::path> derive_worker_exe() {
   std::vector<wchar_t> buffer(4096, L'\0');
@@ -948,8 +1092,47 @@ struct worker_supervisor::impl {
       record_error(exe_utf8.error());
       return {};
     }
+    // REG-264: the container is decided before anything is spawned. A profile
+    // that cannot be resolved, or a directory the container cannot read, stops
+    // the launch here rather than producing an unrestricted worker.
+    if (options.require_app_container) {
+      if (app_container_sid.empty()) {
+        auto sid = detail::derive_app_container_sid_text();
+        if (!sid.has_value()) {
+          qcore::security::secure_zero(token.data(), token.size());
+          qcore::security::secure_zero(token_hex.data(), token_hex.size());
+          record_error(sid.error());
+          return {false, true, std::chrono::milliseconds{0}};
+        }
+        app_container_sid = sid.value();
+      }
+      auto granted = detail::grant_container_read(launch_exe_path.parent_path(),
+                                                  app_container_sid);
+      if (!granted.has_value()) {
+        qcore::security::secure_zero(token.data(), token.size());
+        qcore::security::secure_zero(token_hex.data(), token_hex.size());
+        record_error(granted.error());
+        return {false, true, std::chrono::milliseconds{0}};
+      }
+    } else if (!container_skip_logged) {
+      container_skip_logged = true;
+      log(qcore::logging::level::warning,
+          "worker AppContainer disabled by options "
+          "(require_app_container=false)");
+    }
     qcore::ipc::child_process_options child_options;
     child_options.exe_path = exe_utf8.value();
+    if (!app_container_sid.empty()) {
+      child_options.app_container_sid = app_container_sid;
+      auto stderr_path = detail::worker_stderr_path();
+      if (!stderr_path.has_value()) {
+        qcore::security::secure_zero(token.data(), token.size());
+        qcore::security::secure_zero(token_hex.data(), token_hex.size());
+        record_error(stderr_path.error());
+        return {false, true, std::chrono::milliseconds{0}};
+      }
+      child_options.stderr_path = stderr_path.value();
+    }
     std::string child_pipe_arg = launch_pipe_name;
 #ifdef QASSIMZ_TESTING
     {
@@ -1026,6 +1209,7 @@ struct worker_supervisor::impl {
     transport_options.connect_timeout = kConnectSlice;
     transport_options.pump_timeout = kPumpSlice;
     transport_options.expected_peer_pid = child->pid();
+    transport_options.app_container_sid = app_container_sid;
     auto transport_made = qcore::ipc::named_pipe_transport::create(
         transport_options, chan.get(), options.logger);
     if (!transport_made.has_value()) {
@@ -1383,6 +1567,10 @@ struct worker_supervisor::impl {
   detail::supervision_policy policy;
   std::string pipe_name;
   std::filesystem::path worker_exe;
+  // REG-264: the container SID text, derived once per supervisor and reused by
+  // every launch, and whether the explicit opt-out has been logged.
+  std::string app_container_sid;
+  bool container_skip_logged = false;
 
   std::thread thread;
   // Serializes start()/stop() thread management so concurrent

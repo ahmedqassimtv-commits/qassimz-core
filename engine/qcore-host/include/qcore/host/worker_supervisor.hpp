@@ -112,6 +112,13 @@ struct worker_supervisor_options {
   // host-pid pair the supervisor always sets. Production passes
   // none; tests use it for the worker's QASSIMZ_TESTING modes.
   std::vector<std::pair<std::string, std::string>> extra_env;
+  // REG-264 (v1 containment): run the worker inside an AppContainer whose SID
+  // is derived from a fixed profile name at every start. When the profile
+  // cannot be created or resolved the launch FAILS - there is no fallback to an
+  // unrestricted worker, because a silent fallback would ship the unsandboxed
+  // path exactly when the sandbox broke. Tests that spawn the unsigned test
+  // worker may opt out explicitly, and the opt-out is logged once per cycle.
+  bool require_app_container = true;
   // Pre-launch binary verification (Phase 06 Step 3). When true
   // (the secure default), every launch first verifies the worker
   // executable: Authenticode signature + pinned signer thumbprint

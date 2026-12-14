@@ -16,6 +16,7 @@
 #include <windows.h>
 
 #include <Aclapi.h>
+#include <sddl.h>
 
 #include "qcore/error.hpp"
 #include "qcore/ipc/protocol.hpp"
@@ -197,7 +198,13 @@ struct user_only_security {
   user_only_security& operator=(user_only_security&&) = delete;
 };
 
-inline qcore::result<void> build_user_only_security(user_only_security& out) {
+// REG-264: `extra_sid_text` names one additional trustee - the AppContainer
+// the worker runs inside - granted GENERIC_ALL beside the current user. Empty
+// keeps the historical one-trustee DACL. GENERIC_ALL rather than read+write
+// because that is the shape REG-263 measured working; a narrower grant would
+// be an unmeasured change to a measured result.
+inline qcore::result<void> build_user_only_security(
+    user_only_security& out, const std::string& extra_sid_text = std::string()) {
   const auto fail = [](const char* what, DWORD code) {
     return qcore::result<void>::err(qcore::make_error(
         errors::kIpcTransportError,
@@ -231,16 +238,41 @@ inline qcore::result<void> build_user_only_security(user_only_security& out) {
       FALSE) {
     return fail("CopySid failed", ::GetLastError());
   }
-  EXPLICIT_ACCESSW access{};
-  access.grfAccessPermissions = GENERIC_ALL;
-  access.grfAccessMode = SET_ACCESS;
-  access.grfInheritance = NO_INHERITANCE;
-  access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-  access.Trustee.TrusteeType = TRUSTEE_IS_USER;
-  access.Trustee.ptstrName =
+  std::vector<EXPLICIT_ACCESSW> entries(1);
+  entries[0].grfAccessPermissions = GENERIC_ALL;
+  entries[0].grfAccessMode = SET_ACCESS;
+  entries[0].grfInheritance = NO_INHERITANCE;
+  entries[0].Trustee.TrusteeForm = TRUSTEE_IS_SID;
+  entries[0].Trustee.TrusteeType = TRUSTEE_IS_USER;
+  entries[0].Trustee.ptstrName =
       reinterpret_cast<LPWSTR>(out.sid_storage.data());
+  PSID extra_sid = nullptr;
+  if (!extra_sid_text.empty()) {
+    auto extra_wide = utf8_to_wide(extra_sid_text);
+    if (!extra_wide.has_value()) {
+      return fail("app container SID is not valid UTF-8", 0);
+    }
+    if (::ConvertStringSidToSidW(extra_wide.value().c_str(), &extra_sid) ==
+        FALSE) {
+      return fail("ConvertStringSidToSid failed", ::GetLastError());
+    }
+    EXPLICIT_ACCESSW extra{};
+    extra.grfAccessPermissions = GENERIC_ALL;
+    extra.grfAccessMode = SET_ACCESS;
+    extra.grfInheritance = NO_INHERITANCE;
+    extra.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    extra.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+    extra.Trustee.ptstrName = reinterpret_cast<LPWSTR>(extra_sid);
+    entries.push_back(extra);
+  }
   PACL acl = nullptr;
-  const DWORD acl_result = ::SetEntriesInAclW(1, &access, nullptr, &acl);
+  const DWORD acl_result =
+      ::SetEntriesInAclW(static_cast<ULONG>(entries.size()), entries.data(),
+                         nullptr, &acl);
+  if (extra_sid != nullptr) {
+    ::LocalFree(extra_sid);
+    extra_sid = nullptr;
+  }
   if (acl_result != ERROR_SUCCESS) {
     return fail("SetEntriesInAcl failed", acl_result);
   }

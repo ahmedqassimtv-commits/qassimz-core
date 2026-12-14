@@ -77,6 +77,13 @@ struct pipe_transport_options {
   // with kInvalidArgument. Update it after create() with
   // set_expected_host_pid().
   std::optional<std::uint32_t> expected_host_pid;
+  // Server-side containment (REG-264): the SID text of an AppContainer that
+  // may open this pipe in addition to the current user. Empty (the default)
+  // keeps the pipe open to the current user SID alone, as before. Measured in
+  // REG-263: without it a client inside a container is refused with Win32 5
+  // (ERROR_ACCESS_DENIED) at CreateFileW; with it the round trip completes,
+  // and the mandatory label makes no difference.
+  std::string app_container_sid;
 };
 
 class named_pipe_transport {
