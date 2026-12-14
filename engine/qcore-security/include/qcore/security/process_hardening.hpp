@@ -71,6 +71,16 @@ enum class file_share : std::uint8_t {
 struct open_file_options {
   file_access access = file_access::read;
   file_share share = file_share::read;
+  // REG-264: skip the ancestor walk. Set ONLY by a caller that cannot traverse
+  // the chain - a process inside an AppContainer, whose grant covers the leaf
+  // directory and not its parents, so every ancestor open answers
+  // ERROR_ACCESS_DENIED. The property the walk exists to protect - that no
+  // reparse point anywhere redirects the open - is then proven by comparing
+  // final_path_of_handle() against the path the caller expected, which every
+  // caller of this option already does, and by the leaf being opened with
+  // FILE_FLAG_OPEN_REPARSE_POINT and refused if it is one. Named for the
+  // concession rather than the convenience, so a reviewer stops at it.
+  bool allow_unverifiable_ancestors = false;
 };
 
 // Move-only RAII owner for an opaque OS file handle (Windows HANDLE in src/).

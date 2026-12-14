@@ -174,6 +174,16 @@ function Test-StagedFirstFrame {
           Write-Host "--- $($_.FullName)"
           Get-Content -LiteralPath $_.FullName -Tail 60 | ForEach-Object { Write-Host $_ }
         }
+      # The worker's own account of a failed decode. The host redirects its
+      # stderr here (REG-264), and the router only ever tells the host
+      # "handler_failed", so without this file a failed frame names no cause.
+      $workerLog = Join-Path ([System.IO.Path]::GetTempPath()) 'qassimz-worker-stderr.log'
+      if (Test-Path -LiteralPath $workerLog -PathType Leaf) {
+        Write-Host "--- $workerLog"
+        Get-Content -LiteralPath $workerLog -Tail 60 | ForEach-Object { Write-Host $_ }
+      } else {
+        Write-Host "--- no $workerLog"
+      }
       throw "staged first-frame host failed to prove its result (exit $code, verdict '$verdict')"
     }
     Write-Host 'first-frame smoke: packaged host and worker, seven event fields, real WebView2 result fetch, four RGB pixels and empty 404 passed'

@@ -683,12 +683,17 @@ qcore::result<unique_file_handle> open_file_no_reparse(
       std::move(absolute_result).take_value();
 
   // SEC-01: verify and hold every ancestor directory first, so the
-  // final open below cannot be redirected by a parent junction.
+  // final open below cannot be redirected by a parent junction. A caller inside
+  // an AppContainer cannot do this - its grant covers one directory, not the
+  // chain above it - and asks to skip it; the final-path comparison the callers
+  // of that option make is what carries the property then (REG-264).
   std::vector<unique_file_handle> held_ancestors;
-  const auto ancestors =
-      verify_ancestors_no_reparse(absolute, false, held_ancestors);
-  if (!ancestors.has_value()) {
-    return qcore::result<unique_file_handle>::err(ancestors.error());
+  if (!options.allow_unverifiable_ancestors) {
+    const auto ancestors =
+        verify_ancestors_no_reparse(absolute, false, held_ancestors);
+    if (!ancestors.has_value()) {
+      return qcore::result<unique_file_handle>::err(ancestors.error());
+    }
   }
 
   const DWORD desired_access = map_file_access(options.access);

@@ -310,7 +310,7 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
 
 }  // namespace
 
-qcore::result<std::vector<std::uint8_t>> decode_first_frame_request(
+qcore::result<std::vector<std::uint8_t>> decode_first_frame_request_impl(
     const std::vector<std::uint8_t>& payload) {
   using result_type = qcore::result<std::vector<std::uint8_t>>;
   const auto grant = qcore::ipc::parse_first_frame_grant(payload);
@@ -319,6 +319,21 @@ qcore::result<std::vector<std::uint8_t>> decode_first_frame_request(
   }
   const qcore::unique_handle file(handle_from_grant(grant->input_handle));
   const qcore::unique_handle section(handle_from_grant(grant->output_section));
+  // REG-264: the worker cannot walk the path's ancestors inside the container,
+  // so what it proves is what it was actually handed: a regular file, not a
+  // directory and not a reparse point. The host proved the path; the worker
+  // refuses a handle that is not what it was promised.
+  FILE_ATTRIBUTE_TAG_INFO attributes{};
+  if (::GetFileInformationByHandleEx(file.get(), FileAttributeTagInfo,
+                                     &attributes, sizeof(attributes)) == FALSE) {
+    return result_type::err(frame_error("first-frame input handle is not inspectable"));
+  }
+  if ((attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    return result_type::err(frame_error("first-frame input handle is a reparse point"));
+  }
+  if ((attributes.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    return result_type::err(frame_error("first-frame input handle is a directory"));
+  }
   LARGE_INTEGER size{};
   if (::GetFileType(file.get()) != FILE_TYPE_DISK || ::GetFileSizeEx(file.get(), &size) == FALSE ||
       size.QuadPart <= 0 || static_cast<std::uint64_t>(size.QuadPart) > qcore::ipc::kFirstFrameMaxInput) {
@@ -348,6 +363,24 @@ qcore::result<std::vector<std::uint8_t>> decode_first_frame_request(
   std::memcpy(view, decoded->bytes.data(), decoded->bytes.size());
   const auto reply = qcore::ipc::encode_first_frame_reply(decoded->header);
   return result_type::ok(std::vector<std::uint8_t>(reply.begin(), reply.end()));
+}
+
+qcore::result<std::vector<std::uint8_t>> decode_first_frame_request(
+    const std::vector<std::uint8_t>& payload) {
+  // The router answers the host with the fixed string "handler_failed", by
+  // design, so a handler's own reason never crosses the wire. This line is
+  // therefore the only account of why a decode failed; the host captures the
+  // worker's stderr to a file (REG-264) and the staged smoke prints it on
+  // failure. Run 49273908444 showed the cost of not having it: the host logged
+  // "peer_code=1008 peer_message=handler_failed" and nothing else, which names
+  // no cause at all.
+  auto outcome = decode_first_frame_request_impl(payload);
+  if (!outcome.has_value()) {
+    std::fprintf(stderr, "qassimz-ipc-worker: first frame: %s\n",
+                 outcome.error().message.c_str());
+    std::fflush(stderr);
+  }
+  return outcome;
 }
 
 }  // namespace qassimz::worker

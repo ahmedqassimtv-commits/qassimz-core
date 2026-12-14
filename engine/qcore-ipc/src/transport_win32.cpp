@@ -313,7 +313,8 @@ qcore::result<void> named_pipe_transport::set_expected_host_pid(
 qcore::result<void> named_pipe_transport::impl::connect_server() {
   if (pipe == INVALID_HANDLE_VALUE) {
     detail::user_only_security security;
-    auto security_ok = detail::build_user_only_security(security);
+    auto security_ok = detail::build_user_only_security(
+        security, options.app_container_sid);
     if (!security_ok.has_value()) {
       return security_ok;
     }

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include <windows.h>
+#include <sddl.h>
 #include <wchar.h>
 
 #include "detail/win32_util.hpp"
@@ -349,16 +350,103 @@ qcore::result<std::unique_ptr<child_process>> child_process::launch(
     command_line += L' ';
     command_line += args.value();
   }
-  STARTUPINFOW startup{};
-  startup.cb = sizeof(startup);
+  STARTUPINFOEXW startup{};
+  startup.StartupInfo.cb = sizeof(startup);
   PROCESS_INFORMATION info{};
   DWORD flags = CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
   if (job != nullptr) {
     flags |= CREATE_SUSPENDED;
   }
+  // REG-264: the child's stderr (so a worker that fails closed says why) and,
+  // when configured, the AppContainer attribute that puts the child inside the
+  // container. Both are released on every path below, including the failures.
+  HANDLE stderr_file = INVALID_HANDLE_VALUE;
+  PSID container_sid = nullptr;
+  std::vector<unsigned char> attribute_storage;
+  LPPROC_THREAD_ATTRIBUTE_LIST attribute_list = nullptr;
+  const qcore::scope_exit release_child_launch_inputs(
+      [&stderr_file, &container_sid, &attribute_list]() noexcept {
+        if (attribute_list != nullptr) {
+          ::DeleteProcThreadAttributeList(attribute_list);
+          attribute_list = nullptr;
+        }
+        if (container_sid != nullptr) {
+          ::LocalFree(container_sid);
+          container_sid = nullptr;
+        }
+        if (stderr_file != INVALID_HANDLE_VALUE) {
+          ::CloseHandle(stderr_file);
+          stderr_file = INVALID_HANDLE_VALUE;
+        }
+      });
+  if (!options.stderr_path.empty()) {
+    auto stderr_wide = detail::utf8_to_wide(options.stderr_path);
+    if (!stderr_wide.has_value()) {
+      return qcore::result<std::unique_ptr<child_process>>::err(
+          stderr_wide.error());
+    }
+    SECURITY_ATTRIBUTES inherit{};
+    inherit.nLength = sizeof(inherit);
+    inherit.bInheritHandle = TRUE;
+    stderr_file = ::CreateFileW(
+        stderr_wide.value().c_str(), FILE_APPEND_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (stderr_file == INVALID_HANDLE_VALUE) {
+      return qcore::result<std::unique_ptr<child_process>>::err(
+          transport_error("child stderr file open failed", ::GetLastError()));
+    }
+    startup.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdError = stderr_file;
+    startup.StartupInfo.hStdOutput = stderr_file;
+  }
+  if (!options.app_container_sid.empty()) {
+    auto sid_wide = detail::utf8_to_wide(options.app_container_sid);
+    if (!sid_wide.has_value()) {
+      return qcore::result<std::unique_ptr<child_process>>::err(
+          sid_wide.error());
+    }
+    if (::ConvertStringSidToSidW(sid_wide.value().c_str(), &container_sid) ==
+        FALSE) {
+      return qcore::result<std::unique_ptr<child_process>>::err(
+          transport_error("ConvertStringSidToSid failed", ::GetLastError()));
+    }
+    SIZE_T attribute_size = 0;
+    ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_size);
+    if (attribute_size == 0) {
+      return qcore::result<std::unique_ptr<child_process>>::err(
+          transport_error("attribute list size failed", ::GetLastError()));
+    }
+    attribute_storage.assign(attribute_size, 0);
+    attribute_list =
+        reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attribute_storage.data());
+    if (::InitializeProcThreadAttributeList(attribute_list, 1, 0,
+                                            &attribute_size) == FALSE) {
+      return qcore::result<std::unique_ptr<child_process>>::err(
+          transport_error("InitializeProcThreadAttributeList failed",
+                          ::GetLastError()));
+    }
+    SECURITY_CAPABILITIES capabilities{};
+    capabilities.AppContainerSid = container_sid;
+    capabilities.Capabilities = nullptr;
+    capabilities.CapabilityCount = 0;
+    capabilities.Reserved = 0;
+    if (::UpdateProcThreadAttribute(
+            attribute_list, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+            &capabilities, sizeof(capabilities), nullptr, nullptr) == FALSE) {
+      return qcore::result<std::unique_ptr<child_process>>::err(
+          transport_error("UpdateProcThreadAttribute failed",
+                          ::GetLastError()));
+    }
+    startup.lpAttributeList = attribute_list;
+    flags |= EXTENDED_STARTUPINFO_PRESENT;
+  }
+  const BOOL inherit_handles =
+      stderr_file != INVALID_HANDLE_VALUE ? TRUE : FALSE;
   const BOOL created = ::CreateProcessW(
-      exe.value().c_str(), command_line.data(), nullptr, nullptr, FALSE,
-      flags, env_block.data(), nullptr, &startup, &info);
+      exe.value().c_str(), command_line.data(), nullptr, nullptr,
+      inherit_handles, flags, env_block.data(), nullptr, &startup.StartupInfo,
+      &info);
   if (created == FALSE) {
     return qcore::result<std::unique_ptr<child_process>>::err(
         transport_error("CreateProcess failed", ::GetLastError()));

@@ -125,6 +125,19 @@ struct child_process_options {
   // a per-process environment variable is not visible in Task Manager,
   // unlike the command line.
   std::vector<std::pair<std::string, std::string>> env_extra;
+  // v1 containment (REG-264): the SID text of the AppContainer the child
+  // must run inside, e.g. "S-1-15-2-...". Empty (the default) launches the
+  // child exactly as before. When set, the launch carries
+  // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES with no capabilities, so the
+  // child gets that container's token and no capability it was not granted.
+  // A SID that does not parse fails the launch - there is no fallback to an
+  // unrestricted child, because a silent fallback would ship the unsandboxed
+  // path exactly when the sandbox broke.
+  std::string app_container_sid;
+  // Where the child's stderr goes (UTF-8 path). Empty (the default) discards
+  // it, as before. A worker that fails closed and says why on stderr is the
+  // difference between a diagnosis and a blind round.
+  std::string stderr_path;
 };
 
 struct first_frame_handles {
