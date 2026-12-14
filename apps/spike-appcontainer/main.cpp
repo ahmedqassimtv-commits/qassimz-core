@@ -51,9 +51,9 @@ constexpr wchar_t kContainerDisplay[] = L"qcore AppContainer spike";
 constexpr wchar_t kContainerDescription[] =
     L"Measures whether a worker inside an AppContainer can reach the host's "
     L"named pipe. Created and deleted by spike-appcontainer.";
-constexpr DWORD kConnectTimeoutMs = 25000;
-constexpr DWORD kChildExitTimeoutMs = 30000;
-constexpr DWORD kWorkerFrameTimeoutMs = 20000;
+constexpr DWORD kConnectTimeoutMs = 10000;
+constexpr DWORD kChildExitTimeoutMs = 8000;
+constexpr DWORD kWorkerFrameTimeoutMs = 15000;
 constexpr DWORD kPipeBufferBytes = 65536;
 
 // Named types for the strings that cross these functions. They are not
@@ -89,6 +89,19 @@ void say(const std::string& line) {
   std::fputc('\n', stdout);
   std::fflush(stdout);
 }
+
+// The JUnit capture keeps a bounded amount of text per testcase, and the
+// measurement lines are the ones that must survive it: on run 49221155761 the
+// spike timed out and the capture ended before a single result was printed. So
+// the setup lines are held back and printed after the results, and the results
+// are printed as they are measured. The ordering is the point, not the log's
+// tidiness.
+std::vector<std::string>& context_lines() {
+  static std::vector<std::string> lines;
+  return lines;
+}
+
+void say_context(const std::string& line) { context_lines().push_back(line); }
 
 std::string to_utf8(const std::wstring& value) {
   if (value.empty()) {
@@ -519,21 +532,26 @@ void measure_shape(const pipe_shape& shape, const container_sid& container,
       ::GetExitCodeProcess(child.hProcess, &exit_code) == FALSE) {
     exit_code = 0xFFFFFFFFU;
   }
+  if (exit_code == STILL_ACTIVE && ::TerminateProcess(child.hProcess, 0) == FALSE) {
+    exit_code = 0xFFFFFFFEU;
+  }
   ::CloseHandle(child.hThread);
   ::CloseHandle(child.hProcess);
 
   say("SPIKE-RESULT transport shape=" + std::string(shape.label) +
-      " pipe_created=true launched=true connected=" +
-      (state.connected ? "true" : "false") +
+      " connected=" + (state.connected ? "true" : "false") +
       " connect_err=" + std::to_string(state.connect_error) +
-      " child_bytes=" + std::to_string(state.bytes_read) +
+      " bytes=" + std::to_string(state.bytes_read) +
       " read_err=" + std::to_string(state.read_error) +
-      " ack_written=" + (state.wrote ? "true" : "false") +
+      " ack=" + (state.wrote ? "true" : "false") +
       " write_err=" + std::to_string(state.write_error) +
       " timed_out=" + (waited == WAIT_TIMEOUT ? "true" : "false") +
       " child_exit=" + std::to_string(exit_code));
   if (!state.connected) {
-    const std::string child_lines = read_text_file(path_of(result));
+    std::string child_lines = read_text_file(path_of(result));
+    if (child_lines.size() > 200) {
+      child_lines.resize(200);
+    }
     if (!child_lines.empty()) {
       say("SPIKE-RESULT transport shape=" + std::string(shape.label) +
           " child_report=" + child_lines);
@@ -625,8 +643,8 @@ void measure_worker(const container_sid& container, const identity& ids) {
 }
 
 int run_spike() {
-  say("SPIKE-RESULT environment exe=" + to_utf8(exe_path()) +
-      " pid=" + std::to_string(::GetCurrentProcessId()));
+  say_context("SPIKE-RESULT environment exe=" + to_utf8(exe_path()) +
+              " pid=" + std::to_string(::GetCurrentProcessId()));
 
   container_sid container;
   std::string detail;
@@ -634,16 +652,16 @@ int run_spike() {
     say("SPIKE-RESULT container created=false " + detail);
     return 0;
   }
-  say("SPIKE-RESULT container created=true profile=" +
-      std::string(container.profile_created ? "created" : "derived") +
-      " sid=" + to_utf8(container.text));
+  say_context("SPIKE-RESULT container created=true profile=" +
+              std::string(container.profile_created ? "created" : "derived") +
+              " sid=" + to_utf8(container.text));
 
   std::wstring user_sid;
   if (!current_user_sid_text(&user_sid, &detail)) {
     say("SPIKE-RESULT user_sid ok=false " + detail);
     return 0;
   }
-  say("SPIKE-RESULT user_sid ok=true sid=" + to_utf8(user_sid));
+  say_context("SPIKE-RESULT user_sid ok=true sid=" + to_utf8(user_sid));
   const identity ids{user_sid, container.text};
 
   wchar_t temp_path[MAX_PATH] = {};
@@ -667,13 +685,15 @@ int run_spike() {
   if (!grant_directory(exe_dir, ids, &detail)) {
     say("SPIKE-RESULT exe_grant ok=false " + detail);
   } else {
-    say("SPIKE-RESULT exe_grant ok=true dir=" + to_utf8(exe_dir.value));
+    say_context("SPIKE-RESULT exe_grant ok=true dir=" +
+                to_utf8(exe_dir.value));
   }
   if (!grant_directory(work_dir, ids, &detail)) {
     say("SPIKE-RESULT work_dir ok=false " + detail);
     return 0;
   }
-  say("SPIKE-RESULT work_dir ok=true dir=" + to_utf8(work_dir.value));
+  say_context("SPIKE-RESULT work_dir ok=true dir=" +
+              to_utf8(work_dir.value));
 
   const result_file result{work_dir.value + L"\\child-report.txt"};
   const pipe_shape shapes[] = {
@@ -688,9 +708,12 @@ int run_spike() {
 
   if (container.profile_created) {
     const HRESULT deleted = ::DeleteAppContainerProfile(kContainerName);
-    say("SPIKE-RESULT container cleanup=" +
-        std::string(SUCCEEDED(deleted) ? "deleted" : "delete_failed") +
-        " hr=" + std::to_string(static_cast<long long>(deleted)));
+    say_context("SPIKE-RESULT container cleanup=" +
+                std::string(SUCCEEDED(deleted) ? "deleted" : "delete_failed") +
+                " hr=" + std::to_string(static_cast<long long>(deleted)));
+  }
+  for (const std::string& line : context_lines()) {
+    say(line);
   }
   say("SPIKE-RESULT done");
   return 0;
