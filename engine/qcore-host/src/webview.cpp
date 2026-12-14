@@ -1227,7 +1227,11 @@ class webview_adapter : public webview {
     }
     if (options_.lookup_frame_result) {
       result_origin_ = "https://" + options_.security.allowed_host;
-      const auto filter = detail::utf8_to_wide(result_origin_ + "/results/*");
+      // Filter the whole UI origin, not only the results prefix: the route
+      // itself stays narrow (the handler checks the prefix), while a request
+      // that reaches the handler at all can never be missed because a
+      // narrower filter failed to match.
+      const auto filter = detail::utf8_to_wide(result_origin_ + "/*");
       if (!filter.has_value()) {
         return qcore::result<void>::err(filter.error());
       }
@@ -1236,6 +1240,8 @@ class webview_adapter : public webview {
               "AddWebResourceRequestedFilter"); !step.has_value()) {
         return step;
       }
+      log_msg(qcore::logging::level::info,
+              "frame result route armed for " + result_origin_ + "/results/");
       if (const auto step = checked(core_->add_WebResourceRequested(
               Microsoft::WRL::Callback<ICoreWebView2WebResourceRequestedEventHandler>(
                   [this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) {
@@ -1271,6 +1277,12 @@ class webview_adapter : public webview {
       const std::string url = cotaskmem_to_utf8(uri);
       const std::string prefix = result_origin_ + "/results/";
       if (!url.starts_with(prefix)) {
+        // A results request that arrives under another spelling is the one
+        // case that must not pass silently.
+        if (url.find("/results/") != std::string::npos) {
+          log_msg(qcore::logging::level::warning,
+                  "frame route saw a results URL outside " + prefix + ": " + url);
+        }
         return S_OK;
       }
       const auto bytes = cotaskmem_to_utf8(method) == "GET"
@@ -1342,6 +1354,7 @@ class webview_adapter : public webview {
         return S_OK;
       }
       const std::string url = cotaskmem_to_utf8(uri);
+      log_msg(qcore::logging::level::info, "navigation starting: " + url);
       if (!navigation_allowed(url)) {
         const HRESULT cancel_hr = args->put_Cancel(TRUE);
         if (FAILED(cancel_hr)) {
@@ -1408,6 +1421,7 @@ class webview_adapter : public webview {
         return S_OK;
       }
       const std::string url = cotaskmem_to_utf8(uri);
+      log_msg(qcore::logging::level::info, "navigation starting: " + url);
       if (!navigation_allowed(url)) {
         const HRESULT cancel_hr = args->put_Cancel(TRUE);
         if (FAILED(cancel_hr)) {
