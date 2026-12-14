@@ -1,0 +1,692 @@
+// apps/spike-appcontainer/main.cpp — SPIKE: can the desktop host and a worker
+// inside an AppContainer talk over qcore-ipc's named-pipe transport?
+//
+// The question is not answerable from documentation: Microsoft's AppContainer
+// guidance covers UWP same-app rules, and this host is not UWP. qcore-ipc
+// creates its pipe with a DACL that grants the current user SID alone
+// (IPC-14, `user_only_security`), and an AppContainer process runs with the
+// container SID in its token and at low integrity. So the client's open has to
+// pass both the DACL and the mandatory label of an object the host created at
+// medium integrity, and either can refuse it.
+//
+// What this binary measures, one SPIKE-RESULT line per answer:
+//   1. `container` - whether an AppContainer profile and SID can be created on
+//      this machine at all.
+//   2. `transport` - whether a child launched into that container with
+//      PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES can open the host's pipe and
+//      complete a write/read round trip, for three pipe security shapes:
+//        a. today's DACL: GENERIC_ALL to the current user SID only;
+//        b. the same plus GENERIC_ALL to the container SID;
+//        c. b plus a low mandatory label (S:(ML;;NW;;;LW)).
+//      a against b separates the DACL from the integrity level; b against c
+//      says whether the label is what blocks it.
+//   3. `worker` - whether the real qassimz-ipc-worker.exe, launched into the
+//      same container against the same pipe, gets its first frame to the host.
+//
+// It reports and does not assert: the spike's answer may be "no", and a "no"
+// with an error code is the deliverable. It exits 0 whenever the measurements
+// were taken, and 1 only when the spike could not run at all.
+//
+// Not measured here, and named so nobody reads this as more than it is: the
+// granted input handle, the 8 MiB result section, the five FFmpeg DLLs, the
+// worker's 0x800 dependent-load hardening, and anything about what a container
+// protects. Those are the next increment, and they are listed in the register
+// row rather than implied by a green run.
+#include <windows.h>
+
+#include <sddl.h>
+#include <userenv.h>
+
+#include <cstdio>
+#include <exception>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+constexpr wchar_t kContainerName[] = L"qcore.spike.appcontainer";
+constexpr wchar_t kContainerDisplay[] = L"qcore AppContainer spike";
+constexpr wchar_t kContainerDescription[] =
+    L"Measures whether a worker inside an AppContainer can reach the host's "
+    L"named pipe. Created and deleted by spike-appcontainer.";
+constexpr DWORD kConnectTimeoutMs = 25000;
+constexpr DWORD kChildExitTimeoutMs = 30000;
+constexpr DWORD kWorkerFrameTimeoutMs = 20000;
+constexpr DWORD kPipeBufferBytes = 65536;
+
+void say(const std::string& line) {
+  std::fputs(line.c_str(), stdout);
+  std::fputc('\n', stdout);
+  std::fflush(stdout);
+}
+
+std::string to_utf8(const std::wstring& value) {
+  if (value.empty()) {
+    return std::string();
+  }
+  const int length = ::WideCharToMultiByte(
+      CP_UTF8, 0, value.c_str(), static_cast<int>(value.size()), nullptr, 0,
+      nullptr, nullptr);
+  if (length <= 0) {
+    return std::string();
+  }
+  std::string out(static_cast<std::size_t>(length), '\0');
+  ::WideCharToMultiByte(CP_UTF8, 0, value.c_str(),
+                        static_cast<int>(value.size()), out.data(), length,
+                        nullptr, nullptr);
+  return out;
+}
+
+std::wstring to_wide(const std::string& value) {
+  if (value.empty()) {
+    return std::wstring();
+  }
+  const int length =
+      ::MultiByteToWideChar(CP_UTF8, 0, value.c_str(),
+                            static_cast<int>(value.size()), nullptr, 0);
+  if (length <= 0) {
+    return std::wstring();
+  }
+  std::wstring out(static_cast<std::size_t>(length), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, value.c_str(),
+                        static_cast<int>(value.size()), out.data(), length);
+  return out;
+}
+
+// A Win32 error rendered the way the log needs it: the number is the finding.
+std::string win32_error(const char* what, DWORD code) {
+  return std::string(what) + " err=" + std::to_string(code);
+}
+
+std::wstring exe_path() {
+  std::vector<wchar_t> buffer(1024);
+  for (;;) {
+    const DWORD written = ::GetModuleFileNameW(
+        nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (written == 0) {
+      return std::wstring();
+    }
+    if (written < buffer.size()) {
+      return std::wstring(buffer.data(), written);
+    }
+    buffer.resize(buffer.size() * 2);
+  }
+}
+
+std::wstring parent_dir(const std::wstring& path) {
+  const std::wstring::size_type split = path.find_last_of(L"\\/");
+  if (split == std::wstring::npos) {
+    return std::wstring(L".");
+  }
+  return path.substr(0, split);
+}
+
+bool file_exists(const std::wstring& path) {
+  const DWORD attributes = ::GetFileAttributesW(path.c_str());
+  return attributes != INVALID_FILE_ATTRIBUTES &&
+         (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+bool write_text_file(const std::wstring& path, const std::string& text) {
+  HANDLE file = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  DWORD written = 0;
+  const BOOL ok =
+      ::WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written,
+                  nullptr);
+  ::CloseHandle(file);
+  return ok != FALSE;
+}
+
+std::string read_text_file(const std::wstring& path) {
+  HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    return std::string();
+  }
+  std::string out;
+  char buffer[512] = {};
+  DWORD read = 0;
+  while (::ReadFile(file, buffer, sizeof(buffer), &read, nullptr) != FALSE &&
+         read > 0) {
+    out.append(buffer, read);
+    read = 0;
+  }
+  ::CloseHandle(file);
+  return out;
+}
+
+// Owns the SID an AppContainer launch needs.
+struct container_sid {
+  PSID value = nullptr;
+  bool profile_created = false;
+  std::wstring sid_text;
+  ~container_sid() {
+    if (value != nullptr) {
+      ::FreeSid(value);
+    }
+  }
+  container_sid(const container_sid&) = delete;
+  container_sid& operator=(const container_sid&) = delete;
+  container_sid(container_sid&&) = delete;
+  container_sid& operator=(container_sid&&) = delete;
+  container_sid() = default;
+};
+
+bool make_container(container_sid& out, std::string* detail) {
+  PSID sid = nullptr;
+  HRESULT created = ::CreateAppContainerProfile(
+      kContainerName, kContainerDisplay, kContainerDescription, nullptr, 0,
+      &sid);
+  if (SUCCEEDED(created) && sid != nullptr) {
+    out.profile_created = true;
+  } else {
+    // A profile that already exists answers ERROR_ALREADY_EXISTS; deriving the
+    // SID from the name works in that case and needs no profile ownership.
+    const HRESULT derived =
+        ::DeriveAppContainerSidFromAppContainerName(kContainerName, &sid);
+    if (FAILED(derived) || sid == nullptr) {
+      *detail = "hr_create=" + std::to_string(static_cast<long long>(created)) +
+                " hr_derive=" + std::to_string(static_cast<long long>(derived));
+      return false;
+    }
+  }
+  LPWSTR text = nullptr;
+  if (::ConvertSidToStringSidW(sid, &text) == FALSE || text == nullptr) {
+    ::FreeSid(sid);
+    *detail = win32_error("ConvertSidToStringSid failed", ::GetLastError());
+    return false;
+  }
+  out.value = sid;
+  out.sid_text = std::wstring(text);
+  ::LocalFree(text);
+  return true;
+}
+
+// The current user's SID, as text: the trustee today's DACL grants.
+bool current_user_sid_text(std::wstring* out, std::string* detail) {
+  HANDLE token = nullptr;
+  if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token) == FALSE) {
+    *detail = win32_error("OpenProcessToken failed", ::GetLastError());
+    return false;
+  }
+  DWORD size = 0;
+  ::GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+  if (::GetLastError() != ERROR_INSUFFICIENT_BUFFER || size == 0) {
+    *detail = win32_error("GetTokenInformation size failed", ::GetLastError());
+    ::CloseHandle(token);
+    return false;
+  }
+  std::vector<unsigned char> storage(size);
+  if (::GetTokenInformation(token, TokenUser, storage.data(), size, &size) ==
+      FALSE) {
+    *detail = win32_error("GetTokenInformation failed", ::GetLastError());
+    ::CloseHandle(token);
+    return false;
+  }
+  const auto* user = reinterpret_cast<const TOKEN_USER*>(storage.data());
+  LPWSTR text = nullptr;
+  const BOOL converted = ::ConvertSidToStringSidW(user->User.Sid, &text);
+  ::CloseHandle(token);
+  if (converted == FALSE || text == nullptr) {
+    *detail = win32_error("ConvertSidToStringSid failed", ::GetLastError());
+    return false;
+  }
+  *out = std::wstring(text);
+  ::LocalFree(text);
+  return true;
+}
+
+// Grants a directory to the current user and the container SID, inheritable, so
+// a child in the container can read the exe beside it and write its report.
+bool grant_directory(const std::wstring& path, const std::wstring& user_sid,
+                     const std::wstring& container_sid_text,
+                     std::string* detail) {
+  const std::wstring sddl = L"D:(A;OICI;FA;;;" + user_sid + L")(A;OICI;FA;;;" +
+                            container_sid_text + L")";
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (::ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr) == FALSE ||
+      descriptor == nullptr) {
+    *detail = win32_error("ConvertStringSecurityDescriptor failed",
+                          ::GetLastError());
+    return false;
+  }
+  const BOOL ok =
+      ::SetFileSecurityW(path.c_str(), DACL_SECURITY_INFORMATION, descriptor);
+  const DWORD code = ::GetLastError();
+  ::LocalFree(descriptor);
+  if (ok == FALSE) {
+    *detail = win32_error("SetFileSecurity failed", code);
+    return false;
+  }
+  return true;
+}
+
+// One pipe security shape. `today` reproduces the product's DACL shape;
+// the other two add the container SID, then the container SID plus a label.
+struct pipe_shape {
+  const char* label = "";
+  bool grant_container = false;
+  bool low_label = false;
+};
+
+HANDLE create_pipe(const std::wstring& name, const pipe_shape& shape,
+                   const std::wstring& user_sid,
+                   const std::wstring& container_sid_text,
+                   std::string* detail) {
+  std::wstring sddl = L"D:(A;;GA;;;" + user_sid + L")";
+  if (shape.grant_container) {
+    sddl += L"(A;;GA;;;" + container_sid_text + L")";
+  }
+  if (shape.low_label) {
+    sddl += L"S:(ML;;NW;;;LW)";
+  }
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (::ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr) == FALSE ||
+      descriptor == nullptr) {
+    *detail = win32_error("pipe SDDL failed", ::GetLastError());
+    return INVALID_HANDLE_VALUE;
+  }
+  SECURITY_ATTRIBUTES attributes{};
+  attributes.nLength = sizeof(attributes);
+  attributes.lpSecurityDescriptor = descriptor;
+  attributes.bInheritHandle = FALSE;
+  const std::wstring full = L"\\\\.\\pipe\\" + name;
+  HANDLE pipe = ::CreateNamedPipeW(
+      full.c_str(), PIPE_ACCESS_DUPLEX,
+      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, kPipeBufferBytes,
+      kPipeBufferBytes, 0, &attributes);
+  const DWORD code = ::GetLastError();
+  ::LocalFree(descriptor);
+  if (pipe == INVALID_HANDLE_VALUE) {
+    *detail = win32_error("CreateNamedPipe failed", code);
+  }
+  return pipe;
+}
+
+bool launch_in_container(PSID container, const std::wstring& command_line,
+                         const std::wstring& working_dir,
+                         PROCESS_INFORMATION* info, std::string* detail) {
+  SIZE_T storage_size = 0;
+  ::InitializeProcThreadAttributeList(nullptr, 1, 0, &storage_size);
+  if (storage_size == 0) {
+    *detail = win32_error("attribute list size failed", ::GetLastError());
+    return false;
+  }
+  std::vector<unsigned char> storage(storage_size);
+  auto* attributes =
+      reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+  if (::InitializeProcThreadAttributeList(attributes, 1, 0, &storage_size) ==
+      FALSE) {
+    *detail = win32_error("InitializeProcThreadAttributeList failed",
+                          ::GetLastError());
+    return false;
+  }
+  SECURITY_CAPABILITIES capabilities{};
+  capabilities.AppContainerSid = container;
+  capabilities.Capabilities = nullptr;
+  capabilities.CapabilityCount = 0;
+  capabilities.Reserved = 0;
+  if (::UpdateProcThreadAttribute(attributes, 0,
+                                  PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                                  &capabilities, sizeof(capabilities), nullptr,
+                                  nullptr) == FALSE) {
+    *detail = win32_error("UpdateProcThreadAttribute failed",
+                          ::GetLastError());
+    ::DeleteProcThreadAttributeList(attributes);
+    return false;
+  }
+  STARTUPINFOEXW startup{};
+  startup.StartupInfo.cb = sizeof(startup);
+  startup.lpAttributeList = attributes;
+  std::vector<wchar_t> mutable_command(command_line.begin(),
+                                       command_line.end());
+  mutable_command.push_back(L'\0');
+  const BOOL created = ::CreateProcessW(
+      nullptr, mutable_command.data(), nullptr, nullptr, FALSE,
+      EXTENDED_STARTUPINFO_PRESENT, nullptr, working_dir.c_str(),
+      &startup.StartupInfo, info);
+  const DWORD code = ::GetLastError();
+  ::DeleteProcThreadAttributeList(attributes);
+  if (created == FALSE) {
+    *detail = win32_error("CreateProcess failed", code);
+    return false;
+  }
+  return true;
+}
+
+// The host side of the exchange, on its own thread so a client that never
+// connects cannot hang the run: the thread is abandoned and the pipe closed.
+struct exchange {
+  HANDLE pipe = INVALID_HANDLE_VALUE;
+  bool connected = false;
+  DWORD connect_error = 0;
+  bool wrote = false;
+  DWORD write_error = 0;
+  bool read = false;
+  DWORD read_error = 0;
+  DWORD bytes_read = 0;
+  bool finished = false;
+};
+
+void run_exchange(exchange* state) {
+  if (::ConnectNamedPipe(state->pipe, nullptr) == FALSE) {
+    const DWORD code = ::GetLastError();
+    if (code != ERROR_PIPE_CONNECTED) {
+      state->connect_error = code;
+      state->finished = true;
+      return;
+    }
+  }
+  state->connected = true;
+  char buffer[128] = {};
+  DWORD read = 0;
+  if (::ReadFile(state->pipe, buffer, sizeof(buffer) - 1, &read, nullptr) ==
+      FALSE) {
+    state->read_error = ::GetLastError();
+    state->finished = true;
+    return;
+  }
+  state->read = true;
+  state->bytes_read = read;
+  const char acknowledgement[] = "ack\n";
+  DWORD written = 0;
+  if (::WriteFile(state->pipe, acknowledgement, sizeof(acknowledgement) - 1,
+                  &written, nullptr) == FALSE) {
+    state->write_error = ::GetLastError();
+    state->finished = true;
+    return;
+  }
+  state->wrote = true;
+  state->finished = true;
+}
+
+// Child mode: open the pipe, greet, read the acknowledgement, and write the
+// same lines to a file the host can read when the pipe itself is refused.
+int run_child(const std::wstring& pipe_name, const std::wstring& result_path) {
+  std::string lines;
+  const std::wstring full = L"\\\\.\\pipe\\" + pipe_name;
+  HANDLE pipe = ::CreateFileW(full.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                              nullptr, OPEN_EXISTING, 0, nullptr);
+  if (pipe == INVALID_HANDLE_VALUE) {
+    lines = "child_pipe_open " +
+            win32_error("failed", ::GetLastError()) + "\n";
+  } else {
+    lines = "child_pipe_open ok\n";
+    const char greeting[] = "hello\n";
+    DWORD written = 0;
+    if (::WriteFile(pipe, greeting, sizeof(greeting) - 1, &written, nullptr) ==
+        FALSE) {
+      lines += "child_pipe_write " +
+               win32_error("failed", ::GetLastError()) + "\n";
+    } else {
+      lines += "child_pipe_write ok\n";
+      char buffer[128] = {};
+      DWORD read = 0;
+      if (::ReadFile(pipe, buffer, sizeof(buffer) - 1, &read, nullptr) ==
+          FALSE) {
+        lines += "child_pipe_read " +
+                 win32_error("failed", ::GetLastError()) + "\n";
+      } else {
+        lines += "child_pipe_read ok bytes=" + std::to_string(read) + "\n";
+      }
+    }
+    ::CloseHandle(pipe);
+  }
+  if (!write_text_file(result_path, lines)) {
+    lines += "child_result_file " +
+             win32_error("failed", ::GetLastError()) + "\n";
+  }
+  say("SPIKE-CHILD " + lines);
+  return 0;
+}
+
+std::wstring unique_pipe_name(const wchar_t* tag) {
+  const DWORD pid = ::GetCurrentProcessId();
+  return std::wstring(L"qcore-spike-") + tag + L"-" + std::to_wstring(pid);
+}
+
+// Runs one pipe shape end to end and prints its result line.
+void measure_shape(const pipe_shape& shape, const container_sid& container,
+                   const std::wstring& user_sid, const std::wstring& work_dir,
+                   const std::wstring& result_path) {
+  std::string detail;
+  const std::wstring shape_label = to_wide(shape.label);
+  const std::wstring pipe_name = unique_pipe_name(shape_label.c_str());
+  HANDLE pipe = create_pipe(pipe_name, shape, user_sid, container.sid_text,
+                            &detail);
+  if (pipe == INVALID_HANDLE_VALUE) {
+    say("SPIKE-RESULT transport shape=" + std::string(shape.label) +
+        " pipe_created=false " + detail);
+    return;
+  }
+  const std::wstring exe = exe_path();
+  const std::wstring command = L"\"" + exe + L"\" --child \"" + pipe_name +
+                               L"\" \"" + result_path + L"\"";
+  PROCESS_INFORMATION child{};
+  if (!launch_in_container(container.value, command, work_dir, &child,
+                           &detail)) {
+    say("SPIKE-RESULT transport shape=" + std::string(shape.label) +
+        " launched=false " + detail);
+    ::CloseHandle(pipe);
+    return;
+  }
+  exchange state{};
+  state.pipe = pipe;
+  std::thread worker(run_exchange, &state);
+  const HANDLE thread_handle = worker.native_handle();
+  const DWORD waited = ::WaitForSingleObject(thread_handle, kConnectTimeoutMs);
+  if (waited == WAIT_TIMEOUT) {
+    // Closing the pipe is what unblocks a ConnectNamedPipe or ReadFile that is
+    // waiting on a client that never arrived. The handle is closed exactly once
+    // on either path: a second CloseHandle could close an unrelated object.
+    ::CloseHandle(pipe);
+  }
+  worker.join();
+  if (waited != WAIT_TIMEOUT) {
+    ::CloseHandle(pipe);
+  }
+  ::WaitForSingleObject(child.hProcess, kChildExitTimeoutMs);
+  DWORD exit_code = 0;
+  ::GetExitCodeProcess(child.hProcess, &exit_code);
+  ::CloseHandle(child.hThread);
+  ::CloseHandle(child.hProcess);
+
+  say("SPIKE-RESULT transport shape=" + std::string(shape.label) +
+      " pipe_created=true launched=true connected=" +
+      (state.connected ? "true" : "false") +
+      " connect_err=" + std::to_string(state.connect_error) +
+      " child_bytes=" + std::to_string(state.bytes_read) +
+      " read_err=" + std::to_string(state.read_error) +
+      " ack_written=" + (state.wrote ? "true" : "false") +
+      " write_err=" + std::to_string(state.write_error) +
+      " timed_out=" + (waited == WAIT_TIMEOUT ? "true" : "false") +
+      " child_exit=" + std::to_string(exit_code));
+  if (!state.connected) {
+    const std::string child_lines = read_text_file(result_path);
+    if (!child_lines.empty()) {
+      say("SPIKE-RESULT transport shape=" + std::string(shape.label) +
+          " child_report=" + child_lines);
+    }
+  }
+}
+
+// Finds the worker beside the spike or in its build-tree sibling.
+std::wstring find_worker() {
+  const std::wstring here = parent_dir(exe_path());
+  const wchar_t* candidates[] = {
+      L"qassimz-ipc-worker.exe",
+      L"..\\qassimz-ipc-worker\\qassimz-ipc-worker.exe",
+      L"..\\..\\qassimz-ipc-worker\\qassimz-ipc-worker.exe",
+  };
+  for (const wchar_t* candidate : candidates) {
+    const std::wstring path = here + L"\\" + candidate;
+    if (file_exists(path)) {
+      return path;
+    }
+  }
+  return std::wstring();
+}
+
+// The product question: does the real worker, inside the container, reach the
+// host's pipe at all? Any bytes arriving is the answer; the protocol is not
+// spoken here.
+void measure_worker(const container_sid& container, const std::wstring& work_dir,
+                    const std::wstring& user_sid) {
+  const std::wstring worker = find_worker();
+  if (worker.empty()) {
+    say("SPIKE-RESULT worker staged=false detail=worker_exe_not_found");
+    return;
+  }
+  std::string detail;
+  if (!grant_directory(parent_dir(worker), user_sid, container.sid_text,
+                       &detail)) {
+    say("SPIKE-RESULT worker staged=true grant_failed " + detail);
+    return;
+  }
+  pipe_shape shape{};
+  shape.label = "container_sid_low_label";
+  shape.grant_container = true;
+  shape.low_label = true;
+  const std::wstring pipe_name = unique_pipe_name(L"worker");
+  HANDLE pipe = create_pipe(pipe_name, shape, user_sid, container.sid_text,
+                            &detail);
+  if (pipe == INVALID_HANDLE_VALUE) {
+    say("SPIKE-RESULT worker staged=true pipe_created=false " + detail);
+    return;
+  }
+  const std::wstring command = L"\"" + worker + L"\" \"" + pipe_name + L"\"";
+  PROCESS_INFORMATION child{};
+  if (!launch_in_container(container.value, command, parent_dir(worker),
+                           &child, &detail)) {
+    say("SPIKE-RESULT worker staged=true launched=false " + detail);
+    ::CloseHandle(pipe);
+    return;
+  }
+  exchange state{};
+  state.pipe = pipe;
+  std::thread thread(run_exchange, &state);
+  const DWORD waited =
+      ::WaitForSingleObject(thread.native_handle(), kWorkerFrameTimeoutMs);
+  if (waited == WAIT_TIMEOUT) {
+    ::CloseHandle(pipe);
+  }
+  thread.join();
+  if (waited != WAIT_TIMEOUT) {
+    ::CloseHandle(pipe);
+  }
+  ::WaitForSingleObject(child.hProcess, kChildExitTimeoutMs);
+  DWORD exit_code = 0;
+  ::GetExitCodeProcess(child.hProcess, &exit_code);
+  if (exit_code == STILL_ACTIVE) {
+    ::TerminateProcess(child.hProcess, 0);
+  }
+  ::CloseHandle(child.hThread);
+  ::CloseHandle(child.hProcess);
+  say("SPIKE-RESULT worker staged=true connected=" +
+      std::string(state.connected ? "true" : "false") +
+      " connect_err=" + std::to_string(state.connect_error) +
+      " first_frame_bytes=" + std::to_string(state.bytes_read) +
+      " read_err=" + std::to_string(state.read_error) +
+      " timed_out=" + (waited == WAIT_TIMEOUT ? "true" : "false") +
+      " worker_exit=" + std::to_string(exit_code));
+}
+
+int run_spike() {
+  say("SPIKE-RESULT environment exe=" + to_utf8(exe_path()) +
+      " pid=" + std::to_string(::GetCurrentProcessId()));
+
+  container_sid container;
+  std::string detail;
+  if (!make_container(container, &detail)) {
+    say("SPIKE-RESULT container created=false " + detail);
+    return 0;
+  }
+  say("SPIKE-RESULT container created=true profile=" +
+      std::string(container.profile_created ? "created" : "derived") +
+      " sid=" + to_utf8(container.sid_text));
+
+  std::wstring user_sid;
+  if (!current_user_sid_text(&user_sid, &detail)) {
+    say("SPIKE-RESULT user_sid ok=false " + detail);
+    return 0;
+  }
+  say("SPIKE-RESULT user_sid ok=true sid=" + to_utf8(user_sid));
+
+  wchar_t temp_path[MAX_PATH] = {};
+  const DWORD temp_length = ::GetTempPathW(MAX_PATH, temp_path);
+  std::wstring work_dir;
+  if (temp_length == 0 || temp_length >= MAX_PATH) {
+    say("SPIKE-RESULT work_dir ok=false " +
+        win32_error("GetTempPath failed", ::GetLastError()));
+    return 0;
+  }
+  work_dir = std::wstring(temp_path) + L"qcore-spike-appcontainer";
+  if (::CreateDirectoryW(work_dir.c_str(), nullptr) == FALSE &&
+      ::GetLastError() != ERROR_ALREADY_EXISTS) {
+    say("SPIKE-RESULT work_dir ok=false " +
+        win32_error("CreateDirectory failed", ::GetLastError()));
+    return 0;
+  }
+  // The exe's own directory has to be readable by the container or the launch
+  // fails before any measurement: the child is this binary.
+  if (!grant_directory(parent_dir(exe_path()), user_sid, container.sid_text,
+                       &detail)) {
+    say("SPIKE-RESULT exe_grant ok=false " + detail);
+  } else {
+    say("SPIKE-RESULT exe_grant ok=true dir=" + to_utf8(parent_dir(exe_path())));
+  }
+  if (!grant_directory(work_dir, user_sid, container.sid_text, &detail)) {
+    say("SPIKE-RESULT work_dir ok=false " + detail);
+    return 0;
+  }
+  say("SPIKE-RESULT work_dir ok=true dir=" + to_utf8(work_dir));
+
+  const std::wstring result_path = work_dir + L"\\child-report.txt";
+  const pipe_shape shapes[] = {
+      {"today_user_only_dacl", false, false},
+      {"plus_container_sid", true, false},
+      {"plus_container_sid_low_label", true, true},
+  };
+  for (const pipe_shape& shape : shapes) {
+    measure_shape(shape, container, user_sid, work_dir, result_path);
+  }
+  measure_worker(container, work_dir, user_sid);
+
+  if (container.profile_created) {
+    ::DeleteAppContainerProfile(kContainerName);
+  }
+  say("SPIKE-RESULT done");
+  return 0;
+}
+
+}  // namespace
+
+// The spike talks to Win32 directly, and a throw from a std::string or a thread
+// would end the process before it printed what it measured. The catch is here
+// so a failure still reaches the log as a SPIKE-RESULT line.
+int main(int argc, char** argv) {
+  try {
+    std::vector<std::string> arguments;
+    for (int index = 0; index < argc; ++index) {
+      arguments.emplace_back(argv[index] == nullptr ? "" : argv[index]);
+    }
+    if (arguments.size() >= 4 && arguments[1] == "--child") {
+      return run_child(to_wide(arguments[2]), to_wide(arguments[3]));
+    }
+    return run_spike();
+  } catch (const std::exception&) {
+    say("SPIKE-RESULT failure exception=std::exception");
+    return 1;
+  } catch (...) {
+    say("SPIKE-RESULT failure exception=unknown");
+    return 1;
+  }
+}

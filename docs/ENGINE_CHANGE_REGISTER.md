@@ -1171,6 +1171,17 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
 - **Files**: `engine/qcore-host/tests/hop_probe_main.cpp`, this register.
 - **Revert**: revert this row's commit; nothing else reads the probe's exit code.
 
+### REG-263 · spike: does the IPC transport survive an AppContainer boundary
+
+- **Date**: 2026-12-14.
+- **What changed**: a spike target, `apps/spike-appcontainer`, that measures whether a worker inside an AppContainer can talk to the desktop host over `qcore-ipc`'s named-pipe transport. It creates an AppContainer profile, grants the exe directory and a temp directory to the container SID, then launches itself into the container three times - once per pipe security shape - and finally launches the real `qassimz-ipc-worker.exe` into the same container against the same pipe. Every answer is one `SPIKE-RESULT` line on stdout; the binary exits 0 whenever the measurements were taken, because the answer may legitimately be "no". It is registered as a CTest on the Windows legs that are not ASan, so the question is answered on the same runners that build the product.
+- **The three pipe shapes, and why three**: today's pipe DACL grants GENERIC_ALL to the current user SID alone (IPC-14), and an AppContainer process runs with the container SID in its token at low integrity, so its open has to pass both the DACL and the object's mandatory label. Shape a is today's DACL; shape b adds GENERIC_ALL for the container SID; shape c is b plus a low mandatory label (`S:(ML;;NW;;;LW)`). a against b separates the DACL from the integrity level, and b against c says whether the label is what blocks the open. Without all three, a refusal cannot be attributed.
+- **What it is not**: not a containment story and not an implementation. The spike does not measure the granted read-only input handle, the 8 MiB result section, the five FFmpeg DLLs inside the container, the worker's 0x800 dependent-load hardening, or anything about what a container protects. Those are the next increment, and a green run of this spike says only that the transport question has an answer.
+- **New tests**: one CTest, `spike-appcontainer`, on the Windows legs that are not ASan. Per-leg counts: Linux 1280 (unchanged), Windows 1749, Windows ASan 1746 (the spike is not registered there: its sanitizer runtime inside a container would measure the sanitizer rather than the transport).
+- **What is not proven**: nothing yet - the spike has not run at the time this row was written, and its whole point is that the answer is unknown. The row is written first so the numbers land in a row rather than in a report that a later reader cannot find.
+- **Files**: `apps/spike-appcontainer/{main.cpp,CMakeLists.txt}`, `CMakeLists.txt`, `.github/scripts/expected_counts.json`, this register.
+- **Revert**: delete the subdirectory and its `add_subdirectory` line, restore the four Windows counts, and drop this row. Nothing else references the target.
+
 ## 3. جدول القيم الحيّة (ما يُفتح عند الحاجة لضبط رقم)
 
 القيم كلها من `main` عند `78d7b8c`. عمود "مصدره" يشير إلى القيد الذي أدخله أو غيّره.
