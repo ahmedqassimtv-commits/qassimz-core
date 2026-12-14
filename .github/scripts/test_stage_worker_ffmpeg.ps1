@@ -35,6 +35,7 @@ try {
   # pin that disagrees with the staged set is refused. This worker is a text
   # file, so the first case proves the guard fires before any packaging.
   Assert-Refuses { Stage-WorkerFfmpeg $worker $bin $stage @() } 'could not print its codec pin'
+  Remove-Item -LiteralPath (Join-Path $stage 'worker-codecs') -Recurse -Force
   Stage-WorkerFfmpeg $worker $bin $stage @() -SkipPinCheck
   $inventory = @(Get-Content -LiteralPath (Join-Path $stage 'worker-codecs.sha256'))
   if ($inventory.Count -ne 7) { throw "expected 7 inventory entries, got $($inventory.Count)" }

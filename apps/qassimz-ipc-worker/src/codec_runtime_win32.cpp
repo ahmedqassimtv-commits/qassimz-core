@@ -44,7 +44,7 @@ qcore::result<void> codec_error(const std::string& message) {
 // REG-267: the pin covers every DLL the packaging step stages, so it is larger
 // than the five components that are loaded. Anything above this bound is not a
 // codec runtime file and is refused rather than read into memory.
-constexpr std::size_t kMaxPinnedCodecBytes = 512U * 1024U * 1024U;
+constexpr std::size_t kMaxPinnedCodecBytes = std::size_t{512} * 1024 * 1024;
 
 std::string narrow_ascii(const wchar_t* text) {
   std::string out;
@@ -105,7 +105,7 @@ qcore::result<qcore::security::sha256_digest> sha256_of_handle(HANDLE file) {
   std::size_t read_total = 0;
   while (read_total < bytes.size()) {
     const DWORD want = static_cast<DWORD>(
-        std::min<std::size_t>(bytes.size() - read_total, 1024U * 1024U));
+        std::min<std::size_t>(bytes.size() - read_total, std::size_t{1024} * 1024));
     DWORD got = 0;
     if (::ReadFile(file, bytes.data() + read_total, want, &got, nullptr) == 0) {
       return qcore::result<qcore::security::sha256_digest>::err(

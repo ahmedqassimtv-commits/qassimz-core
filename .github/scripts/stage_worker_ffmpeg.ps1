@@ -157,7 +157,7 @@ function Stage-WorkerFfmpeg {
     throw 'worker must load FFmpeg at first use, not through its normal import table'
   }
   $targetDir = Join-Path $StageDir 'worker-codecs'
-  New-Item -ItemType Directory -Path $targetDir | Out-Null
+  New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
   $closure = Resolve-WorkerCodecClosure -VcpkgBin $VcpkgBin -RedistRoots $RedistRoots -SystemDir ([Environment]::SystemDirectory)
   $inventory = @{}
   foreach ($name in $closure.Keys) {

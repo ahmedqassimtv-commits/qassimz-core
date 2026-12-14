@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -37,7 +38,7 @@ struct codec_interface_facts {
   std::string detail;
 };
 
-enum class codec_load_state {
+enum class codec_load_state : std::uint8_t {
   pinned,             // digest matches the pin: the packaged path
   replacement,        // digest differs, the user opted in, the interface passes
   refused_mismatch,   // digest differs and there is no opt-in
