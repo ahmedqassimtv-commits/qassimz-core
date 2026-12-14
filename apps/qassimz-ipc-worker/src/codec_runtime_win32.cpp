@@ -228,8 +228,8 @@ codec_pin_verdict compute_codec_pin_verdict(const std::filesystem::path& directo
   qcore::security::open_file_options codec_open{};
   codec_open.allow_unverifiable_ancestors = true;
   std::error_code opt_in_error;
-  const std::filesystem::path opt_in_path(
-      std::string(qcore::security::kCodecReplacementOptInFile));
+  const std::string opt_in_name(qcore::security::kCodecReplacementOptInFile);
+  const std::filesystem::path opt_in_path{opt_in_name};
   const bool opt_in = std::filesystem::exists(directory / opt_in_path, opt_in_error);
   for (const auto& entry : pinned_files) {
     auto opened = qcore::security::open_file_no_reparse(directory / entry.name, codec_open);

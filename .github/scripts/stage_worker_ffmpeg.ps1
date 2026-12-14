@@ -35,7 +35,25 @@ function Copy-VerifiedRuntimeFile {
 # The redistributable roots a codec dependency may legitimately come from. The
 # packaging step passes its own list; the build's -EmitPinList call gets these.
 function Get-DefaultRedistRoots {
+  # The same roots the packaging step passes explicitly: the MSVC
+  # redistributable CRT folders under the newest VS install. Without them the
+  # build's closure is smaller than the staged one (18 against 21, run
+  # 49389562065), because a vcruntime dependency falls through to System32.
   $roots = @()
+  $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+  if (Test-Path $vswhere) {
+    $vs = & $vswhere -latest -products * -property installationPath
+    if ($vs) {
+      $redist = Join-Path $vs 'VC\Redist\MSVC'
+      if (Test-Path $redist) {
+        $roots = @(Get-ChildItem $redist -Directory |
+          Sort-Object Name -Descending |
+          ForEach-Object { Join-Path $_.FullName 'x64' } |
+          Where-Object { Test-Path $_ } |
+          ForEach-Object { Get-ChildItem $_ -Directory | ForEach-Object { $_.FullName } })
+      }
+    }
+  }
   if ($env:VCToolsRedistDir) {
     $roots += (Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC143.CRT')
     $roots += $env:VCToolsRedistDir
