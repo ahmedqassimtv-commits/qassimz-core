@@ -5,9 +5,9 @@
 // guidance covers UWP same-app rules, and this host is not UWP. qcore-ipc
 // creates its pipe with a DACL that grants the current user SID alone
 // (IPC-14, `user_only_security`), and an AppContainer process runs with the
-// container SID in its token and at low integrity. So the client's open has to
-// pass both the DACL and the mandatory label of an object the host created at
-// medium integrity, and either can refuse it.
+// container SID in its token at low integrity. So the client's open has to pass
+// both the DACL and the mandatory label of an object the host created at medium
+// integrity, and either can refuse it.
 //
 // What this binary measures, one SPIKE-RESULT line per answer:
 //   1. `container` - whether an AppContainer profile and SID can be created on
@@ -19,7 +19,7 @@
 //        b. the same plus GENERIC_ALL to the container SID;
 //        c. b plus a low mandatory label (S:(ML;;NW;;;LW)).
 //      a against b separates the DACL from the integrity level; b against c
-//      says whether the label is what blocks it.
+//      says whether the label is what blocks the open.
 //   3. `worker` - whether the real qassimz-ipc-worker.exe, launched into the
 //      same container against the same pipe, gets its first frame to the host.
 //
@@ -38,6 +38,7 @@
 #include <userenv.h>
 
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <string>
 #include <thread>
@@ -54,6 +55,28 @@ constexpr DWORD kConnectTimeoutMs = 25000;
 constexpr DWORD kChildExitTimeoutMs = 30000;
 constexpr DWORD kWorkerFrameTimeoutMs = 20000;
 constexpr DWORD kPipeBufferBytes = 65536;
+
+// Named types for the strings that cross these functions. They are not
+// decoration: three adjacent `const std::wstring&` parameters are three
+// arguments that compile when swapped, and the tidy gate refuses that shape
+// (bugprone-easily-swappable-parameters). A distinct type per meaning is the
+// fix rather than a suppression.
+struct command_line {
+  std::wstring value;
+};
+struct file_path {
+  std::wstring value;
+};
+struct pipe_name {
+  std::wstring value;
+};
+struct result_file {
+  std::wstring value;
+};
+struct identity {
+  std::wstring user_sid;
+  std::wstring container_sid;
+};
 
 void say(const std::string& line) {
   std::fputs(line.c_str(), stdout);
@@ -78,19 +101,21 @@ std::string to_utf8(const std::wstring& value) {
   return out;
 }
 
-std::wstring to_wide(const std::string& value) {
-  if (value.empty()) {
+std::wstring to_wide(const char* value) {
+  if (value == nullptr) {
     return std::wstring();
   }
-  const int length =
-      ::MultiByteToWideChar(CP_UTF8, 0, value.c_str(),
-                            static_cast<int>(value.size()), nullptr, 0);
+  const int length = static_cast<int>(std::strlen(value));
   if (length <= 0) {
     return std::wstring();
   }
-  std::wstring out(static_cast<std::size_t>(length), L'\0');
-  ::MultiByteToWideChar(CP_UTF8, 0, value.c_str(),
-                        static_cast<int>(value.size()), out.data(), length);
+  const int wide_length =
+      ::MultiByteToWideChar(CP_UTF8, 0, value, length, nullptr, 0);
+  if (wide_length <= 0) {
+    return std::wstring();
+  }
+  std::wstring out(static_cast<std::size_t>(wide_length), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, value, length, out.data(), wide_length);
   return out;
 }
 
@@ -128,8 +153,8 @@ bool file_exists(const std::wstring& path) {
          (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
 }
 
-bool write_text_file(const std::wstring& path, const std::string& text) {
-  HANDLE file = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+bool write_text_file(const file_path& path, const std::string& text) {
+  HANDLE file = ::CreateFileW(path.value.c_str(), GENERIC_WRITE, 0, nullptr,
                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (file == INVALID_HANDLE_VALUE) {
     return false;
@@ -142,8 +167,8 @@ bool write_text_file(const std::wstring& path, const std::string& text) {
   return ok != FALSE;
 }
 
-std::string read_text_file(const std::wstring& path) {
-  HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ,
+std::string read_text_file(const file_path& path) {
+  HANDLE file = ::CreateFileW(path.value.c_str(), GENERIC_READ,
                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (file == INVALID_HANDLE_VALUE) {
@@ -165,7 +190,8 @@ std::string read_text_file(const std::wstring& path) {
 struct container_sid {
   PSID value = nullptr;
   bool profile_created = false;
-  std::wstring sid_text;
+  std::wstring text;
+  container_sid() = default;
   ~container_sid() {
     if (value != nullptr) {
       ::FreeSid(value);
@@ -175,12 +201,11 @@ struct container_sid {
   container_sid& operator=(const container_sid&) = delete;
   container_sid(container_sid&&) = delete;
   container_sid& operator=(container_sid&&) = delete;
-  container_sid() = default;
 };
 
 bool make_container(container_sid& out, std::string* detail) {
   PSID sid = nullptr;
-  HRESULT created = ::CreateAppContainerProfile(
+  const HRESULT created = ::CreateAppContainerProfile(
       kContainerName, kContainerDisplay, kContainerDescription, nullptr, 0,
       &sid);
   if (SUCCEEDED(created) && sid != nullptr) {
@@ -203,7 +228,7 @@ bool make_container(container_sid& out, std::string* detail) {
     return false;
   }
   out.value = sid;
-  out.sid_text = std::wstring(text);
+  out.text = std::wstring(text);
   ::LocalFree(text);
   return true;
 }
@@ -244,11 +269,10 @@ bool current_user_sid_text(std::wstring* out, std::string* detail) {
 
 // Grants a directory to the current user and the container SID, inheritable, so
 // a child in the container can read the exe beside it and write its report.
-bool grant_directory(const std::wstring& path, const std::wstring& user_sid,
-                     const std::wstring& container_sid_text,
+bool grant_directory(const file_path& path, const identity& ids,
                      std::string* detail) {
-  const std::wstring sddl = L"D:(A;OICI;FA;;;" + user_sid + L")(A;OICI;FA;;;" +
-                            container_sid_text + L")";
+  const std::wstring sddl = L"D:(A;OICI;FA;;;" + ids.user_sid +
+                            L")(A;OICI;FA;;;" + ids.container_sid + L")";
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   if (::ConvertStringSecurityDescriptorToSecurityDescriptorW(
           sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr) == FALSE ||
@@ -258,7 +282,8 @@ bool grant_directory(const std::wstring& path, const std::wstring& user_sid,
     return false;
   }
   const BOOL ok =
-      ::SetFileSecurityW(path.c_str(), DACL_SECURITY_INFORMATION, descriptor);
+      ::SetFileSecurityW(path.value.c_str(), DACL_SECURITY_INFORMATION,
+                         descriptor);
   const DWORD code = ::GetLastError();
   ::LocalFree(descriptor);
   if (ok == FALSE) {
@@ -268,21 +293,19 @@ bool grant_directory(const std::wstring& path, const std::wstring& user_sid,
   return true;
 }
 
-// One pipe security shape. `today` reproduces the product's DACL shape;
-// the other two add the container SID, then the container SID plus a label.
+// One pipe security shape. The first reproduces the product's DACL shape; the
+// other two add the container SID, then the container SID plus a label.
 struct pipe_shape {
   const char* label = "";
   bool grant_container = false;
   bool low_label = false;
 };
 
-HANDLE create_pipe(const std::wstring& name, const pipe_shape& shape,
-                   const std::wstring& user_sid,
-                   const std::wstring& container_sid_text,
-                   std::string* detail) {
-  std::wstring sddl = L"D:(A;;GA;;;" + user_sid + L")";
+HANDLE create_pipe(const pipe_name& name, const pipe_shape& shape,
+                   const identity& ids, std::string* detail) {
+  std::wstring sddl = L"D:(A;;GA;;;" + ids.user_sid + L")";
   if (shape.grant_container) {
-    sddl += L"(A;;GA;;;" + container_sid_text + L")";
+    sddl += L"(A;;GA;;;" + ids.container_sid + L")";
   }
   if (shape.low_label) {
     sddl += L"S:(ML;;NW;;;LW)";
@@ -298,7 +321,7 @@ HANDLE create_pipe(const std::wstring& name, const pipe_shape& shape,
   attributes.nLength = sizeof(attributes);
   attributes.lpSecurityDescriptor = descriptor;
   attributes.bInheritHandle = FALSE;
-  const std::wstring full = L"\\\\.\\pipe\\" + name;
+  const std::wstring full = L"\\\\.\\pipe\\" + name.value;
   HANDLE pipe = ::CreateNamedPipeW(
       full.c_str(), PIPE_ACCESS_DUPLEX,
       PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, kPipeBufferBytes,
@@ -311,9 +334,9 @@ HANDLE create_pipe(const std::wstring& name, const pipe_shape& shape,
   return pipe;
 }
 
-bool launch_in_container(PSID container, const std::wstring& command_line,
-                         const std::wstring& working_dir,
-                         PROCESS_INFORMATION* info, std::string* detail) {
+bool launch_in_container(PSID container, const command_line& command,
+                         const file_path& working_dir, PROCESS_INFORMATION* info,
+                         std::string* detail) {
   SIZE_T storage_size = 0;
   ::InitializeProcThreadAttributeList(nullptr, 1, 0, &storage_size);
   if (storage_size == 0) {
@@ -338,20 +361,20 @@ bool launch_in_container(PSID container, const std::wstring& command_line,
                                   PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
                                   &capabilities, sizeof(capabilities), nullptr,
                                   nullptr) == FALSE) {
-    *detail = win32_error("UpdateProcThreadAttribute failed",
-                          ::GetLastError());
+    *detail =
+        win32_error("UpdateProcThreadAttribute failed", ::GetLastError());
     ::DeleteProcThreadAttributeList(attributes);
     return false;
   }
   STARTUPINFOEXW startup{};
   startup.StartupInfo.cb = sizeof(startup);
   startup.lpAttributeList = attributes;
-  std::vector<wchar_t> mutable_command(command_line.begin(),
-                                       command_line.end());
+  std::vector<wchar_t> mutable_command(command.value.begin(),
+                                       command.value.end());
   mutable_command.push_back(L'\0');
   const BOOL created = ::CreateProcessW(
       nullptr, mutable_command.data(), nullptr, nullptr, FALSE,
-      EXTENDED_STARTUPINFO_PRESENT, nullptr, working_dir.c_str(),
+      EXTENDED_STARTUPINFO_PRESENT, nullptr, working_dir.value.c_str(),
       &startup.StartupInfo, info);
   const DWORD code = ::GetLastError();
   ::DeleteProcThreadAttributeList(attributes);
@@ -373,7 +396,6 @@ struct exchange {
   bool read = false;
   DWORD read_error = 0;
   DWORD bytes_read = 0;
-  bool finished = false;
 };
 
 void run_exchange(exchange* state) {
@@ -381,7 +403,6 @@ void run_exchange(exchange* state) {
     const DWORD code = ::GetLastError();
     if (code != ERROR_PIPE_CONNECTED) {
       state->connect_error = code;
-      state->finished = true;
       return;
     }
   }
@@ -391,7 +412,6 @@ void run_exchange(exchange* state) {
   if (::ReadFile(state->pipe, buffer, sizeof(buffer) - 1, &read, nullptr) ==
       FALSE) {
     state->read_error = ::GetLastError();
-    state->finished = true;
     return;
   }
   state->read = true;
@@ -401,46 +421,43 @@ void run_exchange(exchange* state) {
   if (::WriteFile(state->pipe, acknowledgement, sizeof(acknowledgement) - 1,
                   &written, nullptr) == FALSE) {
     state->write_error = ::GetLastError();
-    state->finished = true;
     return;
   }
   state->wrote = true;
-  state->finished = true;
 }
 
 // Child mode: open the pipe, greet, read the acknowledgement, and write the
 // same lines to a file the host can read when the pipe itself is refused.
-int run_child(const std::wstring& pipe_name, const std::wstring& result_path) {
+int run_child(const pipe_name& pipe, const result_file& result) {
   std::string lines;
-  const std::wstring full = L"\\\\.\\pipe\\" + pipe_name;
-  HANDLE pipe = ::CreateFileW(full.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
-                              nullptr, OPEN_EXISTING, 0, nullptr);
-  if (pipe == INVALID_HANDLE_VALUE) {
-    lines = "child_pipe_open " +
-            win32_error("failed", ::GetLastError()) + "\n";
+  const std::wstring full = L"\\\\.\\pipe\\" + pipe.value;
+  HANDLE handle = ::CreateFileW(full.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                                nullptr, OPEN_EXISTING, 0, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    lines = "child_pipe_open " + win32_error("failed", ::GetLastError()) + "\n";
   } else {
     lines = "child_pipe_open ok\n";
     const char greeting[] = "hello\n";
     DWORD written = 0;
-    if (::WriteFile(pipe, greeting, sizeof(greeting) - 1, &written, nullptr) ==
+    if (::WriteFile(handle, greeting, sizeof(greeting) - 1, &written, nullptr) ==
         FALSE) {
-      lines += "child_pipe_write " +
-               win32_error("failed", ::GetLastError()) + "\n";
+      lines +=
+          "child_pipe_write " + win32_error("failed", ::GetLastError()) + "\n";
     } else {
       lines += "child_pipe_write ok\n";
       char buffer[128] = {};
       DWORD read = 0;
-      if (::ReadFile(pipe, buffer, sizeof(buffer) - 1, &read, nullptr) ==
+      if (::ReadFile(handle, buffer, sizeof(buffer) - 1, &read, nullptr) ==
           FALSE) {
-        lines += "child_pipe_read " +
-                 win32_error("failed", ::GetLastError()) + "\n";
+        lines +=
+            "child_pipe_read " + win32_error("failed", ::GetLastError()) + "\n";
       } else {
         lines += "child_pipe_read ok bytes=" + std::to_string(read) + "\n";
       }
     }
-    ::CloseHandle(pipe);
+    ::CloseHandle(handle);
   }
-  if (!write_text_file(result_path, lines)) {
+  if (!write_text_file(result, lines)) {
     lines += "child_result_file " +
              win32_error("failed", ::GetLastError()) + "\n";
   }
@@ -448,54 +465,54 @@ int run_child(const std::wstring& pipe_name, const std::wstring& result_path) {
   return 0;
 }
 
-std::wstring unique_pipe_name(const wchar_t* tag) {
+std::wstring make_pipe_name(const wchar_t* tag) {
   const DWORD pid = ::GetCurrentProcessId();
   return std::wstring(L"qcore-spike-") + tag + L"-" + std::to_wstring(pid);
 }
 
 // Runs one pipe shape end to end and prints its result line.
 void measure_shape(const pipe_shape& shape, const container_sid& container,
-                   const std::wstring& user_sid, const std::wstring& work_dir,
-                   const std::wstring& result_path) {
+                   const identity& ids, const file_path& work_dir,
+                   const result_file& result) {
   std::string detail;
-  const std::wstring shape_label = to_wide(shape.label);
-  const std::wstring pipe_name = unique_pipe_name(shape_label.c_str());
-  HANDLE pipe = create_pipe(pipe_name, shape, user_sid, container.sid_text,
-                            &detail);
-  if (pipe == INVALID_HANDLE_VALUE) {
+  const pipe_name pipe{make_pipe_name(to_wide(shape.label).c_str())};
+  HANDLE handle = create_pipe(pipe, shape, ids, &detail);
+  if (handle == INVALID_HANDLE_VALUE) {
     say("SPIKE-RESULT transport shape=" + std::string(shape.label) +
         " pipe_created=false " + detail);
     return;
   }
-  const std::wstring exe = exe_path();
-  const std::wstring command = L"\"" + exe + L"\" --child \"" + pipe_name +
-                               L"\" \"" + result_path + L"\"";
+  const command_line command{L"\"" + exe_path() + L"\" --child \"" + pipe.value +
+                             L"\" \"" + result.value + L"\""};
   PROCESS_INFORMATION child{};
   if (!launch_in_container(container.value, command, work_dir, &child,
                            &detail)) {
     say("SPIKE-RESULT transport shape=" + std::string(shape.label) +
         " launched=false " + detail);
-    ::CloseHandle(pipe);
+    ::CloseHandle(handle);
     return;
   }
   exchange state{};
-  state.pipe = pipe;
+  state.pipe = handle;
   std::thread worker(run_exchange, &state);
-  const HANDLE thread_handle = worker.native_handle();
-  const DWORD waited = ::WaitForSingleObject(thread_handle, kConnectTimeoutMs);
+  const DWORD waited =
+      ::WaitForSingleObject(worker.native_handle(), kConnectTimeoutMs);
   if (waited == WAIT_TIMEOUT) {
-    // Closing the pipe is what unblocks a ConnectNamedPipe or ReadFile that is
-    // waiting on a client that never arrived. The handle is closed exactly once
-    // on either path: a second CloseHandle could close an unrelated object.
-    ::CloseHandle(pipe);
+    // Closing the pipe is what unblocks a ConnectNamedPipe or ReadFile waiting
+    // on a client that never arrived. The handle is closed exactly once on
+    // either path: a second CloseHandle could close an unrelated object.
+    ::CloseHandle(handle);
   }
   worker.join();
   if (waited != WAIT_TIMEOUT) {
-    ::CloseHandle(pipe);
+    ::CloseHandle(handle);
   }
-  ::WaitForSingleObject(child.hProcess, kChildExitTimeoutMs);
   DWORD exit_code = 0;
-  ::GetExitCodeProcess(child.hProcess, &exit_code);
+  if (::WaitForSingleObject(child.hProcess, kChildExitTimeoutMs) ==
+          WAIT_FAILED ||
+      ::GetExitCodeProcess(child.hProcess, &exit_code) == FALSE) {
+    exit_code = 0xFFFFFFFFU;
+  }
   ::CloseHandle(child.hThread);
   ::CloseHandle(child.hProcess);
 
@@ -510,7 +527,7 @@ void measure_shape(const pipe_shape& shape, const container_sid& container,
       " timed_out=" + (waited == WAIT_TIMEOUT ? "true" : "false") +
       " child_exit=" + std::to_string(exit_code));
   if (!state.connected) {
-    const std::string child_lines = read_text_file(result_path);
+    const std::string child_lines = read_text_file(result);
     if (!child_lines.empty()) {
       say("SPIKE-RESULT transport shape=" + std::string(shape.label) +
           " child_report=" + child_lines);
@@ -538,16 +555,15 @@ std::wstring find_worker() {
 // The product question: does the real worker, inside the container, reach the
 // host's pipe at all? Any bytes arriving is the answer; the protocol is not
 // spoken here.
-void measure_worker(const container_sid& container, const std::wstring& work_dir,
-                    const std::wstring& user_sid) {
+void measure_worker(const container_sid& container, const identity& ids) {
   const std::wstring worker = find_worker();
   if (worker.empty()) {
     say("SPIKE-RESULT worker staged=false detail=worker_exe_not_found");
     return;
   }
   std::string detail;
-  if (!grant_directory(parent_dir(worker), user_sid, container.sid_text,
-                       &detail)) {
+  const file_path worker_dir{parent_dir(worker)};
+  if (!grant_directory(worker_dir, ids, &detail)) {
     say("SPIKE-RESULT worker staged=true grant_failed " + detail);
     return;
   }
@@ -555,38 +571,41 @@ void measure_worker(const container_sid& container, const std::wstring& work_dir
   shape.label = "container_sid_low_label";
   shape.grant_container = true;
   shape.low_label = true;
-  const std::wstring pipe_name = unique_pipe_name(L"worker");
-  HANDLE pipe = create_pipe(pipe_name, shape, user_sid, container.sid_text,
-                            &detail);
-  if (pipe == INVALID_HANDLE_VALUE) {
+  const pipe_name pipe{make_pipe_name(L"worker")};
+  HANDLE handle = create_pipe(pipe, shape, ids, &detail);
+  if (handle == INVALID_HANDLE_VALUE) {
     say("SPIKE-RESULT worker staged=true pipe_created=false " + detail);
     return;
   }
-  const std::wstring command = L"\"" + worker + L"\" \"" + pipe_name + L"\"";
+  const command_line command{L"\"" + worker + L"\" \"" + pipe.value + L"\""};
   PROCESS_INFORMATION child{};
-  if (!launch_in_container(container.value, command, parent_dir(worker),
-                           &child, &detail)) {
+  if (!launch_in_container(container.value, command, worker_dir, &child,
+                           &detail)) {
     say("SPIKE-RESULT worker staged=true launched=false " + detail);
-    ::CloseHandle(pipe);
+    ::CloseHandle(handle);
     return;
   }
   exchange state{};
-  state.pipe = pipe;
+  state.pipe = handle;
   std::thread thread(run_exchange, &state);
   const DWORD waited =
       ::WaitForSingleObject(thread.native_handle(), kWorkerFrameTimeoutMs);
   if (waited == WAIT_TIMEOUT) {
-    ::CloseHandle(pipe);
+    ::CloseHandle(handle);
   }
   thread.join();
   if (waited != WAIT_TIMEOUT) {
-    ::CloseHandle(pipe);
+    ::CloseHandle(handle);
   }
-  ::WaitForSingleObject(child.hProcess, kChildExitTimeoutMs);
   DWORD exit_code = 0;
-  ::GetExitCodeProcess(child.hProcess, &exit_code);
-  if (exit_code == STILL_ACTIVE) {
-    ::TerminateProcess(child.hProcess, 0);
+  if (::WaitForSingleObject(child.hProcess, kChildExitTimeoutMs) ==
+          WAIT_FAILED ||
+      ::GetExitCodeProcess(child.hProcess, &exit_code) == FALSE) {
+    exit_code = 0xFFFFFFFFU;
+  }
+  if (exit_code == STILL_ACTIVE &&
+      ::TerminateProcess(child.hProcess, 0) == FALSE) {
+    exit_code = 0xFFFFFFFEU;
   }
   ::CloseHandle(child.hThread);
   ::CloseHandle(child.hProcess);
@@ -611,7 +630,7 @@ int run_spike() {
   }
   say("SPIKE-RESULT container created=true profile=" +
       std::string(container.profile_created ? "created" : "derived") +
-      " sid=" + to_utf8(container.sid_text));
+      " sid=" + to_utf8(container.text));
 
   std::wstring user_sid;
   if (!current_user_sid_text(&user_sid, &detail)) {
@@ -619,17 +638,18 @@ int run_spike() {
     return 0;
   }
   say("SPIKE-RESULT user_sid ok=true sid=" + to_utf8(user_sid));
+  const identity ids{user_sid, container.text};
 
   wchar_t temp_path[MAX_PATH] = {};
   const DWORD temp_length = ::GetTempPathW(MAX_PATH, temp_path);
-  std::wstring work_dir;
   if (temp_length == 0 || temp_length >= MAX_PATH) {
     say("SPIKE-RESULT work_dir ok=false " +
         win32_error("GetTempPath failed", ::GetLastError()));
     return 0;
   }
-  work_dir = std::wstring(temp_path) + L"qcore-spike-appcontainer";
-  if (::CreateDirectoryW(work_dir.c_str(), nullptr) == FALSE &&
+  const file_path work_dir{std::wstring(temp_path) +
+                           L"qcore-spike-appcontainer"};
+  if (::CreateDirectoryW(work_dir.value.c_str(), nullptr) == FALSE &&
       ::GetLastError() != ERROR_ALREADY_EXISTS) {
     say("SPIKE-RESULT work_dir ok=false " +
         win32_error("CreateDirectory failed", ::GetLastError()));
@@ -637,31 +657,34 @@ int run_spike() {
   }
   // The exe's own directory has to be readable by the container or the launch
   // fails before any measurement: the child is this binary.
-  if (!grant_directory(parent_dir(exe_path()), user_sid, container.sid_text,
-                       &detail)) {
+  const file_path exe_dir{parent_dir(exe_path())};
+  if (!grant_directory(exe_dir, ids, &detail)) {
     say("SPIKE-RESULT exe_grant ok=false " + detail);
   } else {
-    say("SPIKE-RESULT exe_grant ok=true dir=" + to_utf8(parent_dir(exe_path())));
+    say("SPIKE-RESULT exe_grant ok=true dir=" + to_utf8(exe_dir.value));
   }
-  if (!grant_directory(work_dir, user_sid, container.sid_text, &detail)) {
+  if (!grant_directory(work_dir, ids, &detail)) {
     say("SPIKE-RESULT work_dir ok=false " + detail);
     return 0;
   }
-  say("SPIKE-RESULT work_dir ok=true dir=" + to_utf8(work_dir));
+  say("SPIKE-RESULT work_dir ok=true dir=" + to_utf8(work_dir.value));
 
-  const std::wstring result_path = work_dir + L"\\child-report.txt";
+  const result_file result{work_dir.value + L"\\child-report.txt"};
   const pipe_shape shapes[] = {
       {"today_user_only_dacl", false, false},
       {"plus_container_sid", true, false},
       {"plus_container_sid_low_label", true, true},
   };
   for (const pipe_shape& shape : shapes) {
-    measure_shape(shape, container, user_sid, work_dir, result_path);
+    measure_shape(shape, container, ids, work_dir, result);
   }
-  measure_worker(container, work_dir, user_sid);
+  measure_worker(container, ids);
 
   if (container.profile_created) {
-    ::DeleteAppContainerProfile(kContainerName);
+    const HRESULT deleted = ::DeleteAppContainerProfile(kContainerName);
+    say("SPIKE-RESULT container cleanup=" +
+        std::string(SUCCEEDED(deleted) ? "deleted" : "delete_failed") +
+        " hr=" + std::to_string(static_cast<long long>(deleted)));
   }
   say("SPIKE-RESULT done");
   return 0;
@@ -670,23 +693,24 @@ int run_spike() {
 }  // namespace
 
 // The spike talks to Win32 directly, and a throw from a std::string or a thread
-// would end the process before it printed what it measured. The catch is here
-// so a failure still reaches the log as a SPIKE-RESULT line.
+// would end the process before it printed what it measured. The handlers use
+// the C stdio path and build no string, because a handler that allocates can
+// throw on its own - the same escape this catch exists to cover.
 int main(int argc, char** argv) {
   try {
-    std::vector<std::string> arguments;
-    for (int index = 0; index < argc; ++index) {
-      arguments.emplace_back(argv[index] == nullptr ? "" : argv[index]);
-    }
-    if (arguments.size() >= 4 && arguments[1] == "--child") {
-      return run_child(to_wide(arguments[2]), to_wide(arguments[3]));
+    if (argc >= 4 && argv[1] != nullptr && argv[2] != nullptr &&
+        argv[3] != nullptr && std::strcmp(argv[1], "--child") == 0) {
+      return run_child(pipe_name{to_wide(argv[2])},
+                       result_file{to_wide(argv[3])});
     }
     return run_spike();
   } catch (const std::exception&) {
-    say("SPIKE-RESULT failure exception=std::exception");
+    std::fputs("SPIKE-RESULT failure exception=std::exception\n", stdout);
+    std::fflush(stdout);
     return 1;
   } catch (...) {
-    say("SPIKE-RESULT failure exception=unknown");
+    std::fputs("SPIKE-RESULT failure exception=unknown\n", stdout);
+    std::fflush(stdout);
     return 1;
   }
 }
