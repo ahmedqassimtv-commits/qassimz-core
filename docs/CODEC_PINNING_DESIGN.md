@@ -97,7 +97,10 @@ interface-compatible" (with the check that failed), and "replacement could not b
 - **What the worker does with it.** It hashes each DLL as it opens it and compares against
   the pin before `LoadLibraryExW`, inside `with_packaged_codec_runtime`. A mismatch is a
   refusal, not a warning. A file present in `worker-codecs` that the pin does not name is
-  also a refusal, so an added DLL cannot ride along.
+  also a refusal, so an added DLL cannot ride along. The verdict is computed once per worker
+  process and replayed: the shipped closure is 21 DLLs, which is not worth re-reading on
+  every decode, and the window that leaves is inside the worker's own directory (section 2,
+  the gap this leaves).
 - **Why hash and not path.** REG-264 records what a container cost: the worker can no longer
   walk the ancestor chain or resolve a final path for its codec DLLs, because it has no
   traverse rights. A hash verifies the bytes regardless of how they were reached, which is

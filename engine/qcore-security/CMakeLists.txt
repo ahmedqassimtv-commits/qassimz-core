@@ -4,6 +4,7 @@
 # DWORD/HANDLE, no vendor headers. Win32 details live in src/.
 add_library(qcore-security STATIC
   src/authenticode.cpp
+  src/codec_pin.cpp
   src/credential_store.cpp
   src/crypto.cpp
   src/dpapi_envelope.cpp
@@ -63,6 +64,7 @@ if(QASSIMZ_BUILD_TESTS)
 
   add_executable(qcore-security-tests
     tests/test_security_authenticode.cpp
+    tests/test_security_codec_pin.cpp
     tests/test_security_crypto.cpp
     tests/test_security_dpapi_cred.cpp
     tests/test_security_hardening.cpp

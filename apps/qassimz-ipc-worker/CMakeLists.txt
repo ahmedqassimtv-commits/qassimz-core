@@ -26,10 +26,55 @@ endforeach()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/qassimz_worker_codec_names.hpp"
   CONTENT "#pragma once\nnamespace qassimz::worker::detail {\ninline constexpr const wchar_t* kWorkerCodecDlls[] = {${_worker_codec_dlls}};\n}\n")
 
+# REG-267: pin the packaged codec DLLs by SHA-256. The closure rule (which
+# DLLs the package stages) lives once, in the staging script; it is asked for
+# the list here and the header below is compiled into the worker. A build that
+# cannot produce a list still builds, but the worker then carries no pin, says
+# so at startup, and the packaging step refuses to ship it.
+set(QASSIMZ_CODEC_PIN_LIST "" CACHE FILEPATH
+  "Codec pin list (one '<name> <sha256>' line per staged DLL). Empty: generate it with the staging script.")
+set(QASSIMZ_CODEC_PIN_HEADER ${CMAKE_BINARY_DIR}/generated/qassimz_codec_digests.h)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+if(NOT QASSIMZ_CODEC_PIN_LIST AND WIN32)
+  find_program(QASSIMZ_PWSH NAMES pwsh)
+  if(QASSIMZ_PWSH AND DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
+    set(_codec_pin_list ${CMAKE_BINARY_DIR}/generated/codec-pin.txt)
+    set(_codec_vcpkg_bin "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin")
+    execute_process(
+      COMMAND ${QASSIMZ_PWSH} -NoProfile -File
+              ${CMAKE_SOURCE_DIR}/.github/scripts/stage_worker_ffmpeg.ps1
+              -EmitPinList -VcpkgBin "${_codec_vcpkg_bin}"
+              -Output "${_codec_pin_list}"
+      RESULT_VARIABLE _codec_pin_result
+      OUTPUT_VARIABLE _codec_pin_stdout
+      ERROR_VARIABLE _codec_pin_stderr)
+    if(_codec_pin_result EQUAL 0)
+      set(QASSIMZ_CODEC_PIN_LIST "${_codec_pin_list}")
+    else()
+      message(WARNING
+        "codec pin list could not be generated (${_codec_pin_result}); this build carries no codec pin: ${_codec_pin_stderr}")
+    endif()
+  else()
+    message(WARNING
+      "codec pin list needs pwsh and a vcpkg tree; this build carries no codec pin")
+  endif()
+endif()
+execute_process(
+  COMMAND ${CMAKE_COMMAND}
+          -DPIN_LIST=${QASSIMZ_CODEC_PIN_LIST}
+          -DOUTPUT_HEADER=${QASSIMZ_CODEC_PIN_HEADER}
+          -P ${CMAKE_SOURCE_DIR}/cmake/WriteCodecPinHeader.cmake
+  RESULT_VARIABLE _codec_pin_header_result)
+if(NOT _codec_pin_header_result EQUAL 0)
+  message(FATAL_ERROR "WriteCodecPinHeader failed (${_codec_pin_header_result})")
+endif()
+
 add_executable(qassimz-ipc-worker src/main.cpp src/codec_runtime_win32.cpp src/first_frame_win32.cpp)
 target_include_directories(qassimz-ipc-worker SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
 target_compile_definitions(qassimz-ipc-worker PRIVATE QASSIMZ_PACKAGED_CODEC_PROBE)
-target_include_directories(qassimz-ipc-worker PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(qassimz-ipc-worker PRIVATE
+  ${CMAKE_CURRENT_BINARY_DIR}
+  ${CMAKE_BINARY_DIR}/generated)
 add_executable(qassimz-ipc-worker-test
   src/main.cpp
   src/document_payload.cpp

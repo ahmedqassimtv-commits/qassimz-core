@@ -1,11 +1,11 @@
 {
-  "junit-linux-gcc-asan.xml": 1280,
-  "junit-linux-gcc-debug.xml": 1280,
-  "junit-windows-msvc-analyze.xml": 1749,
-  "junit-windows-msvc-asan.xml": 1746,
-  "junit-windows-msvc-debug.xml": 1749,
-  "junit-windows-msvc-release-cxx23.xml": 1749,
-  "junit-windows-msvc-release.xml": 1749,
+  "junit-linux-gcc-asan.xml": 1288,
+  "junit-linux-gcc-debug.xml": 1288,
+  "junit-windows-msvc-analyze.xml": 1757,
+  "junit-windows-msvc-asan.xml": 1754,
+  "junit-windows-msvc-debug.xml": 1757,
+  "junit-windows-msvc-release-cxx23.xml": 1757,
+  "junit-windows-msvc-release.xml": 1757,
   "_portable_suites": [
     "AexDescribe",
     "AexPe",
@@ -40,6 +40,8 @@
     "ChannelReply",
     "ChannelRequest",
     "ChannelState",
+    "CodecPinDigest",
+    "CodecReplacementDecision",
     "CodecStream",
     "ColorEncode",
     "ColorPipeline",
@@ -177,5 +179,5 @@
     "WorkerTokenLoad",
     "WriteCrashReport"
   ],
-  "junit-linux-gcc-tsan.xml": 1280
+  "junit-linux-gcc-tsan.xml": 1288
 }
