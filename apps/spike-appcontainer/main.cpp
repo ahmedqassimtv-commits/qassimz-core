@@ -586,6 +586,12 @@ void measure_shape(const pipe_shape& shape, const container_sid& container,
     ::CloseHandle(handle);
     return;
   }
+  if (child.hProcess == nullptr || child.hThread == nullptr) {
+    say("SPIKE-RESULT transport shape=" + std::string(shape.label) +
+        " launched=false detail=null_process_handles");
+    ::CloseHandle(handle);
+    return;
+  }
   exchange state{};
   run_exchange(handle, kConnectTimeoutMs, &state);
   ::CloseHandle(handle);
@@ -627,6 +633,7 @@ std::wstring find_worker() {
   const std::wstring here = parent_dir(exe_path());
   const wchar_t* candidates[] = {
       L"qassimz-ipc-worker.exe",
+      L"..\\..\\bin\\qassimz-ipc-worker.exe",
       L"..\\qassimz-ipc-worker\\qassimz-ipc-worker.exe",
       L"..\\..\\qassimz-ipc-worker\\qassimz-ipc-worker.exe",
   };
@@ -669,6 +676,12 @@ void measure_worker(const container_sid& container, const identity& ids) {
   if (!launch_in_container(container.value, command, worker_dir, &child,
                            &detail)) {
     say("SPIKE-RESULT worker staged=true launched=false " + detail);
+    ::CloseHandle(handle);
+    return;
+  }
+  if (child.hProcess == nullptr || child.hThread == nullptr) {
+    say("SPIKE-RESULT worker staged=true launched=false "
+        "detail=null_process_handles");
     ::CloseHandle(handle);
     return;
   }
