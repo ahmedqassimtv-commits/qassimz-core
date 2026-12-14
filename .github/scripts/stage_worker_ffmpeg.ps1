@@ -69,6 +69,16 @@ function Resolve-WorkerCodecClosure {
   if (-not (Test-Path -LiteralPath $VcpkgBin -PathType Container)) {
     throw "FFmpeg dependency directory missing: $VcpkgBin"
   }
+  # REG-267: the build's pin and the packaging step have to resolve the same
+  # closure, so the root set is the union of what the caller passed and what
+  # this machine offers, in both callers. Run 49398867426 measured what happens
+  # without that: the pin named vcruntime140_1.dll (21 files, resolved from the
+  # redistributable folder at configure time) and the package staged 18, because
+  # the packaging call's own root list was empty in that session.
+  $roots = @(@($RedistRoots) + @(Get-DefaultRedistRoots) |
+    Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } |
+    Select-Object -Unique)
+  Write-Host "codec closure: $($roots.Count) redistributable root(s) available"
   $pending = [System.Collections.Generic.Queue[string]]::new()
   foreach ($component in @('avutil', 'swresample', 'avcodec', 'avformat', 'swscale')) {
     $matches = @(Get-ChildItem -LiteralPath $VcpkgBin -File |
@@ -88,7 +98,7 @@ function Resolve-WorkerCodecClosure {
       $source = $null
       # The redistributable is staged explicitly if a codec dependency needs it.
       if ($name -match '^(vcruntime|msvcp|concrt)\d+[a-z0-9_]*\.dll$') {
-        foreach ($root in $RedistRoots) {
+        foreach ($root in $roots) {
           $candidate = Join-Path $root $name
           if (Test-Path -LiteralPath $candidate -PathType Leaf) { $source = $candidate; break }
         }
