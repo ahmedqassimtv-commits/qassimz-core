@@ -419,9 +419,18 @@ struct exchange {
   bool timed_out = false;
 };
 
-bool overlapped_io(HANDLE pipe, OVERLAPPED* overlapped, DWORD timeout,
-                   bool is_read, void* buffer, DWORD length,
-                   DWORD* transferred, DWORD* error) {
+// One overlapped operation's outcome, as a value rather than two out-pointers:
+// `DWORD* transferred, DWORD* error` is two adjacent parameters of the same type
+// that compile when swapped, which the tidy gate refuses by name.
+struct io_result {
+  bool ok = false;
+  DWORD error = 0;
+  DWORD transferred = 0;
+};
+
+io_result overlapped_io(HANDLE pipe, OVERLAPPED* overlapped, DWORD timeout,
+                        bool is_read, void* buffer, DWORD length) {
+  io_result out;
   ::ResetEvent(overlapped->hEvent);
   const BOOL started =
       is_read ? ::ReadFile(pipe, buffer, length, nullptr, overlapped)
@@ -429,23 +438,24 @@ bool overlapped_io(HANDLE pipe, OVERLAPPED* overlapped, DWORD timeout,
   if (started == FALSE) {
     const DWORD code = ::GetLastError();
     if (code != ERROR_IO_PENDING) {
-      *error = code;
-      return false;
+      out.error = code;
+      return out;
     }
   }
   const DWORD waited = ::WaitForSingleObject(overlapped->hEvent, timeout);
   if (waited != WAIT_OBJECT_0) {
-    *error = (waited == WAIT_TIMEOUT) ? ERROR_TIMEOUT : ::GetLastError();
+    out.error = (waited == WAIT_TIMEOUT) ? ERROR_TIMEOUT : ::GetLastError();
     ::CancelIoEx(pipe, overlapped);
-    return false;
+    return out;
   }
   DWORD count = 0;
   if (::GetOverlappedResult(pipe, overlapped, &count, FALSE) == FALSE) {
-    *error = ::GetLastError();
-    return false;
+    out.error = ::GetLastError();
+    return out;
   }
-  *transferred = count;
-  return true;
+  out.ok = true;
+  out.transferred = count;
+  return out;
 }
 
 void run_exchange(HANDLE pipe, exchange* state) {
@@ -455,8 +465,6 @@ void run_exchange(HANDLE pipe, exchange* state) {
     state->connect_error = ::GetLastError();
     return;
   }
-  DWORD transferred = 0;
-  DWORD error = 0;
   ::ResetEvent(overlapped.hEvent);
   if (::ConnectNamedPipe(pipe, &overlapped) == FALSE) {
     const DWORD code = ::GetLastError();
@@ -489,21 +497,24 @@ void run_exchange(HANDLE pipe, exchange* state) {
     return;
   }
   char buffer[128] = {};
-  if (!overlapped_io(pipe, &overlapped, kConnectTimeoutMs, true, buffer,
-                     sizeof(buffer) - 1, &transferred, &error)) {
-    state->read_error = error;
-    state->timed_out = error == ERROR_TIMEOUT;
+  const io_result greeting =
+      overlapped_io(pipe, &overlapped, kConnectTimeoutMs, true, buffer,
+                    sizeof(buffer) - 1);
+  if (!greeting.ok) {
+    state->read_error = greeting.error;
+    state->timed_out = greeting.error == ERROR_TIMEOUT;
     ::CloseHandle(overlapped.hEvent);
     return;
   }
   state->read = true;
-  state->bytes_read = transferred;
+  state->bytes_read = greeting.transferred;
   char acknowledgement[] = "ack\n";
-  if (!overlapped_io(pipe, &overlapped, kConnectTimeoutMs, false,
-                     acknowledgement, sizeof(acknowledgement) - 1, &transferred,
-                     &error)) {
-    state->write_error = error;
-    state->timed_out = error == ERROR_TIMEOUT;
+  const io_result written =
+      overlapped_io(pipe, &overlapped, kConnectTimeoutMs, false,
+                    acknowledgement, sizeof(acknowledgement) - 1);
+  if (!written.ok) {
+    state->write_error = written.error;
+    state->timed_out = written.error == ERROR_TIMEOUT;
     ::CloseHandle(overlapped.hEvent);
     return;
   }
