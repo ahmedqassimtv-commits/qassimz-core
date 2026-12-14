@@ -191,16 +191,63 @@ std::string sid_to_utf8(PSID sid) {
   return out;
 }
 
+// userenv.dll is loaded explicitly rather than linked: linking it made every
+// consumer of qcore-host - fontdraft among them - import userenv.dll, and the
+// artifact verification refuses an import the package does not ship (run
+// 49257383645: "fontdraft.exe imports DLLs that are not in the artifact:
+// userenv.dll"). An explicit load from System32 keeps the import table of every
+// shipped binary exactly as it was, and a missing export fails the launch the
+// same way a missing profile does.
+using create_app_container_profile_fn = HRESULT(WINAPI*)(
+    PCWSTR, PCWSTR, PCWSTR, PSID_AND_ATTRIBUTES, DWORD, PSID*);
+using derive_app_container_sid_fn = HRESULT(WINAPI*)(PCWSTR, PSID*);
+
+struct userenv_api {
+  HMODULE module = nullptr;
+  create_app_container_profile_fn create_profile = nullptr;
+  derive_app_container_sid_fn derive_sid = nullptr;
+  ~userenv_api() {
+    if (module != nullptr) {
+      ::FreeLibrary(module);
+    }
+  }
+  userenv_api() = default;
+  userenv_api(const userenv_api&) = delete;
+  userenv_api& operator=(const userenv_api&) = delete;
+  userenv_api(userenv_api&&) = delete;
+  userenv_api& operator=(userenv_api&&) = delete;
+};
+
+bool load_userenv(userenv_api* api) {
+  api->module = ::LoadLibraryExW(L"userenv.dll", nullptr,
+                                 LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (api->module == nullptr) {
+    return false;
+  }
+  api->create_profile = reinterpret_cast<create_app_container_profile_fn>(
+      ::GetProcAddress(api->module, "CreateAppContainerProfile"));
+  api->derive_sid = reinterpret_cast<derive_app_container_sid_fn>(
+      ::GetProcAddress(api->module, "DeriveAppContainerSidFromAppContainerName"));
+  return api->create_profile != nullptr && api->derive_sid != nullptr;
+}
+
 qcore::result<std::string> derive_app_container_sid_text() {
+  userenv_api api;
+  if (!load_userenv(&api)) {
+    return qcore::result<std::string>::err(supervisor_error(
+        qcore::errors::kIoError,
+        "userenv.dll could not be loaded from System32 or does not export the "
+        "AppContainer profile functions"));
+  }
   PSID sid = nullptr;
-  const HRESULT created = ::CreateAppContainerProfile(
+  const HRESULT created = api.create_profile(
       kAppContainerName, kAppContainerDisplay, kAppContainerDescription,
       nullptr, 0, &sid);
   if (FAILED(created) || sid == nullptr) {
     // An existing profile answers an error from Create; deriving the SID from
     // the name is the supported way to get it in that case.
     const HRESULT derived =
-        ::DeriveAppContainerSidFromAppContainerName(kAppContainerName, &sid);
+        api.derive_sid(kAppContainerName, &sid);
     if (FAILED(derived) || sid == nullptr) {
       return qcore::result<std::string>::err(supervisor_error(
           qcore::errors::kIoError,
@@ -1568,9 +1615,8 @@ struct worker_supervisor::impl {
   std::string pipe_name;
   std::filesystem::path worker_exe;
   // REG-264: the container SID text, derived once per supervisor and reused by
-  // every launch, and whether the explicit opt-out has been logged.
+  // every launch.
   std::string app_container_sid;
-  bool container_skip_logged = false;
 
   std::thread thread;
   // Serializes start()/stop() thread management so concurrent
@@ -1621,6 +1667,11 @@ struct worker_supervisor::impl {
   // Order 52: the UNSIGNED development-override warning is
   // logged once per supervisor lifetime, not per launch.
   bool unsigned_warning_logged = false;
+  // REG-264: the require_app_container=false opt-out, logged once per
+  // supervisor lifetime. Kept beside the other log-once flags so the struct
+  // does not gain a hole between a string and a bool (clang-tidy
+  // performance.Padding).
+  bool container_skip_logged = false;
   std::map<std::uint64_t, pending_call> pending;
   bool ping_done = false;
   std::optional<qcore::error> ping_error;

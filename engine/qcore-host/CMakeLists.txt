@@ -92,10 +92,7 @@ if(WIN32)
   # shell32: SetCurrentProcessExplicitAppUserModelID (application
   # identity, Wave 2 item 4) + SHGetKnownFolderPath (user-data folder) —
   # used by host.cpp.
-  # userenv: REG-264 creates or resolves the worker's AppContainer profile and
-  # derives its SID at every start (CreateAppContainerProfile,
-  # DeriveAppContainerSidFromAppContainerName).
-  target_link_libraries(qcore-host PRIVATE dwmapi shell32 advapi32 ole32 userenv)
+  target_link_libraries(qcore-host PRIVATE dwmapi shell32 advapi32 ole32)
 endif()
 
 qassimz_configure_target(qcore-host)
