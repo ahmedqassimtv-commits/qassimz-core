@@ -314,7 +314,7 @@ qcore::result<void> named_pipe_transport::impl::connect_server() {
   if (pipe == INVALID_HANDLE_VALUE) {
     detail::user_only_security security;
     auto security_ok = detail::build_user_only_security(
-        security, impl_->options.app_container_sid);
+        security, options.app_container_sid);
     if (!security_ok.has_value()) {
       return security_ok;
     }
