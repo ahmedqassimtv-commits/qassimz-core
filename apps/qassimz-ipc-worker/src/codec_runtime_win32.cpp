@@ -59,11 +59,20 @@ qcore::result<void> with_packaged_codec_runtime(
     if (!pinned.has_value()) {
       return qcore::result<void>::err(pinned.error());
     }
-    auto actual = qcore::security::final_path_of_handle(pinned.value());
-    if (!actual.has_value()) {
-      return qcore::result<void>::err(actual.error());
+    if (codec_open.allow_unverifiable_ancestors) {
+      // GetFinalPathNameByHandleW resolves the handle's path internally and
+      // needs traverse rights the container does not have either (run
+      // 49284894207: "GetFinalPathNameByHandleW size query failed (win32=5)"),
+      // so the final-path comparison is not available here at all. The expected
+      // path is used as-is and REG-264 records what that costs.
+      files.push_back(directory / name);
+    } else {
+      auto actual = qcore::security::final_path_of_handle(pinned.value());
+      if (!actual.has_value()) {
+        return qcore::result<void>::err(actual.error());
+      }
+      files.push_back(std::move(actual).take_value());
     }
-    files.push_back(std::move(actual).take_value());
     pins.push_back(std::move(pinned).take_value());
   }
 
@@ -86,6 +95,20 @@ qcore::result<void> with_packaged_codec_runtime(
         ::GetModuleFileNameW(module, path.data(), path_capacity);
     if (mapped_length == 0 || mapped_length >= path_capacity) {
       return load_error("cannot locate a loaded codec module", ::GetLastError());
+    }
+    if (codec_open.allow_unverifiable_ancestors) {
+      // The re-open and final-path comparison above cannot run in the
+      // container for the same reason; the loaded module's own path is still
+      // checked against the file we asked for, which is the part that needs no
+      // traverse rights.
+      const std::filesystem::path mapped_expected(
+          std::wstring_view(path.data(), static_cast<std::size_t>(mapped_length)));
+      if (mapped_expected.filename() != file.filename()) {
+        return qcore::result<void>::err(qcore::make_error(
+            qcore::errors::kIoError,
+            "codec module loaded under an unexpected name", "worker-codecs"));
+      }
+      continue;
     }
     auto mapped = qcore::security::open_file_no_reparse(
         std::filesystem::path(
