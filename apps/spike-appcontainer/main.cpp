@@ -352,9 +352,71 @@ HANDLE create_pipe(const pipe_name& name, const pipe_shape& shape,
   return pipe;
 }
 
+// The worker refuses to start without its session token and the host PID in
+// the environment (QASSIMZ_IPC_TOKEN, QASSIMZ_IPC_HOST_PID), so a launch that
+// passes neither measures the worker's startup check rather than the
+// transport. On run 49233039500 it exited 1 for exactly that reason. The
+// values are a fixed token and this process's PID: the spike is not testing the
+// handshake secret, only whether a container can carry the conversation.
+bool make_environment_block(
+    const std::vector<std::pair<std::wstring, std::wstring>>& extra,
+    std::vector<wchar_t>* out, std::string* detail) {
+  wchar_t* current = ::GetEnvironmentStringsW();
+  if (current == nullptr) {
+    *detail = win32_error("GetEnvironmentStrings failed", ::GetLastError());
+    return false;
+  }
+  out->clear();
+  const wchar_t* cursor = current;
+  while (*cursor != L'\0') {
+    const std::wstring entry(cursor);
+    cursor += entry.size() + 1;
+    bool replaced = false;
+    for (const auto& item : extra) {
+      const std::wstring prefix = item.first + L"=";
+      if (entry.compare(0, prefix.size(), prefix) == 0) {
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      out->insert(out->end(), entry.begin(), entry.end());
+      out->push_back(L'\0');
+    }
+  }
+  ::FreeEnvironmentStringsW(current);
+  for (const auto& item : extra) {
+    const std::wstring entry = item.first + L"=" + item.second;
+    out->insert(out->end(), entry.begin(), entry.end());
+    out->push_back(L'\0');
+  }
+  out->push_back(L'\0');
+  return true;
+}
+
 bool launch_in_container(PSID container, const command_line& command,
-                         const file_path& working_dir, PROCESS_INFORMATION* info,
-                         std::string* detail) {
+                         const file_path& working_dir, const file_path& log_path,
+                         PROCESS_INFORMATION* info, std::string* detail) {
+  std::vector<std::pair<std::wstring, std::wstring>> extra_environment;
+  extra_environment.emplace_back(
+      L"QASSIMZ_IPC_TOKEN",
+      L"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+  extra_environment.emplace_back(
+      L"QASSIMZ_IPC_HOST_PID",
+      std::to_wstring(static_cast<unsigned long>(::GetCurrentProcessId())));
+  std::vector<wchar_t> environment;
+  if (!make_environment_block(extra_environment, &environment, detail)) {
+    return false;
+  }
+  // The child's stderr carries the reason it stopped, and a worker that exits
+  // before connecting is exactly the case this spike has to explain.
+  SECURITY_ATTRIBUTES inherit{};
+  inherit.nLength = sizeof(inherit);
+  inherit.bInheritHandle = TRUE;
+  HANDLE log_file = ::CreateFileW(log_path.value.c_str(), FILE_APPEND_DATA,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
+                                  CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                                  nullptr);
   SIZE_T storage_size = 0;
   ::InitializeProcThreadAttributeList(nullptr, 1, 0, &storage_size);
   if (storage_size == 0) {
@@ -387,14 +449,26 @@ bool launch_in_container(PSID container, const command_line& command,
   STARTUPINFOEXW startup{};
   startup.StartupInfo.cb = sizeof(startup);
   startup.lpAttributeList = attributes;
+  BOOL inherit_handles = FALSE;
+  if (log_file != INVALID_HANDLE_VALUE) {
+    startup.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdOutput = log_file;
+    startup.StartupInfo.hStdError = log_file;
+    startup.StartupInfo.hStdInput = log_file;
+    inherit_handles = TRUE;
+  }
   std::vector<wchar_t> mutable_command(command.value.begin(),
                                        command.value.end());
   mutable_command.push_back(L'\0');
   const BOOL created = ::CreateProcessW(
-      nullptr, mutable_command.data(), nullptr, nullptr, FALSE,
-      EXTENDED_STARTUPINFO_PRESENT, nullptr, working_dir.value.c_str(),
-      &startup.StartupInfo, info);
+      nullptr, mutable_command.data(), nullptr, nullptr, inherit_handles,
+      EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+      environment.data(), working_dir.value.c_str(), &startup.StartupInfo,
+      info);
   const DWORD code = ::GetLastError();
+  if (log_file != INVALID_HANDLE_VALUE) {
+    ::CloseHandle(log_file);
+  }
   ::DeleteProcThreadAttributeList(attributes);
   if (created == FALSE) {
     *detail = win32_error("CreateProcess failed", code);
@@ -579,8 +653,9 @@ void measure_shape(const pipe_shape& shape, const container_sid& container,
   const command_line command{L"\"" + exe_path() + L"\" --child \"" + pipe.value +
                              L"\" \"" + result.value + L"\""};
   PROCESS_INFORMATION child{};
-  if (!launch_in_container(container.value, command, work_dir, &child,
-                           &detail)) {
+  const file_path child_log{work_dir.value + L"\\child-stderr.txt"};
+  if (!launch_in_container(container.value, command, work_dir, child_log,
+                           &child, &detail)) {
     say("SPIKE-RESULT transport shape=" + std::string(shape.label) +
         " launched=false " + detail);
     ::CloseHandle(handle);
@@ -673,8 +748,9 @@ void measure_worker(const container_sid& container, const identity& ids) {
   }
   const command_line command{L"\"" + worker + L"\" \"" + pipe.value + L"\""};
   PROCESS_INFORMATION child{};
-  if (!launch_in_container(container.value, command, worker_dir, &child,
-                           &detail)) {
+  const file_path worker_log{worker_dir.value + L"\\worker-stderr.txt"};
+  if (!launch_in_container(container.value, command, worker_dir, worker_log,
+                           &child, &detail)) {
     say("SPIKE-RESULT worker staged=true launched=false " + detail);
     ::CloseHandle(handle);
     return;
@@ -700,6 +776,13 @@ void measure_worker(const container_sid& container, const identity& ids) {
   }
   ::CloseHandle(child.hThread);
   ::CloseHandle(child.hProcess);
+  std::string worker_stderr = read_text_file(worker_log);
+  if (worker_stderr.size() > 200) {
+    worker_stderr.resize(200);
+  }
+  if (!worker_stderr.empty()) {
+    say("SPIKE-RESULT worker stderr=" + worker_stderr);
+  }
   say("SPIKE-RESULT worker staged=true connected=" +
       std::string(state.connected ? "true" : "false") +
       " connect_err=" + std::to_string(state.connect_error) +
