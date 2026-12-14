@@ -1139,11 +1139,16 @@ qcore::result<void> channel::process_response(const envelope& message) {
       const auto uc = static_cast<unsigned char>(ch);
       sanitized.push_back((uc < 0x20U || uc == 0x7FU) ? '?' : ch);
     }
-    detail::log_best_effort_noexcept([this, &message, mapped_code] {
+    detail::log_best_effort_noexcept([this, &message, mapped_code,
+                                      &sanitized] {
       if (logger_ != nullptr) {
+        // The peer's own words, already sanitized and truncated above: a code
+        // alone says a handler failed, never why. Run 49265734126 lost a whole
+        // round to "peer_code=1008" with the reason available and unsaid.
         logger_->warning("ipc: peer returned an error", kLogSource,
                          {{"id", std::to_string(message.correlation_id)},
-                          {"peer_code", std::to_string(mapped_code)}});
+                          {"peer_code", std::to_string(mapped_code)},
+                          {"peer_message", sanitized}});
       }
     });
     invoke_response(message.correlation_id,
