@@ -2349,3 +2349,153 @@ TEST(WorkerSupervisor, F15_StartRefusedWhileDetachedPumpAlive) {
   ASSERT_TRUE(restarted) << "start() never succeeded after pump exit";
   EXPECT_TRUE(supervisor->stop().has_value());
 }
+
+// --- REG-268: the manifest's codec list against the compiled pin -----------
+
+namespace {
+
+std::string codec_json_entry(const std::string& name,
+                             const qcore::security::sha256_digest& digest) {
+  return "{\"name\":\"" + name + "\",\"sha256\":\"" + digest_hex(digest) + "\"}";
+}
+
+// A manifest body built as text so these cases do not depend on the JSON
+// writer's array API. An empty codecs_json omits the key entirely.
+std::vector<std::uint8_t> manifest_with_codecs(
+    std::uint64_t version, std::span<const std::uint8_t> exe_bytes,
+    const std::string& codecs_json) {
+  const auto digest = qcore::security::sha256(exe_bytes);
+  std::string text = "{\"version\":" + std::to_string(version) +
+                     ",\"sha256\":\"" + digest_hex(digest.value()) + "\"";
+  if (!codecs_json.empty()) {
+    text += ",\"codecs\":" + codecs_json;
+  }
+  text += "}";
+  return std::vector<std::uint8_t>(text.begin(), text.end());
+}
+
+qcore::security::sha256_digest seeded_digest(std::uint8_t seed) {
+  qcore::security::sha256_digest digest{};
+  digest.fill(seed);
+  return digest;
+}
+
+}  // namespace
+
+TEST(WorkerManifest, MatchingCodecListAccepted) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  qcore::security::in_memory_rollback_guard guard;
+  const auto codec_digest = seeded_digest(0x11);
+  const std::vector<qcore::security::codec_pin_entry> pin{
+      {"avcodec-61.dll", codec_digest}};
+  const auto manifest = manifest_with_codecs(
+      1, kExeBytes, "[" + codec_json_entry("avcodec-61.dll", codec_digest) + "]");
+  const auto sig = sign_manifest(keys, 1, manifest);
+  const auto outcome = detail::verify_worker_manifest(
+      detail::worker_manifest_inputs{manifest, sig, kExeBytes, pin},
+      test_verifier(keys, guard));
+  ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
+}
+
+TEST(WorkerManifest, CodecDigestMismatchRejected) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  qcore::security::in_memory_rollback_guard guard;
+  const std::vector<qcore::security::codec_pin_entry> pin{
+      {"avcodec-61.dll", seeded_digest(0x11)}};
+  const auto manifest = manifest_with_codecs(
+      1, kExeBytes,
+      "[" + codec_json_entry("avcodec-61.dll", seeded_digest(0x22)) + "]");
+  const auto sig = sign_manifest(keys, 1, manifest);
+  const auto outcome = detail::verify_worker_manifest(
+      detail::worker_manifest_inputs{manifest, sig, kExeBytes, pin},
+      test_verifier(keys, guard));
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_NE(outcome.error().message.find("avcodec-61.dll"), std::string::npos);
+  EXPECT_EQ(guard.highest_seen(detail::kWorkerManifestPayloadType).value(), 0U);
+}
+
+TEST(WorkerManifest, CodecMissingFromManifestRejected) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  qcore::security::in_memory_rollback_guard guard;
+  const std::vector<qcore::security::codec_pin_entry> pin{
+      {"avcodec-61.dll", seeded_digest(0x11)},
+      {"zlib1.dll", seeded_digest(0x33)}};
+  const auto manifest = manifest_with_codecs(
+      1, kExeBytes, "[" + codec_json_entry("avcodec-61.dll", seeded_digest(0x11)) + "]");
+  const auto sig = sign_manifest(keys, 1, manifest);
+  const auto outcome = detail::verify_worker_manifest(
+      detail::worker_manifest_inputs{manifest, sig, kExeBytes, pin},
+      test_verifier(keys, guard));
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_NE(outcome.error().message.find("zlib1.dll"), std::string::npos);
+}
+
+TEST(WorkerManifest, CodecNotInPinRejected) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  qcore::security::in_memory_rollback_guard guard;
+  const std::vector<qcore::security::codec_pin_entry> pin{
+      {"avcodec-61.dll", seeded_digest(0x11)}};
+  const auto manifest = manifest_with_codecs(
+      1, kExeBytes,
+      "[" + codec_json_entry("avcodec-61.dll", seeded_digest(0x11)) + "," +
+          codec_json_entry("libx264-164.dll", seeded_digest(0x44)) + "]");
+  const auto sig = sign_manifest(keys, 1, manifest);
+  const auto outcome = detail::verify_worker_manifest(
+      detail::worker_manifest_inputs{manifest, sig, kExeBytes, pin},
+      test_verifier(keys, guard));
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_NE(outcome.error().message.find("libx264-164.dll"), std::string::npos);
+}
+
+TEST(WorkerManifest, DuplicateCodecNameRejected) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  qcore::security::in_memory_rollback_guard guard;
+  const std::vector<qcore::security::codec_pin_entry> pin{
+      {"avcodec-61.dll", seeded_digest(0x11)}};
+  const auto manifest = manifest_with_codecs(
+      1, kExeBytes,
+      "[" + codec_json_entry("avcodec-61.dll", seeded_digest(0x11)) + "," +
+          codec_json_entry("AVCODEC-61.dll", seeded_digest(0x11)) + "]");
+  const auto sig = sign_manifest(keys, 1, manifest);
+  const auto outcome = detail::verify_worker_manifest(
+      detail::worker_manifest_inputs{manifest, sig, kExeBytes, pin},
+      test_verifier(keys, guard));
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_NE(outcome.error().message.find("more than once"), std::string::npos);
+}
+
+TEST(WorkerManifest, UnknownKeyStillRejected) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  qcore::security::in_memory_rollback_guard guard;
+  const auto digest = qcore::security::sha256(kExeBytes);
+  std::string text = "{\"version\":1,\"sha256\":\"" + digest_hex(digest.value()) +
+                     "\",\"extra\":true}";
+  const std::vector<std::uint8_t> manifest(text.begin(), text.end());
+  const auto sig = sign_manifest(keys, 1, manifest);
+  const auto outcome = detail::verify_worker_manifest(
+      detail::worker_manifest_inputs{manifest, sig, kExeBytes, {}},
+      test_verifier(keys, guard));
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_NE(outcome.error().message.find("codecs"), std::string::npos);
+}
+
+TEST(WorkerManifest, ManifestWithoutCodecsRejectedWhenBuildPins) {
+  qcore::security::testing::test_keypair keys;
+  ASSERT_TRUE(qcore::security::testing::generate_test_keypair(keys));
+  qcore::security::in_memory_rollback_guard guard;
+  const std::vector<qcore::security::codec_pin_entry> pin{
+      {"avcodec-61.dll", seeded_digest(0x11)}};
+  const auto manifest = manifest_with_codecs(1, kExeBytes, "");
+  const auto sig = sign_manifest(keys, 1, manifest);
+  const auto outcome = detail::verify_worker_manifest(
+      detail::worker_manifest_inputs{manifest, sig, kExeBytes, pin},
+      test_verifier(keys, guard));
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_NE(outcome.error().message.find("avcodec-61.dll"), std::string::npos);
+}

@@ -37,6 +37,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -72,6 +73,7 @@
 #if defined(QASSIMZ_HAVE_WORKER_DIGEST)
 // Order 52: build-generated SHA-256 pin of the worker executable
 // built in this same build (cmake/WriteWorkerDigestHeader.cmake).
+#include "qassimz_codec_digests.h"
 #include "qassimz_worker_digest.h"
 #endif
 
@@ -96,6 +98,26 @@ std::string_view worker_state_name(worker_state state) noexcept {
 }
 
 namespace {
+
+// REG-268: the codec pin this build compiled in, in the form the manifest
+// check takes. Empty when the build carries none (development builds), and
+// then the manifest's codec list is not checked against anything.
+std::span<const qcore::security::codec_pin_entry> compiled_codec_pin() {
+  static const std::vector<qcore::security::codec_pin_entry> pin = [] {
+    std::vector<qcore::security::codec_pin_entry> entries;
+    entries.reserve(qassimz::worker::detail::kPinnedCodecFiles.size());
+    for (const auto& file : qassimz::worker::detail::kPinnedCodecFiles) {
+      std::string name;
+      for (const wchar_t* it = file.name; it != nullptr && *it != L'\0'; ++it) {
+        const auto value = static_cast<std::uint32_t>(*it);
+        name.push_back(value < 0x80U ? static_cast<char>(value) : '?');
+      }
+      entries.push_back(qcore::security::codec_pin_entry{std::move(name), file.digest});
+    }
+    return entries;
+  }();
+  return pin;
+}
 
 constexpr const char* kLogSource = "host.worker";
 constexpr std::chrono::milliseconds kConnectSlice{250};
@@ -1070,7 +1092,8 @@ struct worker_supervisor::impl {
     const auto manifest_ok = detail::verify_worker_manifest(
         detail::worker_manifest_inputs{manifest.value(),
                                        signature.value(),
-                                       exe_bytes.value()},
+                                       exe_bytes.value(),
+                                       compiled_codec_pin()},
         verifier);
     if (!manifest_ok.has_value()) {
       return qcore::result<verified_worker_launch>::err(manifest_ok.error());
