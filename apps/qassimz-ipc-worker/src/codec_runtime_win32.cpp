@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,7 +28,8 @@ qcore::result<void> load_error(const char* message, DWORD error) {
 
 }  // namespace
 
-qcore::result<void> check_packaged_codec_runtime() {
+qcore::result<void> with_packaged_codec_runtime(
+    const std::function<qcore::result<void>(codec_modules)>& callable) {
   constexpr DWORD path_capacity = 32768U;
   std::vector<wchar_t> path(path_capacity);
   const DWORD length = ::GetModuleFileNameW(nullptr, path.data(), path_capacity);
@@ -105,9 +107,22 @@ qcore::result<void> check_packaged_codec_runtime() {
         qcore::errors::kUnsupported, "packaged FFmpeg did not report LGPL",
         "worker-codecs"));
   }
-  std::printf("worker codec runtime: loaded %zu packaged DLLs (%s)\n",
-              modules.size(), license);
-  return qcore::result<void>::ok();
+  // kWorkerCodecDlls is exactly avutil, swresample, avcodec, avformat,
+  // swscale, and every entry above was loaded and path-checked.
+  return callable({modules[0], modules[1], modules[2], modules[3], modules[4]});
+}
+
+qcore::result<void> check_packaged_codec_runtime() {
+  return with_packaged_codec_runtime([](codec_modules modules) {
+    using string_function = const char* (*)();
+    const auto license = reinterpret_cast<string_function>(
+        ::GetProcAddress(static_cast<HMODULE>(modules.avutil), "avutil_license"));
+    if (!license) {
+      return load_error("packaged avutil lacks its license export", ::GetLastError());
+    }
+    std::printf("worker codec runtime: loaded 5 packaged DLLs (%s)\n", license());
+    return qcore::result<void>::ok();
+  });
 }
 
 }  // namespace qassimz::worker

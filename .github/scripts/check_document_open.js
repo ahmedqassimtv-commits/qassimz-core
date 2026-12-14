@@ -22,7 +22,26 @@ function check(name, condition) {
 const timeline = [];
 function makeEl(id) {
   let text = "";
-  const el = { className: "" };
+  // The page wires interactive controls at load time (the E1 preview
+  // button), so a stub element has to carry the shape a real one has.
+  const el = {
+    className: "",
+    disabled: false,
+    hidden: false,
+    src: "",
+    onload: null,
+    onerror: null,
+    listeners: {},
+    addEventListener(name, fn) {
+      (this.listeners[name] = this.listeners[name] || []).push(fn);
+    },
+    removeAttribute() {
+      this.src = "";
+    },
+    setAttribute(name, value) {
+      this[name] = value;
+    },
+  };
   Object.defineProperty(el, "textContent", {
     get() {
       return text;

@@ -215,6 +215,12 @@ struct webview_options {
   // from the UI origin to another virtual host is a cross-origin request,
   // and DENY_CORS (the UI host's kind) would refuse it.
   std::vector<host_folder_mapping> asset_hosts;
+  // Optional same-origin results route. Called on the UI thread only, with
+  // the exact URL path after the origin. A null result serves an empty 404.
+  std::function<std::shared_ptr<const std::vector<std::uint8_t>>(std::string_view)>
+      lookup_frame_result;
+  // Invalidate results when the top-level document starts navigating.
+  std::function<void()> on_top_level_navigation;
   // Isolated WebView2 profile. HOST-03 (Breaking Change): an
   // empty user_data_folder now FAILS create() with
   // kInvalidArgument instead of falling back to the shared

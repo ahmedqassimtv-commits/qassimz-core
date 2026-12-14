@@ -10,10 +10,15 @@
 find_package(GTest CONFIG REQUIRED)
 add_executable(qcore-host-activation-tests
   test_host_activation.cpp
+  test_first_frame_result.cpp
+  test_ui_assets.cpp
+  ../src/first_frame_result.cpp
+  ../src/detail/ui_asset.cpp
   ../src/activation.cpp
 )
 target_include_directories(qcore-host-activation-tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src
 )
 target_link_libraries(qcore-host-activation-tests PRIVATE
   qcore-base

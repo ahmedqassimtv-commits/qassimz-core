@@ -62,6 +62,8 @@
 
 #ifdef QASSIMZ_PACKAGED_CODEC_PROBE
 #include "codec_runtime.hpp"
+#include "first_frame_win32.hpp"
+#include "qcore/ipc/first_frame.hpp"
 #endif
 #include "detail/win32_util.hpp"
 #include "registration.hpp"
@@ -406,6 +408,14 @@ static int run_worker(int argc, wchar_t* argv[]) {
                  handlers_registered.error().to_string().c_str());
     return 1;
   }
+#ifdef QASSIMZ_PACKAGED_CODEC_PROBE
+  const auto frame_registered = router.register_handler(
+      std::string(qcore::ipc::kFirstFrameRequestType), qassimz::worker::decode_first_frame_request);
+  if (!frame_registered.has_value()) {
+    std::fprintf(stderr, "qassimz-ipc-worker: %s\n", frame_registered.error().to_string().c_str());
+    return 1;
+  }
+#endif
 #ifdef QASSIMZ_TESTING
   // APP-02 test seam (testing builds only): reports whether the
   // token variable survived startup scrubbing.

@@ -1,11 +1,11 @@
 {
-  "junit-linux-gcc-asan.xml": 1271,
-  "junit-linux-gcc-debug.xml": 1271,
-  "junit-windows-msvc-analyze.xml": 1739,
-  "junit-windows-msvc-asan.xml": 1737,
-  "junit-windows-msvc-debug.xml": 1739,
-  "junit-windows-msvc-release-cxx23.xml": 1739,
-  "junit-windows-msvc-release.xml": 1739,
+  "junit-linux-gcc-asan.xml": 1280,
+  "junit-linux-gcc-debug.xml": 1280,
+  "junit-windows-msvc-analyze.xml": 1748,
+  "junit-windows-msvc-asan.xml": 1746,
+  "junit-windows-msvc-debug.xml": 1748,
+  "junit-windows-msvc-release-cxx23.xml": 1748,
+  "junit-windows-msvc-release.xml": 1748,
   "_portable_suites": [
     "AexDescribe",
     "AexPe",
@@ -57,6 +57,8 @@
     "DocumentRouterStub",
     "DumpRetention",
     "Error",
+    "FirstFrameIpc",
+    "FirstFrameResult",
     "FixedCrashWriter",
     "FontsActivation",
     "FontsBridge",
@@ -157,6 +159,8 @@
     "TextShape",
     "TextShapedRun",
     "TextStyle",
+    "UiAssetPath",
+    "UiAssetType",
     "UiStaging",
     "UninstallManifest",
     "UniqueResource",
@@ -173,5 +177,5 @@
     "WorkerTokenLoad",
     "WriteCrashReport"
   ],
-  "junit-linux-gcc-tsan.xml": 1271
+  "junit-linux-gcc-tsan.xml": 1280
 }
