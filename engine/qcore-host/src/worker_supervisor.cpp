@@ -300,7 +300,7 @@ qcore::result<std::string> worker_stderr_path() {
   const std::filesystem::path path =
       std::filesystem::path(std::wstring(buffer.data())) /
       L"qassimz-worker-stderr.log";
-  return path_to_utf8(path);
+  return detail::path_to_utf8(path);
 }
 
 qcore::result<std::filesystem::path> derive_worker_exe() {
@@ -1097,7 +1097,7 @@ struct worker_supervisor::impl {
     // the launch here rather than producing an unrestricted worker.
     if (options.require_app_container) {
       if (app_container_sid.empty()) {
-        auto sid = detail::derive_app_container_sid_text();
+        auto sid = derive_app_container_sid_text();
         if (!sid.has_value()) {
           qcore::security::secure_zero(token.data(), token.size());
           qcore::security::secure_zero(token_hex.data(), token_hex.size());
@@ -1106,7 +1106,7 @@ struct worker_supervisor::impl {
         }
         app_container_sid = sid.value();
       }
-      auto granted = detail::grant_container_read(launch_exe_path.parent_path(),
+      auto granted = grant_container_read(launch_exe_path.parent_path(),
                                                   app_container_sid);
       if (!granted.has_value()) {
         qcore::security::secure_zero(token.data(), token.size());
@@ -1124,7 +1124,7 @@ struct worker_supervisor::impl {
     child_options.exe_path = exe_utf8.value();
     if (!app_container_sid.empty()) {
       child_options.app_container_sid = app_container_sid;
-      auto stderr_path = detail::worker_stderr_path();
+      auto stderr_path = worker_stderr_path();
       if (!stderr_path.has_value()) {
         qcore::security::secure_zero(token.data(), token.size());
         qcore::security::secure_zero(token_hex.data(), token_hex.size());
