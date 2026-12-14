@@ -37,7 +37,7 @@
         if (data.ok) reply.resolve(data.result);
         else reply.reject(new Error('host refused request'));
       }
-    } catch (err) { finish(false, (err && err.message) || 'assertion threw'); }
+    } catch (err) { finish(false, (err && (err.name + ': ' + err.message)) || 'assertion threw'); }
   });
   setTimeout(() => finish(false, 'timed out waiting for the result'), 90000);
 })();

@@ -3124,6 +3124,11 @@ void host::deliver_first_frame() {
     failed();
     return;
   }
+  log_host(qcore::logging::level::info, "first frame published",
+           {{"transfer_id", id},
+            {"bytes", std::to_string(decoded->png_size)},
+            {"width", std::to_string(decoded->width)},
+            {"height", std::to_string(decoded->height)}});
   const std::string url = "https://" + options_.webview.security.allowed_host + "/results/" + id;
   const auto delivered = emit_event("host.result_ready", json_value::object({
       {"transfer_id", json_value::string(id)}, {"url", json_value::string(url)},

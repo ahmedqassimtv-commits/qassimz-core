@@ -1276,6 +1276,13 @@ class webview_adapter : public webview {
       const auto bytes = cotaskmem_to_utf8(method) == "GET"
           ? options_.lookup_frame_result(std::string_view(url).substr(result_origin_.size()))
           : nullptr;
+      // The route is the only way the page can reach a result, so a request
+      // that arrives and a lookup that misses are both worth a line: a
+      // missing interception and a wrong id look identical from the page.
+      log_msg(qcore::logging::level::info,
+              "frame result request " + url +
+                  (bytes ? " served " + std::to_string(bytes->size()) + " bytes"
+                         : " not found"));
       wil::com_ptr<IStream> stream;
       if (const HRESULT hr = ::CreateStreamOnHGlobal(nullptr, TRUE, &stream); FAILED(hr)) {
         return hr;

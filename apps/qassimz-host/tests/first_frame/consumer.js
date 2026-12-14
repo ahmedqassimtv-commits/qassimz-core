@@ -19,7 +19,13 @@
       'wrong frame or dimensions');
     requireCheck(payload.mime === 'image/png' && Number.isSafeInteger(payload.byte_size) &&
       payload.byte_size > 0, 'invalid MIME or byte size');
-    const response = await fetch(payload.url, {cache: 'no-store', redirect: 'error'});
+    let response;
+    try {
+      response = await fetch(payload.url, {cache: 'no-store', redirect: 'error'});
+    } catch (err) {
+      throw new Error('fetch failed for ' + payload.url + ': ' +
+                      ((err && err.name) || 'error') + ' ' + ((err && err.message) || ''));
+    }
     requireCheck(response.status === 200, 'frame was not immediately available');
     requireCheck(response.headers.get('content-type') === payload.mime, 'wrong HTTP MIME');
     const blob = await response.blob();
