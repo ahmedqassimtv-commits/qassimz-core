@@ -41,7 +41,6 @@
 #include <cstring>
 #include <exception>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace {
@@ -342,7 +341,7 @@ HANDLE create_pipe(const pipe_name& name, const pipe_shape& shape,
   attributes.bInheritHandle = FALSE;
   const std::wstring full = L"\\\\.\\pipe\\" + name.value;
   HANDLE pipe = ::CreateNamedPipeW(
-      full.c_str(), PIPE_ACCESS_DUPLEX,
+      full.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
       PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, kPipeBufferBytes,
       kPipeBufferBytes, 0, &attributes);
   const DWORD code = ::GetLastError();
@@ -404,45 +403,112 @@ bool launch_in_container(PSID container, const command_line& command,
   return true;
 }
 
-// The host side of the exchange, on its own thread so a client that never
-// connects cannot hang the run: the thread is abandoned and the pipe closed.
+// The host side of the exchange. Overlapped with explicit waits rather than a
+// blocking thread: on run 49221155761 the first version blocked a helper thread
+// in ConnectNamedPipe for a client that never arrived, closing the handle did
+// not unblock it, and the test died on its 180 s timeout having printed only
+// its setup lines. Every step here has its own deadline and cancels cleanly.
 struct exchange {
-  HANDLE pipe = INVALID_HANDLE_VALUE;
   bool connected = false;
   DWORD connect_error = 0;
-  bool wrote = false;
-  DWORD write_error = 0;
   bool read = false;
   DWORD read_error = 0;
   DWORD bytes_read = 0;
+  bool wrote = false;
+  DWORD write_error = 0;
+  bool timed_out = false;
 };
 
-void run_exchange(exchange* state) {
-  if (::ConnectNamedPipe(state->pipe, nullptr) == FALSE) {
+bool overlapped_io(HANDLE pipe, OVERLAPPED* overlapped, DWORD timeout,
+                   bool is_read, void* buffer, DWORD length,
+                   DWORD* transferred, DWORD* error) {
+  ::ResetEvent(overlapped->hEvent);
+  const BOOL started =
+      is_read ? ::ReadFile(pipe, buffer, length, nullptr, overlapped)
+              : ::WriteFile(pipe, buffer, length, nullptr, overlapped);
+  if (started == FALSE) {
     const DWORD code = ::GetLastError();
-    if (code != ERROR_PIPE_CONNECTED) {
-      state->connect_error = code;
-      return;
+    if (code != ERROR_IO_PENDING) {
+      *error = code;
+      return false;
     }
   }
-  state->connected = true;
+  const DWORD waited = ::WaitForSingleObject(overlapped->hEvent, timeout);
+  if (waited != WAIT_OBJECT_0) {
+    *error = (waited == WAIT_TIMEOUT) ? ERROR_TIMEOUT : ::GetLastError();
+    ::CancelIoEx(pipe, overlapped);
+    return false;
+  }
+  DWORD count = 0;
+  if (::GetOverlappedResult(pipe, overlapped, &count, FALSE) == FALSE) {
+    *error = ::GetLastError();
+    return false;
+  }
+  *transferred = count;
+  return true;
+}
+
+void run_exchange(HANDLE pipe, exchange* state) {
+  OVERLAPPED overlapped{};
+  overlapped.hEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (overlapped.hEvent == nullptr) {
+    state->connect_error = ::GetLastError();
+    return;
+  }
+  DWORD transferred = 0;
+  DWORD error = 0;
+  ::ResetEvent(overlapped.hEvent);
+  if (::ConnectNamedPipe(pipe, &overlapped) == FALSE) {
+    const DWORD code = ::GetLastError();
+    if (code == ERROR_PIPE_CONNECTED) {
+      state->connected = true;
+    } else if (code == ERROR_IO_PENDING) {
+      const DWORD waited = ::WaitForSingleObject(overlapped.hEvent,
+                                                 kConnectTimeoutMs);
+      if (waited == WAIT_OBJECT_0) {
+        DWORD count = 0;
+        if (::GetOverlappedResult(pipe, &overlapped, &count, FALSE) == FALSE) {
+          state->connect_error = ::GetLastError();
+        } else {
+          state->connected = true;
+        }
+      } else {
+        state->timed_out = waited == WAIT_TIMEOUT;
+        state->connect_error =
+            state->timed_out ? ERROR_TIMEOUT : ::GetLastError();
+        ::CancelIoEx(pipe, &overlapped);
+      }
+    } else {
+      state->connect_error = code;
+    }
+  } else {
+    state->connected = true;
+  }
+  if (!state->connected) {
+    ::CloseHandle(overlapped.hEvent);
+    return;
+  }
   char buffer[128] = {};
-  DWORD read = 0;
-  if (::ReadFile(state->pipe, buffer, sizeof(buffer) - 1, &read, nullptr) ==
-      FALSE) {
-    state->read_error = ::GetLastError();
+  if (!overlapped_io(pipe, &overlapped, kConnectTimeoutMs, true, buffer,
+                     sizeof(buffer) - 1, &transferred, &error)) {
+    state->read_error = error;
+    state->timed_out = error == ERROR_TIMEOUT;
+    ::CloseHandle(overlapped.hEvent);
     return;
   }
   state->read = true;
-  state->bytes_read = read;
-  const char acknowledgement[] = "ack\n";
-  DWORD written = 0;
-  if (::WriteFile(state->pipe, acknowledgement, sizeof(acknowledgement) - 1,
-                  &written, nullptr) == FALSE) {
-    state->write_error = ::GetLastError();
+  state->bytes_read = transferred;
+  char acknowledgement[] = "ack\n";
+  if (!overlapped_io(pipe, &overlapped, kConnectTimeoutMs, false,
+                     acknowledgement, sizeof(acknowledgement) - 1, &transferred,
+                     &error)) {
+    state->write_error = error;
+    state->timed_out = error == ERROR_TIMEOUT;
+    ::CloseHandle(overlapped.hEvent);
     return;
   }
   state->wrote = true;
+  ::CloseHandle(overlapped.hEvent);
 }
 
 // Child mode: open the pipe, greet, read the acknowledgement, and write the
@@ -512,20 +578,8 @@ void measure_shape(const pipe_shape& shape, const container_sid& container,
     return;
   }
   exchange state{};
-  state.pipe = handle;
-  std::thread worker(run_exchange, &state);
-  const DWORD waited =
-      ::WaitForSingleObject(worker.native_handle(), kConnectTimeoutMs);
-  if (waited == WAIT_TIMEOUT) {
-    // Closing the pipe is what unblocks a ConnectNamedPipe or ReadFile waiting
-    // on a client that never arrived. The handle is closed exactly once on
-    // either path: a second CloseHandle could close an unrelated object.
-    ::CloseHandle(handle);
-  }
-  worker.join();
-  if (waited != WAIT_TIMEOUT) {
-    ::CloseHandle(handle);
-  }
+  run_exchange(handle, &state);
+  ::CloseHandle(handle);
   DWORD exit_code = 0;
   if (::WaitForSingleObject(child.hProcess, kChildExitTimeoutMs) ==
           WAIT_FAILED ||
@@ -545,7 +599,7 @@ void measure_shape(const pipe_shape& shape, const container_sid& container,
       " read_err=" + std::to_string(state.read_error) +
       " ack=" + (state.wrote ? "true" : "false") +
       " write_err=" + std::to_string(state.write_error) +
-      " timed_out=" + (waited == WAIT_TIMEOUT ? "true" : "false") +
+      " timed_out=" + (state.timed_out ? "true" : "false") +
       " child_exit=" + std::to_string(exit_code));
   if (!state.connected) {
     std::string child_lines = read_text_file(path_of(result));
@@ -610,17 +664,8 @@ void measure_worker(const container_sid& container, const identity& ids) {
     return;
   }
   exchange state{};
-  state.pipe = handle;
-  std::thread thread(run_exchange, &state);
-  const DWORD waited =
-      ::WaitForSingleObject(thread.native_handle(), kWorkerFrameTimeoutMs);
-  if (waited == WAIT_TIMEOUT) {
-    ::CloseHandle(handle);
-  }
-  thread.join();
-  if (waited != WAIT_TIMEOUT) {
-    ::CloseHandle(handle);
-  }
+  run_exchange(handle, &state);
+  ::CloseHandle(handle);
   DWORD exit_code = 0;
   if (::WaitForSingleObject(child.hProcess, kChildExitTimeoutMs) ==
           WAIT_FAILED ||
@@ -638,7 +683,7 @@ void measure_worker(const container_sid& container, const identity& ids) {
       " connect_err=" + std::to_string(state.connect_error) +
       " first_frame_bytes=" + std::to_string(state.bytes_read) +
       " read_err=" + std::to_string(state.read_error) +
-      " timed_out=" + (waited == WAIT_TIMEOUT ? "true" : "false") +
+      " timed_out=" + (state.timed_out ? "true" : "false") +
       " worker_exit=" + std::to_string(exit_code));
 }
 
