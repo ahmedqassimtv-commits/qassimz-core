@@ -1235,9 +1235,25 @@ class webview_adapter : public webview {
       if (!filter.has_value()) {
         return qcore::result<void>::err(filter.error());
       }
-      if (const auto step = checked(core_->AddWebResourceRequestedFilter(
-              filter.value().c_str(), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL),
-              "AddWebResourceRequestedFilter"); !step.has_value()) {
+      // ICoreWebView2_22 registers the same filter with explicit request
+      // source kinds; the base call covers the document's own requests only,
+      // and the page's fetch of a result is exactly the request that must not
+      // be missed. Fall back to the base interface when it is absent.
+      auto core22_result = detail::query_interface<ICoreWebView2_22>(
+          core_.get(), "query ICoreWebView2_22");
+      if (core22_result.has_value()) {
+        if (const auto step = checked(
+                core22_result.value()->AddWebResourceRequestedFilterWithRequestSourceKinds(
+                    filter.value().c_str(),
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL),
+                "AddWebResourceRequestedFilterWithRequestSourceKinds");
+            !step.has_value()) {
+          return step;
+        }
+      } else if (const auto step = checked(core_->AddWebResourceRequestedFilter(
+                     filter.value().c_str(), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL),
+                     "AddWebResourceRequestedFilter"); !step.has_value()) {
         return step;
       }
       log_msg(qcore::logging::level::info,
@@ -1259,6 +1275,11 @@ class webview_adapter : public webview {
       if (closed_ || args == nullptr) {
         return S_OK;
       }
+      // Entry line on purpose: a request that never arrives and a request
+      // rejected before the route are the same silence from the page. This
+      // is a diagnostic for a preview-enabled host and drops to debug once
+      // the route is proven in the staged package.
+      log_msg(qcore::logging::level::info, "frame resource event");
       wil::com_ptr<ICoreWebView2WebResourceRequest> request;
       const HRESULT request_hr = args->get_Request(&request);
       if (FAILED(request_hr) || !request) {
@@ -1421,7 +1442,7 @@ class webview_adapter : public webview {
         return S_OK;
       }
       const std::string url = cotaskmem_to_utf8(uri);
-      log_msg(qcore::logging::level::info, "navigation starting: " + url);
+      log_msg(qcore::logging::level::info, "frame navigation starting: " + url);
       if (!navigation_allowed(url)) {
         const HRESULT cancel_hr = args->put_Cancel(TRUE);
         if (FAILED(cancel_hr)) {
